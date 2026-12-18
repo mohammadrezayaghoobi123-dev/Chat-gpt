@@ -456,3 +456,24 @@ commits = ["da274eb8ed472c543465205384df0572f37f6c0f"]
 paths = ["^cloud-engineering-connector/test/platform-admission-scheduler\\.test\\.js$"]
 regexTarget = "line"
 regexes = ["^\\s*const idempotencyKey = \"scheduler-forged-idem-0001\";$"]
+
+
+
+[[allowlists]]
+description = "Synthetic AWS access-token fixture in historical archive-blob scanner test; exact commit, file, rule, and source line only."
+targetRules = ["aws-access-token"]
+condition = "AND"
+commits = ["f9aa35bcd28a9f54c39b217e38c48e41baf72a11"]
+paths = ['''^security/tests/test_archive_blob_scan\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*FAKE_AWS_KEY = "AKIAABCDEFGHIJKLMNOP"$''']
+
+
+[[allowlists]]
+description = "Public Worker OAuth routing evidence commit identifier line 155 (1614dc26); exact historical commit, path, rule, and source line only."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["1614dc26851bcf39385309d4883f990a44d75fcd"]
+paths = ['''^docs/security/2026-12-18-worker-access-oidc-integration-execution-ledger\.md$''']
+regexTarget = "line"
+regexes = ['''^\s*- Single Worker OAuth routing and distinct auth branches: `84fb168a85a26edac06b601f2bc7cfe157dc02e2`$''']

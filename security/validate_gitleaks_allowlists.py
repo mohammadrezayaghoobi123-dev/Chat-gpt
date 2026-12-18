@@ -23,6 +23,9 @@ EXPECTED_FIXTURES = {
     ),
 }
 FIXTURE_LINE = re.compile(r'const key = "([0-9a-f]{64})";')
+EXPECTED_AWS_LINE_EXCEPTIONS = {
+    "Synthetic AWS access-token fixture in historical archive-blob scanner test; exact commit, file, rule, and source line only.": ("f9aa35bcd28a9f54c39b217e38c48e41baf72a11", "security/tests/test_archive_blob_scan.py", 14, 'FAKE_AWS_KEY = "AKIA' + 'ABCDEFGHIJKLMNOP' + '"'),
+}
 EXPECTED_LINE_EXCEPTIONS = {
     "Historical Owner command idempotency fixture line 397 (167b6764).": ("167b676479f855a92d63b2aca575b8798128c143", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 397),
     "Historical Owner command idempotency fixture line 516 (a5f3a65d).": ("a5f3a65dbe8e41d09c5d23131beca4eb73342fb2", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 516),
@@ -55,8 +58,9 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Synthetic platform scheduler idempotency test line 118 (da274eb8)": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 118),
     "Synthetic platform scheduler idempotency test line 160 (da274eb8)": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 160),
     "Synthetic platform scheduler idempotency test line 181 (da274eb8)": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
+    "Public Worker OAuth routing evidence commit identifier line 155 (1614dc26); exact historical commit, path, rule, and source line only.": ("1614dc26851bcf39385309d4883f990a44d75fcd", "docs/security/2026-12-18-worker-access-oidc-integration-execution-ledger.md", 155),
 }
-EXPECTED_ALLOWLIST_COUNT = 48
+EXPECTED_ALLOWLIST_COUNT = 50
 TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"
 
 
@@ -133,6 +137,7 @@ def validate_config(config: dict, repo_root: pathlib.Path) -> list[str]:
         entry for entry in allowlists
         if entry.get("description") not in EXPECTED_FIXTURES
         and entry.get("description") not in EXPECTED_LINE_EXCEPTIONS
+        and entry.get("description") not in EXPECTED_AWS_LINE_EXCEPTIONS
     ]
     if len(baseline_legacy) != 15 or current_legacy != baseline_legacy:
         errors.append("legacy main allowlists changed; baseline exceptions are immutable in this change")
@@ -271,6 +276,34 @@ def validate_config(config: dict, repo_root: pathlib.Path) -> list[str]:
         if pattern.fullmatch(source_line + "x"):
             errors.append(f"{description}: regex accepts a mutated source line")
 
+    aws_entries = [entry for entry in allowlists if entry.get("description") in EXPECTED_AWS_LINE_EXCEPTIONS]
+    aws_by_description = {entry.get("description"): entry for entry in aws_entries}
+    if len(aws_entries) != len(EXPECTED_AWS_LINE_EXCEPTIONS) or set(aws_by_description) != set(EXPECTED_AWS_LINE_EXCEPTIONS):
+        errors.append("expected exactly one atomic historical AWS test-fixture exception")
+    else:
+        for description, (expected_commit, expected_path, line_number, source_line) in EXPECTED_AWS_LINE_EXCEPTIONS.items():
+            entry = aws_by_description[description]
+            if entry.get("targetRules") != ["aws-access-token"]:
+                errors.append(f"{description}: targetRules must remain exactly aws-access-token")
+            if entry.get("condition") != "AND" or entry.get("commits") != [expected_commit]:
+                errors.append(f"{description}: exact commit and AND predicates are required")
+            escaped_path = expected_path.replace(".", r"\.")
+            if entry.get("paths") != [f"^{escaped_path}$"]:
+                errors.append(f"{description}: exact anchored path scope changed")
+            if entry.get("regexTarget") != "line":
+                errors.append(f"{description}: regexTarget must remain line")
+            regexes = entry.get("regexes")
+            if not isinstance(source_line, str) or not source_line.startswith("FAKE_AWS_KEY = "):
+                errors.append(f"{description}: pinned synthetic fixture contract is invalid")
+                continue
+            expected_pattern = r"^\s*" + _escape_re2_literal(source_line) + "$"
+            if not isinstance(regexes, list) or regexes != [expected_pattern]:
+                errors.append(f"{description}: regex must match only the exact pinned fixture line")
+                continue
+            pattern = re.compile(regexes[0])
+            if not pattern.fullmatch(source_line) or pattern.fullmatch(source_line + "x"):
+                errors.append(f"{description}: regex is not line-exact")
+
     return errors
 
 
@@ -372,17 +405,20 @@ def build_necessity_config(config: dict) -> dict:
     if len(descriptions) != len(set(descriptions)):
         raise ValueError("necessity config contains duplicate allowlist descriptions")
     expected = set(EXPECTED_LINE_EXCEPTIONS)
+    aws_expected = set(EXPECTED_AWS_LINE_EXCEPTIONS)
     observed = {description for description in descriptions if description in expected}
-    if observed != expected:
-        raise ValueError(f"necessity config must contain all {len(expected)} exact pinned line exceptions")
+    aws_observed = {description for description in descriptions if description in aws_expected}
+    if observed != expected or aws_observed != aws_expected:
+        raise ValueError("necessity config must contain all exact pinned line and AWS fixture exceptions")
     reduced = json.loads(json.dumps(config))
     reduced_allowlists = reduced["allowlists"]
     reduced["allowlists"] = [
         item for item in reduced_allowlists
-        if item.get("description") not in expected
+        if item.get("description") not in expected and item.get("description") not in aws_expected
     ]
-    if len(reduced_allowlists) - len(reduced["allowlists"]) != len(expected):
-        raise ValueError(f"necessity config must remove exactly {len(expected)} pinned line exceptions")
+    removed_count = len(reduced_allowlists) - len(reduced["allowlists"])
+    if removed_count != len(expected) + len(aws_expected):
+        raise ValueError("necessity config must remove exactly the pinned line and AWS fixture exceptions")
     if len(reduced["allowlists"]) != 17:
         raise ValueError("necessity config must retain 15 baseline entries and 2 synthetic fixtures")
     return reduced

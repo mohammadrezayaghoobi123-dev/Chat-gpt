@@ -80,6 +80,18 @@ test("unknown RPC methods return method-not-found",async()=>{const r=await worke
 
 test("engineering standards require evidence and prohibit false verification claims",async()=>{const r=await worker.fetch(rpc("tools/call",{name:"engineering_standards",arguments:{}}),env);const b=await r.json();const result=JSON.parse(b.result.content[0].text);assert.ok(result.mandatory_behavior.some(x=>x.includes("Never claim tests")));assert.ok(result.required_report.includes("Unverified items"));assert.match(result.quality_gate,/not proof of correctness/)});
 
+test("project_inspect rejects missing upstream default-branch metadata without dereferencing an absent commit",async()=>{
+ const originalFetch=globalThis.fetch;let calls=0;
+ globalThis.fetch=async()=>{calls++;return new Response(JSON.stringify({full_name:"mohammadrezayaghoobi123-dev/Chat-gpt"}),{status:200,headers:{"content-type":"application/json"}})};
+ try{
+  const response=await worker.fetch(rpc("tools/call",{name:"project_inspect",arguments:{owner:"mohammadrezayaghoobi123-dev",repo:"Chat-gpt"}}),{...env,GITHUB_TOKEN:"test-github-token"});
+  const body=await response.json();
+  assert.equal(body.result.isError,true);
+  assert.match(body.result.content[0].text,/default branch metadata is invalid/);
+  assert.equal(calls,1);
+ }finally{globalThis.fetch=originalFetch}
+});
+
 test("Tenant Directory denies repository reads before any GitHub request",async()=>{
  const originalFetch=globalThis.fetch;let githubCalls=0;const policyInputs=[];
  globalThis.fetch=async()=>{githubCalls++;throw new Error("GitHub must not be called before project authorization")};

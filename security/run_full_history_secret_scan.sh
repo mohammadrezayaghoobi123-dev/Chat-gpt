@@ -180,4 +180,4 @@ PY
   --necessity-manifest "security/gitleaks-necessity-manifest.json"
 
 echo "full-history baseline: PASS"
-echo "GITLEAKS_ALLOWLIST_NECESSITY: PASS — reduced scan exactly matches the independent 31-record full-coordinate manifest."
+echo "GITLEAKS_ALLOWLIST_NECESSITY: PASS — reduced scan exactly matches the independent full-coordinate manifest."

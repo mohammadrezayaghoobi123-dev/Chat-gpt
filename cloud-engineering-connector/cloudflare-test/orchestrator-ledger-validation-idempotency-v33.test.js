@@ -62,6 +62,19 @@ function insertIdempotencyResult(sql, overrides = {}, conflictVerb = "INSERT") {
   );
 }
 
+async function expectTamperedTriggerToFailClosed(ledgerName, triggerName, replacementDdl) {
+  const ledger = ledgerFor(ledgerName);
+  await runInDurableObject(ledger, async instance => {
+    const sql = instance.ctx.storage.sql;
+    sql.exec("DROP TRIGGER " + triggerName);
+    sql.exec(replacementDdl);
+    expect(instance.ping()).toMatchObject({
+      ok: false,
+      storage: { validationRequestIdempotencyIntegrity: false },
+    });
+  });
+}
+
 describe("OrchestratorLedger validation request idempotency schema v33", () => {
   it("creates and reports the durable request-idempotency result store", async () => {
     const ledger = ledgerFor("validation-request-idempotency-schema-v33");
@@ -208,64 +221,48 @@ describe("OrchestratorLedger validation request idempotency schema v33", () => {
   });
 
   it("fails closed when the immutable UPDATE trigger is syntactically present but disabled", async () => {
-    const ledger = ledgerFor("validation-request-idempotency-disabled-update-trigger-v33");
-    await runInDurableObject(ledger, async instance => {
-      const sql = instance.ctx.storage.sql;
-      sql.exec("DROP TRIGGER orchestrator_validation_request_idempotency_no_update");
-      sql.exec(`
+    await expectTamperedTriggerToFailClosed(
+      "validation-request-idempotency-disabled-update-trigger-v33",
+      "orchestrator_validation_request_idempotency_no_update",
+      `
         CREATE TRIGGER orchestrator_validation_request_idempotency_no_update
         BEFORE UPDATE ON orchestrator_validation_request_idempotency
         WHEN 0
         BEGIN SELECT RAISE(ABORT, 'validation request idempotency results are immutable'); END
-      `);
-      expect(instance.ping()).toMatchObject({
-        ok: false,
-        storage: { validationRequestIdempotencyIntegrity: false },
-      });
-    });
+      `,
+    );
   });
 
   it("rejects altered case-sensitive SQL literals in the canonical trigger DDL", async () => {
-    const ledger = ledgerFor("validation-request-idempotency-altered-trigger-literal-v33");
-    await runInDurableObject(ledger, async instance => {
-      const sql = instance.ctx.storage.sql;
-      sql.exec("DROP TRIGGER orchestrator_validation_request_idempotency_no_update");
-      sql.exec(`
+    await expectTamperedTriggerToFailClosed(
+      "validation-request-idempotency-altered-trigger-literal-v33",
+      "orchestrator_validation_request_idempotency_no_update",
+      `
         CREATE TRIGGER orchestrator_validation_request_idempotency_no_update
         BEFORE UPDATE ON orchestrator_validation_request_idempotency
         BEGIN SELECT RAISE(ABORT, 'validation request idempotency results are IMMUTABLE'); END
-      `);
-      expect(instance.ping()).toMatchObject({
-        ok: false,
-        storage: { validationRequestIdempotencyIntegrity: false },
-      });
-    });
+      `,
+    );
   });
 
   it("fails closed when the immutable DELETE trigger is syntactically present but disabled", async () => {
-    const ledger = ledgerFor("validation-request-idempotency-disabled-delete-trigger-v33");
-    await runInDurableObject(ledger, async instance => {
-      const sql = instance.ctx.storage.sql;
-      sql.exec("DROP TRIGGER orchestrator_validation_request_idempotency_no_delete");
-      sql.exec(`
+    await expectTamperedTriggerToFailClosed(
+      "validation-request-idempotency-disabled-delete-trigger-v33",
+      "orchestrator_validation_request_idempotency_no_delete",
+      `
         CREATE TRIGGER orchestrator_validation_request_idempotency_no_delete
         BEFORE DELETE ON orchestrator_validation_request_idempotency
         WHEN 0
         BEGIN SELECT RAISE(ABORT, 'validation request idempotency results are immutable'); END
-      `);
-      expect(instance.ping()).toMatchObject({
-        ok: false,
-        storage: { validationRequestIdempotencyIntegrity: false },
-      });
-    });
+      `,
+    );
   });
 
   it("fails closed when the no-replace trigger retains expected clauses but adds a bypass", async () => {
-    const ledger = ledgerFor("validation-request-idempotency-disabled-replace-trigger-v33");
-    await runInDurableObject(ledger, async instance => {
-      const sql = instance.ctx.storage.sql;
-      sql.exec("DROP TRIGGER orchestrator_validation_request_idempotency_no_replace");
-      sql.exec(`
+    await expectTamperedTriggerToFailClosed(
+      "validation-request-idempotency-disabled-replace-trigger-v33",
+      "orchestrator_validation_request_idempotency_no_replace",
+      `
         CREATE TRIGGER orchestrator_validation_request_idempotency_no_replace
         BEFORE INSERT ON orchestrator_validation_request_idempotency
         WHEN EXISTS (
@@ -277,12 +274,8 @@ describe("OrchestratorLedger validation request idempotency schema v33", () => {
             OR existing.outbox_event_id = NEW.outbox_event_id
         ) AND 0
         BEGIN SELECT RAISE(ABORT, 'validation request idempotency result cannot be replaced'); END
-      `);
-      expect(instance.ping()).toMatchObject({
-        ok: false,
-        storage: { validationRequestIdempotencyIntegrity: false },
-      });
-    });
+      `,
+    );
   });
 
 });

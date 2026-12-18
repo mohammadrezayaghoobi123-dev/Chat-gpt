@@ -259,6 +259,11 @@ esac
         self.assertLess(pending, validator)
         self.assertLess(validator, success)
         self.assertNotIn("manifest_verification=NOT_RUN", result.stdout)
+        self.assertIn(
+            "GITLEAKS_ALLOWLIST_NECESSITY: PASS — reduced scan exactly matches the independent full-coordinate manifest.",
+            result.stdout,
+        )
+        self.assertNotIn("31-record full-coordinate manifest", result.stdout)
         self.assertEqual(
             self.calls(),
             ["gitleaks-baseline", "validator-baseline", "validator-config", "gitleaks-necessity", "validator-necessity"],

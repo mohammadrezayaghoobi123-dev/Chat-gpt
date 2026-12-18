@@ -240,8 +240,6 @@ export async function verifyAccessIdToken({
       (claims.azp !== undefined && claims.azp !== audience) ||
       claims.nonce !== nonce ||
       !nonEmpty(claims.sub, 256) ||
-      !validEmail(claims.email) ||
-      claims.email_verified !== true ||
       !Number.isSafeInteger(claims.exp) ||
       !Number.isSafeInteger(claims.iat) ||
       claims.exp <= nowSeconds - clockSkewSeconds ||
@@ -255,13 +253,21 @@ export async function verifyAccessIdToken({
       )
     ) reject();
 
-    return Object.freeze({
+    // Email claims are profile metadata, never identity or authorization keys.
+    // Keep only a syntactically valid email; expose email_verified only when it is
+    // a boolean. Missing or malformed optional metadata does not invalidate issuer+subject.
+    const identity = {
       authenticated: true,
       issuer,
       subject: claims.sub,
-      email: claims.email,
-      emailVerified: true,
-    });
+    };
+    if (validEmail(claims.email)) {
+      identity.email = claims.email;
+      if (typeof claims.email_verified === "boolean") {
+        identity.emailVerified = claims.email_verified;
+      }
+    }
+    return Object.freeze(identity);
   } catch {
     reject();
   }

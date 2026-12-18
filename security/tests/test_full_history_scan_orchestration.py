@@ -108,6 +108,7 @@ esac
                 "VALIDATOR_SCRIPT": "validator-under-test.py",
                 "BASELINE_STATUS": "0",
                 "NECESSITY_STATUS": "2",
+                "NECESSITY_REPORT_CONTENT": "[{\"Commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"File\":\"cloud-engineering-connector/test/example.test.js\",\"RuleID\":\"generic-api-key\",\"StartLine\":12,\"StartColumn\":3,\"EndLine\":12,\"EndColumn\":39,\"Secret\":\"NEVER_PRINT_SECRET_SENTINEL\",\"Match\":\"NEVER_PRINT_MATCH_SENTINEL\",\"Line\":\"NEVER_PRINT_LINE_SENTINEL\"}]",
             }
         )
         env.update({key: str(value) for key, value in overrides.items()})

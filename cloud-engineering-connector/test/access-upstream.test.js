@@ -360,3 +360,81 @@ test("Access callback exchanges the code using the configured client auth method
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("Access token endpoint uses client_secret_basic only when explicitly configured", async () => {
+  const env = baseEnv(configuredAccess({ ACCESS_OIDC_TOKEN_AUTH_METHOD: "client_secret_basic" }));
+  const client = await registerClient(env);
+  const provider = createOAuthProvider({
+    issuer: OAUTH_ISSUER,
+    resource: RESOURCE,
+    apiHandler: { async fetch() { return Response.json({ ok: true }); } },
+  });
+  const approved = await approve(provider, env, client.clientId);
+  const accessUrl = new URL(approved.location);
+  const state = accessUrl.searchParams.get("state");
+  const nonce = accessUrl.searchParams.get("nonce");
+  const upstreamCookie = cookiePair(approved.response.headers, "__Host-oauth-upstream-");
+  const signed = await signIdToken({ nonce });
+  const originalFetch = globalThis.fetch;
+  let tokenRequest;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    if (url === ACCESS_TOKEN) {
+      tokenRequest = { init, body: new URLSearchParams(init.body) };
+      return new Response(JSON.stringify({ id_token: signed.token }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    }
+    if (url === ACCESS_JWKS) {
+      return new Response(JSON.stringify({ keys: [signed.jwk] }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    }
+    throw new Error("Unexpected outbound request: " + url);
+  };
+  try {
+    const response = await provider.fetch(new Request(CALLBACK + "?state=" + encodeURIComponent(state) + "&code=basic-auth-code", {
+      headers: { cookie: upstreamCookie },
+    }), env, { waitUntil() {} });
+    assert.equal(response.status, 302);
+    assert.match(tokenRequest.init.headers.authorization, /^Basic /);
+    assert.equal(tokenRequest.body.has("client_id"), false);
+    assert.equal(tokenRequest.body.has("client_secret"), false);
+    assert.equal(tokenRequest.body.get("code_verifier") !== null, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("callback never completes an authorization when the Access token response has no ID token", async () => {
+  const env = baseEnv(configuredAccess());
+  const client = await registerClient(env);
+  const provider = createOAuthProvider({
+    issuer: OAUTH_ISSUER,
+    resource: RESOURCE,
+    apiHandler: { async fetch() { return Response.json({ ok: true }); } },
+  });
+  const approved = await approve(provider, env, client.clientId);
+  const state = new URL(approved.location).searchParams.get("state");
+  const upstreamCookie = cookiePair(approved.response.headers, "__Host-oauth-upstream-");
+  const originalFetch = globalThis.fetch;
+  let tokenCalls = 0;
+  globalThis.fetch = async input => {
+    assert.equal(String(input), ACCESS_TOKEN);
+    tokenCalls += 1;
+    return new Response(JSON.stringify({ access_token: "not-an-id-token" }), {
+      status: 200, headers: { "content-type": "application/json" },
+    });
+  };
+  try {
+    const response = await provider.fetch(new Request(CALLBACK + "?state=" + encodeURIComponent(state) + "&code=missing-id-token", {
+      headers: { cookie: upstreamCookie },
+    }), env, { waitUntil() {} });
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get("location"), null);
+    assert.equal(tokenCalls, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

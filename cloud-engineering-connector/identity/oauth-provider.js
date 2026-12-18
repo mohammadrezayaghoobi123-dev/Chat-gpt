@@ -2,7 +2,7 @@ import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { createAccessUpstreamHandler } from "./access-upstream.js";
 
 const REQUIRED_SCOPES = Object.freeze(["mcp:read"]);
-const SUPPORTED_SCOPES = Object.freeze(["mcp:read", "mcp:write", "offline_access"]);
+const SUPPORTED_SCOPES = Object.freeze(["mcp:read"]);
 
 function requireHttpsUrl(value, label, { pathRequired = false } = {}) {
   if (typeof value !== "string" || value.length > 2048) {

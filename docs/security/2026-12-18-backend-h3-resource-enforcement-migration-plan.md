@@ -619,7 +619,7 @@ Commit `d2dd1b800c47b95f5706240790f9ac7691db44fe`:
 - Red run `50374843909`: expected failure, 2 newly added security tests failed for the reproduced defects; other tests passed.
 - Green run `50374946192`: SUCCESS; Node suite 235 passed / 0 failed; Workers/Vitest suite passed; JavaScript syntax and Wrangler configuration checks passed; npm audit passed.
 - Post-deploy staging smoke was skipped. This is not live OIDC or deployed runtime evidence.
-- Full-history Gitleaks run `50374946608` was still in progress at the last recorded poll; PR-diff scan passed. The full-history gate remains pending until its final conclusion.
+- Full-history Gitleaks run `50374946608`: FAILED at the historical baseline gate. PR-diff scan passed; all scanner/merge-coverage tests passed; merge-resolution coverage completed (238 covered, 237 eligible, 0 unsupported, 0 unscanned); the full-history pass scanned 10,177 commits and emitted the same 16 historical `generic-api-key` finding identities (0 malformed, 0 truncated). No allowlist/suppression was added. This is a repository-history blocker, not a PR-diff finding.
 
 ### 22.4 Remaining implementation gap
 This commit hardens the standalone token verifier only. The active Worker ingress still authenticates the shared bearer as `service:shared-mcp-bearer` and does not call `verifyAccessIdToken`. The upstream authorization-code callback, state/nonce/PKCE transaction lifecycle, token exchange, OAuth provider application handler, Access app configuration, and live OAuth KV binding remain unimplemented or unverified. Actor-scoped operations must remain fail-closed until these are integrated and tested.

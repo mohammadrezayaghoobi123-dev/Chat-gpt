@@ -182,7 +182,7 @@ Add `readExecutionState` to the authenticated worker-operation allowlist only af
 
 ## 9. Explicit unresolved decisions
 
-- Exact one-time assertion consumption semantics for a read operation.
+- One-time assertion consumption semantics for a read operation are specified in Sections 2 and 5: consume the exact scope-bound JTI atomically with successful read authorization as security metadata only; do not mutate Task, Lease, lifecycle state, or Outbox. This item is resolved at the contract level, but remains unimplemented and untested in runtime code.
 - Minimal response shape required by the existing Gateway.
 - Whether snapshot digest reuses the exact Task Admission canonical digest or introduces a versioned canonicalization contract.
 - Migration v32 collision status across all divergent branches.

@@ -125,26 +125,20 @@ export async function resolvePrincipal({ credential, authenticator } = {}) {
   let principalType;
 
   // OIDC claims are accepted only from the trusted server-side authenticator.
-  // The immutable subject key is issuer + subject; email is validated profile
-  // data and is deliberately excluded from the principal identifier.
+  // Immutable subject key is issuer + subject. Email is optional profile
+  // metadata and is never an authentication or authorization prerequisite.
+  // Treat any OIDC marker as OIDC so malformed partial claims cannot fall
+  // through into the service-principal adapter branch.
   const hasOidcClaims =
     Object.prototype.hasOwnProperty.call(identity, "issuer") ||
     Object.prototype.hasOwnProperty.call(identity, "subject") ||
+    Object.prototype.hasOwnProperty.call(identity, "email") ||
     Object.prototype.hasOwnProperty.call(identity, "emailVerified");
 
   if (hasOidcClaims) {
     if (
       !nonEmptyString(identity.issuer) ||
-      !nonEmptyString(identity.subject) ||
-      !nonEmptyString(identity.email) ||
-      identity.email.length > 254 ||
-      identity.email.split("@").length !== 2 ||
-      identity.email.indexOf("@") <= 0 ||
-      identity.email.lastIndexOf(".") <= identity.email.indexOf("@") + 1 ||
-      identity.email.endsWith(".") ||
-      identity.email.trim() !== identity.email ||
-      identity.email.includes(" ") ||
-      identity.emailVerified !== true
+      !nonEmptyString(identity.subject)
     ) {
       reject("AUTHENTICATION_FAILED");
     }

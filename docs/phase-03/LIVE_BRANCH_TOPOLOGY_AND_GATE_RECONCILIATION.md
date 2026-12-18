@@ -192,15 +192,15 @@ This section is a normative qualification of every "Full History Secret Scan" re
 **Required future gate if archive coverage is required:** introduce a separately bounded archive-content scan with explicit format allowlist, recursion/depth and decompression-size limits, path traversal protection, symlink handling, encrypted/unsupported archive disposition, deterministic test fixtures, and independent count/coverage evidence. Until that work is implemented and verified, archive-content coverage remains **NOT SCANNED / UNKNOWN**.
 
 
-## 9. Exact current-head scan reconciliation — 2026-12-18
+## 9. Completed scan evidence for predecessor HEAD — 2026-12-18
 
-This section supersedes prior PR #715 scan status statements for commits preceding the exact HEAD below. It is based on the completed GitHub Actions run and the downloaded count-parity artifact.
+This section records a completed historical run for the exact commit stated below. It is not a standing assertion about the branch's latest HEAD; always query live PR metadata and exact-SHA workflow runs before making a current-head claim.
 
-- Exact PR #715 HEAD: `707deec5d01beb373da471ec1a321dbe0437ae95`.
+- Scanned commit: `707deec5d01beb373da471ec1a321dbe0437ae95` (this commit was the PR head when the run was dispatched; it is now a predecessor of the later documentation-only reconciliation commit).
 - Full History Secret Scan run `50316270470`: **SUCCESS**. Its single job completed all 18 steps successfully, including the two-parent merge-resolution scan and the scan of every fetched Git ref and reachable commit.
 - Gitleaks Allowlist Integrity run `50316270405`: **SUCCESS**; all job steps completed successfully.
 - Count-parity artifact `gitleaks-count-parity-e4-o4-records1-exit0`, artifact ID `17235836236`, SHA-256 `45dd8bbd99a4b3afde448fc5fa0bf817f778e5a8f6830ee3cbbffee4503adfdd`: parsed payload records `expected_eligible_text_diff_commits=4`, `observed_gitleaks_commits=4`, `count_record_count=1`, and `gitleaks_exit_code=0`.
-- This exact-head success resolves the prior scan-run failure for purposes of the current HEAD; it does not retroactively change the historical run outcomes.
-- The scan still uses `--max-archive-depth 0`. Archive members remain **NOT SCANNED / UNKNOWN** as stated in section 8. This is a qualified success only within the configured depth-zero Git-history scope.
+- This success resolves the historical run failure for commit `deb77ef...` only as a later successful scan of the then-current descendant `707deec...`; it does not retroactively change the historical run outcome.
+- The scan used `--max-archive-depth 0`. Archive members remain **NOT SCANNED / UNKNOWN** as stated in section 8. This is a qualified success only within the configured depth-zero Git-history scope.
 
-**Current exact-head disposition:** the two named security workflows above are PASS on `707deec5...`; archive-content coverage remains UNKNOWN; no archive scanner has been implemented. This does not qualify Phase 03, authorize Phase 04, or authorize merge/deployment.
+**Evidence boundary:** these two workflows are PASS on commit `707deec5...` only. They are not evidence for any later PR head. Archive-content coverage remains UNKNOWN; no archive scanner has been implemented. This section does not qualify Phase 03, authorize Phase 04, or authorize merge/deployment.

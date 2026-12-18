@@ -38,7 +38,7 @@ function providerOptions() {
     authorizeEndpoint: "/authorize",
     tokenEndpoint: "/oauth/token",
     requiredScopes: ["mcp:read"],
-    scopesSupported: ["mcp:read", "mcp:write", "offline_access"],
+    scopesSupported: ["mcp:read"],
     resourceMetadata: {
       resource: RESOURCE,
       bearer_methods_supported: ["header"],

@@ -121,7 +121,7 @@ No schema migration is specified here. The canonical Backend table currently req
 
 ## 7. Observed Backend enforcement baseline (source audit)
 
-The following is a source-level observation of the personal Backend fork at the reviewed `main` revision on 2026-12-18. It is not a runtime exploit result.
+The following is a source-level observation of the personal Backend fork `mohammadrezayaghoobi123-dev/Master_Brain`, exact `main` HEAD `489d086d38f46165084c7b6c5bf918be83f9fa0a`, reviewed on 2026-12-18. It is not a runtime exploit result.
 
 | Surface | Current source behavior | Identity / isolation consequence |
 |---|---|---|

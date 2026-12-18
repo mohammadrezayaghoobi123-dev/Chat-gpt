@@ -44,8 +44,10 @@ except (OSError, UnicodeDecodeError, json.JSONDecodeError):
     raise SystemExit(1)
 
 counts = []
+ansi_escape = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
 for line in lines:
-    match = re.fullmatch(r"\s*(?:[0-9]{1,2}:[0-9]{2}(?:AM|PM)\s+)?INF\s+([0-9]+)\s+commits scanned\.\s*", line, re.IGNORECASE)
+    normalized = ansi_escape.sub("", line)
+    match = re.search(r"\bINF\s+([0-9]+)\s+commits scanned\.\s*$", normalized, re.IGNORECASE)
     if match is not None:
         counts.append(int(match.group(1)))
 

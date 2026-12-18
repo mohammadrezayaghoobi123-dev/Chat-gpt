@@ -103,6 +103,7 @@ async function projectInspect(args,env,principal){
  });
  const repo=await github(env,base);
  const branch=args.branch||repo.default_branch;
+ if(!validBranchName(branch))throw new Error("Repository default branch metadata is invalid; refusing inspection.");
  const ref=await github(env,base+"/commits/"+encodeURIComponent(branch).replace(/%2F/g,"/"));
  const tree=await github(env,base+"/git/trees/"+encodeURIComponent(ref.commit.tree.sha)+"?recursive=1");
  const files=(tree.tree||[]).filter(x=>x.type==="blob");

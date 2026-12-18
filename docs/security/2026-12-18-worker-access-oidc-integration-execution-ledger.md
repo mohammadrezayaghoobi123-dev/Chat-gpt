@@ -145,6 +145,48 @@ All four failed with `OIDC token rejected`; 244 tests passed and 4 failed.
 
 **Configuration boundary:** The code requires explicit `ACCESS_OIDC_TOKEN_AUTH_METHOD` and exact Access issuer/authorization/token/JWKS/client/callback configuration. The actual method and endpoints from a live Access SaaS application have not been supplied or verified. No Access app, client secret, KV binding, or Cloudflare configuration was changed.
 
+## Task 5 — Single Worker routing and Actor / Service Principal separation
+
+**Status:** COMPLETE (code and automated verification; live Access configuration remains gated)
+
+**Commits / implementation**
+- Canonical shared OIDC identity derivation: `f4c9a38d6231353358cf5c0f523089e8b206d717`
+- Access callback uses the same canonical derivation: `16e38ba99c60f9da79d1a08586043446a8817c7f`
+- Single Worker OAuth routing and distinct auth branches: `84fb168a85a26edac06b601f2bc7cfe157dc02e2`
+- Test harness canonical resource host and rate-limit client identity fixes: `62504f7d836062722e9f1ddfae5d1b9f701b385b`, `ec0fc1546d07dffedecd3131de1931713f8c3323`
+- Additional isolation tests: `3d4c108509e161ae588a449064ced76837c3a75c`
+- Access configuration contract: `cloud-engineering-connector/docs/access-oidc-configuration.md` (commit `b67d2a9ef78a0e072dc9fa33e29fc2284a1022c4`)
+
+**RED / fixture findings**
+- CI run `50383052685` established the missing single-Worker OAuth route and Actor context boundary.
+- The first integrated tests used a request host different from the canonical OAuth resource; the OAuth provider correctly rejected the audience. Tests were corrected to target the exact resource URL.
+- The next run exposed a missing deterministic `cf-connecting-ip` in the new test helper; the rate limiter correctly failed closed. The helper was corrected. Production rate limiting was not weakened.
+
+**GREEN:** Exact code-head CI run `50383919513`:
+- Node tests: 266 passed, 0 failed.
+- Workers/Vitest: passed.
+- `npm audit --audit-level=moderate`: passed.
+- JavaScript syntax and Wrangler configuration checks: passed.
+- Production and Staging Wrangler dry-runs: passed.
+- Staging smoke: skipped; no live deployment claimed.
+
+**Verified boundary**
+- One Worker dispatches OAuth metadata, token/revocation endpoints, `/authorize`, Access callback, and protected `/mcp` through the OAuth provider.
+- The existing shared bearer path is an explicit separate Service Principal branch; forged OAuth context passed alongside the shared bearer is ignored.
+- OAuth Actor identity is reconstructed only from protected OAuth `ctx.props`; `ctx.auth.userId` and the re-derived canonical principal ID must match.
+- The shared service secret is not required for OAuth Actor access; Actor access works without `MCP_AUTH_TOKEN`.
+- Partial OAuth issuer/resource configuration fails closed; no fallback to the old bearer path occurs.
+- Actor reads require `mcp:read`, trusted issuer+subject, active Tenant Directory membership, and `project.read` policy before GitHub calls.
+- Missing/tampered props, userId mismatch, body/header identity spoofing, membership denial, and policy denial are rejected before GitHub calls.
+- `create_change_pr` is Service Principal-only, even when Actor has a valid OAuth token and GitHub write credentials are present.
+- Public unauthenticated static allowlist remains only `engineering_standards` and `architecture_review`.
+
+**Repository/config findings**
+- `index.js` needed no modification: it already exports the default Worker and Durable Object classes.
+- `wrangler.toml` already contains Production and Staging `OAUTH_KV`, `OAUTH_ISSUER`, and `MCP_RESOURCE_URL` bindings/vars.
+- Access-specific variables and `ACCESS_OIDC_CLIENT_SECRET` are not configured. `/authorize` and callback therefore return fail-closed 503 until exact Access app values are supplied.
+- No live Access application, secrets, KV bindings, Cloudflare settings, or deployments were changed.
+
 ## Remaining tasks
 
 - Task 3: Align the Access ID-token verifier with the approved optional-email identity contract.

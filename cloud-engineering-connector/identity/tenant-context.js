@@ -23,6 +23,48 @@ function nonEmptyString(value) {
   );
 }
 
+/** Derive the canonical principal and OAuth subject identifiers from trusted OIDC claims. */
+export async function deriveOidcIdentityIds({ issuer, subject } = {}) {
+  if (!nonEmptyString(issuer) || !nonEmptyString(subject)) {
+    reject("AUTHENTICATION_FAILED");
+  }
+  let issuerUrl;
+  try {
+    issuerUrl = new URL(issuer);
+  } catch {
+    reject("AUTHENTICATION_FAILED");
+  }
+  if (
+    issuerUrl.protocol !== "https:" ||
+    !issuerUrl.hostname ||
+    issuerUrl.username ||
+    issuerUrl.password ||
+    issuerUrl.search ||
+    issuerUrl.hash
+  ) {
+    reject("AUTHENTICATION_FAILED");
+  }
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle || typeof subtle.digest !== "function") {
+    reject("AUTHENTICATION_FAILED");
+  }
+  let digest;
+  try {
+    const material = JSON.stringify(["oidc:v1", issuer, subject]);
+    digest = await subtle.digest("SHA-256", new TextEncoder().encode(material));
+  } catch {
+    reject("AUTHENTICATION_FAILED");
+  }
+  const fingerprint = Array.from(
+    new Uint8Array(digest),
+    byte => byte.toString(16).padStart(2, "0"),
+  ).join("");
+  return Object.freeze({
+    principalId: `oidc:v1:${fingerprint}`,
+    oauthUserId: `oidc-v1-${fingerprint}`,
+  });
+}
+
 function canonicalJson(value, state = { seen: new WeakSet(), nodes: 0 }, depth = 0) {
   state.nodes += 1;
   if (state.nodes > 1024 || depth > 12) reject("INVALID_RESOURCE_DESCRIPTOR");
@@ -125,64 +167,29 @@ export async function resolvePrincipal({ credential, authenticator } = {}) {
   let principalType;
 
   // OIDC claims are accepted only from the trusted server-side authenticator.
-  // The immutable subject key is issuer + subject; email is validated profile
-  // data and is deliberately excluded from the principal identifier.
+  // Immutable subject key is issuer + subject. Email is optional profile
+  // metadata and is never an authentication or authorization prerequisite.
+  // Treat any OIDC marker as OIDC so malformed partial claims cannot fall
+  // through into the service-principal adapter branch.
   const hasOidcClaims =
     Object.prototype.hasOwnProperty.call(identity, "issuer") ||
     Object.prototype.hasOwnProperty.call(identity, "subject") ||
+    Object.prototype.hasOwnProperty.call(identity, "email") ||
     Object.prototype.hasOwnProperty.call(identity, "emailVerified");
 
   if (hasOidcClaims) {
     if (
       !nonEmptyString(identity.issuer) ||
-      !nonEmptyString(identity.subject) ||
-      !nonEmptyString(identity.email) ||
-      identity.email.length > 254 ||
-      identity.email.split("@").length !== 2 ||
-      identity.email.indexOf("@") <= 0 ||
-      identity.email.lastIndexOf(".") <= identity.email.indexOf("@") + 1 ||
-      identity.email.endsWith(".") ||
-      identity.email.trim() !== identity.email ||
-      identity.email.includes(" ") ||
-      identity.emailVerified !== true
+      !nonEmptyString(identity.subject)
     ) {
       reject("AUTHENTICATION_FAILED");
     }
 
-    let issuerUrl;
-    try {
-      issuerUrl = new URL(identity.issuer);
-    } catch {
-      reject("AUTHENTICATION_FAILED");
-    }
-    if (
-      issuerUrl.protocol !== "https:" ||
-      !issuerUrl.hostname ||
-      issuerUrl.username ||
-      issuerUrl.password ||
-      issuerUrl.search ||
-      issuerUrl.hash
-    ) {
-      reject("AUTHENTICATION_FAILED");
-    }
-
-    const subtle = globalThis.crypto?.subtle;
-    if (!subtle || typeof subtle.digest !== "function") {
-      reject("AUTHENTICATION_FAILED");
-    }
-
-    let digest;
-    try {
-      const material = JSON.stringify(["oidc:v1", identity.issuer, identity.subject]);
-      digest = await subtle.digest("SHA-256", new TextEncoder().encode(material));
-    } catch {
-      reject("AUTHENTICATION_FAILED");
-    }
-    const fingerprint = Array.from(
-      new Uint8Array(digest),
-      byte => byte.toString(16).padStart(2, "0"),
-    ).join("");
-    principalId = `oidc:v1:${fingerprint}`;
+    const identityIds = await deriveOidcIdentityIds({
+      issuer: identity.issuer,
+      subject: identity.subject,
+    });
+    principalId = identityIds.principalId;
     principalType = "human";
   } else {
     // Preserve the existing explicitly trusted service-principal adapter

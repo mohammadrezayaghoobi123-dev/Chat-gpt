@@ -205,9 +205,10 @@ No gate passes by document existence alone. Unknown evidence remains UNKNOWN.
 ## 14. Current implementation boundary
 
 This is a design contract only. At the time of writing:
-- Backend uses a shared API bearer token; it does not yet establish a distinct Actor/Workload identity.
-- The canonical `brain_entries` schema has no `tenant_id` or `project_id`.
-- Hub's new fail-closed API key checks authenticate the Hub-to-Backend service boundary only; they do not prove an initiating Actor.
+- Backend uses one configured `API_TOKEN` Bearer credential for protected Brain routes; the middleware verifies that shared secret but does not establish a distinct Actor/Workload identity or identify the calling service beyond possession of the shared token.
+- The canonical `brain_entries` schema has no `tenant_id` or `project_id`; the legacy `memory` table also has no tenant/project boundary.
+- The BrainEntry input validator currently permits `source.user_id` as a metadata field and persists it inside the `source` JSON object. This value is caller-supplied and MUST NOT be interpreted as authenticated Actor identity, membership, or authorization evidence. The current route does not derive authorization from it.
+- Hub's fail-closed `BRAIN_API_KEY` checks authenticate the Hub-to-Backend shared service boundary only; they do not prove an initiating Actor.
 - No identity provider, STS, signing-key custody system, or tenant membership authority has been selected or implemented.
 - No database migration, Main change, Production change, merge, or deployment is authorized by this document.
 

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Fail-closed inventory of non-merge commits with Gitleaks-scannable diffs.
 
-Gitleaks v8.30.1 scans added text fragments and binary files whose path matches
-its pinned mholt/archives v0.1.2 format registry. It skips deleted files,
-empty commits, and non-archive binary files. The path-only archive check is
-mirrored below so the independent commit-count inventory has the same scope.
+Gitleaks v8.30.1 is invoked without --max-archive-depth, whose default is 0.
+Its Git source skips non-archive binary diffs and recognizes archive paths,
+but File.Fragments returns without yielding archive contents when depth is 0.
+The independent inventory therefore counts only text-diff commits; archive
+content is explicitly outside this scan's coverage.
 """
 from __future__ import annotations
 
@@ -22,16 +23,6 @@ _OBJECT_ID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 _MAX_OUTPUT_BYTES = 64 * 1024 * 1024
 _TIMEOUT_SECONDS = 180
 _STATUS_CODES = {"A", "M", "D", "T", "U", "X", "B"}
-
-# Exact filename extensions registered by github.com/mholt/archives v0.1.2,
-# the version pinned by Gitleaks v8.30.1. Its Git source calls Identify(path,
-# nil), so this is deliberately a filename-only check (not content sniffing).
-# Most registered formats use strings.Contains; Lzip uses filepath.Ext.
-_ARCHIVE_SUBSTRINGS = (
-    ".br", ".bz2", ".zip", ".gz", ".lz4", ".mz", ".sz", ".s2",
-    ".xz", ".zz", ".zst", ".tar", ".rar", ".7z",
-)
-
 
 def _environment() -> dict[str, str]:
     env = os.environ.copy()
@@ -91,14 +82,6 @@ def _commit_records(output: bytes, kind: str) -> dict[str, list[str]]:
     return records
 
 
-def _is_gitleaks_archive_path(path: str) -> bool:
-    filename = Path(path).name.lower()
-    return (
-        any(extension in filename for extension in _ARCHIVE_SUBSTRINGS)
-        or Path(filename).suffix == ".lz"
-    )
-
-
 def build_inventory(repository: str | os.PathLike[str]) -> dict[str, object]:
     repo = Path(repository).resolve()
     if not repo.is_dir():
@@ -150,11 +133,9 @@ def build_inventory(repository: str | os.PathLike[str]) -> dict[str, object]:
             if status == "D":
                 continue
             if additions == "-" or deletions == "-":
-                # Match Gitleaks sources.Git.Fragments: binary non-archives are
-                # skipped; archive/compressed paths are opened from the commit
-                # blob and scanned as archives. Do not count ordinary binaries.
-                if _is_gitleaks_archive_path(path):
-                    eligible.add(commit)
+                # Match the exact pinned invocation: archive depth defaults to
+                # zero, so Gitleaks yields no fragments for binary archive blobs.
+                # Non-archive binary diffs are skipped by sources.Git.Fragments.
                 continue
             if not additions.isdecimal() or not deletions.isdecimal():
                 raise RuntimeError("Git numstat counts are malformed")

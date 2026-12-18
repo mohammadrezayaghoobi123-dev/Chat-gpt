@@ -347,3 +347,17 @@ The inspected public-mode allowlist previously included `project_inspect` and `r
 **Residual risk is explicit:** authenticated repository reads still rely on the shared Service Bearer and do not yet invoke Tenant Directory policy for the requested repository/resource. PR #738 is anonymous-access containment only, not Actor identity, delegation, or tenant isolation. Before those reads can be treated as tenant-safe, they must either (a) require verified Actor + Service delegation and an exact Tenant Directory action/resource decision before GitHub access, or (b) remain disabled. Caller-supplied tenant/project strings are not authorization evidence.
 
 **Required negative tests:** anonymous list omits both repository tools; anonymous calls to each tool produce zero outbound GitHub requests; an invalid bearer does not fall back to public access; authenticated requests without valid tenant/project policy cannot read a resource; Directory outage denies before GitHub access; no file metadata/content leaks in error responses.
+
+## 14. Connector repository-read policy enforcement implementation record (2026-12-18)
+
+Draft implementation is tracked in [PR #741](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/pull/741), based on the composed CI baseline that includes PR #738's anonymous-read containment and the semver 7.8.6 dependency fix from PR #739.
+
+Source changes in PR #741:
+- `project_inspect` and `read_project_file` now require explicit `tenant_id` and `project_id`.
+- Both resolve the active membership through the existing tenant-bound Tenant Directory adapter and call the shared project authorization boundary before the first GitHub API request.
+- Both use action `project.read`; the resource descriptor binds repository and operation, and file reads additionally bind path and ref.
+- The same shared `authorizeTenantProjectAction` helper is used by `create_change_pr` (`project.create_pr`) and repository reads, preventing divergent membership/policy handling.
+- Successful responses include the policy decision ID, policy version, scope epoch, and resource digest.
+- Negative tests assert a denied project policy prevents outbound GitHub requests. A malformed default-branch response is rejected before a follow-up GitHub request.
+
+Identity boundary remains unchanged: the active Worker authenticator still maps the shared bearer to `service:shared-mcp-bearer`. This is service-principal authorization only; it is not OIDC Actor authentication, delegated Actor identity, or per-user authorization. The PR is Draft and not deployed. At the time this note was added, exact-head CI and full-history secret scan were still running; no pass is claimed here.

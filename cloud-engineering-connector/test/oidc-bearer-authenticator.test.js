@@ -42,7 +42,7 @@ async function fixture() {
     issuer: ISSUER, audience: AUDIENCE, jwksUrl: JWKS_URL,
     fetchImpl, cryptoImpl: webcrypto, clock: () => NOW,
   });
-  return { token, authenticator, fetchCalls };
+  return { token, authenticator, fetchCalls, jwk };
 }
 
 test("accepts a signed RS256 bearer and returns issuer/subject identity from verified claims", async () => {
@@ -77,6 +77,31 @@ test("rejects wrong issuer, audience, expired, not-yet-valid, and missing-subjec
       await assert.rejects(authenticator.authenticate("Bearer " + await token(overrides)), /AUTHENTICATION_FAILED/);
     });
   }
+});
+
+test("requires azp to identify this client when a token has multiple audiences", async t => {
+  for (const [label, claims] of [
+    ["missing azp", { aud: [AUDIENCE, "another-resource"] }],
+    ["wrong azp", { aud: [AUDIENCE, "another-resource"], azp: "another-resource" }],
+  ]) {
+    await t.test(label, async () => {
+      const { token, authenticator } = await fixture();
+      await assert.rejects(authenticator.authenticate("Bearer " + await token(claims)), /AUTHENTICATION_FAILED/);
+    });
+  }
+});
+
+test("rejects private key material in a JWKS signing key", async () => {
+  const { token, jwk } = await fixture();
+  const authenticator = createOidcBearerAuthenticator({
+    issuer: ISSUER,
+    audience: AUDIENCE,
+    jwksUrl: JWKS_URL,
+    fetchImpl: async () => Response.json({ keys: [{ ...jwk, d: "private-key-material" }] }),
+    cryptoImpl: webcrypto,
+    clock: () => NOW,
+  });
+  await assert.rejects(authenticator.authenticate("Bearer " + await token()), /AUTHENTICATION_FAILED/);
 });
 
 test("rejects unsupported algorithms and token-supplied key URLs", async t => {

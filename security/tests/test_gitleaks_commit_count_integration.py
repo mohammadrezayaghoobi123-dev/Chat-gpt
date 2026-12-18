@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import pathlib
@@ -6,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "security"))
@@ -44,6 +46,13 @@ class GitleaksCommitCountIntegrationTests(unittest.TestCase):
             run(["git", "add", "second.txt"], cwd=repo)
             run(["git", "commit", "-m", "second addition"], cwd=repo)
 
+            archive_buffer = io.BytesIO()
+            with zipfile.ZipFile(archive_buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("inside.txt", "ordinary archived text\n")
+            (repo / "payload.zip").write_bytes(archive_buffer.getvalue())
+            run(["git", "add", "payload.zip"], cwd=repo)
+            run(["git", "commit", "-m", "binary archive addition"], cwd=repo)
+
             (repo / "second.txt").unlink()
             run(["git", "add", "-A"], cwd=repo)
             run(["git", "commit", "-m", "deletion only"], cwd=repo)
@@ -59,7 +68,7 @@ class GitleaksCommitCountIntegrationTests(unittest.TestCase):
 
             inventory = build_inventory(repo)
             expected = inventory["eligible_text_diff_commit_count"]
-            self.assertEqual(expected, 4)
+            self.assertEqual(expected, 5)
 
 
             config = root / "gitleaks.toml"

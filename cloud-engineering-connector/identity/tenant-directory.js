@@ -274,6 +274,37 @@ export class TenantDirectory extends DurableObject {
     return nextEpoch;
   }
 
+  #advanceTenantActionEpoch(sql, scope, now, { allowInitial = false } = {}) {
+    const current = sql.exec(
+      "SELECT epoch FROM tenant_action_policy_epochs WHERE tenant_id=? AND principal_id=? AND action=?",
+      scope.tenantId, scope.principalId, scope.action
+    ).toArray()[0];
+    const hasPolicyHistory = sql.exec(
+      "SELECT 1 AS present FROM tenant_action_policy_rules WHERE tenant_id=? AND principal_id=? AND action=? LIMIT 1",
+      scope.tenantId, scope.principalId, scope.action
+    ).toArray()[0];
+    if (!current && hasPolicyHistory && !allowInitial) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "A tenant-action policy scope is missing its monotonic epoch.");
+    }
+    const currentEpoch = current ? Number(current.epoch) : 0;
+    if (current && (!Number.isSafeInteger(currentEpoch) || currentEpoch < 1)) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The persisted tenant-action policy epoch is invalid.");
+    }
+    const nextEpoch = current ? nextVersion(currentEpoch, "Tenant action policy epoch") : 1;
+    if (current) {
+      sql.exec(
+        "UPDATE tenant_action_policy_epochs SET epoch=?, updated_at=? WHERE tenant_id=? AND principal_id=? AND action=?",
+        nextEpoch, now, scope.tenantId, scope.principalId, scope.action
+      );
+    } else {
+      sql.exec(
+        "INSERT INTO tenant_action_policy_epochs(tenant_id, principal_id, action, epoch, updated_at) VALUES(?, ?, ?, ?, ?)",
+        scope.tenantId, scope.principalId, scope.action, nextEpoch, now
+      );
+    }
+    return nextEpoch;
+  }
+
   #disableMembershipPolicies(sql, tenantId, principalId, now) {
     const affected = sql.exec(
       "SELECT DISTINCT project_id, action FROM tenant_project_policy_rules " +
@@ -446,6 +477,69 @@ export class TenantDirectory extends DurableObject {
         tenantId, projectId, principalId, action, resourceDigest, effect,
         policyVersion, decisionId, status, version: nextRuleVersion,
         policyScopeEpoch, auditEventId,
+      };
+    });
+  }
+
+  async upsertTenantPolicy(input) {
+    const tenantId = identifier(input?.tenantId, "tenantId");
+    const principalId = identifier(input?.principalId, "principalId");
+    const action = requiredString(input?.action, "action", 128);
+    if (action === "*" || action.includes("*")) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Tenant policy actions must be exact; wildcard actions are prohibited.");
+    }
+    const resourceDigest = input?.resourceDigest;
+    if (resourceDigest !== "*" && !SHA256.test(resourceDigest ?? "")) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "resourceDigest must be a SHA-256 digest or explicit resource wildcard.");
+    }
+    const effect = input?.effect;
+    const status = input?.status;
+    if (!POLICY_EFFECTS.has(effect) || !POLICY_STATUSES.has(status)) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Tenant policy effect or status is invalid.");
+    }
+    const policyVersion = requiredString(input?.policyVersion, "policyVersion", 128);
+    const expectedVersion = version(input?.expectedVersion);
+    const now = timestamp(input?.now);
+    const target = { principalId, action, resourceDigest, effect, policyVersion, status, expectedVersion };
+    const verified = await this.#verifyAdmin(input?.assertion, "upsertTenantPolicy", tenantId, null, target, now);
+    const decisionId = "tenant-policy-" + crypto.randomUUID();
+
+    return this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      const current = sql.exec(
+        "SELECT version, created_at FROM tenant_action_policy_rules WHERE tenant_id=? AND principal_id=? AND action=? AND resource_digest=?",
+        tenantId, principalId, action, resourceDigest
+      ).toArray()[0];
+      if (!current && expectedVersion !== 0) {
+        throw fail("TENANT_DIRECTORY_VERSION_CONFLICT", "Tenant policy rule does not exist at the expected version.");
+      }
+      if (current && current.version !== expectedVersion) {
+        throw fail("TENANT_DIRECTORY_VERSION_CONFLICT", "Tenant policy rule version changed.");
+      }
+      const scopeHistory = sql.exec(
+        "SELECT 1 AS present FROM tenant_action_policy_rules WHERE tenant_id=? AND principal_id=? AND action=? LIMIT 1",
+        tenantId, principalId, action
+      ).toArray()[0];
+      const nextRuleVersion = current ? nextVersion(current.version, "Tenant policy rule") : 1;
+      sql.exec(
+        "INSERT INTO tenant_action_policy_rules(tenant_id, principal_id, action, resource_digest, effect, policy_version, decision_id, status, version, created_at, updated_at) " +
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(tenant_id, principal_id, action, resource_digest) DO UPDATE SET " +
+        "effect=excluded.effect, policy_version=excluded.policy_version, decision_id=excluded.decision_id, status=excluded.status, " +
+        "version=excluded.version, updated_at=excluded.updated_at",
+        tenantId, principalId, action, resourceDigest, effect, policyVersion, decisionId, status,
+        nextRuleVersion, current?.created_at ?? now, now
+      );
+      const policyScopeEpoch = this.#advanceTenantActionEpoch(
+        sql, { tenantId, principalId, action }, now, { allowInitial: !scopeHistory }
+      );
+      const auditDetails = { ...target, policyScopeEpoch };
+      const auditEventId = this.#appendAuditEvent(
+        sql, verified, "upsertTenantPolicy", tenantId, null, target,
+        current?.version ?? null, nextRuleVersion, now, auditDetails
+      );
+      return {
+        tenantId, principalId, action, resourceDigest, effect, policyVersion,
+        decisionId, status, version: nextRuleVersion, policyScopeEpoch, auditEventId,
       };
     });
   }

@@ -20,7 +20,7 @@ function memoryKv() {
     async get(key, type) {
       const value = values.get(key);
       if (value === undefined) return null;
-      return type === "json" ? JSON.parse(value) : value;
+      return type === "json" || type?.type === "json" ? JSON.parse(value) : value;
     },
     async put(key, value) { values.set(key, value); },
     async delete(key) { values.delete(key); },

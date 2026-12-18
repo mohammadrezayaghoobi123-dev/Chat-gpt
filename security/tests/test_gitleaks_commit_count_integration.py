@@ -29,7 +29,7 @@ def run(command, *, cwd=None, expected=0):
 
 @unittest.skipUnless(pathlib.Path(GITLEAKS_BIN).is_file(), "pinned Gitleaks binary is unavailable")
 class GitleaksCommitCountIntegrationTests(unittest.TestCase):
-    def test_full_history_commit_count_matches_independent_addition_inventory(self):
+    def test_full_history_count_excludes_archive_at_zero_archive_depth(self):
         with tempfile.TemporaryDirectory(prefix="gitleaks-count-parity-") as temporary:
             root = pathlib.Path(temporary)
             repo = root / "repo"
@@ -68,7 +68,7 @@ class GitleaksCommitCountIntegrationTests(unittest.TestCase):
 
             inventory = build_inventory(repo)
             expected = inventory["eligible_text_diff_commit_count"]
-            self.assertEqual(expected, 5)
+            self.assertEqual(expected, 4)
 
 
             config = root / "gitleaks.toml"
@@ -80,7 +80,7 @@ class GitleaksCommitCountIntegrationTests(unittest.TestCase):
             report = root / "report.json"
             result = subprocess.run(
                 [
-                    GITLEAKS_BIN, "git", "--config", str(config), "--redact",
+                    GITLEAKS_BIN, "git", "--config", str(config), "--max-archive-depth", "0", "--redact",
                     "--exit-code", "2", "--report-format", "json",
                     "--report-path", str(report), "--log-opts=--all", str(repo),
                 ],

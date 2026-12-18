@@ -4,6 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../worker.js";
+import { createAllowTenantDirectory } from "./fixtures/tenant-directory.js";
 
 const SECRET = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
 const GH = "ghp_FAKE_TOKEN_FOR_TEST_0123456789";
@@ -12,8 +13,13 @@ const post = (body, auth) => new Request("https://example.test/mcp", {
   headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "cf-connecting-ip": "203.0.113.10", ...(auth ? { authorization: auth } : {}) },
   body: JSON.stringify(body),
 });
-const call = (name, args = {}, auth = "Bearer " + SECRET) =>
-  post({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, auth);
+const call = (name, args = {}, auth = "Bearer " + SECRET) => {
+  const scopedArgs = ["project_inspect", "read_project_file"].includes(name)
+    ? { tenant_id: "tenant-test", project_id: "project-test", ...args }
+    : args;
+  return post({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: scopedArgs } }, auth);
+};
+const TENANT_DIRECTORY = createAllowTenantDirectory();
 
 async function withFetch(impl, fn) {
   const original = globalThis.fetch;
@@ -38,7 +44,7 @@ test("MCP_AUTH_TOKEN absent: 503 for any request body, never 400, no GitHub call
 test("MCP_AUTH_TOKEN invalid or missing bearer: 401, no GitHub call, secret not echoed", async () => {
   await withFetch(() => ghError(200, "x"), async (calls) => {
     for (const auth of [null, "Bearer wrong", "bearer " + SECRET, SECRET, "Bearer "]) {
-      const r = await worker.fetch(call("project_inspect", { owner: "o", repo: "r" }, auth), { MCP_AUTH_TOKEN: SECRET, GITHUB_TOKEN: GH, MCP_RATE_LIMITER: { limit: async () => ({ success: true }) } });
+      const r = await worker.fetch(call("project_inspect", { owner: "o", repo: "r" }, auth), { MCP_AUTH_TOKEN: SECRET, GITHUB_TOKEN: GH, TENANT_DIRECTORY, MCP_RATE_LIMITER: { limit: async () => ({ success: true }) } });
       assert.equal(r.status, 401, String(auth));
       assert.ok(!(await r.text()).includes(SECRET));
     }
@@ -46,16 +52,14 @@ test("MCP_AUTH_TOKEN invalid or missing bearer: 401, no GitHub call, secret not 
   });
 });
 
-// Contract note (recorded reason for changing this assertion): PR #15 (merged by the owner) deliberately allows
-// unauthenticated GitHub GET requests for public read-only use, so "no GitHub call" no longer holds for reads.
-// What must still hold: the request carries NO authorization header, and a refusal from GitHub (401/403/404) is
-// reported as an explicit configuration hint naming GITHUB_TOKEN instead of a bare, misleading "404 Not Found".
+// Repository reads now require an authenticated principal plus tenant/project policy. This matrix verifies
+// that the service bearer is not forwarded to GitHub and that GitHub credential errors remain explicit.
 test("GITHUB_TOKEN absent: read is sent unauthenticated and a GitHub 404 is explained with a GITHUB_TOKEN hint", async () => {
   for (const status of [401, 403, 404]) {
     await withFetch(() => ghError(status, "Not Found"), async (calls) => {
       for (const tool of ["project_inspect", "read_project_file"]) {
         const args = tool === "read_project_file" ? { owner: "mohammadrezayaghoobi123-dev", repo: "Chat-gpt", path: "README.md" } : { owner: "mohammadrezayaghoobi123-dev", repo: "Chat-gpt" };
-        const r = await worker.fetch(call(tool, args), { MCP_AUTH_TOKEN: SECRET, MCP_RATE_LIMITER: { limit: async () => ({ success: true }) } });
+        const r = await worker.fetch(call(tool, args), { MCP_AUTH_TOKEN: SECRET, TENANT_DIRECTORY, MCP_RATE_LIMITER: { limit: async () => ({ success: true }) } });
         const b = await r.json();
         assert.ok(b.result?.isError, JSON.stringify({status:r.status,body:b,tool,statusCode:status}));
         const text = b.result.content[0].text;
@@ -71,7 +75,7 @@ test("GITHUB_TOKEN absent: read is sent unauthenticated and a GitHub 404 is expl
 
 test("GITHUB_TOKEN absent: non-auth GitHub errors (e.g. 500) are not mislabelled as a token problem", async () => {
   await withFetch(() => ghError(500, "boom"), async () => {
-    const r = await worker.fetch(call("project_inspect", { owner: "mohammadrezayaghoobi123-dev", repo: "Chat-gpt" }), { MCP_AUTH_TOKEN: SECRET, MCP_RATE_LIMITER: { limit: async () => ({ success: true }) } });
+    const r = await worker.fetch(call("project_inspect", { owner: "mohammadrezayaghoobi123-dev", repo: "Chat-gpt" }), { MCP_AUTH_TOKEN: SECRET, TENANT_DIRECTORY, MCP_RATE_LIMITER: { limit: async () => ({ success: true }) } });
     const text = (await r.json()).result.content[0].text;
     assert.match(text, /GitHub API 500/);
     assert.doesNotMatch(text, /GITHUB_TOKEN/);
@@ -90,7 +94,7 @@ test("create_change_pr without GITHUB_TOKEN: fails before any GitHub call", asyn
 
 test("GITHUB_TOKEN invalid: GitHub's 401 surfaces as an error without leaking either token", async () => {
   await withFetch(() => ghError(401, "Bad credentials"), async (calls) => {
-    const r = await worker.fetch(call("project_inspect", { owner: "mohammadrezayaghoobi123-dev", repo: "Chat-gpt" }), { MCP_AUTH_TOKEN: SECRET, GITHUB_TOKEN: GH, MCP_RATE_LIMITER: { limit: async () => ({ success: true }) } });
+    const r = await worker.fetch(call("project_inspect", { owner: "mohammadrezayaghoobi123-dev", repo: "Chat-gpt" }), { MCP_AUTH_TOKEN: SECRET, GITHUB_TOKEN: GH, TENANT_DIRECTORY, MCP_RATE_LIMITER: { limit: async () => ({ success: true }) } });
     const text = await r.text();
     const b = JSON.parse(text);
     assert.equal(b.result.isError, true);
@@ -104,7 +108,7 @@ test("GITHUB_TOKEN invalid: GitHub's 401 surfaces as an error without leaking ei
 test("both credentials valid: request is forwarded with the bearer", async () => {
   await withFetch((url) => new Response(JSON.stringify(String(url).endsWith("/repos/mohammadrezayaghoobi123-dev/Chat-gpt")
     ? { full_name: "mohammadrezayaghoobi123-dev/Chat-gpt", private: false, default_branch: "feature/cloud-engineering-connector" } : { sha: "abc", commit: { message: "m", tree: { sha: "t" } }, tree: [] }), { status: 200 }), async (calls) => {
-    const r = await worker.fetch(call("project_inspect", { owner: "mohammadrezayaghoobi123-dev", repo: "Chat-gpt" }), { MCP_AUTH_TOKEN: SECRET, GITHUB_TOKEN: GH, MCP_RATE_LIMITER: { limit: async () => ({ success: true }) } });
+    const r = await worker.fetch(call("project_inspect", { owner: "mohammadrezayaghoobi123-dev", repo: "Chat-gpt" }), { MCP_AUTH_TOKEN: SECRET, GITHUB_TOKEN: GH, TENANT_DIRECTORY, MCP_RATE_LIMITER: { limit: async () => ({ success: true }) } });
     const b = await r.json();
     assert.notEqual(b.result.isError, true);
     assert.ok(calls.length >= 1);

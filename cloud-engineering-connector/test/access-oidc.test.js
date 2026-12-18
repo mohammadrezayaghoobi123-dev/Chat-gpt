@@ -126,16 +126,52 @@ test("rejects tokens issued too far in the past or with an excessive lifetime", 
   }
 });
 
-test("rejects tokens without email, subject, or an explicit verified-email claim", async () => {
-  for (const claims of [
-    { email: undefined },
-    { sub: "" },
-    { email_verified: false },
-    { email_verified: undefined },
-  ]) {
-    const value = await fixture({ claims });
-    await assert.rejects(verifyAccessIdToken(value.options), /OIDC token rejected/);
-  }
+test("rejects an ID token without a non-empty subject", async () => {
+  const value = await fixture({ claims: { sub: "" } });
+  await assert.rejects(verifyAccessIdToken(value.options), /OIDC token rejected/);
+});
+
+test("accepts a valid ID token when optional email and email_verified claims are absent", async () => {
+  const value = await fixture({ claims: { email: undefined, email_verified: undefined } });
+  const identity = await verifyAccessIdToken(value.options);
+  assert.deepEqual(identity, {
+    authenticated: true,
+    issuer: ISSUER,
+    subject: "access-subject-001",
+  });
+});
+
+test("accepts a valid email claim without requiring email_verified", async () => {
+  const value = await fixture({ claims: { email_verified: undefined } });
+  const identity = await verifyAccessIdToken(value.options);
+  assert.deepEqual(identity, {
+    authenticated: true,
+    issuer: ISSUER,
+    subject: "access-subject-001",
+    email: "person@example.test",
+  });
+});
+
+test("omits malformed optional email metadata without rejecting the issuer-subject identity", async () => {
+  const value = await fixture({ claims: { email: "not-an-email", email_verified: true } });
+  const identity = await verifyAccessIdToken(value.options);
+  assert.deepEqual(identity, {
+    authenticated: true,
+    issuer: ISSUER,
+    subject: "access-subject-001",
+  });
+});
+
+test("preserves explicit email_verified=false as metadata, not as an authentication failure", async () => {
+  const value = await fixture({ claims: { email_verified: false } });
+  const identity = await verifyAccessIdToken(value.options);
+  assert.deepEqual(identity, {
+    authenticated: true,
+    issuer: ISSUER,
+    subject: "access-subject-001",
+    email: "person@example.test",
+    emailVerified: false,
+  });
 });
 
 test("rejects an unsupported signing algorithm before accepting claims", async () => {

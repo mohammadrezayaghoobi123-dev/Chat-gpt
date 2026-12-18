@@ -9,7 +9,8 @@ const MAX_GITHUB_RESPONSE_BYTES = 2_000_000;
 const ALLOWED_BASE_BRANCH = "feature/cloud-engineering-connector";
 const BLOCKED_PATHS = [/(^|\/)(?:\.git|\.github|\.ssh|\.aws|\.azure|\.kube|\.docker)(?:\/|$)/i, /(^|\/)\.config\/(?:gcloud|gh|containers|rclone)(?:\/|$)/i, /(^|\/)(?:\.env[^/]*|\.dev\.vars(?:\.[^/]*)?)(?:\/|$)/i, /(^|\/)(?:\.dockerconfigjson|\.htpasswd)$/i, /(^|\/)(?:terraform\.tfstate\.d|\.terraform)(?:\/|$)/i, /(^|\/)service[-_]?account[^/]*\.json$/i, /(^|\/)(?:secrets?|credentials?)(?:[._-][^/]*)?(?:\/|$)/i, /(^|\/)(?:id_(?:rsa|dsa|ecdsa|ed25519)(?:_sk)?|known_hosts|authorized_keys)$/i, /(^|\/)(?:\.npmrc|\.pypirc|\.netrc|\.gitconfig|\.git-credentials)$/i, /(?:^|\/)terraform\.tfstate(?:\.backup)?$/i, /\.(?:pem|key|p12|p8|pfx|tfvars|tfstate)$/i, /\.tfvars\.json$/i];
 const WRITE_BLOCKED_PATHS=[/(^|\/)(?:\.gitmodules|\.gitattributes|CODEOWNERS)$/i];
-const PUBLIC_READ_ONLY_TOOLS=new Set(["project_inspect","read_project_file","engineering_standards","architecture_review"]);
+// Unauthenticated mode exposes static guidance only; repository-backed reads require authentication.
+const PUBLIC_READ_ONLY_TOOLS=new Set(["engineering_standards","architecture_review"]);
 const TOOLS = [
 {name:"project_inspect",description:"Inspect repository metadata, default branch, latest commit, and file tree. Read-only.",inputSchema:{type:"object",properties:{owner:{type:"string"},repo:{type:"string"},branch:{type:"string"}},required:["owner","repo"],additionalProperties:false}},
 {name:"read_project_file",description:"Read a text file from a GitHub repository at a ref. Read-only.",inputSchema:{type:"object",properties:{owner:{type:"string"},repo:{type:"string"},path:{type:"string"},ref:{type:"string"}},required:["owner","repo","path"],additionalProperties:false}},

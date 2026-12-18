@@ -26,8 +26,12 @@ def run(command, *, cwd=None, expected=0):
     return result
 
 
-@unittest.skipUnless(pathlib.Path(GITLEAKS_BIN).is_file(), "pinned Gitleaks binary is unavailable")
 class ArchiveBlobScanIntegrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not pathlib.Path(GITLEAKS_BIN).is_file():
+            raise AssertionError(f"pinned Gitleaks binary is required: {GITLEAKS_BIN}")
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="archive-blob-scan-")
         self.root = pathlib.Path(self.temp.name)

@@ -130,6 +130,15 @@ describe("Tenant Directory tenant-level policy v3", () => {
     })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCOPE_MISMATCH" });
   });
 
+
+  it("rejects wildcard action names rather than granting broad tenant authority", async () => {
+    const adapters = adaptersFor("tenant-v3-no-wildcard-action");
+    await expect(adapters.authorizationStore.authorizeTenantAction({
+      tenantId: "tenant-v3-no-wildcard-action", principalId: "principal-v3",
+      action: "*", resourceDigest: "b".repeat(64), expectedMembershipVersion: 1,
+    })).rejects.toMatchObject({ code: "INVALID_TENANT_DIRECTORY_INPUT" });
+  });
+
   it("reports schema version 3 after the additive tenant-policy migration", async () => {
     const tenantId = "tenant-v3-schema-version";
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));

@@ -80,12 +80,12 @@
 - Consumes: configured exact Access issuer, client audience, nonce, and same-origin JWKS URI.
 - Produces: verified immutable identity facts `{ authenticated: true, issuer, subject, email? }`; email is optional metadata.
 
-- [ ] Add failing tests for missing email, absent `email_verified`, malformed optional email, invalid signature, wrong issuer/audience/nonce, expired/not-yet-valid token, missing `azp` for multi-audience tokens, oversized JWKS, and JWKS redirects.
-- [ ] Run the focused verifier tests and confirm the new optional-email cases fail for the expected reason.
-- [ ] Adjust the verifier so `iss`, `sub`, signature, audience, nonce, `exp`, `iat`, and optional `nbf` remain mandatory/validated; email is not an identity or authorization requirement. If email or `email_verified` is supplied, apply a documented metadata validation rule without making email the stable principal key.
-- [ ] Preserve existing RS256/ES256 allowlisting, exact issuer/audience checks, multi-audience `azp` enforcement, 64 KiB bounded JWKS streaming, and `redirect: "error"`.
-- [ ] Run the full Node suite and record exact totals.
-- [ ] Commit verifier and tests as one atomic change.
+- [x] Add failing tests for missing email, absent `email_verified`, malformed optional email, invalid signature, wrong issuer/audience/nonce, expired/not-yet-valid token, missing `azp` for multi-audience tokens, oversized JWKS, and JWKS redirects.
+- [x] Run the full Node CI suite; the four new optional-email cases failed with `OIDC token rejected` on the pre-fix verifier (CI run 50380442738).
+- [x] Adjust the verifier so `iss`, `sub`, signature, audience, nonce, `exp`, `iat`, and optional `nbf` remain mandatory/validated; email is not an identity or authorization requirement. Valid email is retained as metadata; malformed/missing email is omitted; `email_verified` is retained only when boolean.
+- [x] Preserve existing RS256/ES256 allowlisting, exact issuer/audience checks, multi-audience `azp` enforcement, 64 KiB bounded JWKS streaming, and `redirect: "error"`.
+- [x] Run the full Node suite; exact-head CI 50380555621 passed 248/248 Node tests, Workers/Vitest, npm audit, syntax checks, and both Wrangler dry-runs.
+- [x] Commit verifier and tests; test-first red/green evidence is recorded in the execution ledger.
 
 ### Task 4: Implement the Access SaaS OIDC upstream transaction
 

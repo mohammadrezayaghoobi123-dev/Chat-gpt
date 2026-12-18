@@ -250,6 +250,21 @@ esac
                 self.assert_temp_workspace_cleaned()
 
 
+    def test_manifest_diagnostic_is_pending_until_validator_has_passed(self):
+        result = self.run_orchestrator()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        pending = result.stdout.index("manifest_verification=PENDING")
+        validator = result.stdout.index("VALIDATOR_NECESSITY_INVOKED")
+        success = result.stdout.index("GITLEAKS_ALLOWLIST_NECESSITY: PASS")
+        self.assertLess(pending, validator)
+        self.assertLess(validator, success)
+        self.assertNotIn("manifest_verification=NOT_RUN", result.stdout)
+        self.assertEqual(
+            self.calls(),
+            ["gitleaks-baseline", "validator-baseline", "validator-config", "gitleaks-necessity", "validator-necessity"],
+        )
+
+
 class GitleaksNecessityContractTests(unittest.TestCase):
     def test_baseline_report_accepts_only_an_empty_json_array(self):
         self.assertEqual(verify_baseline_report([]), [])
@@ -301,21 +316,6 @@ class GitleaksNecessityContractTests(unittest.TestCase):
         self.assertTrue(verify_necessity_report(changed_column, manifest))
         self.assertTrue(verify_necessity_report([{"Commit": "not-a-sha"}], manifest))
         self.assertTrue(verify_necessity_report(manifest, manifest[:-1]))
-
-
-    def test_manifest_diagnostic_is_pending_until_validator_has_passed(self):
-        result = self.run_orchestrator()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        pending = result.stdout.index("manifest_verification=PENDING")
-        validator = result.stdout.index("VALIDATOR_NECESSITY_INVOKED")
-        success = result.stdout.index("GITLEAKS_ALLOWLIST_NECESSITY: PASS")
-        self.assertLess(pending, validator)
-        self.assertLess(validator, success)
-        self.assertNotIn("manifest_verification=NOT_RUN", result.stdout)
-        self.assertEqual(
-            self.calls(),
-            ["gitleaks-baseline", "validator-baseline", "validator-config", "gitleaks-necessity", "validator-necessity"],
-        )
 
 
 if __name__ == "__main__":

@@ -450,6 +450,80 @@ export class TenantDirectory extends DurableObject {
     });
   }
 
+  authorizeTenantAction(input) {
+    const tenantId = identifier(input?.tenantId, "tenantId");
+    const principalId = identifier(input?.principalId, "principalId");
+    const action = requiredString(input?.action, "action", 128);
+    if (action === "*" || action.includes("*")) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Tenant policy actions must be exact; wildcard actions are prohibited.");
+    }
+    const resourceDigest = input?.resourceDigest;
+    if (!SHA256.test(resourceDigest ?? "")) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "resourceDigest must be a SHA-256 digest.");
+    }
+    const expectedMembershipVersion = input?.expectedMembershipVersion;
+    if (!Number.isSafeInteger(expectedMembershipVersion) || expectedMembershipVersion < 1) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "expectedMembershipVersion must be a positive safe integer.");
+    }
+
+    return this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      const membership = sql.exec(
+        "SELECT membership_id, status, version FROM tenant_memberships WHERE tenant_id=? AND principal_id=?",
+        tenantId, principalId
+      ).toArray()[0];
+      const epochRow = sql.exec(
+        "SELECT epoch FROM tenant_action_policy_epochs WHERE tenant_id=? AND principal_id=? AND action=?",
+        tenantId, principalId, action
+      ).toArray()[0];
+      const hasPolicyHistory = sql.exec(
+        "SELECT 1 AS present FROM tenant_action_policy_rules WHERE tenant_id=? AND principal_id=? AND action=? LIMIT 1",
+        tenantId, principalId, action
+      ).toArray()[0];
+      if (!epochRow && hasPolicyHistory) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "A tenant-action policy scope with persisted rules is missing its epoch.");
+      }
+      const numericEpoch = epochRow ? Number(epochRow.epoch) : 0;
+      if (!Number.isSafeInteger(numericEpoch) || (epochRow ? numericEpoch < 1 : numericEpoch !== 0)) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The tenant-action policy epoch is invalid.");
+      }
+      const membershipVersion = membership ? Number(membership.version) : null;
+      if (membership && (!Number.isSafeInteger(membershipVersion) || membershipVersion < 1)) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The persisted membership version is invalid.");
+      }
+      const snapshot = {
+        membershipId: membership?.membership_id ?? null,
+        membershipVersion,
+        policyScopeEpoch: numericEpoch,
+      };
+      if (!membership || membership.status !== "active") {
+        return tenantDefaultDeny({ principalId, tenantId, action, resourceDigest, ...snapshot });
+      }
+      if (membershipVersion !== expectedMembershipVersion) {
+        throw fail("TENANT_DIRECTORY_MEMBERSHIP_VERSION_STALE", "Tenant membership changed after its context was resolved.");
+      }
+
+      const rule = sql.exec(
+        "SELECT effect, policy_version, decision_id, version FROM tenant_action_policy_rules " +
+        "WHERE tenant_id=? AND principal_id=? AND action=? AND status='active' " +
+        "AND resource_digest IN (?, '*') ORDER BY CASE WHEN resource_digest=? THEN 0 ELSE 1 END LIMIT 1",
+        tenantId, principalId, action, resourceDigest, resourceDigest
+      ).toArray()[0];
+      if (!rule) {
+        return tenantDefaultDeny({ principalId, tenantId, action, resourceDigest, ...snapshot });
+      }
+      const policyRuleVersion = Number(rule.version);
+      if (!Number.isSafeInteger(policyRuleVersion) || policyRuleVersion < 1) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The persisted tenant policy-rule version is invalid.");
+      }
+      return {
+        principalId, tenantId, action, resourceDigest, ...snapshot,
+        effect: rule.effect, decisionId: rule.decision_id,
+        policyVersion: rule.policy_version, policyRuleVersion,
+      };
+    });
+  }
+
   authorizeProjectAction(input) {
     const tenantId = identifier(input?.tenantId, "tenantId");
     const principalId = identifier(input?.principalId, "principalId");

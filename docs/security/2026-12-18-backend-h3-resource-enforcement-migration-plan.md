@@ -88,14 +88,16 @@ The exact DDL must be reviewed against the deployed PostgreSQL version and real 
 
 ### M3 — Scoped idempotency
 
-Replace the globally shared uniqueness domain for new writes with a composite namespace containing at minimum:
-`tenant_id, project_id (normalized explicit tenant-level sentinel), action, idempotency_key`.
+Replace the globally shared uniqueness domain for new writes with the composite key:
+`(tenant_id, project_id, action, idempotency_key)`.
 
-- Request hash must cover canonical request body plus effective scope and action.
+- **Preferred when the deployed PostgreSQL version is 15 or newer:** enforce `UNIQUE NULLS NOT DISTINCT (tenant_id, project_id, action, idempotency_key)`. This makes tenant-level rows with `project_id IS NULL` participate in uniqueness rather than treating each NULL as distinct.
+- **Compatibility fallback for older PostgreSQL versions:** add a generated normalized project-scope key and enforce uniqueness over `(tenant_id, normalized_project_scope_key, action, idempotency_key)`. The normalized value must be collision-proof against valid project IDs by a database CHECK/domain constraint; do not use an unreserved magic tenant identifier.
+- The deployed PostgreSQL major version and actual project_id type/domain are currently unknown. Select exactly one mechanism only after M0 captures that evidence; do not emit migration DDL before then. A plain UNIQUE constraint over nullable `project_id` is forbidden because ordinary PostgreSQL NULL semantics can permit duplicate tenant-level receipts.
+- Request hash must cover canonical request body plus effective tenant/project scope and action.
 - A receipt from another tenant/project must never be returned or conflict in a way that reveals its existence.
 - Existing global receipts remain in a legacy namespace and are not silently reinterpreted as tenant-scoped receipts.
 - Concurrent same-scope replay, conflicting body, ambiguous commit, restart durability, and cross-scope collision tests are mandatory.
-- Do not use a magic tenant identifier as a sentinel; use a nullable project column with a database-safe uniqueness strategy or a documented generated normalized key.
 
 ### M4 — Resource-boundary cutover
 

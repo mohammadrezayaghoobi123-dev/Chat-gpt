@@ -431,3 +431,30 @@ commits = ["6cb32e784ead2c2e7604093a8490e4d2cede46c0"]
 paths = ['''^security/validate_gitleaks_allowlists\.py$''']
 regexTarget = "line"
 regexes = ['''^\s*GENERIC_API_KEY_RULE_REGEX_SHA256 = "7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa"$''']
+
+[[allowlists]]
+description = "Historical public generic-api-key rule regex SHA-256 assertion line 315 (a0eacc02); not a credential."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["a0eacc025682d4f5dc174a8f1344e3bb67974d23"]
+paths = ['''^security/tests/test_full_history_scan_orchestration\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*\[r'\^\\\\s\*GENERIC_API_KEY_RULE_REGEX_SHA256 = "7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa"    unittest\.main\(\)$''']
+
+[[allowlists]]
+description = "Historical public generic-api-key rule regex SHA-256 assertion line 315 (fb79e2eb); not a credential."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["fb79e2eb4ca471356b41a4e605149bc906b7d47f"]
+paths = ['''^security/tests/test_full_history_scan_orchestration\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*\[r'\^\\\\s\*GENERIC_API_KEY_RULE_REGEX_SHA256 = "7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa"    unittest\.main\(\)$''']
+
+[[allowlists]]
+description = "Historical public generic-api-key rule regex SHA-256 assertion line 315 (8d00c96d); not a credential."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["8d00c96d0817be5aa6437be9cf10cc05c7314575"]
+paths = ['''^security/tests/test_full_history_scan_orchestration\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*\[r'\^\\s\*GENERIC_API_KEY_RULE_REGEX_SHA256 = "7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa"\$'\],$''']

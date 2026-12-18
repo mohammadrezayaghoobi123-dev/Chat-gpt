@@ -176,3 +176,17 @@ The raw difference between Git object inventory counts and Gitleaks' `commits sc
 For current PR #715 HEAD `deb77efb6749a2b6670f248707fc29d4c11371fe`, Full History Secret Scan run `50194854749` failed at step 13, `Scan every fetched Git ref and reachable commit`; steps 1–12 succeeded. The safe job metadata establishes the failing step but does not expose its underlying cause. The redacted artifact's metadata was observed, but its contents were not read. Therefore the exact-head full-history result remains **FAIL / coverage NOT QUALIFIED**; do not infer a secret finding, false positive, scanner defect, or count-only failure without the redacted finding identities or equivalent safe diagnostics.
 
 The next valid reconciliation is to produce a privacy-safe partition with: (a) the exact fetched ref set and reachable commit set, (b) the exact Gitleaks commit IDs actually processed or an independently validated equivalent, (c) commits omitted only because they have no additions, and (d) explicit handling of merge commits already covered by the separate merge-resolution scanner. A positive aggregate count alone is insufficient. Do not weaken allowlists or the fail-closed exit behavior to make the workflow green.
+
+
+## 8. Archive-content coverage boundary — 2026-12-18
+
+This section is a normative qualification of every "Full History Secret Scan" result recorded in this document and in PR #715. It supersedes any broader interpretation of "full history" elsewhere in this file.
+
+- The pinned Gitleaks v8.30.1 invocations explicitly use `--max-archive-depth 0` for both PR-range and repository-history scans.
+- Consequently, the scanner examines Git-reachable commits and their in-scope file changes under that configuration, but it does **not** traverse ZIP/TAR or other supported archive contents. A secret present only inside an archived file is outside the scanner's demonstrated coverage.
+- The independent inventory and count-parity checks intentionally mirror this depth-zero scope. Their success proves scope/count agreement for the configured scan; it does not prove that archive members were inspected.
+- Therefore, "Full History Secret Scan: SUCCESS" means only that the workflow completed successfully over its declared depth-zero Git-history scope. It MUST NOT be restated as "all repository content scanned", "archive contents covered", or proof that no secret exists in archived files.
+- The current PR #715 exact-head Full History Secret Scan run recorded for HEAD `1fc05070e2edb51d4e5d6af9777dcfb142b16a9f` is run `50297485772` (workflow SUCCESS). That result retains the archive exclusion above; it is not an archive-content security PASS.
+- Gitar's 2026-12-18 review explicitly identified the archive exclusion as a residual high-risk coverage limitation. This document records the limitation rather than weakening the scanner's fail-closed behavior or silently expanding the meaning of PASS.
+
+**Required future gate if archive coverage is required:** introduce a separately bounded archive-content scan with explicit format allowlist, recursion/depth and decompression-size limits, path traversal protection, symlink handling, encrypted/unsupported archive disposition, deterministic test fixtures, and independent count/coverage evidence. Until that work is implemented and verified, archive-content coverage remains **NOT SCANNED / UNKNOWN**.

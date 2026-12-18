@@ -458,3 +458,11 @@ commits = ["8d00c96d0817be5aa6437be9cf10cc05c7314575"]
 paths = ['''^security/tests/test_full_history_scan_orchestration\.py$''']
 regexTarget = "line"
 regexes = ['''^\s*\[r'\^\\s\*GENERIC_API_KEY_RULE_REGEX_SHA256 = "7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa"\$'\],$''']
+[[allowlists]]
+description = "Public Git commit SHA for Worker OAuth routing implementation, documented at line 155; not a credential."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["1614dc26851bcf39385309d4883f990a44d75fcd"]
+paths = ['''^docs/security/2026-12-18-worker-access-oidc-integration-execution-ledger\\.md$''']
+regexTarget = "line"
+regexes = ['''^\\s*- Single Worker OAuth routing and distinct auth branches: `84fb168a85a26edac06b601f2bc7cfe157dc02e2`\\.$''']

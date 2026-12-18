@@ -37,13 +37,15 @@ Create a dedicated Access SaaS application for the connector with:
 - OIDC issuer, authorization endpoint, token endpoint, and JWKS URI taken from the application's discovery document:
   `https://<team>.cloudflareaccess.com/cdn-cgi/access/sso/oidc/<client-id>/.well-known/openid-configuration`.
 
-The exact Worker hostname, callback URI, issuer, client ID, identity-provider ID, and KV namespace must be discovered or provisioned and then recorded as non-secret configuration evidence. Do not invent placeholders as live values.
+The current repository's Wrangler configuration already declares the canonical production issuer as `https://chat-gpt111.mohammadrezayaghoobi123.workers.dev` and the protected resource as `https://chat-gpt111.mohammadrezayaghoobi123.workers.dev/mcp`; Staging uses the corresponding `chat-gpt111-staging` hostname. These are source-config values, not proof that the deployed Worker has matching bindings. The callback URI must be fixed in code before creating the SaaS application; the current implementation target is `/oauth/access/callback`, subject to exact route tests. The Access issuer, client ID, identity-provider ID, and secret must be taken from the created app and its discovery document. Do not invent placeholders as live values.
 
 ## Live prerequisite check (2026-12-18)
 
 A read-only Cloudflare API request to list Access applications for the connected account returned HTTP 403 with `access.api.error.not_enabled: Access is not enabled`.
 
-Therefore, the account currently provides no evidence that Access is enabled, that an One-time PIN identity provider exists, or that a SaaS OIDC application/policy is configured. This is an implementation blocker, not a reason to weaken validation.
+A live read-only Worker architecture inspection of `chat-gpt111` on 2026-12-18 found no deployed OAuth KV or Durable Object binding; only the rate-limit resource binding was present. The Worker has its workers.dev hostname, but its deployed version is older than the current source configuration. Thus the source Wrangler declaration of `OAUTH_KV` is not proof of a live binding.
+
+Therefore, the account currently provides no evidence that Access is enabled, that a One-time PIN identity provider exists, that a SaaS OIDC application/policy is configured, or that the deployed Worker has the OAuth KV storage required by the provider. This is an implementation blocker, not a reason to weaken validation.
 
 ## Implementation sequence
 

@@ -305,6 +305,26 @@ export class TenantDirectory extends DurableObject {
     return nextEpoch;
   }
 
+  #disableTenantMembershipPolicies(sql, tenantId, principalId, now) {
+    const affected = sql.exec(
+      "SELECT DISTINCT action FROM tenant_action_policy_rules WHERE tenant_id=? AND principal_id=? AND status='active' ORDER BY action",
+      tenantId, principalId
+    ).toArray();
+    const activeVersions = sql.exec(
+      "SELECT version FROM tenant_action_policy_rules WHERE tenant_id=? AND principal_id=? AND status='active'",
+      tenantId, principalId
+    ).toArray();
+    for (const row of activeVersions) nextVersion(row.version, "Tenant policy rule");
+    sql.exec(
+      "UPDATE tenant_action_policy_rules SET status='disabled', version=version+1, updated_at=? WHERE tenant_id=? AND principal_id=? AND status='active'",
+      now, tenantId, principalId
+    );
+    return affected.map(row => ({
+      action: row.action,
+      epoch: this.#advanceTenantActionEpoch(sql, { tenantId, principalId, action: row.action }, now),
+    }));
+  }
+
   #disableMembershipPolicies(sql, tenantId, principalId, now) {
     const affected = sql.exec(
       "SELECT DISTINCT project_id, action FROM tenant_project_policy_rules " +
@@ -382,8 +402,11 @@ export class TenantDirectory extends DurableObject {
       const affectedPolicyScopes = status !== "active"
         ? this.#disableMembershipPolicies(sql, tenantId, principalId, now)
         : [];
-      const auditDetails = affectedPolicyScopes.length
-        ? { ...target, affectedPolicyScopes }
+      const affectedTenantPolicyScopes = status !== "active"
+        ? this.#disableTenantMembershipPolicies(sql, tenantId, principalId, now)
+        : [];
+      const auditDetails = affectedPolicyScopes.length || affectedTenantPolicyScopes.length
+        ? { ...target, affectedPolicyScopes, affectedTenantPolicyScopes }
         : target;
       const auditEventId = this.#appendAuditEvent(
         sql, verified, "upsertMembership", tenantId, null, target,
@@ -393,7 +416,7 @@ export class TenantDirectory extends DurableObject {
         "SELECT tenant_id, principal_id, membership_id, role, status, version FROM tenant_memberships WHERE tenant_id=? AND principal_id=?",
         tenantId, principalId
       ).one());
-      return { ...membership, auditEventId, affectedPolicyScopes };
+      return { ...membership, auditEventId, affectedPolicyScopes, affectedTenantPolicyScopes };
     });
   }
 
@@ -418,12 +441,13 @@ export class TenantDirectory extends DurableObject {
         nextMembershipVersion, now, now, tenantId, principalId, expectedVersion
       );
       const affectedPolicyScopes = this.#disableMembershipPolicies(sql, tenantId, principalId, now);
-      const auditDetails = { ...target, affectedPolicyScopes };
+      const affectedTenantPolicyScopes = this.#disableTenantMembershipPolicies(sql, tenantId, principalId, now);
+      const auditDetails = { ...target, affectedPolicyScopes, affectedTenantPolicyScopes };
       const auditEventId = this.#appendAuditEvent(
         sql, verified, "revokeMembership", tenantId, null, target,
         current.version, nextMembershipVersion, now, auditDetails
       );
-      return { revoked: true, tenantId, principalId, version: nextMembershipVersion, auditEventId, affectedPolicyScopes };
+      return { revoked: true, tenantId, principalId, version: nextMembershipVersion, auditEventId, affectedPolicyScopes, affectedTenantPolicyScopes };
     });
   }
 

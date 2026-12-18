@@ -1,0 +1,176 @@
+# H3 — Backend Resource-Boundary Enforcement and Tenant Data Migration Plan
+
+**Status:** Design/implementation contract only. This document does not implement a migration, change application code, or authorize deployment.
+
+**Source baseline:** `mohammadrezayaghoobi123-dev/Master_Brain` `main` at `489d086d38f46165084c7b6c5bf918be83f9fa0a`, source inspected 2026-12-18.
+
+## 1. Verified baseline and exact failure surface
+
+The current Backend uses one configured `API_TOKEN` Bearer secret. It does not construct a verified Actor, Workload, or Service Principal context. The canonical `brain_entries` table has no tenant/project columns; the legacy `memory` table is also unscoped.
+
+Observed route behavior at the baseline SHA:
+
+| Route | Current SQL behavior | Required H3 behavior |
+|---|---|---|
+| `POST /api/brain/entries` | Inserts without tenant/project | Derive tenant/project from verified authorization context and insert them atomically |
+| `GET /api/brain/recent` | Global table read; optional type filter | Tenant/project predicate in SQL before ordering/limit |
+| `GET /api/brain/search` | Search predicates operate on global table; separate global count | Scope both result query and count query before search/ranking/aggregation |
+| `GET /api/brain/stats` | Four global aggregates and global table-size metadata | Scope all row-derived aggregates; do not expose global storage metadata to tenant callers |
+| `DELETE /api/brain/entries/:id` | Deletes by UUID only | Delete predicate includes UUID + tenant + project scope + ownership policy |
+| `/memory/*` | Legacy global table operations | Disable or isolate until the same scope contract is enforced |
+| `GET /api/brain/health` | Public health-only route | Remain public and data-free |
+
+The existing idempotency table uses a globally unique `idempotency_key`. It must be redesigned for tenant/project/action isolation before multi-tenant writes are enabled.
+
+## 2. Non-negotiable safety invariants
+
+1. **No inferred ownership.** Never assign a tenant or project to existing rows from `source.user_id`, `source.project`, timestamps, tags, current shared-token possession, or operator guesswork.
+2. **Unknown means quarantined.** Existing rows without independently verified ownership remain inaccessible to tenant-scoped APIs.
+3. **No global fallback.** Missing, malformed, expired, revoked, ambiguous, or unavailable identity/membership/policy context returns deny/indeterminate; never run an unscoped query.
+4. **DB predicate is mandatory.** Filtering global results in application memory is prohibited.
+5. **Independent resource verification.** Backend verifies issuer, signature, audience, expiry, key status, subject type, acting service, delegation, scope, and policy. A Hub-side allow is not a Backend authorization receipt.
+6. **Pool safety.** Tenant context is transaction-local and set only after acquiring a DB client; it must not leak across pooled connections.
+7. **No legacy bypass.** Legacy `/memory/*` cannot retain a shared-token path that reaches global data.
+8. **No destructive migration.** No row deletion, reassignment, or automatic archival is part of the initial migration.
+
+## 3. Required prerequisite interfaces
+
+Before enabling scoped routes, Backend must have explicit interfaces with contract tests:
+
+- `verifyRequestIdentity(request)`: validates trusted issuer/key, signature, audience, expiry, subject type, acting service, and delegation; returns a typed immutable identity context or a typed denial.
+- `resolveMembership(identity, requestedScope)`: resolves membership from an authoritative source. No source has been selected yet; until configured, return `INDETERMINATE`.
+- `authorize(identity, membership, resource, action)`: returns `ALLOW | DENY | INDETERMINATE`, decision ID, policy version, effective scope, and reason code.
+- `withAuthorizedTransaction(pool, decision, callback)`: opens a transaction, installs transaction-local tenant/project context, runs only scoped SQL, commits or rolls back, and always releases the client.
+
+These interfaces are contracts, not permission to invent a local allow-list, default tenant, or static identity. The existing `API_TOKEN` may remain temporarily for a separately bounded legacy service boundary, but it MUST NOT be interpreted as Actor identity or authorize tenant data access.
+
+## 4. Expand/contract migration sequence
+
+Migrations must be additive, separately numbered, reversible where safe, and executed only after backup/restore rehearsal. Do not combine schema expansion, data reassignment, and route cutover into one unreviewable operation.
+
+### M0 — Inventory and preflight (read-only)
+
+- Capture exact database engine/version, schema version, row counts, table sizes, constraints, indexes, and current idempotency receipt counts.
+- Produce a signed/exported baseline snapshot and backup identifier.
+- Detect duplicate or malformed identifiers, null/invalid timestamps, malformed source JSON, and orphaned idempotency receipts.
+- Record whether any external writer bypasses the HTTP API.
+- If any inventory is incomplete, stop; do not infer missing values.
+
+### M1 — Additive schema expansion
+
+Proposed canonical fields on `brain_entries`:
+
+- `tenant_id`: nullable during transition; non-null for every newly admitted tenant-scoped write.
+- `project_id`: nullable to support tenant-level scope; when present it must be proven to belong to `tenant_id`.
+- `created_by_subject`: server-derived verified subject identifier, nullable only for legacy rows.
+- `created_by_subject_type`: constrained enum-like value (`actor` or `workload`), nullable only for legacy rows.
+- `ownership_state`: constrained values `unassigned`, `verified`, `quarantined`; legacy rows default to `quarantined`, not `verified`.
+
+Constraints:
+- `tenant_id IS NULL` is permitted only while a row is `unassigned/quarantined`; a `verified` row requires tenant_id and valid provenance.
+- project_id without tenant_id is forbidden.
+- A project reference must use a composite tenant/project foreign key once the authoritative tenant/project catalog exists.
+- Do not create a fake tenant catalog or seed a default tenant to satisfy constraints.
+- Add indexes for tenant/project plus created_at and tenant/project plus type/created_at; use concurrent index creation where supported and document transaction restrictions.
+- Apply checks and NOT VALID / VALIDATE CONSTRAINT sequencing where supported to avoid an unbounded blocking table rewrite.
+
+The exact DDL must be reviewed against the deployed PostgreSQL version and real schema before implementation.
+
+### M2 — Quarantine and ownership reconciliation
+
+- Mark every pre-existing unscoped row `quarantined` or retain it in a separately access-restricted legacy partition/table; no row becomes tenant-visible.
+- Export a deterministic manifest of legacy row IDs and content digests for reconciliation.
+- Ownership can be assigned only from an independently verifiable authoritative record linking the exact row to a tenant/project. Caller-controlled JSON metadata is insufficient.
+- Every accepted mapping records evidence reference, verifier, timestamp, and migration batch ID.
+- Ambiguous, conflicting, missing, or unverifiable rows remain quarantined.
+- Backfill must be idempotent and batch-resumable; every batch records start/end IDs, counts, digest, and errors.
+- No automatic destructive cleanup.
+
+### M3 — Scoped idempotency
+
+Replace the globally shared uniqueness domain for new writes with a composite namespace containing at minimum:
+`tenant_id, project_id (normalized explicit tenant-level sentinel), action, idempotency_key`.
+
+- Request hash must cover canonical request body plus effective scope and action.
+- A receipt from another tenant/project must never be returned or conflict in a way that reveals its existence.
+- Existing global receipts remain in a legacy namespace and are not silently reinterpreted as tenant-scoped receipts.
+- Concurrent same-scope replay, conflicting body, ambiguous commit, restart durability, and cross-scope collision tests are mandatory.
+- Do not use a magic tenant identifier as a sentinel; use a nullable project column with a database-safe uniqueness strategy or a documented generated normalized key.
+
+### M4 — Resource-boundary cutover
+
+- Enable scoped routes only after identity verification, membership resolution, policy evaluation, and DB transaction scoping are all active.
+- For create, derive scope and creator from the authorization decision; reject conflicting caller-supplied scope.
+- For recent/search, apply scope predicates in the same SQL statement that selects rows. Count queries and facets must use the identical scope predicate.
+- For stats, scope every aggregate. Table-wide physical size is not a tenant metric and must be omitted or replaced by a separately measured tenant-safe metric.
+- For delete, use `WHERE id = $id AND tenant_id = $tenant AND project_id IS NOT DISTINCT FROM $project` plus an ownership-aware policy decision; return indistinguishable not-found behavior for absent and out-of-scope IDs.
+- Legacy `/memory/*` routes must return a stable unavailable/forbidden response without querying global data until they are migrated or explicitly disabled.
+- Health remains public but must not expose counts, identities, tenant metadata, SQL errors, or secrets.
+
+### M5 — Enforce and contract
+
+- Once all callers are migrated and evidence is complete, enforce NOT NULL / foreign-key / ownership-state constraints for newly verified records.
+- Remove old global access paths only after usage telemetry and caller inventory prove they are unused.
+- Retain quarantined records until a separately approved retention/disposition decision.
+- Rollback must not re-enable global reads or discard ownership/audit evidence. If application rollback is needed, keep the deny boundary active.
+
+## 5. Transaction and row-level security requirements
+
+Application SQL must always include explicit tenant/project predicates. PostgreSQL Row-Level Security may be added as defense in depth, not as a substitute for application checks.
+
+If RLS is used:
+- The application DB role must not own protected tables and must not have BYPASSRLS.
+- Policies must be enabled and forced for the runtime role.
+- Tenant/project context must be set with transaction-local settings after `BEGIN`, using a parameterized `set_config(..., true)` or equivalent.
+- Every request must use one checked-out client and one transaction for context installation plus protected queries.
+- Missing context must evaluate to false/deny.
+- Rollback and connection-reuse tests must prove context does not bleed between tenants.
+- Migration/maintenance roles must be separate, tightly controlled, and never used by the runtime application.
+
+## 6. Mandatory adversarial and regression tests
+
+Tests must assert both response and absence of unauthorized side effects:
+
+1. Tenant A cannot list, search, count, read stats, or delete Tenant B rows by tampering with body, headers, query, path ID, MCP arguments, or source metadata.
+2. A project-scoped Actor cannot access a sibling project unless explicit policy grants it.
+3. Tenant-level scope cannot accidentally widen to all projects unless the action explicitly permits tenant-level aggregation.
+4. Search results, counts, ordering, facets, timing/error behavior, and pagination metadata do not reveal another tenant's records.
+5. A delete of another tenant's UUID is indistinguishable from a nonexistent UUID.
+6. Caller-supplied `source.user_id`, `source.project`, `tenant_id`, and `project_id` cannot override verified context.
+7. A service principal alone cannot impersonate an Actor; a workload without explicit scoped grant is denied.
+8. Unknown membership, stale/revoked key, wrong audience, expired token, PDP outage, malformed claims, or missing tenant all deny with no database side effect.
+9. Legacy `/memory/*` endpoints cannot bypass canonical scoped routes.
+10. Same idempotency key across tenants/projects yields isolated receipts; same-scope same-body replay returns the original receipt; same-scope different-body replay conflicts.
+11. Parallel requests on reused pool connections cannot leak tenant context.
+12. Migration rerun, partial batch failure, restore, rollback, and quarantined-row invisibility are deterministic.
+
+## 7. Rollback and release gates
+
+No production rollout until all gates below have exact commit/database migration identifiers and inspectable evidence:
+
+- **H3-A Schema:** migration applies on a production-like restored copy; constraints/indexes verified; no destructive drift.
+- **H3-B Data:** every legacy row accounted for as verified-mapped or quarantined; counts and digests reconcile.
+- **H3-C Identity:** verifier and membership authority fail closed under unavailable/unknown conditions.
+- **H3-D SQL:** all canonical and legacy data routes have tenant/project-scoped SQL or are disabled.
+- **H3-E Idempotency:** scoped uniqueness and replay tests pass under concurrency/restart.
+- **H3-F Isolation:** RLS/transaction-pool tests pass if RLS is enabled; application SQL isolation tests always pass.
+- **H3-G Adversarial:** negative tests prove no cross-tenant reads, aggregates, deletes, or side effects.
+- **H3-H Rollback:** restore/rollback rehearsal proves no path returns global access.
+
+Each test result must be tied to exact source SHA, migration checksum, database engine/version, and CI run. A green unit test alone does not establish deployed isolation.
+
+## 8. Open decisions — deliberately unresolved
+
+1. Authoritative tenant/project membership system.
+2. Identity issuer, trust roots, service identity mechanism, and token exchange topology.
+3. Whether project catalog is internal or externally authoritative.
+4. RLS adoption and runtime DB role topology.
+5. Ownership evidence source for legacy rows and retention policy for quarantined data.
+6. Revocation freshness SLO and audit retention.
+7. Whether legacy API is migrated or permanently retired.
+
+No vendor, default tenant, role assignment, migration execution, Main/Production change, merge, or deployment is selected or authorized by this plan.
+
+## 9. H3 disposition
+
+**Current state:** H3 is specified as an ordered, fail-closed implementation plan. It is **not implemented**. Current Backend source still has global SQL paths and a shared Bearer secret. Tenant isolation, ownership reconciliation, identity federation, RLS, and runtime adversarial evidence remain **UNKNOWN / NOT IMPLEMENTED**.

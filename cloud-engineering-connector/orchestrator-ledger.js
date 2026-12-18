@@ -2382,6 +2382,12 @@ export class OrchestratorLedger extends DurableObject {
           "LEDGER_SCHEMA_CORRUPT",
         );
       }
+      if (applied && !hasExpectedValidationReceiptStorage(sql)) {
+        throw fail(
+          "Ledger schema version 32 is recorded but Validation receipt storage integrity is damaged.",
+          "LEDGER_SCHEMA_CORRUPT",
+        );
+      }
 
       sql.exec(`
         CREATE TABLE IF NOT EXISTS orchestrator_validation_key_policy_high_water (

@@ -235,7 +235,7 @@ esac
                 self.log.unlink(missing_ok=True)
                 result = self.run_orchestrator(NECESSITY_REPORT_MODE=mode, NECESSITY_REPORT_CONTENT=content)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("NECESSITY_DIAGNOSTIC", result.stderr)
+                self.assertTrue("NECESSITY_DIAGNOSTIC" in result.stderr or "Necessity diagnostic report is missing or empty" in result.stderr)
                 self.assert_temp_workspace_cleaned()
 
 

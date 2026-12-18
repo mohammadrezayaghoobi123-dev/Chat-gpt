@@ -335,3 +335,15 @@ However, that policy decision is evaluated for the fixed shared service principa
 ### 12.5 Revised disposition
 
 The Worker has a working **shared Service Bearer** ingress path and a Directory-backed project authorization check for `create_change_pr`. It does **not** yet have an operational Actor/OIDC verifier, Actor-to-Service delegation, or consistent Tenant/Project authorization coverage for resource-bearing read tools. Hybrid identity is therefore **PARTIALLY REPRESENTED IN DESIGN / NOT IMPLEMENTED AT INGRESS**. No live deployment, production identity, or end-to-end authorization claim is made by this source audit.
+
+## 13. Public read-only tool boundary — repository resources are not static guidance
+
+**Source baseline:** `cloud-engineering-connector/worker.js` at main blob `8911b4fc7df279ecbea7689506e0f814b2414dff`; `cloud-engineering-connector/test/worker.test.js` at main blob `0103aec66278ff707df242603e1b9ec990a26e9f`.
+
+The inspected public-mode allowlist previously included `project_inspect` and `read_project_file`. Both perform outbound GitHub API requests and return repository metadata or file contents. Therefore “read-only” was incorrectly used as a sufficient public-exposure classification. The existing test suite explicitly asserted that anonymous repository inspection succeeded without a GitHub token.
+
+**Containment submitted separately:** Draft PR [#738](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/pull/738), branch `fix/public-read-only-static-tool-boundary-20261218`, restricts unauthenticated public mode to static `engineering_standards` and `architecture_review` responses. Anonymous calls to `project_inspect` and `read_project_file` are rejected before any GitHub request, including when a GitHub token is configured in the Worker environment. The README and negative tests were updated. The PR is not merged or deployed; CI is pending.
+
+**Residual risk is explicit:** authenticated repository reads still rely on the shared Service Bearer and do not yet invoke Tenant Directory policy for the requested repository/resource. PR #738 is anonymous-access containment only, not Actor identity, delegation, or tenant isolation. Before those reads can be treated as tenant-safe, they must either (a) require verified Actor + Service delegation and an exact Tenant Directory action/resource decision before GitHub access, or (b) remain disabled. Caller-supplied tenant/project strings are not authorization evidence.
+
+**Required negative tests:** anonymous list omits both repository tools; anonymous calls to each tool produce zero outbound GitHub requests; an invalid bearer does not fall back to public access; authenticated requests without valid tenant/project policy cannot read a resource; Directory outage denies before GitHub access; no file metadata/content leaks in error responses.

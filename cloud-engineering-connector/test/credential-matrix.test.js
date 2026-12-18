@@ -4,6 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../worker.js";
+import { createAllowTenantDirectory } from "./fixtures/tenant-directory.js";
 
 const SECRET = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
 const GH = "ghp_FAKE_TOKEN_FOR_TEST_0123456789";
@@ -18,17 +19,7 @@ const call = (name, args = {}, auth = "Bearer " + SECRET) => {
     : args;
   return post({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: scopedArgs } }, auth);
 };
-const TENANT_DIRECTORY = {
-  idFromName: name => name,
-  get: name => ({
-    async getActiveMembership(input) {
-      return { tenantId: input.tenantId, principalId: input.principalId, membershipId: "test-membership", role: "service-operator", status: "active", version: 1 };
-    },
-    async authorizeProjectAction(input) {
-      return { principalId: input.principalId, tenantId: input.tenantId, projectId: input.projectId, action: input.action, resourceDigest: input.resourceDigest, membershipId: "test-membership", membershipVersion: input.expectedMembershipVersion, policyScopeEpoch: 1, policyRuleVersion: 1, effect: "allow", decisionId: "test-decision", policyVersion: "test-policy-v1" };
-    }
-  })
-};
+const TENANT_DIRECTORY = createAllowTenantDirectory();
 
 async function withFetch(impl, fn) {
   const original = globalThis.fetch;

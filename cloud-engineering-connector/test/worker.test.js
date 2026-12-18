@@ -98,22 +98,26 @@ test("Tenant Directory denies repository reads before any GitHub request",async(
   async authorizeProjectAction(input){policyInputs.push(input);return{principalId:input.principalId,tenantId:input.tenantId,projectId:input.projectId,action:input.action,resourceDigest:input.resourceDigest,membershipId:"test-membership",membershipVersion:input.expectedMembershipVersion,policyScopeEpoch:0,policyRuleVersion:null,effect:"deny",decisionId:"test-deny",policyVersion:"test-policy-v1"}}
  })};
  try{
-  for(const name of ["project_inspect","read_project_file"]){
+  for(const name of ["project_inspect","read_project_file","create_change_pr"]){
    const args=name==="project_inspect"
     ?{owner:"MOHAMMADREZAYAGHOOBI123-DEV",repo:"chat-gpt"}
-    :{owner:"MOHAMMADREZAYAGHOOBI123-DEV",repo:"chat-gpt",path:"README.md"};
+    :name==="read_project_file"
+     ?{owner:"MOHAMMADREZAYAGHOOBI123-DEV",repo:"chat-gpt",path:"README.md"}
+     :{owner:"MOHAMMADREZAYAGHOOBI123-DEV",repo:"chat-gpt",base_branch:"feature/cloud-engineering-connector",title:"Denied canonicalization test",summary:"Policy must bind canonical repository.",files:[{path:"docs/canonicalization-test.md",content:"test"}]};
    const response=await worker.fetch(rpc("tools/call",{name,arguments:args}),{...env,TENANT_DIRECTORY:deniedDirectory,GITHUB_TOKEN:"test-github-token"});
    const body=await response.json();
    assert.equal(body.result.isError,true,name);
    assert.match(body.result.content[0].text,/PROJECT_ACCESS_DENIED/,name);
   }
-  assert.equal(policyInputs.length,2);
+  assert.equal(policyInputs.length,3);
   assert.equal(policyInputs[0].resource.repository,"mohammadrezayaghoobi123-dev/Chat-gpt");
   assert.equal(policyInputs[1].resource.repository,"mohammadrezayaghoobi123-dev/Chat-gpt");
+  assert.equal(policyInputs[2].resource.repository,"mohammadrezayaghoobi123-dev/Chat-gpt");
   assert.equal(policyInputs[0].action,"project.read");
   assert.deepEqual(policyInputs[0].resource,{repository:"mohammadrezayaghoobi123-dev/Chat-gpt",operation:"inspect",branch:null});
   assert.equal(policyInputs[1].action,"project.read");
   assert.deepEqual(policyInputs[1].resource,{repository:"mohammadrezayaghoobi123-dev/Chat-gpt",operation:"read_file",path:"README.md",ref:null});
+  assert.equal(policyInputs[2].action,"project.create_pr");
   assert.equal(githubCalls,0);
  }finally{globalThis.fetch=originalFetch}
 });

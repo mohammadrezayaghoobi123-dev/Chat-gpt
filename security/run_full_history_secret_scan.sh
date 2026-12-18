@@ -14,6 +14,8 @@ baseline_log="$workspace/gitleaks-baseline.log"
 # legacy allowlist matrix and must not be reported as a necessity proof.
 trap 'rm -rf "$workspace"' EXIT
 
+# Archive traversal is deliberately disabled for this pinned scan. The
+# independent commit inventory mirrors this exact max-archive-depth=0 scope.
 if "$GITLEAKS_BIN" git --config .gitleaks.toml --max-archive-depth 0 --redact --exit-code 2 \
   --report-format json --report-path "$full_report" --log-opts="--all" . >"$baseline_log" 2>&1; then
   baseline_status=0

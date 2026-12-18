@@ -91,13 +91,10 @@ class GitleaksCommitCountIntegrationTests(unittest.TestCase):
             )
             diagnostic = {
                 "schema_version": 1,
-                "expected_eligible_addition_commits": expected,
+                "expected_eligible_text_diff_commits": expected,
                 "observed_gitleaks_commits": observed,
                 "count_record_count": len(count_lines),
                 "gitleaks_exit_code": result.returncode,
-                "binary_only_commit_excluded_by_inventory": (
-                    inventory_with_binary["eligible_addition_commit_count"] == expected
-                ),
             }
             diagnostic_path = pathlib.Path(
                 os.environ.get("RUNNER_TEMP", tempfile.gettempdir())

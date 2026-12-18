@@ -438,3 +438,65 @@ test("callback never completes an authorization when the Access token response h
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("callback rejects a missing authorization code before contacting the token endpoint", async () => {
+  const env = baseEnv(configuredAccess());
+  const client = await registerClient(env);
+  const provider = createOAuthProvider({
+    issuer: OAUTH_ISSUER,
+    resource: RESOURCE,
+    apiHandler: { async fetch() { return Response.json({ ok: true }); } },
+  });
+  const approved = await approve(provider, env, client.clientId);
+  const state = new URL(approved.location).searchParams.get("state");
+  const upstreamCookie = cookiePair(approved.response.headers, "__Host-oauth-upstream-");
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls += 1; throw new Error("token endpoint must not be called"); };
+  try {
+    const response = await provider.fetch(new Request(CALLBACK + "?state=" + encodeURIComponent(state), {
+      headers: { cookie: upstreamCookie },
+    }), env, { waitUntil() {} });
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get("location"), null);
+    assert.equal(calls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("callback rejects malformed encrypted upstream transaction data before token exchange", async () => {
+  const env = baseEnv(configuredAccess());
+  const client = await registerClient(env);
+  const options = providerOptions();
+  const api = getOAuthApi(options, env);
+  const parsed = await api.parseAuthRequest(new Request(authUrl(client.clientId)));
+  const consent = await api.beginConsent(parsed);
+  const consentCookie = cookiePair({ getSetCookie: () => consent.headers.getSetCookie?.() || [consent.headers.get("set-cookie")] }, "__Host-oauth-consent-");
+  const form = formRequest(OAUTH_ISSUER + "/authorize", { handle: consent.handle, decision: "approve" }, consentCookie);
+  const approved = await api.approveConsent(form, consent.handle);
+  const upstream = await api.beginUpstream(approved.request, {
+    data: { nonce: "", codeVerifier: "malformed" },
+    headers: approved.headers,
+  });
+  const upstreamCookie = cookiePair(upstream.headers, "__Host-oauth-upstream-");
+  const provider = createOAuthProvider({
+    issuer: OAUTH_ISSUER,
+    resource: RESOURCE,
+    apiHandler: { async fetch() { return Response.json({ ok: true }); } },
+  });
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls += 1; throw new Error("token endpoint must not be called"); };
+  try {
+    const response = await provider.fetch(new Request(CALLBACK + "?state=" + encodeURIComponent(upstream.state) + "&code=some-code", {
+      headers: { cookie: upstreamCookie },
+    }), env, { waitUntil() {} });
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get("location"), null);
+    assert.equal(calls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

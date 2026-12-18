@@ -590,8 +590,38 @@ Do not convert the shared Bearer secret or source.user_id into Actor identity. T
 5. Missing issuer, audience, signature, delegation, membership, policy, revocation or replay evidence fails closed before any persistence side effect.
 6. Adversarial tests cover cross-Actor, cross-Tenant, cross-Project, expired/revoked delegation, replay and partial dependency failure.
 
-PR #737 contains a separate Draft Cloudflare Access OIDC verifier candidate, but its source is not evidence that the verifier is wired into the active Worker or that live Access configuration exists. The provider-neutral identity contract in this PR remains the boundary until the provider decision and active ingress integration are reconciled. No IdP configuration or secret is assumed.
+PR #737 contains a separate Draft Cloudflare Access OIDC verifier candidate, but its source is not evidence that the verifier is wired into the active Worker or that live Access configuration exists. The user approved Cloudflare Access for SaaS OIDC with One-time PIN (email OTP) as the sole v1 login method on 2026-12-18. PR #737 records that decision and implements the isolated ID-token verifier candidate. This approval selects the upstream identity provider and login method; it does not establish live Access configuration, callback wiring, deployed secrets, or production operation.
 
 ### 21.5 Non-actions
 
 No production credential, Backend database, TenantDirectory binding, OIDC issuer, Worker deployment, Main/default branch or Production resource was changed. Backend PR #2 and Hub PR #81 remain Draft/unmerged. This section records candidate source and CI evidence only; it does not assert end-to-end Actor authentication or production tenant isolation.
+
+## 22. OIDC verifier hardening — exact red/green evidence (2026-12-18)
+
+**PR:** #737 — `feature/access-saas-oidc-contract-20261218`  
+**Current verifier commit:** `d2dd1b800c47b95f5706240790f9ac7691db44fe`  
+**Verifier source blob:** `c50001680a400f0436e97e81f5b4dfd1249787fe`  
+**Regression test blob:** `bcd3d86a8ba8f86667f650ebd84ee0d60b9d9d7c`
+
+### 22.1 Defects reproduced before implementation
+Test-only commit `0014ace2ef311f43b747cc77409539b99c5092c8`, CI run `50374843909`:
+- Multiple audiences were accepted without an `azp` claim binding the token to the configured client. The test failed with `Missing expected rejection`.
+- JWKS size enforcement happened after `response.arrayBuffer()` had already buffered the response. The test confirmed the stream reader was not cancelled after exceeding the cap.
+
+### 22.2 Atomic correction
+Commit `d2dd1b800c47b95f5706240790f9ac7691db44fe`:
+- Audience claim must be either the exact configured string or a non-empty array of valid strings containing the configured audience.
+- When the audience array has more than one entry, `azp` MUST equal the configured audience. Any supplied `azp` must match even for a single audience.
+- JWKS response is consumed incrementally through a stream reader. Cumulative bytes are capped at 64 KiB; crossing the cap cancels the reader and rejects before complete buffering.
+- Added three regression tests: missing `azp` on multi-audience rejection, valid matching `azp`, and oversized JWKS stream cancellation.
+
+### 22.3 Exact verification
+- Red run `50374843909`: expected failure, 2 newly added security tests failed for the reproduced defects; other tests passed.
+- Green run `50374946192`: SUCCESS; Node suite 235 passed / 0 failed; Workers/Vitest suite passed; JavaScript syntax and Wrangler configuration checks passed; npm audit passed.
+- Post-deploy staging smoke was skipped. This is not live OIDC or deployed runtime evidence.
+- Full-history Gitleaks run `50374946608` was still in progress at the last recorded poll; PR-diff scan passed. The full-history gate remains pending until its final conclusion.
+
+### 22.4 Remaining implementation gap
+This commit hardens the standalone token verifier only. The active Worker ingress still authenticates the shared bearer as `service:shared-mcp-bearer` and does not call `verifyAccessIdToken`. The upstream authorization-code callback, state/nonce/PKCE transaction lifecycle, token exchange, OAuth provider application handler, Access app configuration, and live OAuth KV binding remain unimplemented or unverified. Actor-scoped operations must remain fail-closed until these are integrated and tested.
+
+**Status:** verifier hardening verified at exact PR head; active Actor login path remains NOT IMPLEMENTED; live identity configuration UNKNOWN. No merge, deployment, secret mutation, Main or Production change occurred.

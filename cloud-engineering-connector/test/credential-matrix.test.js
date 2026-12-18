@@ -12,8 +12,23 @@ const post = (body, auth) => new Request("https://example.test/mcp", {
   headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "cf-connecting-ip": "203.0.113.10", ...(auth ? { authorization: auth } : {}) },
   body: JSON.stringify(body),
 });
-const call = (name, args = {}, auth = "Bearer " + SECRET) =>
-  post({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, auth);
+const call = (name, args = {}, auth = "Bearer " + SECRET) => {
+  const scopedArgs = ["project_inspect", "read_project_file"].includes(name)
+    ? { tenant_id: "tenant-test", project_id: "project-test", ...args }
+    : args;
+  return post({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: scopedArgs } }, auth);
+};
+const TENANT_DIRECTORY = {
+  idFromName: name => name,
+  get: name => ({
+    async getActiveMembership(input) {
+      return { tenantId: input.tenantId, principalId: input.principalId, membershipId: "test-membership", role: "service-operator", status: "active", version: 1 };
+    },
+    async authorizeProjectAction(input) {
+      return { principalId: input.principalId, tenantId: input.tenantId, projectId: input.projectId, action: input.action, resourceDigest: input.resourceDigest, membershipId: "test-membership", membershipVersion: input.expectedMembershipVersion, policyScopeEpoch: 1, policyRuleVersion: 1, effect: "allow", decisionId: "test-decision", policyVersion: "test-policy-v1" };
+    }
+  })
+};
 
 async function withFetch(impl, fn) {
   const original = globalThis.fetch;
@@ -38,7 +53,7 @@ test("MCP_AUTH_TOKEN absent: 503 for any request body, never 400, no GitHub call
 test("MCP_AUTH_TOKEN invalid or missing bearer: 401, no GitHub call, secret not echoed", async () => {
   await withFetch(() => ghError(200, "x"), async (calls) => {
     for (const auth of [null, "Bearer wrong", "bearer " + SECRET, SECRET, "Bearer "]) {
-      const r = await worker.fetch(call("project_inspect", { owner: "o", repo: "r" }, auth), { MCP_AUTH_TOKEN: SECRET, GITHUB_TOKEN: GH, MCP_RATE_LIMITER: { limit: async () => ({ success: true }) } });
+      const r = await worker.fetch(call("project_inspect", { owner: "o", repo: "r" }, auth), { MCP_AUTH_TOKEN: SECRET, GITHUB_TOKEN: GH, TENANT_DIRECTORY, MCP_RATE_LIMITER: { limit: async () => ({ success: true }) } });
       assert.equal(r.status, 401, String(auth));
       assert.ok(!(await r.text()).includes(SECRET));
     }
@@ -55,7 +70,7 @@ test("GITHUB_TOKEN absent: read is sent unauthenticated and a GitHub 404 is expl
     await withFetch(() => ghError(status, "Not Found"), async (calls) => {
       for (const tool of ["project_inspect", "read_project_file"]) {
         const args = tool === "read_project_file" ? { owner: "mohammadrezayaghoobi123-dev", repo: "Chat-gpt", path: "README.md" } : { owner: "mohammadrezayaghoobi123-dev", repo: "Chat-gpt" };
-        const r = await worker.fetch(call(tool, args), { MCP_AUTH_TOKEN: SECRET, MCP_RATE_LIMITER: { limit: async () => ({ success: true }) } });
+        const r = await worker.fetch(call(tool, args), { MCP_AUTH_TOKEN: SECRET, TENANT_DIRECTORY, MCP_RATE_LIMITER: { limit: async () => ({ success: true }) } });
         const b = await r.json();
         assert.ok(b.result?.isError, JSON.stringify({status:r.status,body:b,tool,statusCode:status}));
         const text = b.result.content[0].text;

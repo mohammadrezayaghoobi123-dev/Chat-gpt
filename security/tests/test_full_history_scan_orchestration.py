@@ -285,7 +285,7 @@ esac
 
     def test_timestamped_positive_commit_count_allows_baseline_validation(self):
         result = self.run_orchestrator(
-            BASELINE_LOG_CONTENT="11:54AM \\x1b[32mINF\\x1b[0m 42 commits scanned.",
+            BASELINE_LOG_CONTENT="11:54AM \x1b[32mINF\x1b[0m 42 commits scanned.",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("GITLEAKS_SCAN_COVERAGE_PARITY commits=42", result.stdout)

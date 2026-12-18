@@ -277,5 +277,14 @@
     "StartColumn": 2,
     "EndLine": 70,
     "EndColumn": 58
+  },
+  {
+    "Commit": "1614dc26851bcf39385309d4883f990a44d75fcd",
+    "File": "docs/security/2026-12-18-worker-access-oidc-integration-execution-ledger.md",
+    "RuleID": "generic-api-key",
+    "StartLine": 155,
+    "StartColumn": 45,
+    "EndLine": 155,
+    "EndColumn": 101
   }
 ]

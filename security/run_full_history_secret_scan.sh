@@ -172,7 +172,7 @@ for item in findings:
 
 for record in safe:
     print("NECESSITY_COORDINATE " + json.dumps(record, sort_keys=True, separators=(",", ":")))
-print(f"NECESSITY_DIAGNOSTIC findings={len(safe)} identity_fields_only=true manifest_verification=NOT_RUN")
+print(f"NECESSITY_DIAGNOSTIC findings={len(safe)} identity_fields_only=true manifest_verification=PENDING")
 PY
 
 "$PYTHON_BIN" "$VALIDATOR_SCRIPT" \
@@ -180,4 +180,4 @@ PY
   --necessity-manifest "security/gitleaks-necessity-manifest.json"
 
 echo "full-history baseline: PASS"
-echo "GITLEAKS_ALLOWLIST_NECESSITY: PASS — reduced scan exactly matches the independent 31-record full-coordinate manifest."
+echo "GITLEAKS_ALLOWLIST_NECESSITY: PASS — reduced scan exactly matches the independent full-coordinate manifest."

@@ -78,6 +78,7 @@ case "${1:-}" in
     ;;
   --necessity-report)
     echo validator-necessity >> "$CALL_LOG"
+    echo VALIDATOR_NECESSITY_INVOKED
     exit "${NECESSITY_VALIDATOR_STATUS:-0}"
     ;;
   *)
@@ -249,6 +250,26 @@ esac
                 self.assert_temp_workspace_cleaned()
 
 
+    def test_manifest_diagnostic_is_pending_until_validator_has_passed(self):
+        result = self.run_orchestrator()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        pending = result.stdout.index("manifest_verification=PENDING")
+        validator = result.stdout.index("VALIDATOR_NECESSITY_INVOKED")
+        success = result.stdout.index("GITLEAKS_ALLOWLIST_NECESSITY: PASS")
+        self.assertLess(pending, validator)
+        self.assertLess(validator, success)
+        self.assertNotIn("manifest_verification=NOT_RUN", result.stdout)
+        self.assertIn(
+            "GITLEAKS_ALLOWLIST_NECESSITY: PASS — reduced scan exactly matches the independent full-coordinate manifest.",
+            result.stdout,
+        )
+        self.assertNotIn("31-record full-coordinate manifest", result.stdout)
+        self.assertEqual(
+            self.calls(),
+            ["gitleaks-baseline", "validator-baseline", "validator-config", "gitleaks-necessity", "validator-necessity"],
+        )
+
+
 class GitleaksNecessityContractTests(unittest.TestCase):
     def test_baseline_report_accepts_only_an_empty_json_array(self):
         self.assertEqual(verify_baseline_report([]), [])
@@ -256,13 +277,13 @@ class GitleaksNecessityContractTests(unittest.TestCase):
         self.assertTrue(verify_baseline_report({}))
         self.assertTrue(verify_baseline_report(None))
 
-    def test_necessity_config_removes_only_the_exact_thirty_one_line_exceptions(self):
+    def test_necessity_config_removes_only_the_exact_thirty_two_line_exceptions(self):
         with (ROOT / ".gitleaks.toml").open("rb") as handle:
             config = tomllib.load(handle)
         reduced = build_necessity_config(config)
         original = config["allowlists"]
         remaining = reduced["allowlists"]
-        self.assertEqual(len(original), 48)
+        self.assertEqual(len(original), 49)
         self.assertEqual(len(remaining), 17)
         removed = {
             entry["description"] for entry in original
@@ -276,7 +297,7 @@ class GitleaksNecessityContractTests(unittest.TestCase):
             reparsed = tomllib.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(reparsed, reduced)
 
-    def test_necessity_report_requires_exactly_thirty_one_unique_full_coordinate_findings(self):
+    def test_necessity_report_requires_exactly_thirty_two_unique_full_coordinate_findings(self):
         manifest = [
             {
                 "Commit": commit,

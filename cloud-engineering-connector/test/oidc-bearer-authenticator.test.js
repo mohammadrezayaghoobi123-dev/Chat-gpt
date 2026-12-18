@@ -100,6 +100,27 @@ test("rejects malformed credentials without making a JWKS request", async () => 
   assert.equal(fetchCalls.length, 0);
 });
 
+test("cancels an oversized JWKS response before buffering it in full", async () => {
+  const { token } = await fixture();
+  let cancelled = false;
+  const authenticator = createOidcBearerAuthenticator({
+    issuer: ISSUER,
+    audience: AUDIENCE,
+    jwksUrl: JWKS_URL,
+    fetchImpl: async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(65_537));
+        controller.close();
+      },
+      cancel() { cancelled = true; },
+    })),
+    cryptoImpl: webcrypto,
+    clock: () => NOW,
+  });
+  await assert.rejects(authenticator.authenticate("Bearer " + await token()), /AUTHENTICATION_FAILED/);
+  assert.equal(cancelled, true);
+});
+
 test("requires pinned HTTPS issuer, audience, and JWKS URL configuration", () => {
   assert.throws(() => createOidcBearerAuthenticator({ issuer: "http://identity.example.test", audience: AUDIENCE, jwksUrl: JWKS_URL }), /OIDC_CONFIGURATION_INVALID/);
   assert.throws(() => createOidcBearerAuthenticator({ issuer: ISSUER, audience: "", jwksUrl: JWKS_URL }), /OIDC_CONFIGURATION_INVALID/);

@@ -208,6 +208,18 @@ test("rejects a signature that does not match the issuer's JWKS key", async () =
   );
 });
 
+test("rejects a JWKS RSA key whose declared algorithm is HMAC", async () => {
+  const value = await fixture();
+  const mismatchedJwk = { ...(await fixture()).jwk, alg: "HS256" };
+  await assert.rejects(
+    verifyAccessIdToken({
+      ...value.options,
+      fetcher: async () => Response.json({ keys: [mismatchedJwk] }),
+    }),
+    /OIDC token rejected/,
+  );
+});
+
 test("rejects multiple audiences when the authorized-party claim is absent", async () => {
   const value = await fixture({ claims: { aud: [AUDIENCE, "another-resource"] } });
   await assert.rejects(verifyAccessIdToken(value.options), /OIDC token rejected/);

@@ -318,7 +318,7 @@ H2 is not complete until automated tests demonstrate:
 
 **H2 status at this revision:** Specified at contract level; implementation, authoritative membership source, role assignment, migration, adversarial test execution, and runtime isolation evidence remain **UNKNOWN / NOT IMPLEMENTED**.
 
-## 14. Acceptance gates
+## 15. Acceptance gates
 
 - **H0 — Trust Model:** two independent identity authorities and threat boundaries approved.
 - **H1 — Protocol Contract:** token claims, audiences, delegation, key rotation, revocation, and error semantics specified.
@@ -329,7 +329,7 @@ H2 is not complete until automated tests demonstrate:
 
 No gate passes by document existence alone. Unknown evidence remains UNKNOWN.
 
-## 15. Current implementation boundary
+## 16. Current implementation boundary
 
 This is a design contract only. At the time of writing:
 - Backend uses one configured `API_TOKEN` Bearer credential for protected Brain routes; the middleware verifies that shared secret but does not establish a distinct Actor/Workload identity or identify the calling service beyond possession of the shared token.
@@ -339,7 +339,7 @@ This is a design contract only. At the time of writing:
 - No identity provider, STS, signing-key custody system, or tenant membership authority has been selected or implemented.
 - No database migration, Main change, Production change, merge, or deployment is authorized by this document.
 
-## 16. Decisions intentionally left open
+## 17. Decisions intentionally left open
 
 The following require evidence and a later explicit decision:
 1. Actor/Workload issuer and federation trust roots.

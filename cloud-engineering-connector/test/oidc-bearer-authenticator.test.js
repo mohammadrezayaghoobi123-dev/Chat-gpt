@@ -110,7 +110,6 @@ test("cancels an oversized JWKS response before buffering it in full", async () 
     fetchImpl: async () => new Response(new ReadableStream({
       start(controller) {
         controller.enqueue(new Uint8Array(65_537));
-        controller.close();
       },
       cancel() { cancelled = true; },
     })),

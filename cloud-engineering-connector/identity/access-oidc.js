@@ -84,12 +84,32 @@ async function loadJwks(jwksUri, fetcher) {
   if (!response || response.status !== 200 || !response.body) reject();
 
   let bytes;
+  const reader = response.body.getReader();
+  const chunks = [];
+  let totalBytes = 0;
   try {
-    bytes = new Uint8Array(await response.arrayBuffer());
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!(value instanceof Uint8Array)) reject();
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_JWKS_BYTES) {
+        await reader.cancel();
+        reject();
+      }
+      chunks.push(value);
+    }
   } catch {
+    try { await reader.cancel(); } catch {}
     reject();
   }
-  if (bytes.byteLength === 0 || bytes.byteLength > MAX_JWKS_BYTES) reject();
+  if (totalBytes === 0) reject();
+  bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
 
   let document;
   try {
@@ -204,10 +224,19 @@ export async function verifyAccessIdToken({
     if (!await verifySignature(header, jwk, signingInput, signature)) reject();
 
     const nowSeconds = Math.floor(nowMs / 1000);
+    const audienceClaimValid =
+      typeof claims.aud === "string"
+        ? claims.aud === audience
+        : Array.isArray(claims.aud) &&
+          claims.aud.length > 0 &&
+          claims.aud.every(value => nonEmpty(value, 256)) &&
+          claims.aud.includes(audience);
+    const multipleAudiences = Array.isArray(claims.aud) && claims.aud.length > 1;
     if (
       claims.iss !== issuer ||
-      !(claims.aud === audience || Array.isArray(claims.aud) && claims.aud.includes(audience)) ||
-      claims.azp !== undefined && claims.azp !== audience ||
+      !audienceClaimValid ||
+      (multipleAudiences && claims.azp !== audience) ||
+      (claims.azp !== undefined && claims.azp !== audience) ||
       claims.nonce !== nonce ||
       !nonEmpty(claims.sub, 256) ||
       !validEmail(claims.email) ||

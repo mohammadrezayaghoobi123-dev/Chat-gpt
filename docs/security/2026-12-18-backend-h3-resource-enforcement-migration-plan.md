@@ -174,3 +174,81 @@ No vendor, default tenant, role assignment, migration execution, Main/Production
 ## 9. H3 disposition
 
 **Current state:** H3 is specified as an ordered, fail-closed implementation plan. It is **not implemented**. Current Backend source still has global SQL paths and a shared Bearer secret. Tenant isolation, ownership reconciliation, identity federation, RLS, and runtime adversarial evidence remain **UNKNOWN / NOT IMPLEMENTED**.
+
+
+## 10. Cross-repository reconciliation — reuse the existing Tenant Directory
+
+**New source discovery (2026-12-18):** The 'Chat-gpt' repository already contains a Tenant Directory and authorization context implementation on 'main@c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b'. Do not create a second membership/policy authority in the Backend.
+
+Inspected source files:
+- 'cloud-engineering-connector/identity/tenant-directory.js'
+- 'cloud-engineering-connector/identity/tenant-context.js'
+- 'cloud-engineering-connector/identity/tenant-directory-adapter.js'
+- 'cloud-engineering-connector/test/tenant-authorization.test.js'
+- 'cloud-engineering-connector/cloudflare-test/tenant-directory.test.js'
+
+### 10.1 Existing contract that can be reused
+
+The current implementation provides:
+- Tenant membership keyed by tenant_id + principal_id, with membership ID, role, status, and monotonic version.
+- Project policy keyed by tenant, project, principal, action, and resource digest.
+- Policy decisions bound to principal, tenant, project, action, resource digest, membership ID/version, policy scope epoch, policy rule version, decision ID, and policy version.
+- Default-deny behavior for missing membership/policy.
+- Membership revocation and stale-membership rejection.
+- Policy scope epochs and append-only Tenant Directory audit events.
+- Tenant-bound adapters that reject a request whose tenant does not match the adapter's selected tenant.
+
+The identity context module also exposes a trust-boundary pattern:
+- resolvePrincipal accepts identity only through a trusted server-side authenticator adapter and returns an opaque principal.
+- resolveTenantContext treats tenant selection only as a selector, then resolves actual membership from the authoritative membership store.
+- authorizeProjectAction asks the policy authority for an exact project/action/resource decision and validates the returned decision bindings.
+
+### 10.2 Critical integration gap — do not overstate reuse
+
+This is **not yet proof of end-to-end Backend enforcement**:
+- The inspected Tenant Directory is a Cloudflare Durable Object implementation in the 'Chat-gpt' repository; its live binding, deployment state, and Backend network access were not established by this source inspection.
+- The Backend currently runs Express + PostgreSQL and has no demonstrated authenticated call path to these adapters.
+- The Backend's current API_TOKEN middleware does not create the opaque principal required by resolvePrincipal.
+- The Tenant Directory adapter is bound to a selected tenant. The Backend must derive the selector from a trusted verified request context and must not treat a caller-provided tenant header/body value as membership proof.
+- Existing project policy decisions do not themselves add tenant/project predicates to Backend SQL. The Backend must still enforce the decision at every data access boundary.
+- The source tests establish behavior of the isolated identity/Directory modules under their test harness; they do not prove deployed connectivity, Backend integration, or production authorization.
+
+### 10.3 Revised H3 target topology
+
+Use one authoritative membership/policy source:
+
+1. **Identity adapter:** Backend verifies a signed Actor/Workload credential through a separately approved authenticator contract. The current shared API_TOKEN is not accepted as Actor identity.
+2. **Principal construction:** Backend creates or obtains a trusted opaque principal using the established resolvePrincipal contract or a formally compatible server-side implementation. Never accept principal IDs directly from request payloads.
+3. **Membership lookup:** Backend calls the existing Tenant Directory membership store through an authenticated, tenant-bound adapter. A missing/unavailable Directory is deny/indeterminate.
+4. **Project authorization:** Backend requests the existing policy authority's decision for an exact action and resource descriptor. Validate every decision binding, including membership version and policy scope epoch.
+5. **DB scope enforcement:** Backend opens a PostgreSQL transaction and applies tenant/project predicates in SQL. The authorization decision is necessary but not sufficient; the DB boundary independently constrains rows.
+6. **Audit correlation:** Backend records decision ID, policy version, membership version, policy scope epoch, authenticated principal, resource/action, and result without logging credentials or sensitive content. Correlate with Tenant Directory audit events using stable request/trace identifiers.
+7. **Revocation/race control:** Define and test how membership or policy revocation between policy evaluation and DB commit is handled. At minimum, the Backend must have a bounded decision freshness contract and a way to reject stale membership/policy versions before committing sensitive writes. If the Directory cannot provide an atomic cross-system transaction, document the residual race and use short-lived decisions plus revalidation; do not claim atomicity across Durable Object and PostgreSQL.
+
+### 10.4 Route-to-policy action mapping to finalize
+
+The following action names are proposals for an explicit cross-repository contract, not claims that these exact action strings are already provisioned:
+
+| Backend route | Proposed policy action | Required SQL scope |
+|---|---|---|
+| POST /api/brain/entries | brain.entry.create | Insert verified tenant/project + principal |
+| GET /api/brain/recent | brain.entry.list | tenant + project/tenant-level scope |
+| GET /api/brain/search | brain.entry.search | Same scope on result and count SQL |
+| GET /api/brain/stats | brain.entry.stats | Same scope on every aggregate |
+| DELETE /api/brain/entries/:id | brain.entry.delete | ID + tenant + project in DELETE predicate |
+| Legacy /memory/* | No allow until explicitly migrated | Disable or isolate; never global fallback |
+
+Tenant-level operations require a separately defined policy action and explicit scope semantics. Do not silently interpret an omitted project as “all projects”.
+
+### 10.5 Revised implementation order
+
+- **H3.0 Contract compatibility:** map Backend identity claims to the existing principal contract; confirm the authenticator implementation and the Directory's live service binding without choosing an IdP.
+- **H3.1 Directory adapter:** implement a Backend-side, authenticated adapter to the existing Directory; contract-test missing binding, timeout, malformed response, wrong tenant, stale membership, and policy epoch mismatch.
+- **H3.2 SQL scope:** add additive PostgreSQL columns/constraints and tenant/project-scoped query helpers; no data backfill until ownership evidence exists.
+- **H3.3 Route cutover:** migrate each canonical route to the exact action + verified decision + scoped SQL predicate; disable legacy global routes.
+- **H3.4 Adversarial integration:** test cross-tenant and cross-project denial across the real Backend + Directory boundary, including revocation races and pooled PostgreSQL connections.
+- **H3.5 Deployment evidence:** only after exact commit, Directory deployment/version, PostgreSQL migration checksum, and end-to-end evidence are tied together.
+
+### 10.6 Revised disposition
+
+The authoritative Tenant/Project membership and policy mechanism is **already represented in source code** in 'Chat-gpt'; it should be reused rather than duplicated. Backend integration, production availability of the Directory, verified Actor/Workload authentication, PostgreSQL tenant columns/predicates, revocation-race handling, and end-to-end isolation remain **NOT IMPLEMENTED / UNKNOWN** until directly verified.

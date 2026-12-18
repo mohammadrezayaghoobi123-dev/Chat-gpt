@@ -1,10 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../worker.js";
-const tenantDirectory={idFromName:name=>name,get:name=>({
- async getActiveMembership(input){return{tenantId:input.tenantId,principalId:input.principalId,membershipId:"test-membership",role:"service-operator",status:"active",version:1}},
- async authorizeProjectAction(input){return{...input,membershipId:"test-membership",membershipVersion:input.expectedMembershipVersion,policyScopeEpoch:1,policyRuleVersion:1,effect:"allow",decisionId:"test-decision",policyVersion:"test-policy-v1"}}
-})};
+import { createAllowTenantDirectory } from "./fixtures/tenant-directory.js";
+const tenantDirectory=createAllowTenantDirectory();
 const env={MCP_AUTH_TOKEN:"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",MCP_RATE_LIMITER:{limit:async()=>({success:true})},TENANT_DIRECTORY:tenantDirectory};
 const req=(path,options={})=>{const headers=new Headers(options.headers);if(path==="/mcp"&&!headers.has("cf-connecting-ip"))headers.set("cf-connecting-ip","203.0.113.10");return new Request("https://example.test"+path,{...options,headers})};
 const rpc=(method,params={},id=1)=>{

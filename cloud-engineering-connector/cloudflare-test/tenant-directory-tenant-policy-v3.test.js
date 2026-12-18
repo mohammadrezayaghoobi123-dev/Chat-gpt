@@ -120,6 +120,51 @@ describe("Tenant Directory tenant-level policy v3", () => {
     const ping = await runInDurableObject(stub, instance => instance.ping());
     expect(ping).toEqual({ ok: true, schemaVersion: 3 });
   });
+  it("atomically disables tenant policies and advances the epoch when membership is revoked", async () => {
+    const tenantId = "tenant-v3-membership-revoke";
+    const principalId = "principal-v3-membership-revoke";
+    const adapters = adaptersFor(tenantId);
+    const keySet = JSON.stringify({ test: "f".repeat(64) });
+    const now = 1_800_100_600_000;
+    await configureDirectory(tenantId, keySet);
+
+    const membership = {
+      principalId, membershipId: "membership-v3-membership-revoke", role: "tenant-member",
+      status: "active", expectedVersion: 0,
+    };
+    await adapters.provisioningStore.upsertMembership({
+      assertion: await createTenantDirectoryAdminAssertion(keySet, "test", {
+        subject: "tenant-directory-provisioner", operation: "upsertMembership",
+        tenantId, projectId: null, nowMs: now, target: membership,
+      }),
+      tenantId, ...membership, now,
+    });
+
+    const resourceDigest = await sha256("membership-revoke-resource");
+    const policy = {
+      principalId, action: "project.create", resourceDigest, effect: "allow",
+      policyVersion: "tenant-policy-revoke-v1", status: "active", expectedVersion: 0,
+    };
+    await adapters.provisioningStore.upsertTenantPolicy({
+      assertion: await adminAssertion(keySet, "upsertTenantPolicy", tenantId, now + 1, policy),
+      tenantId, ...policy, now: now + 1,
+    });
+
+    const revoked = await adapters.provisioningStore.revokeMembership({
+      assertion: await adminAssertion(keySet, "revokeMembership", tenantId, now + 2, {
+        principalId, expectedVersion: 1,
+      }),
+      tenantId, principalId, expectedVersion: 1, now: now + 2,
+    });
+    expect(revoked.affectedTenantPolicyScopes).toEqual([{ action: "project.create", epoch: 2 }]);
+
+    const decision = await adapters.authorizationStore.authorizeTenantAction({
+      tenantId, principalId, action: "project.create", resourceDigest,
+      expectedMembershipVersion: 2,
+    });
+    expect(decision).toMatchObject({ effect: "deny", membershipVersion: 2, policyScopeEpoch: 2 });
+  });
+
   it("atomically disables tenant policies and advances the epoch when membership is suspended", async () => {
     const tenantId = "tenant-v3-membership-suspend";
     const principalId = "principal-v3-membership-suspend";

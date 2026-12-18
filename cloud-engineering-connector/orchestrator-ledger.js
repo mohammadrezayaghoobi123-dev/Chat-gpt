@@ -220,7 +220,7 @@ function hasExpectedValidationRequestIdempotencyStorage(sql) {
     "receipt_jti text not null unique",
     "receipt_sha256 text not null check(length(receipt_sha256) = 64 and receipt_sha256 not glob '*[^0-9a-f]*')",
     "resulting_task_version integer not null check(resulting_task_version > 1)",
-    "result_snapshot_json text not null check(length(trim(result_snapshot_json)) > 0 and json_valid(result_snapshot_json))",
+    "result_snapshot_json text not null check(length(trim(result_snapshot_json)) > 0 and length(cast(result_snapshot_json as blob)) <= 32768 and json_valid(result_snapshot_json))",
     "result_snapshot_sha256 text not null check(length(result_snapshot_sha256) = 64 and result_snapshot_sha256 not glob '*[^0-9a-f]*')",
     "audit_event_id text not null unique",
     "outbox_event_id text not null unique",
@@ -2638,7 +2638,7 @@ export class OrchestratorLedger extends DurableObject {
           tenant_id TEXT NOT NULL CHECK(length(trim(tenant_id)) BETWEEN 1 AND 160),
           project_id TEXT NOT NULL CHECK(length(trim(project_id)) BETWEEN 1 AND 160),
           resulting_task_version INTEGER NOT NULL CHECK(resulting_task_version > 1),
-          result_snapshot_json TEXT NOT NULL CHECK(length(trim(result_snapshot_json)) > 0 AND json_valid(result_snapshot_json)),
+          result_snapshot_json TEXT NOT NULL CHECK(length(trim(result_snapshot_json)) > 0 AND length(CAST(result_snapshot_json AS BLOB)) <= 32768 AND json_valid(result_snapshot_json)),
           result_snapshot_sha256 TEXT NOT NULL CHECK(length(result_snapshot_sha256) = 64 AND result_snapshot_sha256 NOT GLOB '*[^0-9a-f]*'),
           audit_event_id TEXT NOT NULL UNIQUE CHECK(length(trim(audit_event_id)) BETWEEN 1 AND 160),
           outbox_event_id TEXT NOT NULL UNIQUE CHECK(length(trim(outbox_event_id)) BETWEEN 1 AND 160),
@@ -2668,6 +2668,12 @@ export class OrchestratorLedger extends DurableObject {
         BEGIN SELECT RAISE(ABORT, 'validation request idempotency result cannot be replaced'); END
       `);
       sql.exec("CREATE INDEX IF NOT EXISTS orchestrator_validation_request_idempotency_by_task ON orchestrator_validation_request_idempotency(tenant_id, project_id, task_id, created_at)");
+      if (!hasExpectedValidationRequestIdempotencyStorage(sql)) {
+        throw fail(
+          "Schema version 33 requires durable immutable validation request idempotency storage.",
+          "LEDGER_SCHEMA_CORRUPT",
+        );
+      }
       if (!applied) sql.exec(
         "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (33, ?, ?)",
         Date.now(),

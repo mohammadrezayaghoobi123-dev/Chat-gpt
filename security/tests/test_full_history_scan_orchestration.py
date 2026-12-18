@@ -256,7 +256,8 @@ esac
                 result = self.run_orchestrator(BASELINE_LOG_CONTENT=log_content)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertIn("GITLEAKS_SCAN_COVERAGE_INVALID", result.stderr)
-                self.assertNotIn(log_content, result.stdout + result.stderr)
+                if log_content:
+                    self.assertNotIn(log_content, result.stdout + result.stderr)
                 self.assertEqual(self.calls(), ["gitleaks-baseline", "scan-count-validator"])
                 self.assert_temp_workspace_cleaned()
 

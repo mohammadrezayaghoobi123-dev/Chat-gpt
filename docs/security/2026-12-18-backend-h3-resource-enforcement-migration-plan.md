@@ -470,3 +470,38 @@ The two test-only synthetic `SECRET` fixtures remain subject to a repository-wid
 The new run confirms that the scanner's merge-coverage and fail-closed test machinery pass on this commit, while the repository's historical secret baseline remains unresolved. It does not establish that the 16 values are all harmless, and it does not establish a newly introduced leak in this documentation-only commit.
 
 No allowlist, suppression, ignore rule, or baseline exception was added. The PR remains Draft and unmerged. This scan does not authorize merge, deployment, or a production migration.
+
+## 19. OIDC optional-email implementation and exact-head verification (2026-12-18)
+
+**Implementation commit:** `54ed0f8d54cc1a7dbc2533ca5247babbe80b1966`.  
+**Current PR head:** `2e3bf5e29604e11cf0edcf5d9352dc31ec3130f2` (includes the implementation, tests, and semver dependency repair).
+
+### 19.1 Identity behavior repaired
+
+- OIDC principal identity is derived from verified `issuer + subject`; email is optional profile metadata and is not an authentication or authorization gate.
+- Any OIDC marker (`issuer`, `subject`, `email`, or `emailVerified`) enters the OIDC validation branch. Partial OIDC claims cannot fall through to the Service Principal branch.
+- A non-empty subject and canonical HTTPS issuer remain mandatory.
+- Tests cover absent email, unverified email, stable identity across email changes, distinct subjects, and rejection of partial OIDC claims.
+
+### 19.2 Exact-head CI evidence
+
+Workflow run `50367374295` on exact head `2e3bf5e29604e11cf0edcf5d9352dc31ec3130f2`: **SUCCESS**.
+- `npm audit --audit-level=moderate`: SUCCESS after pinning semver 7.8.6 (commit `2e3bf5e29604e11cf0edcf5d9352dc31ec3130f2`).
+- Node test runner: 222 passed, 0 failed.
+- Vitest: 26 files passed; 191 tests passed.
+- JavaScript syntax and Wrangler configuration checks: SUCCESS.
+- OIDC optional-email, unverified-email, and partial-claims tests passed (test IDs 64–66).
+- Post-deploy staging smoke: SKIPPED; no deployment occurred.
+
+### 19.3 Remaining independent security gate
+
+Full-history scan run `50367374246`: **FAILED** at the historical baseline gate.
+- 10,507 reachable commits; 238 merges; 237 eligible merge resolutions.
+- Merge-resolution coverage completed: 238 covered, 0 unsupported, 0 unscanned.
+- Gitleaks scanned 10,159 commits and emitted the same 16 historical `generic-api-key` findings; 0 malformed and 0 truncated identities.
+- PR diff scan and all preceding scanner/coverage/orchestration test groups passed.
+- No allowlist, suppression, ignore rule, or baseline exception was added.
+
+### 19.4 Security boundary / interpretation
+
+This implementation changes how an already trusted authenticator's OIDC claims are mapped to a stable Actor ID. It does **not** implement or prove JWT/JWKS verification, upstream interactive OIDC login, token exchange, Actor delegation, live Tenant Directory connectivity, or Backend PostgreSQL tenant isolation. Those remain separate gates. PR #736 remains Draft/open/unmerged; no Main/Production write, migration, or deployment occurred.

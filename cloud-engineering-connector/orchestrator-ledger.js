@@ -214,7 +214,7 @@ function hasExpectedValidationRequestIdempotencyStorage(sql) {
     "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_validation_request_idempotency'",
   ).toArray()[0];
   const definition = typeof table?.sql === "string"
-    ? table.sql.replace(/\\s+/g, " ").trim().toLowerCase()
+    ? table.sql.replace(/\s+/g, " ").trim().toLowerCase()
     : "";
   const requiredColumns = [
     "principal_id text not null check(length(trim(principal_id)) between 1 and 160)",
@@ -266,7 +266,7 @@ function hasExpectedValidationRequestIdempotencyStorage(sql) {
   if (triggers.length !== triggerRequirements.size) return false;
   for (const trigger of triggers) {
     const triggerSql = typeof trigger.sql === "string"
-      ? trigger.sql.replace(/\\s+/g, " ").trim().toLowerCase()
+      ? trigger.sql.replace(/\s+/g, " ").trim().toLowerCase()
       : "";
     const required = triggerRequirements.get(trigger.name);
     if (!required || required.some(fragment => !triggerSql.includes(fragment))) return false;
@@ -276,7 +276,7 @@ function hasExpectedValidationRequestIdempotencyStorage(sql) {
     "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_validation_request_idempotency_by_task'",
   ).toArray()[0];
   const indexSql = typeof index?.sql === "string"
-    ? index.sql.replace(/\\s+/g, " ").trim().toLowerCase()
+    ? index.sql.replace(/\s+/g, " ").trim().toLowerCase()
     : "";
   return indexSql ===
     "create index orchestrator_validation_request_idempotency_by_task " +

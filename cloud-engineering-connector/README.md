@@ -10,7 +10,7 @@ A cloud-hosted MCP connector for rigorous software engineering: repository inspe
 - **Safe autonomy:** code changes go to a new `assistant/*` branch and a **draft pull request**. The connector must never write to `main` or merge automatically.
 - **Least privilege:** credentials are cloud secrets, never source files. Use a fine-grained token limited to the intended repository.
 - **Bounded changes:** maximum 12 files and 500 KB per proposal; workflow files, environment files, credential directories, and private keys are blocked.
-- **Fail closed:** MCP bearer authentication is mandatory unless an explicit public read-only mode is enabled; production configuration should keep authentication required.
+- **Fail closed:** MCP bearer authentication is mandatory unless an explicit public read-only mode is enabled. Unauthenticated public mode exposes only static `engineering_standards` and `architecture_review` guidance; repository-backed `project_inspect` and `read_project_file` require authentication. The current shared bearer is service authentication, not per-Actor or tenant/project authorization; production configuration should keep authentication required.
 
 ## MCP tools
 

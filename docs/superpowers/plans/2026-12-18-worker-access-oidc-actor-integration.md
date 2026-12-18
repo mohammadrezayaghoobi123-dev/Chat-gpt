@@ -143,12 +143,12 @@
 - Create: `docs/security/2026-12-18-worker-access-oidc-integration-evidence.md`
 - Modify: PR body / implementation handoff only after evidence is collected.
 
-- [ ] Add a traceability matrix from each security invariant to its test name, source file, commit, and CI run.
-- [ ] Run adversarial tests for state replay, nonce mismatch, PKCE downgrade, issuer/audience confusion, JWT algorithm/key confusion, JWKS redirect/oversize, missing optional email, forged Actor props, service-token-to-Actor confusion, cross-tenant reads, and GitHub-call-before-authorization.
-- [ ] Verify no Access client secret, OAuth client secret, token, nonce, verifier, or test secret was committed.
-- [ ] Run full-history Gitleaks without adding suppressions or necessity exceptions; report historical findings separately from PR-diff findings.
-- [ ] Keep all PRs Draft/unmerged. Do not configure live Access, create secrets, deploy, or change Production.
-- [ ] Report supported, rejected, disputed, and unknown outcomes separately; do not call unknown/live integration pass or fail.
+- [x] Add a traceability matrix from each security invariant to its test name, source file, commit, and CI run (`docs/security/2026-12-18-worker-access-oidc-integration-evidence.md`).
+- [x] Run adversarial tests for state replay, nonce mismatch, PKCE downgrade, issuer/audience confusion, JWT algorithm/key confusion, JWKS redirect/oversize, missing optional email, forged Actor props, service-token-to-Actor confusion, cross-tenant reads, and GitHub-call-before-authorization. Added final Actor scope test: `mcp:write` and `offline_access` rejected; initial CI red (`50385243304`, 268/269) exposed production allowlist defect; corrected to `mcp:read` only and exact-head CI green (`50385473695`, 269/269).
+- [x] PR-diff Gitleaks passed with 30 commits scanned and no leaks (`50385479004`); no Access secret, OAuth client secret, token, nonce, or verifier was added. Full-history scan reports 17 baseline findings outside PR diff; see evidence matrix.
+- [x] Ran full-history Gitleaks without suppressions or necessity exceptions (`50385479004`): 10,255 commits, 17 baseline findings, malformed=0, truncated=0. This job remains failed on baseline findings; PR-diff scan passed. Findings are not yet individually adjudicated.
+- [x] PR #744 remains Draft/open; no PR merged, no Access app configured, no secret created, no deploy or Production change.
+- [x] Supported/rejected/disputed/unknown outcomes and live activation gate recorded in the evidence matrix.
 
 ## Execution Order and Branch Hygiene
 

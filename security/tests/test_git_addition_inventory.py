@@ -59,13 +59,47 @@ class GitAdditionInventoryTests(unittest.TestCase):
         self.assertEqual(inventory["reachable_non_merge_commit_count"], 2)
         self.assertEqual(inventory["eligible_text_diff_commit_count"], 2)
 
-    def test_non_deleted_binary_change_fails_closed_until_archive_classification(self):
+    def test_non_archive_binary_change_is_excluded_like_gitleaks(self):
         (self.repo / "source.txt").write_text("ordinary text\n", encoding="utf-8")
         self.commit("initial text")
         (self.repo / "binary.bin").write_bytes(b"\x00\x01\x02\xff")
-        self.commit("binary change")
-        with self.assertRaisesRegex(RuntimeError, "binary diff requires archive classification"):
-            build_inventory(self.repo)
+        self.commit("non-archive binary change")
+
+        inventory = build_inventory(self.repo)
+        self.assertEqual(inventory["reachable_non_merge_commit_count"], 2)
+        self.assertEqual(inventory["eligible_text_diff_commit_count"], 1)
+
+    def test_binary_archive_path_is_counted_like_gitleaks(self):
+        (self.repo / "source.txt").write_text("ordinary text\n", encoding="utf-8")
+        self.commit("initial text")
+        (self.repo / "payload.zip").write_bytes(b"\x00\x01\x02\xff")
+        self.commit("archive path addition")
+
+        inventory = build_inventory(self.repo)
+        self.assertEqual(inventory["reachable_non_merge_commit_count"], 2)
+        self.assertEqual(inventory["eligible_text_diff_commit_count"], 2)
+
+    def test_compressed_tar_archive_path_is_counted(self):
+        (self.repo / "source.txt").write_text("ordinary text\n", encoding="utf-8")
+        self.commit("initial text")
+        (self.repo / "payload.TAR.GZ").write_bytes(b"\x00\x01\x02\xff")
+        self.commit("compressed archive path addition")
+
+        inventory = build_inventory(self.repo)
+        self.assertEqual(inventory["reachable_non_merge_commit_count"], 2)
+        self.assertEqual(inventory["eligible_text_diff_commit_count"], 2)
+
+    def test_lzip_extension_uses_exact_suffix_matching(self):
+        (self.repo / "source.txt").write_text("ordinary text\n", encoding="utf-8")
+        self.commit("initial text")
+        (self.repo / "payload.lz").write_bytes(b"\x00\x01\x02\xff")
+        self.commit("lzip path addition")
+        (self.repo / "not-really.lz.extra").write_bytes(b"\x00\x01\x02\xff")
+        self.commit("non-archive suffix addition")
+
+        inventory = build_inventory(self.repo)
+        self.assertEqual(inventory["reachable_non_merge_commit_count"], 3)
+        self.assertEqual(inventory["eligible_text_diff_commit_count"], 2)
 
     def test_inventory_includes_commits_reachable_only_from_another_ref(self):
         (self.repo / "root.txt").write_text("root\n", encoding="utf-8")

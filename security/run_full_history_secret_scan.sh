@@ -14,15 +14,17 @@ baseline_log="$workspace/gitleaks-baseline.log"
 # legacy allowlist matrix and must not be reported as a necessity proof.
 trap 'rm -rf "$workspace"' EXIT
 
-if "$GITLEAKS_BIN" git --config .gitleaks.toml --redact --exit-code 2 \
+if "$GITLEAKS_BIN" git --config .gitleaks.toml --max-archive-depth 0 --redact --exit-code 2 \
   --report-format json --report-path "$full_report" --log-opts="--all" . >"$baseline_log" 2>&1; then
   baseline_status=0
 else
   baseline_status=$?
 fi
 
-# Gitleaks v8.30.1 can report "no leaks found" and exit 0 after its internal
-# git-log stream aborts before scanning any commits. Never trust exit 0 alone:
+# Gitleaks v8.30.1 is explicitly run with --max-archive-depth 0. Archive
+# contents are therefore outside this scan's scope. It can also report "no
+# leaks found" and exit 0 after its internal git-log stream aborts before
+# scanning any commits. Never trust exit 0 alone:
 # require exactly one positive scan-count record. Keep the raw diagnostic stream
 # inside the private temporary workspace and never echo or upload it.
 if [ "$baseline_status" -eq 0 ]; then

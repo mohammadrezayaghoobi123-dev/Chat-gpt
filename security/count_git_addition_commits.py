@@ -177,8 +177,12 @@ def main() -> int:
             f"eligible={inventory['eligible_text_diff_commit_count']}"
         )
         return 0
-    except (OSError, ValueError, RuntimeError) as exc:
-        print(f"GIT_SCANNABLE_INVENTORY_INVALID reason={type(exc).__name__}", file=sys.stderr)
+    except RuntimeError as exc:
+        # RuntimeError messages in this module are fixed, non-sensitive classifications.
+        print(f"GIT_SCANNABLE_INVENTORY_INVALID reason={str(exc).replace(chr(32), chr(95))}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError):
+        print("GIT_SCANNABLE_INVENTORY_INVALID reason=non_runtime_error", file=sys.stderr)
         return 1
 
 

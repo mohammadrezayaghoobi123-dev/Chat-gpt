@@ -136,7 +136,7 @@ function hasExpectedValidationReceiptStorage(sql) {
   if (tableRows.length !== tableRequirements.size) return false;
   for (const row of tableRows) {
     const definition = typeof row.sql === "string"
-      ? row.sql.replace(/\\s+/g, " ").trim().toLowerCase()
+      ? row.sql.replace(/\s+/g, " ").trim().toLowerCase()
       : "";
     const required = tableRequirements.get(row.name);
     if (!required || required.some(fragment => !definition.includes(fragment))) return false;
@@ -199,7 +199,7 @@ function hasExpectedValidationReceiptStorage(sql) {
   if (triggerRows.length !== triggerRequirements.size) return false;
   for (const row of triggerRows) {
     const definition = typeof row.sql === "string"
-      ? row.sql.replace(/\\s+/g, " ").trim().toLowerCase()
+      ? row.sql.replace(/\s+/g, " ").trim().toLowerCase()
       : "";
     const required = triggerRequirements.get(row.name);
     if (!required || required.some(fragment => !definition.includes(fragment))) return false;

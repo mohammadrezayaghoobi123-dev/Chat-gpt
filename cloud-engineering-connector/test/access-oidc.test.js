@@ -51,9 +51,11 @@ async function fixture(overrides = {}) {
     assert.equal(url, jwksUri);
     return Response.json({ keys: overrides.jwks || [jwk] });
   };
+  const privateJwk = await webcrypto.subtle.exportKey("jwk", pair.privateKey);
   return {
     token,
     jwk,
+    privateJwk,
     jwksUri,
     fetcher,
     options: {
@@ -179,6 +181,63 @@ test("rejects an unsupported signing algorithm before accepting claims", async (
   const value = await fixture({ header: { alg: "none" } });
   await assert.rejects(verifyAccessIdToken(value.options), /OIDC token rejected/);
 });
+
+test("rejects remote key references and unsupported critical JWT header extensions", async () => {
+  for (const header of [
+    { jku: "https://attacker.example/jwks.json" },
+    { x5u: "https://attacker.example/cert.pem" },
+    { crit: ["b64"], b64: false },
+  ]) {
+    const value = await fixture({ header });
+    await assert.rejects(verifyAccessIdToken(value.options), /OIDC token rejected/);
+  }
+});
+
+test("rejects duplicate matching JWKS signing keys instead of selecting the first", async () => {
+  const value = await fixture();
+  await assert.rejects(
+    verifyAccessIdToken({
+      ...value.options,
+      fetcher: async () => Response.json({ keys: [value.jwk, { ...value.jwk }] }),
+    }),
+    /OIDC token rejected/,
+  );
+});
+
+test("rejects JWKS keys with private or remote key material", async () => {
+  const value = await fixture();
+  const privateKey = { ...value.jwk, d: value.privateJwk.d };
+  await assert.rejects(
+    verifyAccessIdToken({
+      ...value.options,
+      fetcher: async () => Response.json({ keys: [privateKey] }),
+    }),
+    /OIDC token rejected/,
+  );
+  const remoteKey = { ...value.jwk, x5u: "https://attacker.example/key.pem" };
+  await assert.rejects(
+    verifyAccessIdToken({
+      ...value.options,
+      fetcher: async () => Response.json({ keys: [remoteKey] }),
+    }),
+    /OIDC token rejected/,
+  );
+});
+
+test("requires the JWKS endpoint to return an application/json representation", async () => {
+  const value = await fixture();
+  await assert.rejects(
+    verifyAccessIdToken({
+      ...value.options,
+      fetcher: async () => new Response(JSON.stringify({ keys: [value.jwk] }), {
+        status: 200,
+        headers: { "content-type": "text/plain" },
+      }),
+    }),
+    /OIDC token rejected/,
+  );
+});
+
 
 test("rejects a token when the JWKS endpoint is unavailable or malformed", async () => {
   const value = await fixture();

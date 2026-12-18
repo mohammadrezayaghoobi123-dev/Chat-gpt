@@ -110,6 +110,41 @@ All four failed with `OIDC token rejected`; 244 tests passed and 4 failed.
 
 **Metadata rule:** A valid email is retained as optional profile metadata. Missing or malformed email is omitted without invalidating issuer+subject. `email_verified` is retained only when it is a boolean; false is metadata, not an authentication failure. The verifier continues to enforce signature, issuer, subject, audience, nonce, `exp`, `iat`, optional `nbf`, RS256/ES256 allowlisting, multi-audience `azp`, bounded JWKS streaming (64 KiB), and `redirect: "error"`.
 
+## Task 4 — Access SaaS OIDC upstream authorization transaction
+
+**Status:** COMPLETE (code and automated verification; live Access configuration remains unverified)
+
+**Commits / implementation**
+- Added `identity/access-upstream.js`: explicit consent, browser-bound transactions, PKCE S256, bounded token response, explicit token endpoint client-auth method, ID-token verification, stable colon-free OAuth user ID, encrypted identity props.
+- Updated `identity/oauth-provider.js`: shared provider-options factory, explicit `scopesSupported`, application-owned default handler, exported `getOAuthApi(options, env)` usage.
+- Test suite: `test/access-upstream.test.js`.
+
+**RED / integration debugging**
+- CI run `50381273536` failed the new consent/callback route tests while the provider still had its unavailable `/authorize` handler.
+- First implementation CI exposed that the test KV adapter did not implement the v1.4.0 `get(key, { type: "json" })` contract. The test fixture was corrected; production code was not weakened.
+- A separate test verified the OAuth provider package's actual API contract and exposed that v1.4.0 has both an instance `OAuthProvider.getOAuthApi(env)` and exported `getOAuthApi(options, env)`; this integration deliberately uses the exported helper.
+
+**GREEN:** Exact-head CI run `50382291526`:
+- Node tests: 258 passed, 0 failed.
+- Workers/Vitest: passed.
+- `npm audit --audit-level=moderate`: passed.
+- JavaScript syntax and Wrangler configuration checks: passed.
+- Production and Staging Wrangler dry-runs: passed.
+- Staging smoke: skipped; no live deployment claimed.
+
+**Security behavior exercised**
+- Missing Access config returns 503 with `Cache-Control: no-store`.
+- Exact registered client redirect URI is validated before consent.
+- OAuth client consent is explicit; deny redirects only to the stored registered URI.
+- Nonce and PKCE verifier are held in the OAuth provider's encrypted, browser-bound, single-use upstream transaction; state replay and cookie mismatch fail.
+- Authorization URL uses configured endpoint/client/callback, `openid email`, random nonce, and PKCE S256.
+- Callback rejects OAuth errors, missing code, replayed/mismatched state, malformed transaction data, and missing ID token before authorization completion.
+- Both explicitly configured token endpoint methods are tested: `client_secret_post` and `client_secret_basic`; there is no default method.
+- Valid callback test signs an RS256 ID token and verifies the token exchange, issuer, audience, nonce, JWKS, and redirect back to the registered client.
+- OAuth user ID is `oidc-v1-<sha256>`, with issuer+subject and optional email stored in encrypted OAuth props; `completeAuthorization` is called only after ID-token verification.
+
+**Configuration boundary:** The code requires explicit `ACCESS_OIDC_TOKEN_AUTH_METHOD` and exact Access issuer/authorization/token/JWKS/client/callback configuration. The actual method and endpoints from a live Access SaaS application have not been supplied or verified. No Access app, client secret, KV binding, or Cloudflare configuration was changed.
+
 ## Remaining tasks
 
 - Task 3: Align the Access ID-token verifier with the approved optional-email identity contract.

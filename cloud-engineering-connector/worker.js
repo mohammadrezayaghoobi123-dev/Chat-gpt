@@ -76,8 +76,8 @@ async function github(env,path,options={}){const {maxResponseBytes,...fetchOptio
 const ALLOWED_REPOSITORY="mohammadrezayaghoobi123-dev/Chat-gpt";
 function repoPath(owner,repo){if(!validSlug(owner)||!validSlug(repo))throw new Error("Invalid GitHub owner or repository name.");if((owner+"/"+repo).toLowerCase()!==ALLOWED_REPOSITORY.toLowerCase())throw new Error("Repository is not in the connector allowlist.");return"/repos/"+encodeURIComponent("mohammadrezayaghoobi123-dev")+"/"+encodeURIComponent("Chat-gpt")}
 function decodeBase64Utf8(value){const binary=atob(value.replace(/\n/g,""));return new TextDecoder("utf-8",{fatal:true}).decode(Uint8Array.from(binary,c=>c.charCodeAt(0)))}
-async function authorizeProjectRead(args,env,principal,resource){
- if(!principal||principal.authenticated!==true)throw new Error("Repository reads require an authenticated principal.");
+async function authorizeTenantProjectAction(args,env,principal,action,resource){
+ if(!principal||principal.authenticated!==true)throw new Error("Project actions require an authenticated principal.");
  const directory=createTenantDirectoryAdapters(env.TENANT_DIRECTORY,args.tenant_id);
  const tenantContext=await resolveTenantContext({
   principal,
@@ -88,15 +88,18 @@ async function authorizeProjectRead(args,env,principal,resource){
   principal,
   tenantContext,
   projectSelector:args.project_id,
-  action:"project.read",
+  action,
   resource,
   authorizationStore:directory.authorizationStore,
  });
 }
+function authorizationSummary(authorization){
+ return{decision_id:authorization.decisionId,policy_version:authorization.policyVersion,policy_scope_epoch:authorization.policyScopeEpoch};
+}
 async function projectInspect(args,env,principal){
  const base=repoPath(args.owner,args.repo);
  if(args.branch&&!validBranchName(args.branch))throw new Error("Invalid branch name.");
- const authorization=await authorizeProjectRead(args,env,principal,{
+ const authorization=await authorizeTenantProjectAction(args,env,principal,"project.read",{
   repository:args.owner+"/"+args.repo,
   operation:"inspect",
   branch:args.branch||null,
@@ -107,7 +110,7 @@ async function projectInspect(args,env,principal){
  const ref=await github(env,base+"/commits/"+encodeURIComponent(branch).replace(/%2F/g,"/"));
  const tree=await github(env,base+"/git/trees/"+encodeURIComponent(ref.commit.tree.sha)+"?recursive=1");
  const files=(tree.tree||[]).filter(x=>x.type==="blob");
- return{repository:repo.full_name,visibility:repo.private?"private":"public",default_branch:repo.default_branch,inspected_branch:branch,latest_commit:{sha:ref.sha,message:ref.commit.message,date:ref.commit.committer?.date},tree_truncated:Boolean(tree.truncated),files:files.slice(0,500).map(x=>({path:x.path,size:x.size})),file_count_returned:Math.min(500,files.length),authorization:{decision_id:authorization.decisionId,policy_version:authorization.policyVersion,policy_scope_epoch:authorization.policyScopeEpoch},note:"Repository metadata is observed data; architectural conclusions must be grounded in returned files and explicit assumptions."}
+ return{repository:repo.full_name,visibility:repo.private?"private":"public",default_branch:repo.default_branch,inspected_branch:branch,latest_commit:{sha:ref.sha,message:ref.commit.message,date:ref.commit.committer?.date},tree_truncated:Boolean(tree.truncated),files:files.slice(0,500).map(x=>({path:x.path,size:x.size})),file_count_returned:Math.min(500,files.length),authorization:authorizationSummary(authorization),note:"Repository metadata is observed data; architectural conclusions must be grounded in returned files and explicit assumptions."}
 }
 async function readProjectFile(args,env,principal){
  const base=repoPath(args.owner,args.repo);
@@ -158,27 +161,13 @@ async function createChangePr(args,env,principal){
  const baseBranch=args.base_branch;
  if(!validBranchName(baseBranch))throw new Error("Invalid base branch.");
 
- // Resolve the service principal's active tenant membership and exact project
- // policy before the first GitHub API request. Missing identity, membership,
- // directory binding, or policy is a hard deny.
- const directory=createTenantDirectoryAdapters(env.TENANT_DIRECTORY,args.tenant_id);
- const tenantContext=await resolveTenantContext({
-  principal,
-  tenantSelector:args.tenant_id,
-  membershipStore:directory.membershipStore,
- });
- const authorization=await authorizeProjectAction({
-  principal,
-  tenantContext,
-  projectSelector:args.project_id,
-  action:"project.create_pr",
-  resource:{
-   repository:args.owner+"/"+args.repo,
-   baseBranch,
-   title:safeTitle,
-   files:fileResources,
-  },
-  authorizationStore:directory.authorizationStore,
+ // Enforce the same Tenant Directory membership and project-policy boundary
+ // used by repository reads before the first GitHub side effect.
+ const authorization=await authorizeTenantProjectAction(args,env,principal,"project.create_pr",{
+  repository:args.owner+"/"+args.repo,
+  baseBranch,
+  title:safeTitle,
+  files:fileResources,
  });
 
  const repo=await github(env,base);

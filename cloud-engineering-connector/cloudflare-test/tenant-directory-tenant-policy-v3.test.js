@@ -120,6 +120,52 @@ describe("Tenant Directory tenant-level policy v3", () => {
     const ping = await runInDurableObject(stub, instance => instance.ping());
     expect(ping).toEqual({ ok: true, schemaVersion: 3 });
   });
+  it("persists a tenant policy and authorizes its exact resource digest", async () => {
+    const tenantId = "tenant-v3-policy-write";
+    const principalId = "principal-v3-policy-write";
+    const adapters = adaptersFor(tenantId);
+    const keySet = JSON.stringify({ test: "d".repeat(64) });
+    const now = 1_800_100_400_000;
+    await configureDirectory(tenantId, keySet);
+
+    const membership = {
+      principalId, membershipId: "membership-v3-policy-write", role: "tenant-member",
+      status: "active", expectedVersion: 0,
+    };
+    await adapters.provisioningStore.upsertMembership({
+      assertion: await createTenantDirectoryAdminAssertion(keySet, "test", {
+        subject: "tenant-directory-provisioner", operation: "upsertMembership",
+        tenantId, projectId: null, nowMs: now, target: membership,
+      }),
+      tenantId, ...membership, now,
+    });
+
+    const resourceDigest = await sha256('{"operation":"create","schema":"mb.resource.v1","type":"project_create_request"}');
+    const target = {
+      principalId, action: "project.create", resourceDigest, effect: "allow",
+      policyVersion: "tenant-policy-v1", status: "active", expectedVersion: 0,
+    };
+    const saved = await adapters.provisioningStore.upsertTenantPolicy({
+      assertion: await adminAssertion(keySet, "upsertTenantPolicy", tenantId, now + 1, target),
+      tenantId, ...target, now: now + 1,
+    });
+    expect(saved).toMatchObject({
+      tenantId, principalId, action: "project.create", resourceDigest,
+      effect: "allow", policyVersion: "tenant-policy-v1", version: 1,
+      policyScopeEpoch: 1,
+    });
+
+    const decision = await adapters.authorizationStore.authorizeTenantAction({
+      tenantId, principalId, action: "project.create", resourceDigest,
+      expectedMembershipVersion: 1,
+    });
+    expect(decision).toMatchObject({
+      effect: "allow", decisionId: saved.decisionId,
+      policyVersion: "tenant-policy-v1", policyRuleVersion: 1,
+      policyScopeEpoch: 1,
+    });
+  });
+
   it("creates a tenant-bound admin assertion for tenant policy provisioning", async () => {
     const tenantId = "tenant-v3-provisioning-assertion";
     const keySet = JSON.stringify({ test: "c".repeat(64) });

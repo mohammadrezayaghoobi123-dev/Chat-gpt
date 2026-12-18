@@ -101,7 +101,7 @@ async function projectInspect(args,env,principal){
  const base=repoPath(args.owner,args.repo);
  if(args.branch&&!validBranchName(args.branch))throw new Error("Invalid branch name.");
  const {authorization}=await authorizeTenantProjectAction(args,env,principal,{action:"project.read",resource:{
-  repository:args.owner+"/"+args.repo,
+  repository:ALLOWED_REPOSITORY,
   operation:"inspect",
   branch:args.branch||null,
  }});
@@ -117,7 +117,7 @@ async function readProjectFile(args,env,principal){
  const base=repoPath(args.owner,args.repo);
  validatePath(args.path);
  const {authorization}=await authorizeTenantProjectAction(args,env,principal,{action:"project.read",resource:{
-  repository:args.owner+"/"+args.repo,
+  repository:ALLOWED_REPOSITORY,
   operation:"read_file",
   path:args.path,
   ref:args.ref||null,
@@ -131,7 +131,7 @@ async function readProjectFile(args,env,principal){
  const actualBytes=new TextEncoder().encode(content).byteLength;
  if(actualBytes>MAX_READ_FILE_BYTES)throw new Error("Decoded file exceeds the maximum readable size of "+MAX_READ_FILE_BYTES+" bytes.");
  if(actualBytes!==file.size)throw new Error("File size metadata does not match decoded content; refusing to return potentially inconsistent data.");
- return{repository:args.owner+"/"+args.repo,path:file.path,ref:args.ref||"default branch",size:actualBytes,authorization:authorizationSummary(authorization),content};
+ return{repository:ALLOWED_REPOSITORY,path:file.path,ref:args.ref||"default branch",size:actualBytes,authorization:authorizationSummary(authorization),content};
 }
 function architectureReview(args){return{status:"review_framework_generated_not_independently_verified",project_goal:args.project_goal,proposed_change:args.proposed_change,supplied_architecture:args.architecture_summary||null,constraints:Array.isArray(args.constraints)?args.constraints:[],required_review:[{area:"Requirements",questions:["Are functional and non-functional requirements explicit?","What is out of scope?","What acceptance criteria make success testable?"]},{area:"Architecture",questions:["Are module boundaries and ownership explicit?","Are contracts, data flows, and failure modes defined?","Were simpler alternatives compared?"]},{area:"Correctness",questions:["What invariants must hold?","What edge cases and concurrency conditions exist?","What evidence supports key design claims?"]},{area:"Security and privacy",questions:["Are secrets excluded from code and logs?","Are permissions least-privilege?","Are untrusted inputs validated and external calls bounded?"]},{area:"Reliability and operations",questions:["What are timeout, retry, idempotency, and rollback behaviors?","What resource limits and observability signals exist?","What happens when dependencies fail?"]},{area:"Testing",questions:["Are unit, integration, regression, and negative tests defined?","Which tests were actually executed?","Are results and environment recorded?"]},{area:"Evidence quality",questions:["Separate observed facts from assumptions and hypotheses.","Use primary documentation or reproducible test results for material claims.","Record counter-evidence and unresolved questions."]}],mandatory_output_sections:["Decision and rationale","Known facts with sources","Assumptions","Options and trade-offs","Architecture and interfaces","Threats and failure modes","Test plan","Rollback plan","Open questions","Verification status"],rule:"Do not mark anything verified unless a cited source or an actually executed test supports it."}}
 async function sha256Hex(value) {
@@ -165,7 +165,7 @@ async function createChangePr(args,env,principal){
  // Enforce the same Tenant Directory membership and project-policy boundary
  // used by repository reads before the first GitHub side effect.
  const {authorization,tenantContext}=await authorizeTenantProjectAction(args,env,principal,{action:"project.create_pr",resource:{
-  repository:args.owner+"/"+args.repo,
+  repository:ALLOWED_REPOSITORY,
   baseBranch,
   title:safeTitle,
   files:fileResources,

@@ -155,7 +155,7 @@ describe("OrchestratorLedger validation request idempotency schema v33", () => {
       expect(() => insertIdempotencyResult(sql, {
         idempotency_key_sha256: KEY_DIGEST,
         receipt_jti: "mbv-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-      })).toThrow();
+      })).toThrow(/UNIQUE constraint failed/);
       expect(sql.exec(
         "SELECT result_snapshot_json, audit_event_id, outbox_event_id " +
           "FROM orchestrator_validation_request_idempotency WHERE idempotency_key_sha256 = ?",

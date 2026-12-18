@@ -112,3 +112,39 @@ Independent reproduction performed without printing any credential-like matched 
 **Classification:** `PROVEN RULE SELF-MATCH / PUBLIC RULE FINGERPRINT / NOT A CREDENTIAL`.
 
 **Residual control:** The finding remains visible in the historical record. The exception is accepted only because the exact source line and rule fingerprint were independently reproduced. The allowlist-integrity validator binds the exception to the exact historical source line; exact-head CI evidence is recorded separately and must not be generalized to later SHAs.
+
+
+## Reachable Git archive-content scanner — 2026-12-18
+
+**Implementation HEAD:** \`803d0a1d11493818a7883742218ecf09c1d94892\`  
+**PR:** #715, OPEN / DRAFT / NOT MERGED.  
+**Scope:** security-only addition to the PR branch; no Main/default-branch, deployment, Worker, schema, migration, credential, or Production mutation.
+
+### Implementation
+
+- Added \`security/scan_archive_blobs.py\`, which enumerates Git blobs reachable from fetched refs, reads the object stream in bounded chunks, detects supported archive/compression signatures, and stages extracted leaf payloads under generated filenames for Gitleaks v8.30.1.
+- Supported containers: ZIP and TAR; compressed streams include GZIP, BZIP2, and XZ. Compressed non-TAR payloads are decompressed and scanned as content.
+- Enforced limits include 64 MiB per archive blob, 16 MiB per member, 10,000 members per archive, 100,000 total members, nesting depth 4, 128 MiB expanded content per archive, 512 MiB total expanded content, compression ratio 200, 100,000 leaf files, and bounded scan time.
+- Encrypted ZIP members, malformed/truncated archives, traversal paths, symlinks/hardlinks/special files, resource-limit violations, and recognized unsupported signatures fail closed.
+- Archive members are scanned with Gitleaks default rules in a temporary workspace. Repository allowlists and inline \`gitleaks:allow\` comments are intentionally not applied to archive members; reports and extracted contents remain in the ephemeral workspace and are not uploaded.
+- The workflow runs the scanner after the existing full-history baseline and retains the existing PR-range, merge-resolution, full-history, and allowlist-integrity gates.
+
+### Exact-head verification
+
+- Full History Secret Scan run \`50382146496\`: SUCCESS on exact HEAD \`803d0a1d11493818a7883742218ecf09c1d94892\`.
+- Gitleaks Allowlist Integrity run \`50382146379\`: SUCCESS on the same exact HEAD.
+- PR-range scan: SUCCESS.
+- Merge-resolution scan: \`covered=240\`, \`eligible=239\`, \`unsupported=0\`, \`unscanned=0\`.
+- Full-history inventory: \`commits=10342\`, \`eligible=10232\`; Gitleaks coverage parity: \`10232\`; baseline PASS.
+- Archive scanner: \`ARCHIVE_SCAN_COMPLETE archives=0 members=0 leaf_files=0 expanded_bytes=0\`. No archive blob was present in the reachable Git object snapshot, so no real repository archive member was extracted in this run.
+- Archive integration tests: 9/9 PASS, including historical ZIP secret detection, nested ZIP-in-TAR.GZ detection, encrypted ZIP, traversal, corrupt ZIP, TAR symlink, expansion-ratio limit, unsupported signature, and clean ZIP/TAR.GZ without extension reliance.
+- Allowlist necessity remains \`UNKNOWN / NOT RUN\`; no necessity PASS is claimed.
+
+### Explicit coverage limits and residual risks
+
+- The scanner covers Git blobs reachable from refs fetched into this checkout. Git LFS payloads, submodule object databases, and objects unreachable from refs are outside this implementation's scope.
+- The scanner recognizes the documented supported signatures and several common unsupported archive signatures and fails closed on those recognized unsupported formats. It does not claim universal recognition of every archive/container format or self-extracting ZIP variant.
+- The archive-member scan currently uses Gitleaks default rules. The current repository Gitleaks configuration extends the defaults and contains allowlists rather than additional custom detection rules; future custom-rule additions must be reflected in this scanner.
+- Because the current reachable object snapshot contained zero archives, the real-repository result proves enumeration and successful completion, while archive extraction and secret detection are evidenced by synthetic integration tests only.
+
+**Disposition:** archive-content scanning is implemented and its exact-head CI gates pass; this closes the previously explicit zero-archive-depth coverage gap for the supported signatures and stated Git-object scope. It does not qualify unrecognized formats, LFS/submodule payloads, allowlist necessity, independent Task-effect evidence, Artifact Authority, per-user identity, or live deployment. Phase 03 remains BLOCKED and Phase 04 remains NO-GO.

@@ -245,7 +245,7 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             for description, (commit, path, line_number) in EXPECTED_LINE_EXCEPTIONS.items()
         ]
         entries = {entry.get("description"): entry for entry in self.config.get("allowlists", [])}
-        self.assertEqual(len(self.config.get("allowlists", [])), 44)
+        self.assertEqual(len(self.config.get("allowlists", [])), 48)
         self.assertEqual(len(specs), len({description for description, *_ in specs}))
         for description, commit, path, line_number in specs:
             with self.subTest(description=description):
@@ -385,7 +385,7 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
                 self.assertEqual(len(regexes), 1)
                 pattern = re.compile(regexes[0])
                 self.assertTrue(pattern.fullmatch(line))
-                self.assertTrue(pattern.fullmatch("\\n" + line))
+                self.assertTrue(pattern.fullmatch("\n" + line))
                 self.assertIsNone(pattern.fullmatch(line + "x"))
 
 

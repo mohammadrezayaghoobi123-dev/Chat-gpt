@@ -99,6 +99,8 @@ test("rejects expired, not-yet-valid, or future-issued tokens", async () => {
     { exp: Math.floor(NOW / 1000) - 120 },
     { nbf: Math.floor(NOW / 1000) + 120 },
     { iat: Math.floor(NOW / 1000) + 120 },
+    { iat: Math.floor(NOW / 1000) - 90_000, exp: Math.floor(NOW / 1000) + 300 },
+    { exp: Math.floor(NOW / 1000) + 90_000 },
   ]) {
     const value = await fixture({ claims });
     await assert.rejects(verifyAccessIdToken(value.options), /OIDC token rejected/);

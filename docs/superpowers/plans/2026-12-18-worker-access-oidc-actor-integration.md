@@ -1,0 +1,158 @@
+# Worker Access OIDC Actor Integration Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Connect Cloudflare Access SaaS OIDC login to the existing single Worker OAuth authorization server, creating a verifiable human Actor identity that is distinct from the existing shared-token Service Principal and is authorized by Tenant Directory before repository reads.
+
+**Architecture:** Keep the existing `OAuthProvider` as the single Worker OAuth authorization server and resource server. The Worker-owned authorization route uses the package's exported `getOAuthApi(providerOptions, env)` helpers for consent and single-use upstream transactions; Access handles the user-facing Email One-time PIN login and returns an authorization code, which the Worker exchanges and verifies with `verifyAccessIdToken`. The MCP API handler reconstructs the Actor only from OAuth-provider-protected `ctx.props`, checks the provider's `ctx.auth.userId` against a stable colon-free encoding of issuer+subject, and then uses Tenant Directory membership and project policy. The shared `MCP_AUTH_TOKEN` remains a separate Service Principal path.
+
+**Tech Stack:** Cloudflare Workers, `@cloudflare/workers-oauth-provider@1.4.0`, Node test runner, Vitest/Workers tests, Cloudflare Access SaaS Generic OIDC, existing Tenant Directory Durable Object.
+
+**Spec:** `docs/security/2026-12-18-hybrid-identity-contract-v1.md` and `docs/security/2026-12-18-backend-h3-resource-enforcement-migration-plan.md` (approved identity model and H3 gates; bring these exact documents from PR #736 before implementation).
+
+## Global Constraints
+
+- All PRs remain Draft and unmerged; no Main/Production writes, deployment, live Access application changes, secret creation, or Cloudflare resource activation.
+- Never accept Actor identity from request headers, query parameters, JSON bodies, caller-supplied `user_id`, or the shared `MCP_AUTH_TOKEN`.
+- `MCP_AUTH_TOKEN` is Service Principal authentication only; it must never be mapped to a human Actor.
+- Actor identity is the stable pair `issuer + subject`; email is optional profile metadata and is not an authorization key.
+- Tenant selection is not proof of membership; Tenant Directory is authoritative for membership and project policy.
+- Fail closed for missing configuration, invalid/replayed state, nonce/PKCE mismatch, issuer/audience/signature/time failures, principal mismatch, membership/policy errors, or unavailable stores.
+- Keep write tools, including `create_change_pr`, Service Principal-only until a separately approved Actor write policy and adversarial test suite exist.
+- Do not import PR #741's Gitleaks history exception/necessity-manifest commits into this integration branch. Port only the tenant-gated Worker and test behavior, with a separate review of those changes.
+- Do not claim live Access, end-to-end staging login, or production readiness from unit/Workers tests.
+
+## Review Focus
+
+1. OAuth state or callback replay: every upstream transaction is single-use and browser-bound; test duplicate callback and missing/altered state.
+2. Cross-client or redirect confusion: exact OAuth redirect URI, Access callback URI, issuer, audience, and PKCE S256 must remain bound; test mismatch and open-redirect attempts.
+3. Identity conflation: shared service bearer, OAuth user ID, Actor subject, and Tenant Directory principal ID must not be interchangeable; test both directions.
+4. Partial or absent profile claims: missing email is not an authentication failure; invalid supplied email is rejected or omitted, and no authorization depends on email.
+5. Directory/policy outage or scope drift: no GitHub request occurs before successful membership and exact project-action authorization.
+
+---
+
+### Task 1: Establish a clean integration base and import the approved contracts
+
+**Files:**
+- Create: `docs/security/2026-12-18-hybrid-identity-contract-v1.md` (from PR #736)
+- Create: `docs/security/2026-12-18-backend-h3-resource-enforcement-migration-plan.md` (from PR #736)
+- Modify: `cloud-engineering-connector/identity/tenant-context.js`
+- Test: `cloud-engineering-connector/test/tenant-authorization.test.js`
+
+**Interfaces:**
+- Consumes: approved HIA contract; PR #736's correction that email is optional metadata.
+- Produces: Actor principal derived from trusted `issuer + subject`, independent of email.
+
+- [ ] Import the two approved contract documents from PR #736 without importing unrelated branch history.
+- [ ] Add a failing test proving a trusted OIDC identity with valid issuer+subject and no email can resolve to the same stable human principal as the same identity with email metadata.
+- [ ] Run `npm run test:node` and verify the new test fails specifically because email is currently required.
+- [ ] Apply the minimal PR #736 tenant-context correction; if email is present, validate it as metadata, but do not use it to derive the principal ID or authorize access.
+- [ ] Run `npm test`; record exact pass/fail totals and any pre-existing failures.
+- [ ] Commit only the contract files, tenant-context implementation, and its test.
+
+### Task 2: Port Tenant Directory-gated repository reads without Gitleaks history changes
+
+**Files:**
+- Modify: `cloud-engineering-connector/worker.js`
+- Modify: `cloud-engineering-connector/test/worker.test.js`
+- Create or reuse: `cloud-engineering-connector/test/fixtures/tenant-directory.js`
+
+**Interfaces:**
+- Consumes: `resolvePrincipal({ credential, authenticator })`, `resolveTenantContext({ principal, tenantSelector, membershipStore })`, `authorizeProjectAction({ principal, tenantContext, projectSelector, action, resource, authorizationStore })`, and `createTenantDirectoryAdapters(namespace, selectedTenantId)`.
+- Produces: repository `project_inspect` and `read_project_file` operations that require `tenant_id`, `project_id`, active membership, and explicit `project.read` policy before the first GitHub request.
+
+- [ ] Add failing tests for missing tenant/project selectors, denied membership, denied policy, policy scope mismatch, and zero GitHub calls on every denial.
+- [ ] Run the focused worker tests and confirm they fail because the integration base lacks the gated read path.
+- [ ] Port the final intended Worker and test changes from PR #741 selectively; do not import its `.gitleaks.toml`, necessity manifest, or historical-scan suppression changes.
+- [ ] Verify successful responses carry decision ID, policy version, scope epoch, and resource digest.
+- [ ] Verify repository canonicalization and branch/path binding cannot be bypassed by casing or alternate resource descriptors.
+- [ ] Run `npm test` and `npm run check`; record exact outcomes.
+- [ ] Commit the Worker authorization boundary and its tests separately.
+
+### Task 3: Make the Access ID-token verifier match the approved identity contract
+
+**Files:**
+- Modify: `cloud-engineering-connector/identity/access-oidc.js`
+- Modify: `cloud-engineering-connector/test/access-oidc.test.js` (or the existing verifier test file identified on the branch)
+
+**Interfaces:**
+- Consumes: configured exact Access issuer, client audience, nonce, and same-origin JWKS URI.
+- Produces: verified immutable identity facts `{ authenticated: true, issuer, subject, email? }`; email is optional metadata.
+
+- [ ] Add failing tests for missing email, absent `email_verified`, malformed optional email, invalid signature, wrong issuer/audience/nonce, expired/not-yet-valid token, missing `azp` for multi-audience tokens, oversized JWKS, and JWKS redirects.
+- [ ] Run the focused verifier tests and confirm the new optional-email cases fail for the expected reason.
+- [ ] Adjust the verifier so `iss`, `sub`, signature, audience, nonce, `exp`, `iat`, and optional `nbf` remain mandatory/validated; email is not an identity or authorization requirement. If email or `email_verified` is supplied, apply a documented metadata validation rule without making email the stable principal key.
+- [ ] Preserve existing RS256/ES256 allowlisting, exact issuer/audience checks, multi-audience `azp` enforcement, 64 KiB bounded JWKS streaming, and `redirect: "error"`.
+- [ ] Run the full Node suite and record exact totals.
+- [ ] Commit verifier and tests as one atomic change.
+
+### Task 4: Implement the Access SaaS OIDC upstream transaction
+
+**Files:**
+- Modify: `cloud-engineering-connector/identity/oauth-provider.js`
+- Create: `cloud-engineering-connector/identity/access-upstream.js`
+- Modify: `cloud-engineering-connector/test/oauth-provider.test.js`
+- Create: `cloud-engineering-connector/test/access-upstream.test.js`
+
+**Interfaces:**
+- Consumes: `OAuthProvider` configuration, exported `getOAuthApi(providerOptions, env)` helper from package v1.4.0, and `verifyAccessIdToken`.
+- Produces: application-owned authorization/callback handlers that complete OAuth authorization only after a verified Access identity.
+
+- [ ] Inspect the pinned v1.4.0 package contract and test harness before implementation. In this version, `OAuthProvider` exposes `fetch()`; interactive helpers are obtained with the exported `getOAuthApi(options, env)` function. Do not assume an instance method `provider.getOAuthApi()` or that `env.OAUTH_PROVIDER` is injected into the default authorization handler.
+- [ ] Add failing tests for `/authorize` parsing, exact redirect validation, explicit OAuth client consent, denial, browser-bound single-use `beginUpstream`/`finishUpstream` state, and absent OIDC configuration returning a no-store fail-closed response.
+- [ ] Run focused tests and confirm failures before implementation.
+- [ ] Build authorization URL using only configured Access authorization endpoint, client ID, exact callback URI, `response_type=code`, required OIDC scopes, cryptographically random nonce, and PKCE S256 challenge.
+- [ ] Use `beginConsent`/`approveConsent` (or `denyConsent`) for OAuth client consent; do not silently auto-approve client scopes.
+- [ ] Use `beginUpstream(authRequest, { data, headers })` and `finishUpstream(request)` for the Access state transaction; store nonce and PKCE verifier only in the library-managed transaction data, never in caller-visible state.
+- [ ] On callback, reject OAuth error, missing code, invalid/replayed state, cookie mismatch, and malformed transaction data before token exchange.
+- [ ] Exchange the authorization code using the configured token endpoint and the exact client-authentication method confirmed by the Access OIDC discovery/configuration; do not guess between `client_secret_basic` and `client_secret_post`. Require TLS and `redirect: "error"`.
+- [ ] Verify the returned ID token with the configured exact issuer, audience, nonce, and JWKS URI; reject missing or invalid ID token.
+- [ ] Derive OAuth `userId` as a colon-free stable encoding of the verified `issuer + subject` (the provider v1.4.0 rejects colons in user IDs). Store verified issuer+subject and optional email as encrypted OAuth `props`.
+- [ ] Call `completeAuthorization` only after verification; set userId, props, metadata, and approved scopes from the validated transaction, never from callback parameters.
+- [ ] Run focused tests and then `npm test`; commit this OAuth transaction layer separately.
+
+### Task 5: Wire the single Worker while keeping Actor and Service Principal paths separate
+
+**Files:**
+- Modify: `cloud-engineering-connector/worker.js`
+- Modify: `cloud-engineering-connector/index.js`
+- Modify: `cloud-engineering-connector/identity/oauth-provider.js`
+- Modify: `cloud-engineering-connector/test/worker.test.js`
+- Modify: `cloud-engineering-connector/test/oauth-provider.test.js`
+
+**Interfaces:**
+- Consumes: Task 2's tenant-gated read tools, Task 3's verified Access identity, Task 4's authorization handlers.
+- Produces: one Worker route table for `/authorize`, Access callback, OAuth protocol endpoints, and `/mcp`, with independent human and service authentication.
+
+- [ ] Add failing tests proving `/authorize` and callback are routed to the Access upstream handler, OAuth metadata/token routes remain provider-owned, and `/mcp` is protected.
+- [ ] Add failing tests proving a valid shared `MCP_AUTH_TOKEN` can only produce the existing Service Principal; it can never produce an OIDC Actor.
+- [ ] Add failing tests proving OAuth `ctx.props` is accepted only when issuer+subject re-derive the same Actor principal and the provider `ctx.auth.userId` equals the colon-free stable OAuth user ID.
+- [ ] Add failing tests for missing/tampered props, userId mismatch, request-body identity spoofing, header identity spoofing, and cross-tenant membership/policy denial before GitHub calls.
+- [ ] Run tests and confirm expected red failures.
+- [ ] Implement the single-Worker route dispatch. Use a shared immutable provider-options factory so `OAuthProvider` and `getOAuthApi(providerOptions, env)` cannot drift.
+- [ ] Keep the service bearer authenticator and OAuth Actor authenticator as disjoint branches; never fallback from a failed/partial OIDC identity to Service Principal or vice versa.
+- [ ] Reconstruct Actor identity from OAuth-protected props using the trusted authenticator adapter; compare with `ctx.auth.userId`; then invoke Tenant Directory membership and policy checks.
+- [ ] Keep `create_change_pr` Service Principal-only; allow Actor `project_inspect` and `read_project_file` only after `project.read` authorization.
+- [ ] Preserve unauthenticated static guidance allowlist only: `engineering_standards`, `architecture_review`.
+- [ ] Run focused tests, full `npm test`, `npm run check`, and the repository CI workflows on the exact resulting commit. Record staging smoke as skipped unless an explicitly authorized staging environment is available.
+
+### Task 6: Adversarial review and evidence ledger
+
+**Files:**
+- Create: `docs/security/2026-12-18-worker-access-oidc-integration-evidence.md`
+- Modify: PR body / implementation handoff only after evidence is collected.
+
+- [ ] Add a traceability matrix from each security invariant to its test name, source file, commit, and CI run.
+- [ ] Run adversarial tests for state replay, nonce mismatch, PKCE downgrade, issuer/audience confusion, JWT algorithm/key confusion, JWKS redirect/oversize, missing optional email, forged Actor props, service-token-to-Actor confusion, cross-tenant reads, and GitHub-call-before-authorization.
+- [ ] Verify no Access client secret, OAuth client secret, token, nonce, verifier, or test secret was committed.
+- [ ] Run full-history Gitleaks without adding suppressions or necessity exceptions; report historical findings separately from PR-diff findings.
+- [ ] Keep all PRs Draft/unmerged. Do not configure live Access, create secrets, deploy, or change Production.
+- [ ] Report supported, rejected, disputed, and unknown outcomes separately; do not call unknown/live integration pass or fail.
+
+## Execution Order and Branch Hygiene
+
+- Integration branch starts from `042e09bbc6c0e03985d6e281662c72f1fca63613` (the clean public-boundary + semver candidate base), not from PR #741's latest head, because that branch also contains unrelated Gitleaks-history exception commits.
+- Selectively port PR #741's tenant-policy-gated Worker/test behavior; selectively bring PR #736's approved identity contract and optional-email principal change; selectively bring PR #737's Access verifier and tests. Do not merge the diverged PR branches wholesale.
+- Keep the existing PRs #736, #737, #741, and dependency PRs open and Draft. The integration branch is a separate candidate until exact-head CI and adversarial review are complete.
+- Each task is one atomic commit with its own red/green evidence. Stop if a test reveals a design contradiction; do not weaken the test or bypass the gate.

@@ -357,7 +357,7 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
         ]
         self.assertEqual(len(legacy_allowlists), 15)
 
-    def test_four_historical_regex_fingerprint_matches_are_pinned_line_exact(self):
+    def test_five_historical_metadata_matches_are_pinned_line_exact(self):
         expected = {
             "Historical regex-fingerprint metadata line 315 (fb79e2eb).": ("fb79e2eb4ca471356b41a4e605149bc906b7d47f", "security/tests/test_full_history_scan_orchestration.py", 315),
             "Historical regex-fingerprint metadata line 315 (8d00c96d).": ("8d00c96d0817be5aa6437be9cf10cc05c7314575", "security/tests/test_full_history_scan_orchestration.py", 315),
@@ -366,7 +366,7 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             "Public Git commit SHA in historical OIDC execution-ledger evidence line 155 (1614dc26).": ("1614dc26851bcf39385309d4883f990a44d75fcd", "docs/security/2026-12-18-worker-access-oidc-integration-execution-ledger.md", 155),
         }
         entries = {entry.get("description"): entry for entry in self.config.get("allowlists", [])}
-        self.assertEqual(len(self.config.get("allowlists", [])), 48)
+        self.assertEqual(len(self.config.get("allowlists", [])), 49)
         for description, (commit, path, line_number) in expected.items():
             with self.subTest(description=description):
                 entry = entries.get(description)

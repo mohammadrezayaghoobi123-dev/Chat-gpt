@@ -1756,13 +1756,13 @@ export class TenantRegistry extends DurableObject {
       Number.isSafeInteger(reservationProof.attemptNumber) &&
       reservationProof.attemptNumber === Number(root.attempt_number) &&
       reservationProof.registryOperationDigest === root.request_digest &&
-      SHA256.test(reservationProof.registryAcceptanceReceiptDigest ?? "") &&
-      SHA256.test(reservationProof.registryLinkageDigest ?? "") &&
-      SHA256.test(reservationProof.reservationDigest ?? "") &&
+      /^[a-f0-9]{64}$/.test(reservationProof.registryAcceptanceReceiptDigest ?? "") &&
+      /^[a-f0-9]{64}$/.test(reservationProof.registryLinkageDigest ?? "") &&
+      /^[a-f0-9]{64}$/.test(reservationProof.reservationDigest ?? "") &&
       typeof reservationProof.reservationAssertionJti === "string" &&
-      IDENTIFIER.test(reservationProof.reservationAssertionJti) &&
+      /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(reservationProof.reservationAssertionJti) &&
       typeof reservationProof.reservationKeyId === "string" &&
-      IDENTIFIER.test(reservationProof.reservationKeyId) &&
+      /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(reservationProof.reservationKeyId) &&
       Number.isSafeInteger(reservationProof.reservedAt) &&
       reservationProof.reservedAt > 0
     );

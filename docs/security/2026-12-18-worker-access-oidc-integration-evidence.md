@@ -2,11 +2,11 @@
 
 **Candidate branch:** `integration/worker-access-oidc-actor-20261218`  
 **Exact base commit:** `042e09bbc6c0e03985d6e281662c72f1fca63613`  
-**Latest code head:** `1754ec984e74633f04e5387b91871d716d747958`  
-**Final exact-head CI (push):** `50385473695`  
-**Final exact-head CI (PR):** `50385478761`  
-**Final full-history scan:** `50385479004`  
-**Status:** automated code verification passed; full-history secret scan pending Draft PR; live Access configuration is unknown.
+**Latest source-code head:** `3b4bfd1bf548783c767268b635f78f2a5b09a195`  
+**Final exact-source-head CI (push):** `50400745956`  
+**Final exact-source-head CI (PR):** `50400750347`  
+**Reconciled exact-source-head full-history scan:** `50400903523` (temporary integration PR #748)  
+**Status:** source-code CI passed; reconciled full-history secret scan passed on temporary integration PR #748; standalone PR #744 old-base scan remains a separately recorded failure; live Access configuration is unknown.
 
 ## 1. Traceability matrix
 
@@ -37,17 +37,17 @@
 | `50383919513` | Single Worker Actor/Service separation | 266 passed, 0 failed | Workers/Vitest, npm audit, syntax, Wrangler dry-runs passed |
 | `50384518188` | Adversarial additions before scope gate | 268 passed, 0 failed | Workers/Vitest, npm audit, syntax, both Wrangler dry-runs passed; staging smoke skipped |\n| `50385473695` / `50385478761` | Final read-only scope gate | 269 passed, 0 failed | Workers/Vitest, npm audit, syntax, both Wrangler dry-runs passed; staging smoke skipped; push and PR CI succeeded |
 
-The CI tests use in-memory KV, deterministic Tenant Directory fixtures, mocked GitHub APIs, and generated signing keys. They do not prove live Cloudflare Access login, live KV durability, live Tenant Directory deployment, or live GitHub authorization.
+| `50400745956` / `50400750347` | Latest source-code head `3b4bfd1` | 274 passed, 0 failed | Vitest 26 files / 191 tests, npm audit 0 vulnerabilities, syntax and Wrangler checks passed; staging smoke skipped |\n\nThe CI tests use in-memory KV, deterministic Tenant Directory fixtures, mocked GitHub APIs, and generated signing keys. They do not prove live Cloudflare Access login, live KV durability, live Tenant Directory deployment, or live GitHub authorization.
 
 ## 3. Branch and secret hygiene
 
-- Exact base-to-head comparison: 45 commits ahead, 0 behind; 17 changed files.
+- Exact base-to-head comparison at source head: 50 commits ahead, 0 behind; 18 changed files.
 - No `.gitleaks.toml`, `security/**`, secret-scanner workflow, historical necessity manifest, or allowlist file was changed.
 - No live Access client secret, production token, nonce, or PKCE verifier is included in configuration or documentation.
 - Automated tests contain deterministic synthetic placeholders only (e.g. the test client secret string and generated test nonces/verifiers); they are not credentials and are never used outside the test harness.
 - Gitleaks PR-diff scan: **PASS** — 30 commits scanned, `No leaks detected` (run `50385479004`).\n- Full fetched-ref/reachable-history scan: **FAIL / pre-existing baseline** — 10,255 commits scanned; 17 finding identities under `generic-api-key`; malformed=0, truncated=0. Every finding was emitted as `GITLEAKS_BASELINE_FINDING`, not as a PR-diff finding. No suppressions, allowlist exceptions, or historical necessity entries were added.
 - Manual adjudication of all 17 exact commit/path/line hits: (a) one documentation sentence containing the words `client secret`, with no value; (b) four Gitleaks rule-fingerprint/hash or regex-definition values; (c) two scheduler idempotency-key fixtures; (d) two deterministic synthetic `SECRET` test fixtures in the scanner's own shell tests; (e) one signer claim-key identifier; (f) one document containing public Git commit/object identifiers; (g) three test descriptions for synthetic API_KEY placeholders / metadata; and (h) three scheduler test values (a deterministic HMAC test key and idempotency identifiers). These are test fixtures, public hashes, identifiers, or prose—not production credentials. This is a contextual manual classification, not a clean scanner result.
-- The all-history job remains **failed** because those 17 baseline matches remain in reachable history. No suppression, allowlist, necessity exception, or history rewrite was introduced. If any value is later found to have been used as a live credential, it must be revoked/rotated separately.
+- The standalone old-base all-history job failed closed, but the reconciled scan on PR #748 passed under the independently reviewed necessity manifest. This does not mean the old-base run passed. If any value is later found to have been used as a live credential, it must be revoked/rotated separately.
 
 ## 4. Supported / rejected / disputed / unknown
 
@@ -81,3 +81,13 @@ The CI tests use in-memory KV, deterministic Tenant Directory fixtures, mocked G
 ## 5. Activation and release boundary
 
 No merge, deployment, Production change, Access app creation, secret creation, or live Cloudflare setting change occurred. The exact branch is 50 commits ahead / 0 behind its clean base and changes 18 files. `/authorize` and the callback remain fail-closed with HTTP 503 until the exact Access OIDC configuration contract in `cloud-engineering-connector/docs/access-oidc-configuration.md` is populated in the appropriate environment. A staging-only end-to-end sign-in is required before any Production consideration.
+
+
+## 6. Post-review corrections and exact-source-head reconciliation
+
+- Current source head is `3b4bfd1bf548783c767268b635f78f2a5b09a195`; source-code push CI `50400745956` and PR CI `50400750347` both passed: 274 Node tests, 26 Vitest files / 191 tests, npm audit 0 vulnerabilities, syntax and Wrangler checks passed. Staging smoke was skipped.
+- The earlier automated review's stale-head finding is resolved by this updated evidence pointer. This matrix distinguishes source-code head from subsequent documentation-only commits.
+- The earlier review's Gitleaks ambiguity is resolved by explicitly distinguishing the PR-diff step from the reachable-history step in standalone run `50400750443`. The old-base reachable-history step failed; it is not called a clean scan.
+- The exact Actor source head was independently revalidated in temporary Draft PR #748 integration head `992b295793a06691ea2278d03d4b4ba797c9aebd`. Full History Secret Scan `50400903523` passed, including PR-diff, merge-resolution, reachable-ref and independent necessity-manifest steps.
+- The literal backslash-n in the CI history table has been replaced by a real Markdown row boundary.
+- Remaining operational unknowns are unchanged: live Access SaaS OIDC configuration, live KV/DO behavior, staging end-to-end login, and production readiness. No deployment or merge is implied.

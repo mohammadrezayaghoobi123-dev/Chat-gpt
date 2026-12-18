@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
+import { createTenantDirectoryAdminAssertion, verifyTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 
 function adaptersFor(selectedTenantId) {
@@ -276,7 +276,7 @@ describe("Tenant Directory tenant-level policy v3", () => {
     });
   });
 
-  it("creates a tenant-bound admin assertion for tenant policy provisioning", async () => {
+  it("round-trips a tenant-bound admin assertion and rejects operation or target substitution", async () => {
     const tenantId = "tenant-v3-provisioning-assertion";
     const keySet = JSON.stringify({ test: "c".repeat(64) });
     const now = 1_800_100_300_000;
@@ -286,7 +286,30 @@ describe("Tenant Directory tenant-level policy v3", () => {
       policyVersion: "tenant-policy-v1", status: "active", expectedVersion: 0,
     };
     const assertion = await adminAssertion(keySet, "upsertTenantPolicy", tenantId, now, target);
-    expect(assertion).toMatch(/^v1\.test\./);
-  });
+    const expected = {
+      subject: "tenant-directory-provisioner",
+      operation: "upsertTenantPolicy",
+      tenantId,
+      projectId: null,
+      nowMs: now,
+      target,
+    };
+
+    const verified = await verifyTenantDirectoryAdminAssertion(keySet, assertion, expected);
+    expect(verified).toMatchObject({
+      subject: "tenant-directory-provisioner",
+      operation: "upsertTenantPolicy",
+      tenantId,
+    });
+    await expect(verifyTenantDirectoryAdminAssertion(keySet, assertion, {
+      ...expected,
+      operation: "upsertProjectPolicy",
+      projectId: "project-v3",
+    })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_ADMIN_ASSERTION_REJECTED" });
+    await expect(verifyTenantDirectoryAdminAssertion(keySet, assertion, {
+      ...expected,
+      target: { ...target, policyVersion: "substituted-policy" },
+    })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_ADMIN_ASSERTION_REJECTED" });
+  });;
 
 });

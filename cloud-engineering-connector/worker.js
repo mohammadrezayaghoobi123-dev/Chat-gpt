@@ -295,6 +295,11 @@ if(authMode==="oauth"){
   const message=typeof authToken!=="string"?"MCP_AUTH_TOKEN must be a string.":authToken.length<32?"MCP_AUTH_TOKEN must be at least 32 characters.":"MCP_AUTH_TOKEN must be at most 512 characters.";
   return json({error:"server_misconfigured",message},503);
  }
+ if(publicReadOnly&&!authConfigured&&request.headers.has("authorization")){
+  const rateLimitResponse=await enforceRateLimit(request,env,"auth-failure:");
+  if(rateLimitResponse)return rateLimitResponse;
+  return json({error:"unauthorized"},401,{"www-authenticate":"Bearer"});
+ }
  if(authConfigured){
   try{
    principal=await resolvePrincipal({credential:request.headers.get("authorization")||"",authenticator:{async authenticate(credential){if(!constantTimeEqual(credential,"Bearer "+authToken))return null;return{authenticated:true,principalId:"service:shared-mcp-bearer",type:"service"}}}});

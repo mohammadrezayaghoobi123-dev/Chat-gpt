@@ -211,7 +211,7 @@ function hasExpectedValidationReceiptStorage(sql) {
 
 function hasExpectedValidationRequestIdempotencyStorage(sql) {
   const normalizeDdl = value => typeof value === "string"
-    ? value.replace(/\s+/g, " ").trim().toLowerCase()
+    ? value.replace(/\s+/g, " ").trim()
     : "";
 
   // Compare the complete persisted SQLite DDL. Fragment checks are unsafe:

@@ -100,7 +100,7 @@ if [ ! -s "$full_report" ]; then
 fi
 "$PYTHON_BIN" "$VALIDATOR_SCRIPT" --baseline-report "$full_report"
 
-# Necessity phase: remove only the 31 pinned line exceptions, then require
+# Necessity phase: remove only the 32 pinned line exceptions, then require
 # exact equality with the independently reviewed, repository-pinned manifest.
 "$PYTHON_BIN" "$VALIDATOR_SCRIPT" --necessity-config "$necessity_config"
 if [ ! -s "$necessity_config" ]; then
@@ -180,4 +180,4 @@ PY
   --necessity-manifest "security/gitleaks-necessity-manifest.json"
 
 echo "full-history baseline: PASS"
-echo "GITLEAKS_ALLOWLIST_NECESSITY: PASS — reduced scan exactly matches the independent 31-record full-coordinate manifest."
+echo "GITLEAKS_ALLOWLIST_NECESSITY: PASS — reduced scan exactly matches the independent 32-record full-coordinate manifest."

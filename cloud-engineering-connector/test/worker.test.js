@@ -46,7 +46,7 @@ test("authenticated MCP requests are rejected when their rate limit is exceeded"
 test("authenticated MCP requests fail closed when the rate limiter is unavailable",async()=>{const r=await worker.fetch(rpc("tools/list"),{MCP_AUTH_TOKEN:env.MCP_AUTH_TOKEN});assert.equal(r.status,503);assert.deepEqual(await r.json(),{error:"rate_limiter_unavailable"})});
 test("authenticated MCP requests fail closed when Cloudflare client identity is missing",async()=>{const request=rpc("tools/list");const headers=new Headers(request.headers);headers.delete("cf-connecting-ip");const r=await worker.fetch(new Request(request,{headers}),{...env,MCP_RATE_LIMITER:{limit:async()=>({success:true})}});assert.equal(r.status,503);assert.deepEqual(await r.json(),{error:"client_identity_unavailable"})});
 test("public read-only mode must be explicitly enabled",async()=>{const r=await worker.fetch(rpc("initialize",{protocolVersion:"2025-03-26",capabilities:{},clientInfo:{name:"test",version:"1"}},1,null),{PUBLIC_READ_ONLY:"true",MCP_RATE_LIMITER:{limit:async()=>({success:true})}});assert.equal(r.status,200);const b=await r.json();assert.equal(b.result.serverInfo.name,"cloud-engineering-connector")});
-test("public read-only tools list contains only explicit allowlisted tools",async()=>{const r=await worker.fetch(rpc("tools/list",{},1,null),{PUBLIC_READ_ONLY:"true",MCP_RATE_LIMITER:{limit:async()=>({success:true})}});const b=await r.json();assert.deepEqual(b.result.tools.map(tool=>tool.name),["project_inspect","read_project_file","engineering_standards","architecture_review"])});
+test("public read-only tools list exposes static guidance only, never repository-backed reads",async()=>{const r=await worker.fetch(rpc("tools/list",{},1,null),{PUBLIC_READ_ONLY:"true",MCP_RATE_LIMITER:{limit:async()=>({success:true})}});const b=await r.json();assert.deepEqual(b.result.tools.map(tool=>tool.name),["engineering_standards","architecture_review"])});
 test("public read-only mode denies tools not on the allowlist by default",async()=>{const r=await worker.fetch(rpc("tools/call",{name:"future_write_tool",arguments:{}},1,null),{PUBLIC_READ_ONLY:"true",MCP_RATE_LIMITER:{limit:async()=>({success:true})}});const b=await r.json();assert.equal(b.result.isError,true);assert.match(b.result.content[0].text,/not in the unauthenticated PUBLIC_READ_ONLY allowlist/)});
 test("public mode never permits write tools without MCP_AUTH_TOKEN",async()=>{const r=await worker.fetch(rpc("tools/call",{name:"create_change_pr",arguments:{owner:"mohammadrezayaghoobi123-dev",repo:"Chat-gpt",title:"Example",summary:"Test",files:[{path:"README.md",content:"proposal"}]}},1,null),{PUBLIC_READ_ONLY:"true",MCP_RATE_LIMITER:{limit:async()=>({success:true})},GITHUB_TOKEN:"unused"});const b=await r.json();assert.equal(b.result.isError,true);assert.match(b.result.content[0].text,/not in the unauthenticated PUBLIC_READ_ONLY allowlist/)});
 test("MCP rejects missing bearer token",async()=>{const r=await worker.fetch(req("/mcp",{method:"POST",headers:{"content-type":"application/json","cf-connecting-ip":"203.0.113.10"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"initialize"})}),{...env,MCP_RATE_LIMITER:{limit:async()=>({success:true})}});assert.equal(r.status,401)});
@@ -64,24 +64,23 @@ test("unknown RPC methods return method-not-found",async()=>{const r=await worke
 
 test("engineering standards require evidence and prohibit false verification claims",async()=>{const r=await worker.fetch(rpc("tools/call",{name:"engineering_standards",arguments:{}}),env);const b=await r.json();const result=JSON.parse(b.result.content[0].text);assert.ok(result.mandatory_behavior.some(x=>x.includes("Never claim tests")));assert.ok(result.required_report.includes("Unverified items"));assert.match(result.quality_gate,/not proof of correctness/)});
 
-test("unauthenticated public read-only calls never forward GitHub credentials",async()=>{
- const originalFetch=globalThis.fetch;
- const authorizationHeaders=[];
- globalThis.fetch=async(input,init={})=>{
-  authorizationHeaders.push(new Headers(init.headers).get("authorization"));
-  const url=String(input);
-  if(url.endsWith("/repos/mohammadrezayaghoobi123-dev/Chat-gpt"))return new Response(JSON.stringify({full_name:"mohammadrezayaghoobi123-dev/Chat-gpt",private:false,default_branch:"main"}),{status:200,headers:{"content-type":"application/json"}});
-  if(url.endsWith("/repos/mohammadrezayaghoobi123-dev/Chat-gpt/commits/main"))return new Response(JSON.stringify({sha:"abc123",commit:{tree:{sha:"tree123"},message:"test",committer:{date:"2026-01-01T00:00:00Z"}}}),{status:200,headers:{"content-type":"application/json"}});
-  if(url.includes("/repos/mohammadrezayaghoobi123-dev/Chat-gpt/git/trees/tree123?recursive=1"))return new Response(JSON.stringify({tree:[],truncated:false}),{status:200,headers:{"content-type":"application/json"}});
-  throw new Error("Unexpected mocked GitHub URL: "+url);
- };
+test("unauthenticated public mode denies repository-backed tools before any GitHub request, even when a GitHub token is configured",async()=>{
+ const originalFetch=globalThis.fetch;let calls=0;
+ globalThis.fetch=async()=>{calls++;throw new Error("GitHub must not be called for unauthenticated repository reads")};
  try{
-  const response=await worker.fetch(rpc("tools/call",{name:"project_inspect",arguments:{owner:"mohammadrezayaghoobi123-dev",repo:"Chat-gpt"}},1,null),{PUBLIC_READ_ONLY:"true",MCP_RATE_LIMITER:{limit:async()=>({success:true})},GITHUB_TOKEN:"must-not-leak"});
-  assert.equal(response.status,200);
-  const body=await response.json();
-  assert.equal(body.result.content[0].type,"text");
-  assert.equal(authorizationHeaders.length,3);
-  assert.deepEqual(authorizationHeaders,[null,null,null]);
+  for(const name of ["project_inspect","read_project_file"]){
+   const argumentsValue=name==="project_inspect"
+    ?{owner:"mohammadrezayaghoobi123-dev",repo:"Chat-gpt"}
+    :{owner:"mohammadrezayaghoobi123-dev",repo:"Chat-gpt",path:"README.md"};
+   const response=await worker.fetch(rpc("tools/call",{name,arguments:argumentsValue},1,null),{
+    PUBLIC_READ_ONLY:"true",MCP_RATE_LIMITER:{limit:async()=>({success:true})},GITHUB_TOKEN:"must-not-be-used"
+   });
+   assert.equal(response.status,200);
+   const body=await response.json();
+   assert.equal(body.result.isError,true,name);
+   assert.match(body.result.content[0].text,/not in the unauthenticated PUBLIC_READ_ONLY allowlist/,name);
+  }
+  assert.equal(calls,0);
  }finally{globalThis.fetch=originalFetch}
 });
 
@@ -473,27 +472,15 @@ test("create_change_pr schema advertises and enforces string length constraints 
 });
 
 
-test("public read-only repository inspection succeeds without a GitHub token",async()=>{
- const originalFetch=globalThis.fetch;
- const requests=[];
- globalThis.fetch=async(input,init={})=>{
-  const url=String(input);
-  requests.push({url,authorization:new Headers(init.headers).get("authorization")});
-  if(url.endsWith("/repos/mohammadrezayaghoobi123-dev/Chat-gpt"))return new Response(JSON.stringify({full_name:"mohammadrezayaghoobi123-dev/Chat-gpt",private:false,default_branch:"main"}),{status:200,headers:{"content-type":"application/json"}});
-  if(url.endsWith("/repos/mohammadrezayaghoobi123-dev/Chat-gpt/commits/main"))return new Response(JSON.stringify({sha:"abc123",commit:{tree:{sha:"tree123"},message:"test",committer:{date:"2026-01-01T00:00:00Z"}}}),{status:200,headers:{"content-type":"application/json"}});
-  if(url.includes("/repos/mohammadrezayaghoobi123-dev/Chat-gpt/git/trees/tree123?recursive=1"))return new Response(JSON.stringify({tree:[{type:"blob",path:"README.md",size:42}],truncated:false}),{status:200,headers:{"content-type":"application/json"}});
-  throw new Error("Unexpected mocked GitHub URL: "+url);
- };
+test("public read-only repository inspection is denied without authentication",async()=>{
+ const originalFetch=globalThis.fetch;let calls=0;
+ globalThis.fetch=async()=>{calls++;throw new Error("GitHub must not be called for unauthenticated repository inspection")};
  try{
   const response=await worker.fetch(rpc("tools/call",{name:"project_inspect",arguments:{owner:"mohammadrezayaghoobi123-dev",repo:"Chat-gpt"}},1,null),{PUBLIC_READ_ONLY:"true",MCP_RATE_LIMITER:{limit:async()=>({success:true})}});
-  assert.equal(response.status,200);
   const body=await response.json();
-  assert.equal(body.result.isError,undefined);
-  const result=JSON.parse(body.result.content[0].text);
-  assert.equal(result.repository,"mohammadrezayaghoobi123-dev/Chat-gpt");
-  assert.equal(result.file_count_returned,1);
-  assert.equal(requests.length,3);
-  assert.deepEqual(requests.map(request=>request.authorization),[null,null,null]);
+  assert.equal(body.result.isError,true);
+  assert.match(body.result.content[0].text,/not in the unauthenticated PUBLIC_READ_ONLY allowlist/);
+  assert.equal(calls,0);
  }finally{globalThis.fetch=originalFetch}
 });
 

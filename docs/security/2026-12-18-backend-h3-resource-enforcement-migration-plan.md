@@ -413,3 +413,36 @@ Initial source-level triage establishes that several findings are likely non-sec
 **Important distinction:** the signer-assertion finding is no longer source-unresolved: its exact matched text is a conditional expression selecting the allowed claim-key list, not a signed token, private key, or secret. The implementation still needs independent cryptographic review; this Gitleaks false-positive assessment does not certify the signer implementation.
 
 **No suppressions added:** no allowlist, baseline file, ignore rule, or scanner configuration was changed by this triage. The scan remains FAILED in run `50319745504`. A separate credential-reuse check and security-owner disposition are still required before treating the finding set as fully closed.
+
+
+## 17. Re-run of full-history secret scan on the H3 evidence commit (2026-12-18)
+
+**Exact source commit scanned:** `467e883d662ca8cb04719d1e24ada1eb4798d590`.  
+**Workflow:** Full History Secret Scan, run `50325541752`, job `155239326575`.  
+**Final result:** **FAILED** at the full-history baseline gate; this is not a clean scan.
+
+### 17.1 Coverage and test evidence
+
+- The PR-diff scan completed successfully.
+- Merge-resolution scanner tests completed successfully, including conservative handling of an octopus merge and fail-closed handling of replace refs.
+- Git object inventory: SHA-1 object format; 10,501 reachable commits; 238 merge commits; 237 eligible merge resolutions.
+- Merge-resolution scan: `complete`; 238 covered, 237 eligible, 0 unsupported, 0 unscanned.
+- Repository observation and full-history orchestration unit tests completed successfully.
+- The full-history Gitleaks run scanned 10,153 commits (~33.99 MB) and returned 16 `generic-api-key` findings. The workflow correctly stopped because the baseline was not clean.
+
+### 17.2 Finding reconciliation
+
+The 16 findings have the same immutable commit/path/line/column coordinates recorded in §16. The workflow emitted 16 identities, with zero malformed or truncated findings. No additional finding identity appeared in this run.
+
+The two test-only synthetic `SECRET` fixtures remain subject to a repository-wide reuse check. The other 14 source classifications remain preliminary. A source-level false-positive classification is not equivalent to proof that a value was never copied into another file, branch, release artifact, or external system.
+
+### 17.3 Security disposition
+
+- Merge-resolution coverage is now **COMPLETE** for the captured repository snapshot.
+- Full-history secret baseline is **FAILED / NOT CLEAN**.
+- The 16 findings are **TRIAGED PRELIMINARILY**, not formally closed.
+- No allowlist, suppression, ignore rule, or baseline exception was added.
+- Do not rewrite history as a substitute for credential containment. If repository-wide reuse checks identify a live or potentially live credential, revoke/rotate it first and preserve evidence.
+- Do not claim the H3 identity design or signer cryptography is independently security-certified by this scanner run.
+
+**Next atomic gate:** perform repository-wide exact-value reuse checks for the two synthetic fixtures and any finding whose provenance is not conclusive; classify each finding as confirmed non-secret, confirmed exposed credential, or unresolved. Only confirmed credentials trigger revocation/rotation. Any later exception must be narrowly commit/path/rule/coordinate-bound and separately justified; no blanket baseline acceptance is permitted.

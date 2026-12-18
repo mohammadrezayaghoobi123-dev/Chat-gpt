@@ -209,6 +209,44 @@ function hasExpectedValidationReceiptStorage(sql) {
   return true;
 }
 
+function hasExpectedValidationRequestIdempotencyStorage(sql) {
+  const table = sql.exec("SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_validation_request_idempotency'").toArray()[0];
+  const definition = typeof table?.sql === "string" ? table.sql.replace(/\s+/g, " ").trim().toLowerCase() : "";
+  const requirements = [
+    "principal_id text not null",
+    "environment text not null check(environment in ('staging','production'))",
+    "operation text not null check(operation = 'consumevalidationreceipt')",
+    "idempotency_key_sha256 text not null check(length(idempotency_key_sha256) = 64 and idempotency_key_sha256 not glob '*[^0-9a-f]*')",
+    "receipt_jti text not null unique",
+    "receipt_sha256 text not null check(length(receipt_sha256) = 64 and receipt_sha256 not glob '*[^0-9a-f]*')",
+    "resulting_task_version integer not null check(resulting_task_version > 1)",
+    "result_snapshot_json text not null check(length(trim(result_snapshot_json)) > 0 and json_valid(result_snapshot_json))",
+    "result_snapshot_sha256 text not null check(length(result_snapshot_sha256) = 64 and result_snapshot_sha256 not glob '*[^0-9a-f]*')",
+    "audit_event_id text not null unique",
+    "outbox_event_id text not null unique",
+    "created_at integer not null check(created_at > 0)",
+    "primary key (principal_id, environment, operation, idempotency_key_sha256)",
+  ];
+  if (!definition || requirements.some(fragment => !definition.includes(fragment))) return false;
+  const names = [
+    "orchestrator_validation_request_idempotency_no_update",
+    "orchestrator_validation_request_idempotency_no_delete",
+    "orchestrator_validation_request_idempotency_no_replace",
+  ];
+  const rows = sql.exec("SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" + names.map(name => "'" + name + "'").join(",") + ")").toArray();
+  if (rows.length !== 3) return false;
+  const required = {
+    orchestrator_validation_request_idempotency_no_update: ["before update on orchestrator_validation_request_idempotency", "raise(abort, 'validation request idempotency results are immutable')"],
+    orchestrator_validation_request_idempotency_no_delete: ["before delete on orchestrator_validation_request_idempotency", "raise(abort, 'validation request idempotency results are immutable')"],
+    orchestrator_validation_request_idempotency_no_replace: ["before insert on orchestrator_validation_request_idempotency", "existing.principal_id = new.principal_id", "existing.environment = new.environment", "existing.operation = new.operation", "existing.idempotency_key_sha256 = new.idempotency_key_sha256", "existing.receipt_jti = new.receipt_jti", "raise(abort, 'validation request idempotency result cannot be replaced')"],
+  };
+  for (const row of rows) {
+    const actual = typeof row.sql === "string" ? row.sql.replace(/\s+/g, " ").trim().toLowerCase() : "";
+    if (required[row.name].some(fragment => !actual.includes(fragment))) return false;
+  }
+  return sql.exec("SELECT name FROM sqlite_master WHERE type='index' AND name='orchestrator_validation_request_idempotency_by_task'").toArray().length === 1;
+}
+
 function hasExpectedRegistryClaimIntentNoReplaceTrigger(sql) {
   const row = sql.exec(
     "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='orchestrator_registry_claim_attempts_no_replace'",
@@ -2580,6 +2618,66 @@ export class OrchestratorLedger extends DurableObject {
       !hasExpectedValidationReceiptStorage(sql)) {
       throw fail("Schema version 32 requires durable immutable Validation receipt controls.", "LEDGER_SCHEMA_CORRUPT");
     }
+    // Schema v33: durable immutable replay snapshots for authenticated
+    // validation requests. Storage-only; no receipt consumption or Task transition.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec("SELECT 1 FROM orchestrator_schema_migrations WHERE version = 33").toArray().length > 0;
+      const existing = sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_validation_request_idempotency'").toArray();
+      if (applied && (existing.length !== 1 || !hasExpectedValidationRequestIdempotencyStorage(sql))) {
+        throw fail("Ledger schema version 33 is recorded but validation request idempotency storage is missing or damaged.", "LEDGER_SCHEMA_CORRUPT");
+      }
+      sql.exec(`
+        CREATE TABLE IF NOT EXISTS orchestrator_validation_request_idempotency (
+          principal_id TEXT NOT NULL CHECK(length(trim(principal_id)) BETWEEN 1 AND 160),
+          environment TEXT NOT NULL CHECK(environment IN ('staging','production')),
+          operation TEXT NOT NULL CHECK(operation = 'consumeValidationReceipt'),
+          idempotency_key_sha256 TEXT NOT NULL CHECK(length(idempotency_key_sha256) = 64 AND idempotency_key_sha256 NOT GLOB '*[^0-9a-f]*'),
+          receipt_jti TEXT NOT NULL UNIQUE CHECK(length(receipt_jti) = 36 AND substr(receipt_jti, 1, 4) = 'mbv-' AND receipt_jti NOT GLOB '*[^A-Za-z0-9_-]*'),
+          receipt_sha256 TEXT NOT NULL CHECK(length(receipt_sha256) = 64 AND receipt_sha256 NOT GLOB '*[^0-9a-f]*'),
+          task_id TEXT NOT NULL CHECK(length(trim(task_id)) BETWEEN 1 AND 160),
+          tenant_id TEXT NOT NULL CHECK(length(trim(tenant_id)) BETWEEN 1 AND 160),
+          project_id TEXT NOT NULL CHECK(length(trim(project_id)) BETWEEN 1 AND 160),
+          resulting_task_version INTEGER NOT NULL CHECK(resulting_task_version > 1),
+          result_snapshot_json TEXT NOT NULL CHECK(length(trim(result_snapshot_json)) > 0 AND json_valid(result_snapshot_json)),
+          result_snapshot_sha256 TEXT NOT NULL CHECK(length(result_snapshot_sha256) = 64 AND result_snapshot_sha256 NOT GLOB '*[^0-9a-f]*'),
+          audit_event_id TEXT NOT NULL UNIQUE CHECK(length(trim(audit_event_id)) BETWEEN 1 AND 160),
+          outbox_event_id TEXT NOT NULL UNIQUE CHECK(length(trim(outbox_event_id)) BETWEEN 1 AND 160),
+          created_at INTEGER NOT NULL CHECK(created_at > 0),
+          PRIMARY KEY (principal_id, environment, operation, idempotency_key_sha256)
+        )
+      `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_validation_request_idempotency_no_update
+        BEFORE UPDATE ON orchestrator_validation_request_idempotency
+        BEGIN SELECT RAISE(ABORT, 'validation request idempotency results are immutable'); END
+      `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_validation_request_idempotency_no_delete
+        BEFORE DELETE ON orchestrator_validation_request_idempotency
+        BEGIN SELECT RAISE(ABORT, 'validation request idempotency results are immutable'); END
+      `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_validation_request_idempotency_no_replace
+        BEFORE INSERT ON orchestrator_validation_request_idempotency
+        WHEN EXISTS (
+          SELECT 1 FROM orchestrator_validation_request_idempotency AS existing
+          WHERE (existing.principal_id = NEW.principal_id AND existing.environment = NEW.environment
+            AND existing.operation = NEW.operation AND existing.idempotency_key_sha256 = NEW.idempotency_key_sha256)
+            OR existing.receipt_jti = NEW.receipt_jti
+        )
+        BEGIN SELECT RAISE(ABORT, 'validation request idempotency result cannot be replaced'); END
+      `);
+      sql.exec("CREATE INDEX IF NOT EXISTS orchestrator_validation_request_idempotency_by_task ON orchestrator_validation_request_idempotency(tenant_id, project_id, task_id, created_at)");
+      if (!applied) sql.exec(
+        "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (33, ?, ?)",
+        Date.now(),
+        "Persist immutable principal-scoped validation request replay snapshots with globally unique receipt JTI and exact Audit/Outbox references",
+      );
+    });
+    if (!hasExpectedValidationRequestIdempotencyStorage(sql)) {
+      throw fail("Schema version 33 requires durable immutable validation request idempotency storage.", "LEDGER_SCHEMA_CORRUPT");
+    }
+
   }
 
   ping() {
@@ -2610,6 +2708,7 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_validation_key_policy_high_water",
       "orchestrator_validation_receipts",
       "orchestrator_validation_receipt_consumptions",
+      "orchestrator_validation_request_idempotency",
     ].every(name => tableNames.has(name));
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
     const registryClaimTriggers = sql.exec(
@@ -2644,6 +2743,7 @@ export class OrchestratorLedger extends DurableObject {
         "'orchestrator_validation_receipt_consumptions_no_replace')",
     ).toArray();
     const validationReceiptIntegrity = hasExpectedValidationReceiptStorage(sql);
+    const validationRequestIdempotencyIntegrity = hasExpectedValidationRequestIdempotencyStorage(sql);
     const membershipFenceTriggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
         "'orchestrator_membership_authorization_fences_no_delete'," +
@@ -2687,8 +2787,8 @@ export class OrchestratorLedger extends DurableObject {
         registryClaimIntentIntegrity && admissionReceiptLinkageIntegrity && admissionKeysetIntegrity && completionReviewChallengeNonce && completionReviewReceipts &&
         membershipFenceIntegrity && leaseRenewalReceiptIntegrity &&
         provisionalCompletionAuthorizationIntegrity && reviewerProvenanceIntegrity &&
-        validationReceiptIntegrity,
-      schemaVersion: 32,
+        validationReceiptIntegrity && validationRequestIdempotencyIntegrity,
+      schemaVersion: 33,
       storage: {
         requiredTables: requiredTablesOk,
         admissionReceiptLinkageIntegrity,
@@ -2705,6 +2805,7 @@ export class OrchestratorLedger extends DurableObject {
         reconciliationIndex: reconciliationIndexOk,
         admissionKeysetIntegrity,
         validationReceiptIntegrity,
+        validationRequestIdempotencyIntegrity,
         registryClaimIntentStorage: tableNames.has("orchestrator_registry_claim_attempts"),
         registryClaimIntentIntegrity,
       },

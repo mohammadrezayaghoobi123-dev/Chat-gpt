@@ -44,12 +44,12 @@
 - Consumes: approved HIA contract; PR #736's correction that email is optional metadata.
 - Produces: Actor principal derived from trusted `issuer + subject`, independent of email.
 
-- [ ] Import the two approved contract documents from PR #736 without importing unrelated branch history.
-- [ ] Add a failing test proving a trusted OIDC identity with valid issuer+subject and no email can resolve to the same stable human principal as the same identity with email metadata.
-- [ ] Run `npm run test:node` and verify the new test fails specifically because email is currently required.
-- [ ] Apply the minimal PR #736 tenant-context correction; if email is present, validate it as metadata, but do not use it to derive the principal ID or authorize access.
-- [ ] Run `npm test`; record exact pass/fail totals and any pre-existing failures.
-- [ ] Commit only the contract files, tenant-context implementation, and its test.
+- [x] Import the two approved contract documents from PR #736 without importing unrelated branch history.
+- [x] Add a failing test proving a trusted OIDC identity with valid issuer+subject and no email can resolve to the same stable human principal as the same identity with email metadata.
+- [x] Run the Node CI suite and verify the new tests fail specifically because email/email_verified are currently required (CI run 50379432785).
+- [x] Apply the minimal PR #736 tenant-context correction; email is optional metadata and is not used to derive the principal ID or authorize access.
+- [x] Run `npm test`; exact-head CI 50379570761 passed 222/222 Node tests, Workers/Vitest, npm audit, syntax checks, and Wrangler dry-runs.
+- [x] Commit the contract files, tenant-context implementation, and its tests; see execution evidence ledger.
 
 ### Task 2: Port Tenant Directory-gated repository reads without Gitleaks history changes
 
@@ -62,13 +62,13 @@
 - Consumes: `resolvePrincipal({ credential, authenticator })`, `resolveTenantContext({ principal, tenantSelector, membershipStore })`, `authorizeProjectAction({ principal, tenantContext, projectSelector, action, resource, authorizationStore })`, and `createTenantDirectoryAdapters(namespace, selectedTenantId)`.
 - Produces: repository `project_inspect` and `read_project_file` operations that require `tenant_id`, `project_id`, active membership, and explicit `project.read` policy before the first GitHub request.
 
-- [ ] Add failing tests for missing tenant/project selectors, denied membership, denied policy, policy scope mismatch, and zero GitHub calls on every denial.
-- [ ] Run the focused worker tests and confirm they fail because the integration base lacks the gated read path.
-- [ ] Port the final intended Worker and test changes from PR #741 selectively; do not import its `.gitleaks.toml`, necessity manifest, or historical-scan suppression changes.
-- [ ] Verify successful responses carry decision ID, policy version, scope epoch, and resource digest.
-- [ ] Verify repository canonicalization and branch/path binding cannot be bypassed by casing or alternate resource descriptors.
-- [ ] Run `npm test` and `npm run check`; record exact outcomes.
-- [ ] Commit the Worker authorization boundary and its tests separately.
+- [x] Add failing tests for missing tenant/project selectors, denied membership, denied policy, policy scope mismatch, and zero GitHub calls on every denial.
+- [x] Run the worker CI suite and confirm the expected failures on the ungated integration base (CI run 50379879525).
+- [x] Port the intended Worker and test changes from PR #741 selectively; no `.gitleaks.toml`, necessity manifest, or historical-scan suppression files were imported.
+- [x] Verify successful responses carry decision ID, policy version, scope epoch, and resource digest through the authorization summary and tests.
+- [x] Verify canonical repository binding and exact branch/path resource descriptors through the Worker policy tests.
+- [x] Run `npm test` and `npm run check`; exact-head CI 50380123414 passed 228/228 Node tests, Workers/Vitest, npm audit, syntax checks, and both Wrangler dry-runs.
+- [x] Commit the Worker authorization boundary and its tests separately; see execution evidence ledger.
 
 ### Task 3: Make the Access ID-token verifier match the approved identity contract
 

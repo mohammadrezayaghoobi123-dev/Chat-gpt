@@ -13,7 +13,8 @@ function canonicalHttpsUrl(value) {
   try {
     const url = new URL(value);
     return url.protocol === "https:" && !url.username && !url.password &&
-      !url.search && !url.hash && url.href === value;
+      !url.search && !url.hash &&
+      (url.href === value || (url.pathname === "/" && value === url.origin));
   } catch {
     return false;
   }

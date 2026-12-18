@@ -210,41 +210,75 @@ function hasExpectedValidationReceiptStorage(sql) {
 }
 
 function hasExpectedValidationRequestIdempotencyStorage(sql) {
-  const table = sql.exec("SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_validation_request_idempotency'").toArray()[0];
-  const definition = typeof table?.sql === "string" ? table.sql.replace(/\s+/g, " ").trim().toLowerCase() : "";
-  const requirements = [
-    "principal_id text not null",
+  const table = sql.exec(
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_validation_request_idempotency'",
+  ).toArray()[0];
+  const definition = typeof table?.sql === "string"
+    ? table.sql.replace(/\\s+/g, " ").trim().toLowerCase()
+    : "";
+  const requiredColumns = [
+    "principal_id text not null check(length(trim(principal_id)) between 1 and 160)",
     "environment text not null check(environment in ('staging','production'))",
     "operation text not null check(operation = 'consumevalidationreceipt')",
     "idempotency_key_sha256 text not null check(length(idempotency_key_sha256) = 64 and idempotency_key_sha256 not glob '*[^0-9a-f]*')",
-    "receipt_jti text not null unique",
+    "receipt_jti text not null unique check(length(receipt_jti) = 36 and substr(receipt_jti, 1, 4) = 'mbv-' and receipt_jti not glob '*[^a-za-z0-9_-]*')",
     "receipt_sha256 text not null check(length(receipt_sha256) = 64 and receipt_sha256 not glob '*[^0-9a-f]*')",
+    "task_id text not null check(length(trim(task_id)) between 1 and 160)",
+    "tenant_id text not null check(length(trim(tenant_id)) between 1 and 160)",
+    "project_id text not null check(length(trim(project_id)) between 1 and 160)",
     "resulting_task_version integer not null check(resulting_task_version > 1)",
     "result_snapshot_json text not null check(length(trim(result_snapshot_json)) > 0 and length(cast(result_snapshot_json as blob)) <= 32768 and json_valid(result_snapshot_json))",
     "result_snapshot_sha256 text not null check(length(result_snapshot_sha256) = 64 and result_snapshot_sha256 not glob '*[^0-9a-f]*')",
-    "audit_event_id text not null unique",
-    "outbox_event_id text not null unique",
+    "audit_event_id text not null unique check(length(trim(audit_event_id)) between 1 and 160)",
+    "outbox_event_id text not null unique check(length(trim(outbox_event_id)) between 1 and 160)",
     "created_at integer not null check(created_at > 0)",
     "primary key (principal_id, environment, operation, idempotency_key_sha256)",
   ];
-  if (!definition || requirements.some(fragment => !definition.includes(fragment))) return false;
-  const names = [
-    "orchestrator_validation_request_idempotency_no_update",
-    "orchestrator_validation_request_idempotency_no_delete",
-    "orchestrator_validation_request_idempotency_no_replace",
-  ];
-  const rows = sql.exec("SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" + names.map(name => "'" + name + "'").join(",") + ")").toArray();
-  if (rows.length !== 3) return false;
-  const required = {
-    orchestrator_validation_request_idempotency_no_update: ["before update on orchestrator_validation_request_idempotency", "raise(abort, 'validation request idempotency results are immutable')"],
-    orchestrator_validation_request_idempotency_no_delete: ["before delete on orchestrator_validation_request_idempotency", "raise(abort, 'validation request idempotency results are immutable')"],
-    orchestrator_validation_request_idempotency_no_replace: ["before insert on orchestrator_validation_request_idempotency", "existing.principal_id = new.principal_id", "existing.environment = new.environment", "existing.operation = new.operation", "existing.idempotency_key_sha256 = new.idempotency_key_sha256", "existing.receipt_jti = new.receipt_jti", "raise(abort, 'validation request idempotency result cannot be replaced')"],
-  };
-  for (const row of rows) {
-    const actual = typeof row.sql === "string" ? row.sql.replace(/\s+/g, " ").trim().toLowerCase() : "";
-    if (required[row.name].some(fragment => !actual.includes(fragment))) return false;
+  if (!definition || requiredColumns.some(fragment => !definition.includes(fragment))) return false;
+
+  const triggerRequirements = new Map([
+    ["orchestrator_validation_request_idempotency_no_update", [
+      "before update on orchestrator_validation_request_idempotency",
+      "raise(abort, 'validation request idempotency results are immutable')",
+    ]],
+    ["orchestrator_validation_request_idempotency_no_delete", [
+      "before delete on orchestrator_validation_request_idempotency",
+      "raise(abort, 'validation request idempotency results are immutable')",
+    ]],
+    ["orchestrator_validation_request_idempotency_no_replace", [
+      "before insert on orchestrator_validation_request_idempotency",
+      "existing.principal_id = new.principal_id",
+      "existing.environment = new.environment",
+      "existing.operation = new.operation",
+      "existing.idempotency_key_sha256 = new.idempotency_key_sha256",
+      "existing.receipt_jti = new.receipt_jti",
+      "raise(abort, 'validation request idempotency result cannot be replaced')",
+    ]],
+  ]);
+  const triggers = sql.exec(
+    "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'orchestrator_validation_request_idempotency_no_update'," +
+      "'orchestrator_validation_request_idempotency_no_delete'," +
+      "'orchestrator_validation_request_idempotency_no_replace')",
+  ).toArray();
+  if (triggers.length !== triggerRequirements.size) return false;
+  for (const trigger of triggers) {
+    const triggerSql = typeof trigger.sql === "string"
+      ? trigger.sql.replace(/\\s+/g, " ").trim().toLowerCase()
+      : "";
+    const required = triggerRequirements.get(trigger.name);
+    if (!required || required.some(fragment => !triggerSql.includes(fragment))) return false;
   }
-  return sql.exec("SELECT name FROM sqlite_master WHERE type='index' AND name='orchestrator_validation_request_idempotency_by_task'").toArray().length === 1;
+
+  const index = sql.exec(
+    "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_validation_request_idempotency_by_task'",
+  ).toArray()[0];
+  const indexSql = typeof index?.sql === "string"
+    ? index.sql.replace(/\\s+/g, " ").trim().toLowerCase()
+    : "";
+  return indexSql ===
+    "create index orchestrator_validation_request_idempotency_by_task " +
+    "on orchestrator_validation_request_idempotency(tenant_id, project_id, task_id, created_at)";
 }
 
 function hasExpectedRegistryClaimIntentNoReplaceTrigger(sql) {

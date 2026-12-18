@@ -1,0 +1,178 @@
+import { env } from "cloudflare:workers";
+import { runInDurableObject } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+
+function ledgerFor(name) {
+  return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
+}
+
+const KEY_DIGEST = "a".repeat(64);
+const RECEIPT_DIGEST = "b".repeat(64);
+const RESULT_JSON = JSON.stringify({
+  status: "committed",
+  taskId: "task-1",
+  tenantId: "tenant-1",
+  projectId: "project-1",
+  resultingTaskVersion: 5,
+  auditEventId: "audit-1",
+  outboxEventId: "outbox-1",
+});
+const RESULT_DIGEST = "c".repeat(64);
+
+function insertIdempotencyResult(sql, overrides = {}) {
+  const row = {
+    principal_id: "validator-service",
+    environment: "staging",
+    operation: "consumeValidationReceipt",
+    idempotency_key_sha256: KEY_DIGEST,
+    receipt_jti: "mbv-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    receipt_sha256: RECEIPT_DIGEST,
+    task_id: "task-1",
+    tenant_id: "tenant-1",
+    project_id: "project-1",
+    resulting_task_version: 5,
+    result_snapshot_json: RESULT_JSON,
+    result_snapshot_sha256: RESULT_DIGEST,
+    audit_event_id: "audit-1",
+    outbox_event_id: "outbox-1",
+    created_at: 200,
+    ...overrides,
+  };
+  sql.exec(
+    "INSERT INTO orchestrator_validation_request_idempotency (" +
+      "principal_id, environment, operation, idempotency_key_sha256, receipt_jti, receipt_sha256, " +
+      "task_id, tenant_id, project_id, resulting_task_version, result_snapshot_json, " +
+      "result_snapshot_sha256, audit_event_id, outbox_event_id, created_at" +
+    ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    row.principal_id,
+    row.environment,
+    row.operation,
+    row.idempotency_key_sha256,
+    row.receipt_jti,
+    row.receipt_sha256,
+    row.task_id,
+    row.tenant_id,
+    row.project_id,
+    row.resulting_task_version,
+    row.result_snapshot_json,
+    row.result_snapshot_sha256,
+    row.audit_event_id,
+    row.outbox_event_id,
+    row.created_at,
+  );
+}
+
+describe("OrchestratorLedger validation request idempotency schema v33", () => {
+  it("creates and reports the durable request-idempotency result store", async () => {
+    const ledger = ledgerFor("validation-request-idempotency-schema-v33");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      const columns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_validation_request_idempotency)")
+          .toArray().map(row => row.name),
+      );
+      expect(instance.ping()).toMatchObject({
+        ok: true,
+        schemaVersion: 33,
+        storage: { validationRequestIdempotencyIntegrity: true },
+      });
+      for (const column of [
+        "principal_id", "environment", "operation", "idempotency_key_sha256",
+        "receipt_jti", "receipt_sha256", "task_id", "tenant_id", "project_id",
+        "resulting_task_version", "result_snapshot_json", "result_snapshot_sha256",
+        "audit_event_id", "outbox_event_id", "created_at",
+      ]) {
+        expect(columns.has(column), column).toBe(true);
+      }
+    });
+  });
+
+  it("uniquely fences scoped keys and JTI while preserving one immutable replay snapshot", async () => {
+    const ledger = ledgerFor("validation-request-idempotency-uniqueness-v33");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      insertIdempotencyResult(sql);
+      const stored = sql.exec(
+        "SELECT principal_id, environment, operation, idempotency_key_sha256, receipt_jti, " +
+          "receipt_sha256, task_id, tenant_id, project_id, resulting_task_version, " +
+          "result_snapshot_json, result_snapshot_sha256, audit_event_id, outbox_event_id " +
+        "FROM orchestrator_validation_request_idempotency",
+      ).one();
+      expect(stored).toMatchObject({
+        principal_id: "validator-service",
+        environment: "staging",
+        operation: "consumeValidationReceipt",
+        idempotency_key_sha256: KEY_DIGEST,
+        receipt_jti: "mbv-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        receipt_sha256: RECEIPT_DIGEST,
+        task_id: "task-1",
+        tenant_id: "tenant-1",
+        project_id: "project-1",
+        resulting_task_version: 5,
+        result_snapshot_json: RESULT_JSON,
+        result_snapshot_sha256: RESULT_DIGEST,
+        audit_event_id: "audit-1",
+        outbox_event_id: "outbox-1",
+      });
+
+      // A key cannot be rebound to another receipt, scope, or committed result.
+      expect(() => insertIdempotencyResult(sql, {
+        receipt_sha256: "d".repeat(64),
+        outbox_event_id: "outbox-conflict",
+        audit_event_id: "audit-conflict",
+      })).toThrow();
+      expect(() => insertIdempotencyResult(sql, {
+        tenant_id: "tenant-other",
+        project_id: "project-other",
+        result_snapshot_json: JSON.stringify({ status: "different" }),
+      })).toThrow();
+
+      // A receipt JTI cannot be replayed under a different key or principal.
+      expect(() => insertIdempotencyResult(sql, {
+        principal_id: "other-validator",
+        idempotency_key_sha256: "e".repeat(64),
+      })).toThrow();
+
+      // The stored success snapshot and its audit/outbox references are immutable.
+      expect(() => sql.exec(
+        "UPDATE orchestrator_validation_request_idempotency " +
+          "SET result_snapshot_json = ? WHERE idempotency_key_sha256 = ?",
+        JSON.stringify({ status: "rewritten" }),
+        KEY_DIGEST,
+      )).toThrow();
+      expect(() => sql.exec(
+        "DELETE FROM orchestrator_validation_request_idempotency WHERE idempotency_key_sha256 = ?",
+        KEY_DIGEST,
+      )).toThrow();
+      expect(() => insertIdempotencyResult(sql, {
+        idempotency_key_sha256: KEY_DIGEST,
+        receipt_jti: "mbv-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      })).toThrow();
+      expect(sql.exec(
+        "SELECT result_snapshot_json, audit_event_id, outbox_event_id " +
+          "FROM orchestrator_validation_request_idempotency WHERE idempotency_key_sha256 = ?",
+        KEY_DIGEST,
+      ).one()).toEqual({
+        result_snapshot_json: RESULT_JSON,
+        audit_event_id: "audit-1",
+        outbox_event_id: "outbox-1",
+      });
+    });
+  });
+
+  it("rejects invalid digests and empty result snapshots at the storage boundary", async () => {
+    const ledger = ledgerFor("validation-request-idempotency-checks-v33");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(() => insertIdempotencyResult(sql, {
+        idempotency_key_sha256: "not-a-digest",
+      })).toThrow();
+      expect(() => insertIdempotencyResult(sql, {
+        result_snapshot_json: "",
+      })).toThrow();
+      expect(() => insertIdempotencyResult(sql, {
+        result_snapshot_sha256: "not-a-digest",
+      })).toThrow();
+    });
+  });
+});

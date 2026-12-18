@@ -86,3 +86,12 @@ Therefore, the account currently provides no evidence that Access is enabled, th
 - Treating OAuth provider metadata endpoints as proof that interactive login works.
 - Treating source code or Wrangler declarations as proof of live Cloudflare configuration.
 - Deploying or merging merely because unit tests pass.
+
+
+## Dependency security stack — 2026-12-18
+
+This Draft PR is now stacked on dependency-only PR #739 (base branch fix/semver-redos-7.8.6-20261218, exact base head 4bceae5167d16b3992862d740c440f830d555246). PR #739 changes the transitive semver lockfile resolution from 7.8.5 to patched 7.8.6 and its Cloud Engineering Connector CI passed. This avoids duplicating the lockfile change in the OIDC branch.
+
+The previous OIDC head's connector CI failed at the moderate npm audit gate because of the semver advisory. A new exact-head CI run after this base change is required before claiming that blocker is cleared. The repository-wide full-history Gitleaks gate remains a separate blocker; PR #739's full-history scan failed on historical findings, and no allowlist/suppression is authorized here.
+
+This is branch stacking only. No dependency PR was merged, no Main/Production change was made, and no OIDC runtime, Access application, secret, or Worker deployment was changed.

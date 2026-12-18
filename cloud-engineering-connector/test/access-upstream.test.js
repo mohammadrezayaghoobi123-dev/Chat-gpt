@@ -500,3 +500,21 @@ test("callback rejects malformed encrypted upstream transaction data before toke
     globalThis.fetch = originalFetch;
   }
 });
+
+test("authorize rejects PKCE plain downgrade before creating consent or Access state", async () => {
+  const env = baseEnv(configuredAccess());
+  const client = await registerClient(env);
+  const provider = createOAuthProvider({
+    issuer: OAUTH_ISSUER,
+    resource: RESOURCE,
+    apiHandler: { async fetch() { return Response.json({ ok: true }); } },
+  });
+  const response = await provider.fetch(new Request(authUrl(client.clientId, {
+    code_challenge_method: "plain",
+  })), env, { waitUntil() {} });
+  assert.equal(response.status, 400);
+  assert.equal(response.headers.get("location"), null);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal(getSetCookies(response.headers).length, 0);
+});
+

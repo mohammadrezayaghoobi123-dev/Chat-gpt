@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
@@ -9,13 +10,6 @@ function adaptersFor(selectedTenantId) {
 
 async function configureDirectory(tenantId, keySet) {
   const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
-  await stub.fetch("https://tenant-directory.test/__test/configure", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ keySet }),
-  }).catch(() => {});
-  // The test-only Durable Object hook is exposed by the Cloudflare Vitest runtime.
-  const { runInDurableObject } = await import("cloudflare:test");
   await runInDurableObject(stub, instance => {
     instance.env.TENANT_DIRECTORY_ADMIN_ASSERTION_KEYS = keySet;
   });
@@ -139,7 +133,6 @@ describe("Tenant Directory tenant-level policy v3", () => {
   it("reports schema version 3 after the additive tenant-policy migration", async () => {
     const tenantId = "tenant-v3-schema-version";
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
-    const { runInDurableObject } = await import("cloudflare:test");
     const ping = await runInDurableObject(stub, instance => instance.ping());
     expect(ping).toEqual({ ok: true, schemaVersion: 3 });
   });

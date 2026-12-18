@@ -1,7 +1,7 @@
 # Cross-Repository Memory Contract Reconciliation Audit
 
 - **Date:** 2026-12-18
-- **Status:** Evidence-backed source audit; remediation NOT IMPLEMENTED
+- **Status:** Historical baseline audit with candidate-branch remediation evidence; not merged or deployed
 - **Production authorization:** NONE
 - **Merge / deployment authorization:** NONE
 - **Scope:** `Activi-AI/Master_Brain` Backend source and `Activi-AI/Master-Brain-MCP-Hub` MCP client, reconciled against the connected `Chat-gpt` orchestration boundary.
@@ -191,3 +191,64 @@ Each data class must have one authoritative writer. The Hub must not become a se
 **Source compatibility: FAIL. Authentication configuration safety: FAIL. Tenant isolation: NOT ESTABLISHED. Runtime deployment: UNKNOWN. Auto-Memory coverage: NOT ESTABLISHED.**
 
 This audit is a blocker record and remediation specification. It does not convert the Backend/Hub pair into an integrated service. All protected routes and multi-tenant usage must remain disabled until the applicable gates are implemented and proven.
+
+
+## 9. Candidate-branch remediation reconciliation — 2026-12-18 (supersedes only the affected baseline findings)
+
+The findings above accurately describe the inspected historical default-branch snapshots. The following exact candidate branches now mitigate several findings without changing Main or Production:
+
+### 9.1 Route and payload mismatch — candidate-level remediation VERIFIED
+
+- Backend PR #2, head 6b565a24b3c6a4492b1bc7010b78b18c64d51171, adds the Hub-compatible /api/brain/* API while retaining legacy /api/memory/* routes.
+- Hub PR #81, head 1bc4c0460bef855fe7ed2720cca2adb2047d88dd, aligns the client default mode and stats nullability with Backend contract v1.2.0.
+- The canonical integration workflow pins Backend SHA 6b565a24b3c6a4492b1bc7010b78b18c64d51171, verifies the exact checkout, builds both projects and runs the real Hub BrainClient against an isolated Backend.
+- Exact integration run 50371301380: SUCCESS.
+- Therefore route/payload compatibility is VERIFIED for this exact candidate pair only. It is not verified on either default branch or a live deployment.
+
+### 9.2 Fail-open shared-token boundary — candidate-level containment VERIFIED
+
+- Backend PR #1 establishes required API_TOKEN and server-owned service identity; Backend PR #2 is stacked on that exact auth-boundary branch.
+- Hub PR #79 requires BRAIN_API_KEY; Hub PR #81 is stacked on that exact mandatory-credential branch.
+- Backend HTTP requests use one fixed configured org/user/project service principal, ignore caller-supplied identity headers and fail closed when authentication/principal configuration is missing.
+- The Hub always attaches the configured Bearer credential and rejects a missing key.
+- Exact Backend CI run 50371110073: SUCCESS; exact Hub CI run 50371301406: SUCCESS; exact-pair integration run 50371301380: SUCCESS.
+- This is service-token containment, not human Actor authentication or delegated identity.
+
+### 9.3 Legacy tenant isolation — PARTIALLY CONTAINED, NOT FULLY SOLVED
+
+- Candidate Backend schema and queries scope BrainEntry reads/writes/deletes to the configured orgId/projectId service principal.
+- Project enumeration is restricted to the configured service project; project creation remains admin-only.
+- Cross-tenant memory read/delete tests, principal mismatch tests and service-principal provisioning tests pass in the 33-test Backend suite.
+- This does not establish dynamic tenant switching, independently authenticated Actors, TenantDirectory membership checks, per-user authorization or a complete multi-tenant deployment model. The correct status is FIXED-SERVICE-SCOPE VERIFIED; FULL MULTI-TENANT AUTHORIZATION NOT ESTABLISHED.
+
+### 9.4 Runtime dependency closure and error disclosure — candidate-level remediation VERIFIED
+
+- Backend PR #2 refreshes the lockfile and dependency versions, upgrades Zod to 4.6.7, adds reproducible CI and reports zero npm audit vulnerabilities on the exact candidate head.
+- Backend CI run 50371110073 passes on Node 22 and 24.
+- A Gitar finding that repeated/array query parameters could silently remove type/tag/mode filters was fixed: ambiguous repeated parameters now return HTTP 400 and regression tests cover search/recent.
+- A Gitar finding that SQLite error codes could leak through 5xx responses was fixed: internal database errors now return a generic INTERNAL_ERROR; the explicitly supported 501 UNSUPPORTED_SEARCH_MODE code is preserved.
+- These fixes are covered by the 33-test Backend suite and exact-head CI.
+
+### 9.5 Auto-Memory passive capture — STILL NOT ESTABLISHED
+
+PR #735 remains the separate source-audit record. The Backend/Hub contract PRs do not wire passive interception of every MCP interaction, prove consent, or establish complete observation coverage. No automatic capture claim is upgraded by the API integration test.
+
+### 9.6 Exact evidence and safety boundary
+
+- Backend PR #2 head: 6b565a24b3c6a4492b1bc7010b78b18c64d51171.
+- Backend CI: 50371110073 — SUCCESS, Node 22/24, 33 tests, dependency audit.
+- Hub PR #81 head: 1bc4c0460bef855fe7ed2720cca2adb2047d88dd.
+- Hub CI: 50371301406 — SUCCESS, Node 22.14/24/26, typecheck, unit, native SQLite smoke, build and audit.
+- Exact-pair integration: 50371301380 — SUCCESS against the exact Backend SHA.
+- Both PRs remain OPEN / DRAFT / UNMERGED. No Main/default branch change, production migration, secret provisioning, cloud binding change or deployment occurred.
+
+### 9.7 Updated disposition
+
+- Candidate API route/payload compatibility: VERIFIED for exact PR pair.
+- Candidate service-token authentication containment: VERIFIED for fixed service scope.
+- Dynamic multi-tenant Actor/Workload identity and TenantDirectory authorization: NOT ESTABLISHED.
+- Auto-Memory universal/passive capture: NOT ESTABLISHED.
+- Live runtime/deployment and production readiness: UNKNOWN.
+- Default-branch integration: NOT MERGED.
+
+The original audit findings remain valid for their historical source snapshots; the candidate evidence above supersedes only the affected implementation-status claims.

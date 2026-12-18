@@ -1,15 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../worker.js";
-const tenantDirectory={idFromName:name=>name,get:name=>({
- async getActiveMembership(input){return{tenantId:input.tenantId,principalId:input.principalId,membershipId:"test-membership",role:"service-operator",status:"active",version:1}},
- async authorizeProjectAction(input){return{...input,membershipId:"test-membership",membershipVersion:input.expectedMembershipVersion,policyScopeEpoch:1,policyRuleVersion:1,effect:"allow",decisionId:"test-decision",policyVersion:"test-policy-v1"}}
-})};
+import { createAllowTenantDirectory } from "./fixtures/tenant-directory.js";
+const tenantDirectory=createAllowTenantDirectory();
 const env={MCP_AUTH_TOKEN:"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",MCP_RATE_LIMITER:{limit:async()=>({success:true})},TENANT_DIRECTORY:tenantDirectory};
 const req=(path,options={})=>{const headers=new Headers(options.headers);if(path==="/mcp"&&!headers.has("cf-connecting-ip"))headers.set("cf-connecting-ip","203.0.113.10");return new Request("https://example.test"+path,{...options,headers})};
 const rpc=(method,params={},id=1)=>{
- const scopedParams=method==="tools/call"&&params?.name==="create_change_pr"
-  ?{...params,arguments:{tenant_id:"tenant-test",project_id:"project-test",base_branch:"feature/cloud-engineering-connector",...(params.arguments||{})}}
+ const isToolCall=method==="tools/call";
+ const toolName=params?.name;
+ const scopedTool=["create_change_pr","project_inspect","read_project_file"].includes(toolName);
+ const defaults=toolName==="create_change_pr"
+  ?{tenant_id:"tenant-test",project_id:"project-test",base_branch:"feature/cloud-engineering-connector"}
+  :{tenant_id:"tenant-test",project_id:"project-test"};
+ const scopedParams=isToolCall&&scopedTool
+  ?{...params,arguments:{...defaults,...(params.arguments||{})}}
   :params;
  return req("/mcp",{method:"POST",headers:{authorization:"Bearer xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","content-type":"application/json",accept:"application/json, text/event-stream", "cf-connecting-ip":"203.0.113.10"},body:JSON.stringify({jsonrpc:"2.0",id,method,params:scopedParams})});
 };
@@ -53,6 +57,16 @@ test("MCP rejects missing bearer token",async()=>{const r=await worker.fetch(req
 test("initialize advertises connector identity and tools capability",async()=>{const r=await worker.fetch(rpc("initialize",{protocolVersion:"2025-03-26",capabilities:{},clientInfo:{name:"test",version:"1"}}),env);const b=await r.json();assert.equal(b.result.serverInfo.name,"cloud-engineering-connector");assert.ok(b.result.capabilities.tools)});
 test("tools/list exposes all five declared tools",async()=>{const r=await worker.fetch(rpc("tools/list"),env);const b=await r.json();assert.deepEqual(b.result.tools.map(t=>t.name),["project_inspect","read_project_file","engineering_standards","architecture_review","create_change_pr"])});
 test("tools/list schema requires base_branch for create_change_pr",async()=>{const r=await worker.fetch(rpc("tools/list"),env);const b=await r.json();const tool=b.result.tools.find(t=>t.name==="create_change_pr");assert.ok(tool,"create_change_pr must be listed");assert.ok(Array.isArray(tool.inputSchema.required));assert.ok(tool.inputSchema.required.includes("base_branch"));assert.ok(tool.inputSchema.required.includes("tenant_id"));assert.ok(tool.inputSchema.required.includes("project_id"));assert.ok(Object.hasOwn(tool.inputSchema.properties,"base_branch"));assert.equal(tool.inputSchema.additionalProperties,false)});
+test("repository read tool schemas require tenant and project selectors",async()=>{
+ const response=await worker.fetch(rpc("tools/list"),env);const body=await response.json();
+ for(const name of ["project_inspect","read_project_file"]){
+  const tool=body.result.tools.find(item=>item.name===name);
+  assert.ok(tool,name+" must be listed");
+  assert.ok(tool.inputSchema.required.includes("tenant_id"),name);
+  assert.ok(tool.inputSchema.required.includes("project_id"),name);
+  assert.equal(tool.inputSchema.additionalProperties,false,name);
+ }
+});
 test("architecture review labels its output unverified",async()=>{const r=await worker.fetch(rpc("tools/call",{name:"architecture_review",arguments:{project_goal:"Example",proposed_change:"Add cache"}}),env);const b=await r.json();const result=JSON.parse(b.result.content[0].text);assert.equal(result.status,"review_framework_generated_not_independently_verified");assert.ok(result.mandatory_output_sections.includes("Verification status"))});
 test("write tool fails closed without GitHub token",async()=>{const r=await worker.fetch(rpc("tools/call",{name:"create_change_pr",arguments:{owner:"mohammadrezayaghoobi123-dev",repo:"Chat-gpt",title:"Example",summary:"Test",files:[{path:"README.md",content:"proposal"}]}}),env);const b=await r.json();assert.equal(b.result.isError,true);assert.match(b.result.content[0].text,/GITHUB_TOKEN/)});
 test("change PR rejects credential filenames before API calls",async()=>{const r=await worker.fetch(rpc("tools/call",{name:"create_change_pr",arguments:{owner:"mohammadrezayaghoobi123-dev",repo:"Chat-gpt",base_branch:"feature/cloud-engineering-connector",title:"Example",summary:"Test",files:[{path:"credentials.json",content:"token=should-not-pass"}]}}),{...env,GITHUB_TOKEN:"unused"});const b=await r.json();assert.equal(b.result.isError,true);assert.match(b.result.content[0].text,/Rejected unsafe or protected file path/)});
@@ -63,6 +77,50 @@ test("read_project_file rejects protected paths before any GitHub request",async
 test("unknown RPC methods return method-not-found",async()=>{const r=await worker.fetch(rpc("invalid/method"),env);const b=await r.json();assert.equal(b.error.code,-32601)});
 
 test("engineering standards require evidence and prohibit false verification claims",async()=>{const r=await worker.fetch(rpc("tools/call",{name:"engineering_standards",arguments:{}}),env);const b=await r.json();const result=JSON.parse(b.result.content[0].text);assert.ok(result.mandatory_behavior.some(x=>x.includes("Never claim tests")));assert.ok(result.required_report.includes("Unverified items"));assert.match(result.quality_gate,/not proof of correctness/)});
+
+test("project_inspect rejects missing upstream default-branch metadata without dereferencing an absent commit",async()=>{
+ const originalFetch=globalThis.fetch;let calls=0;
+ globalThis.fetch=async()=>{calls++;return new Response(JSON.stringify({full_name:"mohammadrezayaghoobi123-dev/Chat-gpt"}),{status:200,headers:{"content-type":"application/json"}})};
+ try{
+  const response=await worker.fetch(rpc("tools/call",{name:"project_inspect",arguments:{owner:"mohammadrezayaghoobi123-dev",repo:"Chat-gpt"}}),{...env,GITHUB_TOKEN:"test-github-token"});
+  const body=await response.json();
+  assert.equal(body.result.isError,true);
+  assert.match(body.result.content[0].text,/default branch metadata is invalid/);
+  assert.equal(calls,1);
+ }finally{globalThis.fetch=originalFetch}
+});
+
+test("Tenant Directory denies repository reads before any GitHub request",async()=>{
+ const originalFetch=globalThis.fetch;let githubCalls=0;const policyInputs=[];
+ globalThis.fetch=async()=>{githubCalls++;throw new Error("GitHub must not be called before project authorization")};
+ const deniedDirectory={idFromName:name=>name,get:name=>({
+  async getActiveMembership(input){return{tenantId:input.tenantId,principalId:input.principalId,membershipId:"test-membership",role:"service-operator",status:"active",version:1}},
+  async authorizeProjectAction(input){policyInputs.push(input);return{principalId:input.principalId,tenantId:input.tenantId,projectId:input.projectId,action:input.action,resourceDigest:input.resourceDigest,membershipId:"test-membership",membershipVersion:input.expectedMembershipVersion,policyScopeEpoch:0,policyRuleVersion:null,effect:"deny",decisionId:"test-deny",policyVersion:"test-policy-v1"}}
+ })};
+ try{
+  for(const name of ["project_inspect","read_project_file","create_change_pr"]){
+   const args=name==="project_inspect"
+    ?{owner:"MOHAMMADREZAYAGHOOBI123-DEV",repo:"chat-gpt"}
+    :name==="read_project_file"
+     ?{owner:"MOHAMMADREZAYAGHOOBI123-DEV",repo:"chat-gpt",path:"README.md"}
+     :{owner:"MOHAMMADREZAYAGHOOBI123-DEV",repo:"chat-gpt",base_branch:"feature/cloud-engineering-connector",title:"Denied canonicalization test",summary:"Policy must bind canonical repository.",files:[{path:"docs/canonicalization-test.md",content:"test"}]};
+   const response=await worker.fetch(rpc("tools/call",{name,arguments:args}),{...env,TENANT_DIRECTORY:deniedDirectory,GITHUB_TOKEN:"test-github-token"});
+   const body=await response.json();
+   assert.equal(body.result.isError,true,name);
+   assert.match(body.result.content[0].text,/PROJECT_ACCESS_DENIED/,name);
+  }
+  assert.equal(policyInputs.length,3);
+  assert.equal(policyInputs[0].resource.repository,"mohammadrezayaghoobi123-dev/Chat-gpt");
+  assert.equal(policyInputs[1].resource.repository,"mohammadrezayaghoobi123-dev/Chat-gpt");
+  assert.equal(policyInputs[2].resource.repository,"mohammadrezayaghoobi123-dev/Chat-gpt");
+  assert.equal(policyInputs[0].action,"project.read");
+  assert.deepEqual(policyInputs[0].resource,{repository:"mohammadrezayaghoobi123-dev/Chat-gpt",operation:"inspect",branch:null});
+  assert.equal(policyInputs[1].action,"project.read");
+  assert.deepEqual(policyInputs[1].resource,{repository:"mohammadrezayaghoobi123-dev/Chat-gpt",operation:"read_file",path:"README.md",ref:null});
+  assert.equal(policyInputs[2].action,"project.create_pr");
+  assert.equal(githubCalls,0);
+ }finally{globalThis.fetch=originalFetch}
+});
 
 test("unauthenticated public mode denies repository-backed tools before any GitHub request, even when a GitHub token is configured",async()=>{
  const originalFetch=globalThis.fetch;let calls=0;

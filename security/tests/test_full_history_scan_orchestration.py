@@ -108,6 +108,7 @@ esac
                 "VALIDATOR_SCRIPT": "validator-under-test.py",
                 "BASELINE_STATUS": "0",
                 "NECESSITY_STATUS": "2",
+                "NECESSITY_REPORT_CONTENT": "[{\"Commit\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"File\":\"cloud-engineering-connector/test/example.test.js\",\"RuleID\":\"generic-api-key\",\"StartLine\":12,\"StartColumn\":3,\"EndLine\":12,\"EndColumn\":39,\"Secret\":\"NEVER_PRINT_SECRET_SENTINEL\",\"Match\":\"NEVER_PRINT_MATCH_SENTINEL\",\"Line\":\"NEVER_PRINT_LINE_SENTINEL\"}]",
             }
         )
         env.update({key: str(value) for key, value in overrides.items()})
@@ -204,28 +205,48 @@ esac
         self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-baseline"])
         self.assert_temp_workspace_cleaned()
 
-    def test_legacy_necessity_proof_is_explicitly_not_run_without_reviewed_manifest(self):
-        result = self.run_orchestrator()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("NECESSITY_NOT_RUN", result.stdout)
-        self.assertIn("UNKNOWN", result.stdout)
-        self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-baseline"])
-        arguments = self.args_log.read_text(encoding="utf-8").splitlines()
-        self.assertEqual(arguments.count("--log-opts=--all"), 1, arguments)
-        self.assertNotIn("--necessity-report", arguments)
-        self.assertNotIn("--necessity-config", arguments)
-        self.assert_temp_workspace_cleaned()
-
-    def test_successful_baseline_scan_does_not_claim_necessity_proof(self):
+    def test_reduced_config_necessity_scan_emits_only_safe_full_coordinates(self):
         result = self.run_orchestrator()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("full-history baseline: PASS", result.stdout)
-        self.assertIn("NECESSITY_NOT_RUN", result.stdout)
+        self.assertIn("NECESSITY_COORDINATE", result.stdout)
+        self.assertIn('"StartColumn":3', result.stdout)
+        self.assertIn("NECESSITY_DIAGNOSTIC findings=1 identity_fields_only=true", result.stdout)
+        self.assertIn("GITLEAKS_ALLOWLIST_NECESSITY: PASS", result.stdout)
+        for sentinel in ("NEVER_PRINT_SECRET_SENTINEL", "NEVER_PRINT_MATCH_SENTINEL", "NEVER_PRINT_LINE_SENTINEL"):
+            self.assertNotIn(sentinel, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-baseline", "validator-config", "gitleaks-necessity", "validator-necessity"])
+        arguments = self.args_log.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(arguments.count("--log-opts=--all"), 2, arguments)
+        self.assert_temp_workspace_cleaned()
+
+    def test_necessity_manifest_mismatch_stops_before_success(self):
+        result = self.run_orchestrator(NECESSITY_VALIDATOR_STATUS=1)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("GITLEAKS_ALLOWLIST_NECESSITY: PASS", result.stdout)
         self.assertEqual(
             self.calls(),
-            ["gitleaks-baseline", "validator-baseline"],
+            ["gitleaks-baseline", "validator-baseline", "validator-config", "gitleaks-necessity", "validator-necessity"],
         )
         self.assert_temp_workspace_cleaned()
+
+    def test_necessity_scan_rejects_clean_result_and_operational_errors(self):
+        for status in (0, 1, 7, 124, 137, 143):
+            with self.subTest(status=status):
+                self.log.unlink(missing_ok=True)
+                result = self.run_orchestrator(NECESSITY_STATUS=status)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("Necessity diagnostic expected Gitleaks finding exit code 2", result.stderr)
+                self.assert_temp_workspace_cleaned()
+
+    def test_necessity_scan_rejects_malformed_or_empty_report(self):
+        for mode, content in (("missing", "[]"), ("empty", "[]"), ("normal", "not-json")):
+            with self.subTest(mode=mode):
+                self.log.unlink(missing_ok=True)
+                result = self.run_orchestrator(NECESSITY_REPORT_MODE=mode, NECESSITY_REPORT_CONTENT=content)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertTrue("NECESSITY_DIAGNOSTIC" in result.stderr or "Necessity diagnostic report is missing or empty" in result.stderr)
+                self.assert_temp_workspace_cleaned()
 
 
 class GitleaksNecessityContractTests(unittest.TestCase):
@@ -235,13 +256,13 @@ class GitleaksNecessityContractTests(unittest.TestCase):
         self.assertTrue(verify_baseline_report({}))
         self.assertTrue(verify_baseline_report(None))
 
-    def test_necessity_config_removes_only_the_exact_thirteen_line_exceptions(self):
+    def test_necessity_config_removes_only_the_exact_thirty_one_line_exceptions(self):
         with (ROOT / ".gitleaks.toml").open("rb") as handle:
             config = tomllib.load(handle)
         reduced = build_necessity_config(config)
         original = config["allowlists"]
         remaining = reduced["allowlists"]
-        self.assertEqual(len(original), 32)
+        self.assertEqual(len(original), 48)
         self.assertEqual(len(remaining), 17)
         removed = {
             entry["description"] for entry in original
@@ -255,7 +276,7 @@ class GitleaksNecessityContractTests(unittest.TestCase):
             reparsed = tomllib.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(reparsed, reduced)
 
-    def test_necessity_report_requires_exactly_thirteen_unique_full_coordinate_findings(self):
+    def test_necessity_report_requires_exactly_thirty_one_unique_full_coordinate_findings(self):
         manifest = [
             {
                 "Commit": commit,

@@ -310,6 +310,6 @@ describe("Tenant Directory tenant-level policy v3", () => {
       ...expected,
       target: { ...target, policyVersion: "substituted-policy" },
     })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_ADMIN_ASSERTION_REJECTED" });
-  });;
+  });
 
 });

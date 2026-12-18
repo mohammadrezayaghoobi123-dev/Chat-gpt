@@ -45,7 +45,7 @@ except (OSError, UnicodeDecodeError, json.JSONDecodeError):
 
 counts = []
 for line in lines:
-    match = re.fullmatch(r"\s*INF\s+([0-9]+)\s+commits scanned\.\s*", line)
+    match = re.fullmatch(r"\s*(?:[0-9]{1,2}:[0-9]{2}(?:AM|PM)\s+)?INF\s+([0-9]+)\s+commits scanned\.\s*", line, re.IGNORECASE)
     if match is not None:
         counts.append(int(match.group(1)))
 

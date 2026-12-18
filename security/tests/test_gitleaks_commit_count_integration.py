@@ -83,7 +83,7 @@ class GitleaksCommitCountIntegrationTests(unittest.TestCase):
             )
             count_lines = [
                 line for line in (result.stdout + "\n" + result.stderr).splitlines()
-                if re.fullmatch(r"\s*INF\s+[0-9]+\s+commits scanned\.\s*", line)
+                if re.fullmatch(r"\s*(?:[0-9]{1,2}:[0-9]{2}(?:AM|PM)\s+)?INF\s+[0-9]+\s+commits scanned\.\s*", line, re.IGNORECASE)
             ]
             observed = (
                 int(re.search(r"([0-9]+)", count_lines[0]).group(1))

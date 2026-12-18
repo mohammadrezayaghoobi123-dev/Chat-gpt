@@ -283,6 +283,19 @@ esac
         self.assertEqual(self.calls(), ["gitleaks-baseline", "commit-inventory", "scan-count-validator", "validator-baseline"])
         self.assert_temp_workspace_cleaned()
 
+    def test_timestamped_positive_commit_count_allows_baseline_validation(self):
+        result = self.run_orchestrator(
+            BASELINE_LOG_CONTENT="11:54AM INF 42 commits scanned.",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("GITLEAKS_SCAN_COVERAGE_PARITY commits=42", result.stdout)
+        self.assertIn("full-history baseline: PASS", result.stdout)
+        self.assertEqual(
+            self.calls(),
+            ["gitleaks-baseline", "commit-inventory", "scan-count-validator", "validator-baseline"],
+        )
+        self.assert_temp_workspace_cleaned()
+
     def test_positive_but_incomplete_commit_count_fails_closed(self):
         result = self.run_orchestrator(
             BASELINE_LOG_CONTENT="INF 42 commits scanned.",

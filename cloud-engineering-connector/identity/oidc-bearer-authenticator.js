@@ -49,6 +49,47 @@ function decodeSignature(segment) {
   return Uint8Array.from(binary, character => character.charCodeAt(0));
 }
 
+async function readBoundedText(response) {
+  const contentLength = response.headers?.get("content-length");
+  if (contentLength && /^\\d+$/.test(contentLength) && Number(contentLength) > MAX_JWKS_BYTES) {
+    try { await response.body?.cancel(); } catch {}
+    fail();
+  }
+
+  const reader = response.body?.getReader();
+  if (!reader) fail();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!(value instanceof Uint8Array)) fail();
+      total += value.byteLength;
+      if (total > MAX_JWKS_BYTES) {
+        try { await reader.cancel(); } catch {}
+        fail();
+      }
+      chunks.push(value);
+    }
+  } catch {
+    try { await reader.cancel(); } catch {}
+    fail();
+  }
+
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    fail();
+  }
+}
+
 function validEmail(value) {
   return typeof value === "string" && value.length <= 254 &&
     value.trim() === value && !value.includes(" ") &&
@@ -144,13 +185,7 @@ export function createOidcBearerAuthenticator({
       }
       if (!response?.ok || typeof response.text !== "function") fail();
 
-      let jwksText;
-      try {
-        jwksText = await response.text();
-      } catch {
-        fail();
-      }
-      if (typeof jwksText !== "string" || jwksText.length > MAX_JWKS_BYTES) fail();
+      const jwksText = await readBoundedText(response);
 
       let jwks;
       try {

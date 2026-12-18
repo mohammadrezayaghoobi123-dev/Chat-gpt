@@ -119,13 +119,44 @@ Tenant and Project are authorization boundaries, not caller-provided labels.
 
 No schema migration is specified here. The canonical Backend table currently requires a separate reviewed migration plan before any tenant columns, constraints, indexes, or row-level policies are introduced.
 
-## 7. Service-to-service operations without a human Actor
+## 7. Observed Backend enforcement baseline (source audit)
+
+The following is a source-level observation of the personal Backend fork at the reviewed `main` revision on 2026-12-18. It is not a runtime exploit result.
+
+| Surface | Current source behavior | Identity / isolation consequence |
+|---|---|---|
+| `POST /api/brain/entries` | Protected by shared `auth`; inserts into `brain_entries` without tenant/project predicate or columns | Service possession is checked; Actor and tenant ownership are not established |
+| `GET /api/brain/recent` | Protected by shared `auth`; selects from all `brain_entries`, optional type filter only | No tenant/project row filter |
+| `GET /api/brain/search` | Protected by shared `auth`; keyword/full-text conditions operate over all `brain_entries` | Search can cross any future tenant boundary unless query scoping is added |
+| `GET /api/brain/stats` | Protected by shared `auth`; aggregate counts and storage stats are global | Aggregate metadata is not tenant-scoped |
+| `DELETE /api/brain/entries/:id` | Protected by shared `auth`; deletes by UUID only | No ownership predicate is present |
+| Legacy `/memory/*` | Uses the same shared auth middleware; legacy `memory` schema has no tenant/project columns | Legacy API is also not tenant-isolated |
+| `GET /api/brain/health` | Public health-only route | Must remain free of data or identity disclosure |
+
+Source-level facts:
+- `infra/src/auth.js` validates one configured `API_TOKEN` Bearer secret with a timing-safe comparison. This authenticates possession of a shared credential, not an individual Actor or a cryptographically distinct Service Principal.
+- `infra/src/index.js` attaches this middleware to protected Brain routes, but does not construct a verified Actor/Workload/Service identity context.
+- `infra/init.sql` and `infra/migrations/002_brain_entries_contract.sql` define `brain_entries` without `tenant_id` or `project_id`; the legacy `memory` table is similarly unscoped.
+- `source.user_id` is accepted and stored as caller-provided metadata. It is not a verified subject claim and must never be used for access control.
+
+### Required enforcement change (not yet implemented)
+
+Before enabling multi-tenant use, each tenant-scoped operation MUST receive a verified authorization context and enforce tenant/project scope in the SQL operation itself or through equivalent database-enforced row isolation. In particular:
+- Create MUST bind the new row to a tenant/project from trusted authorization context, never request JSON.
+- Recent and search MUST scope both returned rows and count aggregates.
+- Stats MUST aggregate only within the authorized tenant/project.
+- Delete MUST include tenant/project ownership in the mutation predicate and must not reveal cross-tenant row existence.
+- Legacy routes MUST be either brought under the same enforcement contract or explicitly isolated/disabled before multi-tenant production use.
+
+This baseline makes the present risk concrete: the shared token currently grants access to the whole Brain dataset to any caller possessing it. Do not claim tenant isolation until the above operations and adversarial tests are implemented.
+
+## 8. Service-to-service operations without a human Actor
 
 Some scheduled or infrastructure operations have no initiating human. These MUST use an explicit workload/service subject and a bounded purpose.
 
 They MUST NOT fabricate a human `sub`, reuse a stale user token, or infer a user from the Service Principal. Policy MUST separately define which service-only actions are permitted and which require an Actor delegation.
 
-## 8. Credential and key lifecycle
+## 9. Credential and key lifecycle
 
 - Actor/Workload and Service Principal signing authorities MUST have independent key material and rotation schedules.
 - Private signing keys MUST never be copied into application repositories, logs, build artifacts, or client-visible configuration.
@@ -134,7 +165,7 @@ They MUST NOT fabricate a human `sub`, reuse a stale user token, or infer a user
 - Unknown key status MUST deny access.
 - Token and credential material MUST be redacted from logs, traces, error messages, and audit exports.
 
-## 9. Replay, idempotency, and request binding
+## 10. Replay, idempotency, and request binding
 
 - Each delegated token MUST have a unique `jti`.
 - Mutating operations MUST retain receiver-side idempotency semantics; token replay protection MUST NOT replace idempotency.
@@ -142,7 +173,7 @@ They MUST NOT fabricate a human `sub`, reuse a stale user token, or infer a user
 - The request's method, resource, audience, and relevant operation identity SHOULD be bound to the authorization decision.
 - Retries after ambiguous side effects MUST remain UNKNOWN until reconciled by durable evidence; they MUST NOT be treated as safe retries merely because a token is short-lived.
 
-## 10. Audit contract
+## 11. Audit contract
 
 Every authorization decision and consequential operation MUST emit a structured, tamper-evident audit record containing at least:
 - request/correlation identifier;
@@ -158,7 +189,7 @@ Every authorization decision and consequential operation MUST emit a structured,
 
 Raw bearer tokens, private keys, and secrets MUST NOT be recorded.
 
-## 11. Threat model and mandatory negative tests
+## 12. Threat model and mandatory negative tests
 
 | Threat | Required expected result |
 |---|---|
@@ -179,7 +210,7 @@ Raw bearer tokens, private keys, and secrets MUST NOT be recorded.
 
 Tests MUST assert both the response and absence of unauthorized side effects.
 
-## 12. Rollout and compatibility strategy
+## 13. Rollout and compatibility strategy
 
 1. Inventory all current service-to-service calls and their existing credentials.
 2. Define issuer metadata, subject types, audiences, scopes, and key lifecycle without choosing a vendor prematurely.
@@ -191,7 +222,7 @@ Tests MUST assert both the response and absence of unauthorized side effects.
 
 Any compatibility exception MUST have an owner, expiry date, exact scope, audit marker, and negative test.
 
-## 13. Acceptance gates
+## 14. Acceptance gates
 
 - **H0 — Trust Model:** two independent identity authorities and threat boundaries approved.
 - **H1 — Protocol Contract:** token claims, audiences, delegation, key rotation, revocation, and error semantics specified.
@@ -202,7 +233,7 @@ Any compatibility exception MUST have an owner, expiry date, exact scope, audit 
 
 No gate passes by document existence alone. Unknown evidence remains UNKNOWN.
 
-## 14. Current implementation boundary
+## 15. Current implementation boundary
 
 This is a design contract only. At the time of writing:
 - Backend uses one configured `API_TOKEN` Bearer credential for protected Brain routes; the middleware verifies that shared secret but does not establish a distinct Actor/Workload identity or identify the calling service beyond possession of the shared token.
@@ -212,7 +243,7 @@ This is a design contract only. At the time of writing:
 - No identity provider, STS, signing-key custody system, or tenant membership authority has been selected or implemented.
 - No database migration, Main change, Production change, merge, or deployment is authorized by this document.
 
-## 15. Decisions intentionally left open
+## 16. Decisions intentionally left open
 
 The following require evidence and a later explicit decision:
 1. Actor/Workload issuer and federation trust roots.

@@ -357,5 +357,36 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
         ]
         self.assertEqual(len(legacy_allowlists), 15)
 
+    def test_four_historical_regex_fingerprint_matches_are_pinned_line_exact(self):
+        expected = {
+            "Historical regex-fingerprint metadata line 315 (fb79e2eb).": ("fb79e2eb4ca471356b41a4e605149bc906b7d47f", "security/tests/test_full_history_scan_orchestration.py", 315),
+            "Historical regex-fingerprint metadata line 315 (8d00c96d).": ("8d00c96d0817be5aa6437be9cf10cc05c7314575", "security/tests/test_full_history_scan_orchestration.py", 315),
+            "Historical regex-fingerprint metadata line 315 (a0eacc02).": ("a0eacc025682d4f5dc174a8f1344e3bb67974d23", "security/tests/test_full_history_scan_orchestration.py", 315),
+            "Historical regex-fingerprint metadata line 458 (6cb32e78).": ("6cb32e784ead2c2e7604093a8490e4d2cede46c0", "security/validate_gitleaks_allowlists.py", 458),
+        }
+        entries = {entry.get("description"): entry for entry in self.config.get("allowlists", [])}
+        self.assertEqual(len(self.config.get("allowlists", [])), 48)
+        for description, (commit, path, line_number) in expected.items():
+            with self.subTest(description=description):
+                entry = entries.get(description)
+                self.assertIsNotNone(entry)
+                self.assertEqual(entry.get("targetRules"), ["generic-api-key"])
+                self.assertEqual(entry.get("condition"), "AND")
+                self.assertEqual(entry.get("commits"), [commit])
+                self.assertEqual(entry.get("paths"), [f"^{path.replace('.', r'\\.')}$"])
+                self.assertEqual(entry.get("regexTarget"), "line")
+                source = subprocess.run(
+                    ["git", "show", f"{commit}:{path}"], cwd=ROOT,
+                    capture_output=True, text=True, check=True,
+                ).stdout.splitlines()
+                line = source[line_number - 1]
+                regexes = entry.get("regexes", [])
+                self.assertEqual(len(regexes), 1)
+                pattern = re.compile(regexes[0])
+                self.assertTrue(pattern.fullmatch(line))
+                self.assertTrue(pattern.fullmatch("\\n" + line))
+                self.assertIsNone(pattern.fullmatch(line + "x"))
+
+
 if __name__ == "__main__":
     unittest.main()

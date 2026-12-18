@@ -39,7 +39,7 @@ function insertIdempotencyResult(sql, overrides = {}, conflictVerb = "INSERT") {
     ...overrides,
   };
   sql.exec(
-    " + conflictVerb + " INTO orchestrator_validation_request_idempotency (" +
+    conflictVerb + " INTO orchestrator_validation_request_idempotency (" +
       "principal_id, environment, operation, idempotency_key_sha256, receipt_jti, receipt_sha256, " +
       "task_id, tenant_id, project_id, resulting_task_version, result_snapshot_json, " +
       "result_snapshot_sha256, audit_event_id, outbox_event_id, created_at" +

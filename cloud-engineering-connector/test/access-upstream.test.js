@@ -111,7 +111,7 @@ function cookiePair(headers, namePrefix) {
 
 function handleFrom(html) {
   const match = /name="handle" value="([A-Za-z0-9_-]+)"/.exec(html);
-  assert.ok(match, "consent form must contain the one-time handle");
+  assert.ok(match, "consent form must contain the one-time handle; response body: " + html);
   return match[1];
 }
 
@@ -127,7 +127,12 @@ function formRequest(url, fields, cookie) {
 }
 
 async function startConsent(provider, env, clientId, overrides = {}) {
-  const response = await provider.fetch(new Request(authUrl(clientId, overrides)), env, { waitUntil() {} });
+  const requestUrl = authUrl(clientId, overrides);
+  const helper = getOAuthApi(providerOptions(), env);
+  const parsed = await helper.parseAuthRequest(new Request(requestUrl));
+  const description = await helper.describeConsent(parsed);
+  assert.ok(description.clientName);
+  const response = await provider.fetch(new Request(requestUrl), env, { waitUntil() {} });
   const html = await response.text();
   return {
     response,

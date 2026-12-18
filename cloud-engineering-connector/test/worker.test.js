@@ -1498,3 +1498,40 @@ test("Tenant Directory policy scope mismatch blocks repository reads before any 
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("OAuth Actor authentication does not depend on the shared Service Principal secret", async () => {
+ const policyInputs = [];
+ const directory = recordingDirectory({ policyInputs });
+ const environment = { ...actorEnvironment(directory), MCP_AUTH_TOKEN: undefined };
+ const actor = await createActorAccessToken(environment);
+ const originalFetch = globalThis.fetch;
+ globalThis.fetch = mockGitHubReadApi();
+ try {
+  const response = await worker.fetch(scopedRpc("project_inspect", {
+   owner: "mohammadrezayaghoobi123-dev", repo: "Chat-gpt",
+  }, actor.token), environment, { waitUntil() {} });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.result.isError, undefined);
+  assert.equal(policyInputs.length, 1);
+  assert.equal(policyInputs[0].principalId, actor.ids.principalId);
+ } finally {
+  globalThis.fetch = originalFetch;
+ }
+});
+
+test("partial OAuth issuer/resource configuration fails closed instead of falling back to bearer mode", async () => {
+ const environment = { ...actorEnvironment(), MCP_RESOURCE_URL: undefined };
+ const response = await worker.fetch(new Request(OAUTH_ISSUER + "/mcp", {
+  method: "POST",
+  headers: {
+   "content-type": "application/json",
+   accept: "application/json, text/event-stream",
+   "cf-connecting-ip": "203.0.113.10",
+  },
+  body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+ }), environment, { waitUntil() {} });
+ assert.equal(response.status, 503);
+ assert.deepEqual(await response.json(), { error: "server_misconfigured" });
+});

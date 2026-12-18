@@ -83,6 +83,15 @@ async function loadJwks(jwksUri, fetcher) {
     reject();
   }
   if (!response || response.status !== 200 || !response.body) reject();
+  const contentType = response.headers?.get?.("content-type") || "";
+  if (!/^application\\/json(?:\\s*;|$)/i.test(contentType)) reject();
+  const declaredLength = response.headers?.get?.("content-length");
+  if (declaredLength !== null && declaredLength !== undefined) {
+    if (!/^\\d+$/.test(declaredLength) || Number(declaredLength) > MAX_JWKS_BYTES) {
+      try { await response.body.cancel(); } catch {}
+      reject();
+    }
+  }
 
   let bytes;
   const reader = response.body.getReader();
@@ -95,7 +104,7 @@ async function loadJwks(jwksUri, fetcher) {
       if (!(value instanceof Uint8Array)) reject();
       totalBytes += value.byteLength;
       if (totalBytes > MAX_JWKS_BYTES) {
-        await reader.cancel();
+        try { await reader.cancel(); } catch {}
         reject();
       }
       chunks.push(value);
@@ -103,6 +112,8 @@ async function loadJwks(jwksUri, fetcher) {
   } catch {
     try { await reader.cancel(); } catch {}
     reject();
+  } finally {
+    try { reader.releaseLock(); } catch {}
   }
   if (totalBytes === 0) reject();
   bytes = new Uint8Array(totalBytes);
@@ -134,7 +145,11 @@ function keyMatchesHeader(jwk, header) {
   if (jwk.kid !== header.kid) return false;
   if (jwk.alg !== undefined && jwk.alg !== header.alg) return false;
   if (jwk.use !== undefined && jwk.use !== "sig") return false;
-  if (jwk.key_ops !== undefined && (!Array.isArray(jwk.key_ops) || !jwk.key_ops.includes("verify"))) return false;
+  if (jwk.key_ops !== undefined &&
+      (!Array.isArray(jwk.key_ops) || jwk.key_ops.length !== 1 || jwk.key_ops[0] !== "verify")) return false;
+  if (["d", "p", "q", "dp", "dq", "qi", "oth", "k", "x5u"].some(name =>
+    Object.prototype.hasOwnProperty.call(jwk, name)
+  )) return false;
   if (header.alg === "RS256") return jwk.kty === "RSA";
   if (header.alg === "ES256") return jwk.kty === "EC" && jwk.crv === "P-256";
   return false;
@@ -214,14 +229,18 @@ export async function verifyAccessIdToken({
     if (
       header.typ !== undefined && header.typ !== "JWT" ||
       !ALLOWED_ALGORITHMS.has(header.alg) ||
-      !nonEmpty(header.kid, 128)
+      !nonEmpty(header.kid, 128) ||
+      ["jku", "x5u", "crit", "b64", "zip"].some(name =>
+        Object.prototype.hasOwnProperty.call(header, name)
+      )
     ) reject();
 
     const signature = decodeBase64Url(parts[2]);
     const signingInput = parts[0] + "." + parts[1];
     const keys = await loadJwks(jwksUri, fetcher);
-    const jwk = keys.find(candidate => keyMatchesHeader(candidate, header));
-    if (!jwk) reject();
+    const matchingKeys = keys.filter(candidate => keyMatchesHeader(candidate, header));
+    if (matchingKeys.length !== 1) reject();
+    const jwk = matchingKeys[0];
     if (!await verifySignature(header, jwk, signingInput, signature)) reject();
 
     const nowSeconds = Math.floor(nowMs / 1000);

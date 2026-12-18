@@ -62,7 +62,7 @@ export function createOAuthProviderOptions({ issuer, resource, apiHandler } = {}
     },
     clientIdMetadataDocumentEnabled: true,
   };
-  options.defaultHandler = createAccessUpstreamHandler({ providerOptions: options });
+  options.defaultHandler = createAccessUpstreamHandler({ providerOptions: options, issuer, resource: resourceUrl.toString() });
   return Object.freeze(options);
 }
 

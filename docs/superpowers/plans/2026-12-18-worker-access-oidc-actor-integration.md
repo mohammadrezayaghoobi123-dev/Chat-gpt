@@ -125,17 +125,17 @@
 - Consumes: Task 2's tenant-gated read tools, Task 3's verified Access identity, Task 4's authorization handlers.
 - Produces: one Worker route table for `/authorize`, Access callback, OAuth protocol endpoints, and `/mcp`, with independent human and service authentication.
 
-- [ ] Add failing tests proving `/authorize` and callback are routed to the Access upstream handler, OAuth metadata/token routes remain provider-owned, and `/mcp` is protected.
-- [ ] Add failing tests proving a valid shared `MCP_AUTH_TOKEN` can only produce the existing Service Principal; it can never produce an OIDC Actor.
-- [ ] Add failing tests proving OAuth `ctx.props` is accepted only when issuer+subject re-derive the same Actor principal and the provider `ctx.auth.userId` equals the colon-free stable OAuth user ID.
-- [ ] Add failing tests for missing/tampered props, userId mismatch, request-body identity spoofing, header identity spoofing, and cross-tenant membership/policy denial before GitHub calls.
-- [ ] Run tests and confirm expected red failures.
-- [ ] Implement the single-Worker route dispatch. Use a shared immutable provider-options factory so `OAuthProvider` and `getOAuthApi(providerOptions, env)` cannot drift.
-- [ ] Keep the service bearer authenticator and OAuth Actor authenticator as disjoint branches; never fallback from a failed/partial OIDC identity to Service Principal or vice versa.
-- [ ] Reconstruct Actor identity from OAuth-protected props using the trusted authenticator adapter; compare with `ctx.auth.userId`; then invoke Tenant Directory membership and policy checks.
-- [ ] Keep `create_change_pr` Service Principal-only; allow Actor `project_inspect` and `read_project_file` only after `project.read` authorization.
-- [ ] Preserve unauthenticated static guidance allowlist only: `engineering_standards`, `architecture_review`.
-- [ ] Run focused tests, full `npm test`, `npm run check`, and the repository CI workflows on the exact resulting commit. Record staging smoke as skipped unless an explicitly authorized staging environment is available.
+- [x] Add failing tests proving `/authorize` and callback are routed to the Access upstream handler, OAuth metadata/token routes remain provider-owned, and `/mcp` is protected.
+- [x] Add failing tests proving a valid shared `MCP_AUTH_TOKEN` can only produce the existing Service Principal; it can never produce an OIDC Actor.
+- [x] Add failing tests proving OAuth `ctx.props` is accepted only when issuer+subject re-derive the same Actor principal and the provider `ctx.auth.userId` equals the colon-free stable OAuth user ID.
+- [x] Add failing tests for missing/tampered props, userId mismatch, request-body identity spoofing, header identity spoofing, and cross-tenant membership/policy denial before GitHub calls.
+- [x] Run the pre-integration CI suite and confirm the expected route/Actor failures (CI run 50383052685). Subsequent failures were traced to test requests using a non-canonical resource host and missing the required deterministic client IP; fixtures were corrected without weakening assertions.
+- [x] Implement the single-Worker route dispatch. `createOAuthProviderOptions` is the shared options factory used by the provider and exported OAuth helper integration.
+- [x] Keep the service bearer authenticator and OAuth Actor authenticator as disjoint branches; no fallback occurs between failed/partial OIDC identity and Service Principal.
+- [x] Reconstruct Actor identity from OAuth-protected props using the trusted authenticator adapter; compare both `ctx.auth.userId` and derived principal ID; then invoke Tenant Directory membership and policy checks.
+- [x] Keep `create_change_pr` Service Principal-only; allow Actor `project_inspect` and `read_project_file` only after `project.read` authorization.
+- [x] Preserve unauthenticated static guidance allowlist only: `engineering_standards`, `architecture_review`.
+- [x] Run full `npm test` and `npm run check`; exact code-head CI 50383919513 passed 266/266 Node tests, Workers/Vitest, npm audit, syntax checks, and both Wrangler dry-runs. Staging smoke was skipped. `index.js` required no change because it already re-exports the default Worker; the configuration contract is documented in `cloud-engineering-connector/docs/access-oidc-configuration.md`.
 
 ### Task 6: Adversarial review and evidence ledger
 

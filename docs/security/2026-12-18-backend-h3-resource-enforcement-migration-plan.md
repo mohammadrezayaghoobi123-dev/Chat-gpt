@@ -544,3 +544,54 @@ Recommend **C**, with the first implementation slice limited to a vendor-neutral
 Acceptance tests must prove: valid Actor token accepted only for the configured issuer/audience; wrong issuer/audience, unsupported algorithm, bad signature, unknown KID, expired/not-yet-valid token, malformed claims, replayed token where required, and missing verifier/config all fail closed; shared bearer remains Service identity only; a service token cannot create or override Actor claims; and no outbound GitHub/Backend side effect occurs before the relevant authorization decision.
 
 **Status:** source audit complete; implementation not started; user approval of this active-ingress design is required. No runtime identity capability is claimed.
+
+
+## 21. Canonical Brain Backend v1.2 candidate — service identity boundary (2026-12-18)
+
+The project-selected canonical Backend is now the separate repository Activi-AI/The-Brain. Its current candidate implementation is not the historical PostgreSQL runtime inside Master_Brain/infra.
+
+### 21.1 Exact candidate evidence
+
+- Backend PR #2 code-bearing head: 6b565a24b3c6a4492b1bc7010b78b18c64d51171.
+- Backend latest documentation-only head: 21f3797dcd5f780c85cbcdd96fac5d67ac5f5828; the README now documents the Hub credential mapping.
+- Hub PR #81 code/test head: b030b5d70e6d849719c6ff49d752f20d9299a494.
+- Hub latest documentation-only head: 50f45b34cc60f0b68a14bb3400035d34a85834ae.
+- Backend code-bearing CI run 50371110073: SUCCESS on Node 22/24, 33 tests and dependency audit.
+- Hub exact-head CI run 50372653918: SUCCESS on Node 22.14/24/26, typecheck, unit tests, native SQLite smoke, build and audit.
+- Exact-pair integration run 50372654020: SUCCESS; Hub workflow pinned and verified Backend code-bearing SHA 6b565a24b3c6a4492b1bc7010b78b18c64d51171.
+
+### 21.2 Current service identity semantics
+
+- Backend receives the shared credential as API_TOKEN; Hub receives the same secret value as BRAIN_API_KEY. Hub BRAIN_API_URL points to the Backend base URL.
+- The credential authenticates one configured Hub workload/service principal per Backend process. The principal has server-configured organization, user and project IDs.
+- Backend ignores caller-supplied identity headers and validates the configured principal against persisted organization/user/project relationships.
+- BrainEntry reads, writes and deletes are scoped to that fixed principal's organization/project. Project enumeration is restricted to the configured service project; project creation remains admin-only.
+- BrainEntry source.user_id remains provenance metadata only. It is not authenticated Actor identity and cannot select Tenant/Project scope.
+- The fixed service principal is a containment boundary for one configured service scope. It does not provide dynamic tenant switching, human Actor identity, delegated user context, or TenantDirectory membership checks.
+
+### 21.3 Impact on H3
+
+The previous historical finding no tenant boundary in the legacy memory schema is partially mitigated for the exact candidate service scope: the new additive schema and scoped queries prevent arbitrary cross-tenant/project access under the configured principal, and the Backend suite includes cross-scope denial tests.
+
+Correct classification:
+- Fixed service-principal tenant/project scope: VERIFIED in the candidate implementation.
+- Dynamic per-Actor or per-Workload multi-tenant authorization: NOT ESTABLISHED.
+- TenantDirectory as an authoritative membership/policy check on Brain API operations: NOT IMPLEMENTED.
+- Live connectivity, deployed credentials and runtime policy: UNKNOWN.
+
+### 21.4 Required next identity integration — provider-neutral
+
+Do not convert the shared Bearer secret or source.user_id into Actor identity. The next identity phase must preserve separate principals:
+
+1. Service identity authenticates the Hub workload to the Backend.
+2. Actor identity is independently verified by a trusted issuer; the initiating Actor is preserved through short-lived, audience-bound delegation.
+3. TenantDirectory remains the membership/project/action policy authority; Brain operations require explicit actions such as brain.entry.create, brain.entry.read and brain.entry.delete.
+4. Backend authorization derives scope only from verified, signed context and authoritative membership/policy evidence. Caller-supplied headers/body fields are not authoritative.
+5. Missing issuer, audience, signature, delegation, membership, policy, revocation or replay evidence fails closed before any persistence side effect.
+6. Adversarial tests cover cross-Actor, cross-Tenant, cross-Project, expired/revoked delegation, replay and partial dependency failure.
+
+PR #737 contains a separate Draft Cloudflare Access OIDC verifier candidate, but its source is not evidence that the verifier is wired into the active Worker or that live Access configuration exists. The provider-neutral identity contract in this PR remains the boundary until the provider decision and active ingress integration are reconciled. No IdP configuration or secret is assumed.
+
+### 21.5 Non-actions
+
+No production credential, Backend database, TenantDirectory binding, OIDC issuer, Worker deployment, Main/default branch or Production resource was changed. Backend PR #2 and Hub PR #81 remain Draft/unmerged. This section records candidate source and CI evidence only; it does not assert end-to-end Actor authentication or production tenant isolation.

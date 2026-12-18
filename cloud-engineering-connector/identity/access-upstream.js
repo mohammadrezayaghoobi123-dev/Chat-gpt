@@ -44,14 +44,14 @@ function nonEmpty(value, maxLength) {
     !/[\u0000-\u001f\u007f]/.test(value);
 }
 
-function accessConfiguration(env, providerOptions) {
+function accessConfiguration(env, providerConfig) {
   try {
     const issuer = canonicalHttpsEndpoint(env.ACCESS_OIDC_ISSUER, "ACCESS_OIDC_ISSUER");
     const authorizationEndpoint = canonicalHttpsEndpoint(env.ACCESS_OIDC_AUTHORIZATION_ENDPOINT, "ACCESS_OIDC_AUTHORIZATION_ENDPOINT");
     const tokenEndpoint = canonicalHttpsEndpoint(env.ACCESS_OIDC_TOKEN_ENDPOINT, "ACCESS_OIDC_TOKEN_ENDPOINT");
     const jwksUri = canonicalHttpsEndpoint(env.ACCESS_OIDC_JWKS_URI, "ACCESS_OIDC_JWKS_URI");
     const callbackUri = canonicalHttpsEndpoint(env.ACCESS_OIDC_CALLBACK_URI, "ACCESS_OIDC_CALLBACK_URI");
-    const expectedCallback = new URL(CALLBACK_PATH, providerOptions.issuer).toString();
+    const expectedCallback = new URL(CALLBACK_PATH, providerConfig.issuer).toString();
     if (
       authorizationEndpoint.origin !== issuer.origin ||
       tokenEndpoint.origin !== issuer.origin ||
@@ -60,8 +60,8 @@ function accessConfiguration(env, providerOptions) {
       !nonEmpty(env.ACCESS_OIDC_CLIENT_ID, 256) ||
       !nonEmpty(env.ACCESS_OIDC_CLIENT_SECRET, 512) ||
       !["client_secret_basic", "client_secret_post"].includes(env.ACCESS_OIDC_TOKEN_AUTH_METHOD) ||
-      env.OAUTH_ISSUER !== providerOptions.issuer ||
-      env.MCP_RESOURCE_URL !== providerOptions.resourceMetadata.resource
+      env.OAUTH_ISSUER !== providerConfig.issuer ||
+      env.MCP_RESOURCE_URL !== providerConfig.resource
     ) return null;
     return Object.freeze({
       issuer: issuer.toString(),
@@ -348,8 +348,8 @@ async function callbackGet(request, env, api, config) {
 }
 
 /** Application-owned OAuth authorization and Access OIDC callback routes. */
-export function createAccessUpstreamHandler({ providerOptions } = {}) {
-  if (!providerOptions || typeof providerOptions.issuer !== "string") {
+export function createAccessUpstreamHandler({ providerOptions, issuer, resource } = {}) {
+  if (!providerOptions || typeof issuer !== "string" || typeof resource !== "string") {
     throw new TypeError("OAuth provider options are required.");
   }
   return {
@@ -364,7 +364,7 @@ export function createAccessUpstreamHandler({ providerOptions } = {}) {
       if (pathname === CALLBACK_PATH && request.method !== "GET") {
         return failResponse(405, "Method not allowed");
       }
-      const config = accessConfiguration(env || {}, providerOptions);
+      const config = accessConfiguration(env || {}, { issuer, resource });
       if (!config || !env?.OAUTH_KV) return failResponse(503, "Access sign-in is not configured.");
       let api;
       try { api = getOAuthApi(providerOptions, env); }

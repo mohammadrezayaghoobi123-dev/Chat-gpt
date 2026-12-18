@@ -116,7 +116,7 @@ async function projectInspect(args,env,principal){
 async function readProjectFile(args,env,principal){
  const base=repoPath(args.owner,args.repo);
  validatePath(args.path);
- const authorization=await authorizeTenantProjectAction(args,env,principal,"project.read",{
+ const {authorization}=await authorizeTenantProjectAction(args,env,principal,{action:"project.read",resource:{
   repository:args.owner+"/"+args.repo,
   operation:"read_file",
   path:args.path,

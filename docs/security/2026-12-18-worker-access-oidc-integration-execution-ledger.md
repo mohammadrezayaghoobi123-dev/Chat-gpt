@@ -82,6 +82,34 @@ The failure was `AUTHENTICATION_FAILED`; 221 tests passed and 2 failed. This est
 1. **OAuth library API wording:** The pinned `@cloudflare/workers-oauth-provider@1.4.0` source contains both the exported `getOAuthApi(options, env)` helper and an instance `OAuthProvider.getOAuthApi(env)` method. The plan's implication that no instance method exists is inaccurate. Continue using the exported helper as the explicit, immutable-options integration seam specified by the plan; do not claim the instance method is absent. **Cost if wrong:** minor API-choice divergence; the selected exported API is still an official v1.4.0 contract.
 2. **Email claim conflict:** PR #737's historical Access decision note describes email as required in the upstream ID token, while the approved HIA contract and PR #736 principal contract define identity as `issuer + subject` and email as optional metadata. The identity contract governs principal construction. The Access callback must still validate issuer, subject, signature, audience, nonce, and time claims; any email-specific Access policy must not turn email into the stable principal key. **Cost if wrong:** if Access guarantees an email claim under the deployed OTP-only configuration, treating it as optional only relaxes profile completeness, not authentication or authorization.
 
+## Task 3 — Access ID-token verifier aligned to issuer+subject identity
+
+**Status:** COMPLETE
+
+**Commits / evidence**
+- Imported hardened verifier from PR #737: `ce0154641f93d2312c6adec8a3d18d8d7444ba7f`
+- Imported verifier security suite: `3b0e5d54a9f39756e4ef3591482d6a0884e6012f`
+- Optional-email failing tests: `950ba0dde7ace6e5695b187682690adee25bde1d`
+- Verifier correction: `6fd9e7ee2774ae01bb02b9ac178bf328841a28b1`
+
+**RED:** CI run `50380442738` failed exactly on four optional-email cases:
+- no `email` and no `email_verified`;
+- valid `email` without `email_verified`;
+- malformed optional email;
+- `email_verified: false`.
+
+All four failed with `OIDC token rejected`; 244 tests passed and 4 failed.
+
+**GREEN:** Exact-head CI run `50380555621`:
+- Node tests: 248 passed, 0 failed.
+- Workers/Vitest: passed.
+- `npm audit --audit-level=moderate`: passed.
+- JavaScript syntax and Wrangler configuration checks: passed.
+- Production and Staging Wrangler dry-runs: passed.
+- Staging smoke: skipped; no live deployment claimed.
+
+**Metadata rule:** A valid email is retained as optional profile metadata. Missing or malformed email is omitted without invalidating issuer+subject. `email_verified` is retained only when it is a boolean; false is metadata, not an authentication failure. The verifier continues to enforce signature, issuer, subject, audience, nonce, `exp`, `iat`, optional `nbf`, RS256/ES256 allowlisting, multi-audience `azp`, bounded JWKS streaming (64 KiB), and `redirect: "error"`.
+
 ## Remaining tasks
 
 - Task 3: Align the Access ID-token verifier with the approved optional-email identity contract.

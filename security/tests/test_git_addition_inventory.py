@@ -69,7 +69,7 @@ class GitAdditionInventoryTests(unittest.TestCase):
         self.assertEqual(inventory["reachable_non_merge_commit_count"], 2)
         self.assertEqual(inventory["eligible_text_diff_commit_count"], 1)
 
-    def test_binary_archive_path_is_counted_like_gitleaks(self):
+    def test_binary_archive_path_is_excluded_when_archive_depth_is_zero(self):
         (self.repo / "source.txt").write_text("ordinary text\n", encoding="utf-8")
         self.commit("initial text")
         (self.repo / "payload.zip").write_bytes(b"\x00\x01\x02\xff")
@@ -77,9 +77,9 @@ class GitAdditionInventoryTests(unittest.TestCase):
 
         inventory = build_inventory(self.repo)
         self.assertEqual(inventory["reachable_non_merge_commit_count"], 2)
-        self.assertEqual(inventory["eligible_text_diff_commit_count"], 2)
+        self.assertEqual(inventory["eligible_text_diff_commit_count"], 1)
 
-    def test_compressed_tar_archive_path_is_counted(self):
+    def test_compressed_tar_archive_path_is_excluded_when_archive_depth_is_zero(self):
         (self.repo / "source.txt").write_text("ordinary text\n", encoding="utf-8")
         self.commit("initial text")
         (self.repo / "payload.TAR.GZ").write_bytes(b"\x00\x01\x02\xff")
@@ -87,9 +87,9 @@ class GitAdditionInventoryTests(unittest.TestCase):
 
         inventory = build_inventory(self.repo)
         self.assertEqual(inventory["reachable_non_merge_commit_count"], 2)
-        self.assertEqual(inventory["eligible_text_diff_commit_count"], 2)
+        self.assertEqual(inventory["eligible_text_diff_commit_count"], 1)
 
-    def test_lzip_extension_uses_exact_suffix_matching(self):
+    def test_lzip_archive_path_is_excluded_when_archive_depth_is_zero(self):
         (self.repo / "source.txt").write_text("ordinary text\n", encoding="utf-8")
         self.commit("initial text")
         (self.repo / "payload.lz").write_bytes(b"\x00\x01\x02\xff")
@@ -99,7 +99,7 @@ class GitAdditionInventoryTests(unittest.TestCase):
 
         inventory = build_inventory(self.repo)
         self.assertEqual(inventory["reachable_non_merge_commit_count"], 3)
-        self.assertEqual(inventory["eligible_text_diff_commit_count"], 2)
+        self.assertEqual(inventory["eligible_text_diff_commit_count"], 1)
 
     def test_inventory_includes_commits_reachable_only_from_another_ref(self):
         (self.repo / "root.txt").write_text("root\n", encoding="utf-8")

@@ -7,7 +7,7 @@ import { createAllowTenantDirectory } from "./fixtures/tenant-directory.js";
 const tenantDirectory=createAllowTenantDirectory();
 const env={MCP_AUTH_TOKEN:"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",MCP_RATE_LIMITER:{limit:async()=>({success:true})},TENANT_DIRECTORY:tenantDirectory};
 const req=(path,options={})=>{const headers=new Headers(options.headers);if(path==="/mcp"&&!headers.has("cf-connecting-ip"))headers.set("cf-connecting-ip","203.0.113.10");return new Request("https://example.test"+path,{...options,headers})};
-const rpc=(method,params={},id=1)=>{
+const rpc=(method,params={},id=1,authorization="Bearer xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")=>{
  const isToolCall=method==="tools/call";
  const toolName=params?.name;
  const scopedTool=["create_change_pr","project_inspect","read_project_file"].includes(toolName);
@@ -17,7 +17,7 @@ const rpc=(method,params={},id=1)=>{
  const scopedParams=isToolCall&&scopedTool
   ?{...params,arguments:{...defaults,...(params.arguments||{})}}
   :params;
- return req("/mcp",{method:"POST",headers:{authorization:"Bearer xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","content-type":"application/json",accept:"application/json, text/event-stream", "cf-connecting-ip":"203.0.113.10"},body:JSON.stringify({jsonrpc:"2.0",id,method,params:scopedParams})});
+ return req("/mcp",{method:"POST",headers:{...(authorization?{authorization}:{}),"content-type":"application/json",accept:"application/json, text/event-stream", "cf-connecting-ip":"203.0.113.10"},body:JSON.stringify({jsonrpc:"2.0",id,method,params:scopedParams})});
 
 };
 

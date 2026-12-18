@@ -361,3 +361,25 @@ Source changes in PR #741:
 - Negative tests assert a denied project policy prevents outbound GitHub requests. A malformed default-branch response is rejected before a follow-up GitHub request.
 
 Identity boundary remains unchanged: the active Worker authenticator still maps the shared bearer to `service:shared-mcp-bearer`. This is service-principal authorization only; it is not OIDC Actor authentication, delegated Actor identity, or per-user authorization. The PR is Draft and not deployed. At the time this note was added, exact-head CI and full-history secret scan were still running; no pass is claimed here.
+
+
+## 15. Exact-head PR #741 verification and full-history secret-scan disposition (2026-12-18)
+
+**Implementation head:** `a4343f3551dd52f203de398feca0c9d6267af6f7` on `fix/tenant-policy-gated-repository-reads-clean-20261218`; base is the isolated composition branch `ci-base/public-boundary-plus-semver-20261218`, not Production.
+
+**Verified on the exact PR head:**
+- npm audit: passed.
+- Test suite: 223 passed, 0 failed.
+- JavaScript syntax and Wrangler configuration checks: passed.
+- SonarCloud Code Analysis: passed.
+- Gitar: passed.
+- Gitleaks PR-diff scan: passed.
+- Post-deploy staging smoke: skipped; no deployment evidence exists.
+
+**Full-history scan: FAILED — do not represent the security gate as green.** Run `50319745504`, job `155219148626`, completed with failure. The merge-resolution scan completed and reported 238 covered merges, 237 eligible merge resolutions, zero unsupported and zero unscanned. The reachable-history baseline scan then scanned 10,146 commits and reported 16 `generic-api-key` findings across historical commits. The workflow stopped because the baseline was not clean.
+
+Initial source-level triage establishes that several findings are likely non-secret test/documentation material (for example, a SHA-256 checksum constant, synthetic scheduler idempotency identifiers, test-only scheduler intake values, and Git object identifiers). This is **not yet a complete adjudication**: every finding still requires exact commit/path/line/column verification and classification. No finding is suppressed or allowlisted by this record. In particular, the signer-assertion finding and all findings whose historical source could not be independently retrieved remain **UNRESOLVED**.
+
+**Required next security step:** produce a reviewed finding manifest containing exact immutable coordinates, source excerpts, classification rationale, and (where relevant) proof that a value is non-operational test data. If any value is or may have been a real credential, treat it as exposed and rotate/revoke it; do not rely on history rewriting as containment. Only after review may narrowly scoped, commit-bound exceptions be considered, with regression tests proving they cannot cover other commits, files, rules, or coordinates.
+
+**Disposition:** PR #741 remains Draft/unmerged and undeployed. Its functional tests and PR-diff scan passed, but the full-history secret-scan gate failed. Tenant Directory checks for the Worker read tools are source/test verified only; live Directory binding, Actor/OIDC authentication, delegation, Backend PostgreSQL tenant predicates, and end-to-end production evidence remain unproven.

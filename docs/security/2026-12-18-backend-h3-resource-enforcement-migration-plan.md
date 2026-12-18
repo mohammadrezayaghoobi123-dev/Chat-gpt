@@ -505,3 +505,42 @@ Full-history scan run `50367374246`: **FAILED** at the historical baseline gate.
 ### 19.4 Security boundary / interpretation
 
 This implementation changes how an already trusted authenticator's OIDC claims are mapped to a stable Actor ID. It does **not** implement or prove JWT/JWKS verification, upstream interactive OIDC login, token exchange, Actor delegation, live Tenant Directory connectivity, or Backend PostgreSQL tenant isolation. Those remain separate gates. PR #736 remains Draft/open/unmerged; no Main/Production write, migration, or deployment occurred.
+
+## 20. Active ingress identity-path audit (2026-12-18)
+
+**Audited branch:** `spec/hybrid-identity-contract-v1-20261218`.  
+**Relevant source blobs:**
+- `cloud-engineering-connector/index.js`: `4685b218fad92f8fe5b913c7e710a1067458d3b5`
+- `cloud-engineering-connector/worker.js`: `8911b4fc7df279ecbea7689506e0f814b2414dff`
+- `cloud-engineering-connector/identity/oauth-provider.js`: `a05ae52df029e3d4e6644a4c21e1470086248ec7`
+- `cloud-engineering-connector/test/oauth-provider.test.js`: `f13e5f0da3fe748633762825d788a365a27b7528`
+
+### 20.1 Observed active path
+
+1. `index.js` imports and exports `worker.js` as the default Worker entrypoint.
+2. `worker.js` directly authenticates inbound MCP requests using `MCP_AUTH_TOKEN` and a constant-time Bearer comparison.
+3. Every valid shared bearer is mapped to the fixed principal `service:shared-mcp-bearer`, type `service`.
+4. The Worker does not invoke `createOAuthProvider`, does not validate OIDC JWT/JWKS, and does not receive a verified Actor subject on this path.
+5. `oauth-provider.js` constructs an OAuthProvider separately; its default `/authorize` handler returns HTTP 503 with an explicit unavailable message.
+6. `oauth-provider.test.js` tests metadata and bearer rejection behavior, but these tests do not establish that the provider is mounted in the active Worker entrypoint or that an upstream identity flow exists.
+
+### 20.2 Root cause and impact
+
+The prior optional-email repair correctly fixes principal normalization for an already trusted authenticator. It cannot create Actor authentication because the active ingress supplies only the shared service bearer identity. The standalone OAuth provider is not connected to the active request path, and interactive authorization is intentionally unavailable.
+
+Consequently, current live-path identity is **Service-only**. It cannot establish the initiating human Actor, and any Tenant Directory decision on this path is a decision about the shared service principal, not the user who initiated the operation.
+
+### 20.3 Required design gate before implementation
+
+Do not simply route all traffic to the standalone OAuthProvider or accept arbitrary JWTs. A focused design must choose and specify one vendor-neutral active-ingress pattern:
+- **A — Resource-server validation of an externally issued OIDC access token:** Worker validates configured issuer, JWKS signature, explicit algorithm allowlist, audience, expiry/not-before, token type, scope, and replay/revocation requirements; Actor subject and issuer are passed only from verified claims. This requires an external IdP/client registration and issuer configuration.
+- **B — Complete the connector as an OAuth authorization server / broker:** implement the missing authorization handler, trusted upstream OIDC login, state/nonce/PKCE, code exchange, client registration, session and consent controls, token issuance, rotation/revocation, and resource-server validation. This is materially larger and requires selecting an upstream identity authority.
+- **C — Hybrid staged boundary:** keep the existing shared bearer exclusively as Service Plane authentication; add a separate optional Actor token path that is accepted only after a fully configured verifier is present. Until then, Actor-required operations remain unavailable/fail-closed. This preserves existing service integration while preventing shared bearer from being interpreted as Actor identity.
+
+### 20.4 Recommendation and non-goals
+
+Recommend **C**, with the first implementation slice limited to a vendor-neutral, injected Actor access-token verifier contract plus a strict Worker ingress split. Do not implement a home-grown authorization server. Do not select an IdP without the user's decision. Service-only compatibility must not authorize Actor-scoped actions. No provider, issuer, client, key, secret, or production binding is assumed to exist.
+
+Acceptance tests must prove: valid Actor token accepted only for the configured issuer/audience; wrong issuer/audience, unsupported algorithm, bad signature, unknown KID, expired/not-yet-valid token, malformed claims, replayed token where required, and missing verifier/config all fail closed; shared bearer remains Service identity only; a service token cannot create or override Actor claims; and no outbound GitHub/Backend side effect occurs before the relevant authorization decision.
+
+**Status:** source audit complete; implementation not started; user approval of this active-ingress design is required. No runtime identity capability is claimed.

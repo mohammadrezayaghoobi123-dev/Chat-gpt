@@ -1,7 +1,8 @@
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
+import { createAccessUpstreamHandler } from "./access-upstream.js";
 
 const REQUIRED_SCOPES = Object.freeze(["mcp:read"]);
-const SUPPORTED_SCOPES = Object.freeze(["mcp:read", "mcp:write", "offline_access"]);
+const SUPPORTED_SCOPES = Object.freeze(["mcp:read"]);
 
 function requireHttpsUrl(value, label, { pathRequired = false } = {}) {
   if (typeof value !== "string" || value.length > 2048) {
@@ -27,31 +28,12 @@ function requireHttpsUrl(value, label, { pathRequired = false } = {}) {
   return parsed;
 }
 
-function unavailableAuthorizationHandler() {
-  return {
-    async fetch(request) {
-      const { pathname } = new URL(request.url);
-      if (pathname === "/authorize") {
-        return new Response("Interactive sign-in is not configured yet.", {
-          status: 503,
-          headers: { "cache-control": "no-store", "content-type": "text/plain; charset=utf-8" },
-        });
-      }
-      return new Response("Not found", {
-        status: 404,
-        headers: { "cache-control": "no-store" },
-      });
-    },
-  };
-}
-
 /**
- * Construct the Cloudflare OAuth 2.1 provider for the connector's canonical
- * issuer and MCP resource. The caller must supply the actual application
- * handler; authorization remains unavailable until the upstream OIDC flow
- * is implemented and verified.
+ * Build the exact immutable options shared by OAuthProvider and its application-owned
+ * authorization handlers. Exported so tests can provision clients through the official
+ * getOAuthApi(options, env) helper without exposing a production client-provisioning route.
  */
-export function createOAuthProvider({ issuer, resource, apiHandler } = {}) {
+export function createOAuthProviderOptions({ issuer, resource, apiHandler } = {}) {
   const issuerUrl = requireHttpsUrl(issuer, "OAUTH_ISSUER");
   const resourceUrl = requireHttpsUrl(resource, "MCP_RESOURCE_URL", { pathRequired: true });
 
@@ -65,20 +47,33 @@ export function createOAuthProvider({ issuer, resource, apiHandler } = {}) {
     throw new TypeError("An MCP API handler is required.");
   }
 
-  const provider = new OAuthProvider({
+  const options = {
     apiRoute: "/mcp",
     apiHandler,
-    defaultHandler: unavailableAuthorizationHandler(),
+    defaultHandler: null,
     authorizeEndpoint: "/authorize",
     tokenEndpoint: "/oauth/token",
     requiredScopes: REQUIRED_SCOPES,
+    scopesSupported: SUPPORTED_SCOPES,
     resourceMetadata: {
       resource: resourceUrl.toString(),
       bearer_methods_supported: ["header"],
       resource_name: "Cloud Engineering Connector",
     },
     clientIdMetadataDocumentEnabled: true,
-  });
+  };
+  options.defaultHandler = createAccessUpstreamHandler({ providerOptions: options, issuer, resource: resourceUrl.toString() });
+  return Object.freeze(options);
+}
+
+/**
+ * Construct the Cloudflare OAuth 2.1 provider for the connector's canonical
+ * issuer and MCP resource. Interactive authorization is application-owned and
+ * delegates to the Access SaaS OIDC upstream handler.
+ */
+export function createOAuthProvider({ issuer, resource, apiHandler } = {}) {
+  const options = createOAuthProviderOptions({ issuer, resource, apiHandler });
+  const provider = new OAuthProvider(options);
 
   return {
     fetch(request, env, ctx) {
@@ -87,7 +82,7 @@ export function createOAuthProvider({ issuer, resource, apiHandler } = {}) {
       if (storageRequired && (!env || !env.OAUTH_KV)) {
         return Response.json(
           { error: "oauth_storage_unavailable" },
-          { status: 503, headers: { "cache-control": "no-store" } },
+          { status: 503, headers: { "cache-control": "no-store", pragma: "no-cache" } },
         );
       }
       return provider.fetch(request, env, ctx);

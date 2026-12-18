@@ -1,11 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../worker.js";
+import { OAuthProvider, getOAuthApi } from "@cloudflare/workers-oauth-provider";
+import { createOAuthProviderOptions } from "../identity/oauth-provider.js";
 import { createAllowTenantDirectory } from "./fixtures/tenant-directory.js";
 const tenantDirectory=createAllowTenantDirectory();
 const env={MCP_AUTH_TOKEN:"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",MCP_RATE_LIMITER:{limit:async()=>({success:true})},TENANT_DIRECTORY:tenantDirectory};
 const req=(path,options={})=>{const headers=new Headers(options.headers);if(path==="/mcp"&&!headers.has("cf-connecting-ip"))headers.set("cf-connecting-ip","203.0.113.10");return new Request("https://example.test"+path,{...options,headers})};
-const rpc=(method,params={},id=1)=>{
+const rpc=(method,params={},id=1,authorization="Bearer xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")=>{
  const isToolCall=method==="tools/call";
  const toolName=params?.name;
  const scopedTool=["create_change_pr","project_inspect","read_project_file"].includes(toolName);
@@ -15,8 +17,345 @@ const rpc=(method,params={},id=1)=>{
  const scopedParams=isToolCall&&scopedTool
   ?{...params,arguments:{...defaults,...(params.arguments||{})}}
   :params;
- return req("/mcp",{method:"POST",headers:{authorization:"Bearer xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","content-type":"application/json",accept:"application/json, text/event-stream", "cf-connecting-ip":"203.0.113.10"},body:JSON.stringify({jsonrpc:"2.0",id,method,params:scopedParams})});
+ return req("/mcp",{method:"POST",headers:{...(authorization?{authorization}:{}),"content-type":"application/json",accept:"application/json, text/event-stream", "cf-connecting-ip":"203.0.113.10"},body:JSON.stringify({jsonrpc:"2.0",id,method,params:scopedParams})});
+
 };
+
+const OAUTH_ISSUER = "https://connector.example.test";
+const OAUTH_RESOURCE = OAUTH_ISSUER + "/mcp";
+const OAUTH_CLIENT_REDIRECT = "https://worker-client.example.test/callback";
+const OIDC_ISSUER = "https://access.example.test/oidc/worker";
+const OIDC_SUBJECT = "worker-actor-subject-01";
+
+function oauthMemoryKv() {
+ const values = new Map();
+ return {
+  async get(key, options) {
+   const value = values.get(key);
+   if (value === undefined) return null;
+   return options === "json" || options?.type === "json" ? JSON.parse(value) : value;
+  },
+  async put(key, value) { values.set(key, value); },
+  async delete(key) { values.delete(key); },
+  async list({ prefix = "" } = {}) {
+   return { keys: [...values.keys()].filter(key => key.startsWith(prefix)).map(name => ({ name })), list_complete: true };
+  },
+ };
+}
+
+async function oidcIds(issuer, subject) {
+ const material = JSON.stringify(["oidc:v1", issuer, subject]);
+ const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(material));
+ const hex = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+ return { principalId: "oidc:v1:" + hex, userId: "oidc-v1-" + hex };
+}
+
+function actorEnvironment(directory = tenantDirectory) {
+ return {
+  ...env,
+  OAUTH_KV: oauthMemoryKv(),
+  OAUTH_ISSUER,
+  MCP_RESOURCE_URL: OAUTH_RESOURCE,
+  TENANT_DIRECTORY: directory,
+  GITHUB_TOKEN: "test-github-token",
+ };
+}
+
+async function createActorAccessToken(environment, {
+ issuer = OIDC_ISSUER,
+ subject = OIDC_SUBJECT,
+ props,
+ userId,
+} = {}) {
+ const options = createOAuthProviderOptions({
+  issuer: environment.OAUTH_ISSUER,
+  resource: environment.MCP_RESOURCE_URL,
+  apiHandler: { async fetch() { return Response.json({ test: true }); } },
+ });
+ const helpers = getOAuthApi(options, environment);
+ const provider = new OAuthProvider(options);
+ const client = await helpers.createClient({
+  clientName: "Worker Actor Test Client",
+  redirectUris: [OAUTH_CLIENT_REDIRECT],
+  grantTypes: ["authorization_code"],
+  responseTypes: ["code"],
+  tokenEndpointAuthMethod: "none",
+ });
+ const verifier = "v".repeat(43);
+ const challengeBytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+ const challenge = Buffer.from(challengeBytes).toString("base64url");
+ const authorize = new URL(OAUTH_ISSUER + "/authorize");
+ for (const [key, value] of Object.entries({
+  response_type: "code",
+  client_id: client.clientId,
+  redirect_uri: OAUTH_CLIENT_REDIRECT,
+  scope: "mcp:read",
+  state: "worker-actor-state",
+  code_challenge: challenge,
+  code_challenge_method: "S256",
+  resource: OAUTH_RESOURCE,
+ })) authorize.searchParams.set(key, value);
+ const request = new Request(authorize.toString());
+ const authRequest = await helpers.parseAuthRequest(request);
+ const ids = await oidcIds(issuer, subject);
+ const completed = await helpers.completeAuthorization({
+  request: authRequest,
+  userId: userId ?? ids.userId,
+  metadata: { identityProvider: "cloudflare-access-oidc" },
+  scope: ["mcp:read"],
+  props: props === undefined ? {
+   identityVersion: 1,
+   issuer,
+   subject,
+   principalId: ids.principalId,
+  } : props,
+ });
+ const code = new URL(completed.redirectTo).searchParams.get("code");
+ const tokenResponse = await provider.fetch(new Request(OAUTH_ISSUER + "/oauth/token", {
+  method: "POST",
+  headers: { "content-type": "application/x-www-form-urlencoded" },
+  body: new URLSearchParams({
+   grant_type: "authorization_code",
+   client_id: client.clientId,
+   code,
+   redirect_uri: OAUTH_CLIENT_REDIRECT,
+   code_verifier: verifier,
+  }).toString(),
+ }), environment, { waitUntil() {} });
+ assert.equal(tokenResponse.status, 200, await tokenResponse.clone().text());
+ const tokenBody = await tokenResponse.json();
+ assert.equal(typeof tokenBody.access_token, "string");
+ return { token: tokenBody.access_token, ids, client };
+}
+
+function scopedRpc(name, args, authorization, { params = {}, headers = {} } = {}) {
+ const defaults = name === "create_change_pr"
+  ? { tenant_id: "tenant-test", project_id: "project-test", base_branch: "feature/cloud-engineering-connector" }
+  : { tenant_id: "tenant-test", project_id: "project-test" };
+ return new Request(OAUTH_ISSUER + "/mcp", {
+  method: "POST",
+  headers: {
+   authorization: "Bearer " + authorization,
+   "content-type": "application/json",
+   accept: "application/json, text/event-stream",
+   "cf-connecting-ip": "203.0.113.10",
+   ...headers,
+  },
+  body: JSON.stringify({
+   jsonrpc: "2.0",
+   id: 501,
+   method: "tools/call",
+   params: { name, arguments: { ...defaults, ...args }, ...params },
+  }),
+ });
+}
+
+function recordingDirectory({ membership = true, effect = "allow", policyInputs = [] } = {}) {
+ return {
+  idFromName: name => name,
+  get: name => ({
+   async getActiveMembership(input) {
+    if (!membership) return null;
+    return {
+     tenantId: input.tenantId,
+     principalId: input.principalId,
+     membershipId: "actor-test-membership",
+     role: "project-reader",
+     status: "active",
+     version: 1,
+    };
+   },
+   async authorizeProjectAction(input) {
+    policyInputs.push(input);
+    return {
+     principalId: input.principalId,
+     tenantId: input.tenantId,
+     projectId: input.projectId,
+     action: input.action,
+     resourceDigest: input.resourceDigest,
+     membershipId: "actor-test-membership",
+     membershipVersion: input.expectedMembershipVersion,
+     policyScopeEpoch: effect === "allow" ? 1 : 0,
+     policyRuleVersion: effect === "allow" ? 1 : null,
+     effect,
+     decisionId: "actor-test-decision",
+     policyVersion: "actor-test-policy-v1",
+    };
+   },
+  }),
+ };
+}
+
+function mockGitHubReadApi() {
+ return async (input, init = {}) => {
+  const url = String(input);
+  if (url.endsWith("/repos/mohammadrezayaghoobi123-dev/Chat-gpt")) {
+   return new Response(JSON.stringify({
+    full_name: "mohammadrezayaghoobi123-dev/Chat-gpt",
+    private: false,
+    default_branch: "feature/cloud-engineering-connector",
+   }), { status: 200 });
+  }
+  if (url.includes("/commits/feature/cloud-engineering-connector")) {
+   return new Response(JSON.stringify({
+    sha: "actor-test-commit",
+    commit: { message: "test", committer: { date: "2026-12-18T00:00:00Z" }, tree: { sha: "actor-test-tree" } },
+   }), { status: 200 });
+  }
+  if (url.includes("/git/trees/actor-test-tree")) {
+   return new Response(JSON.stringify({ tree: [], truncated: false }), { status: 200 });
+  }
+  throw new Error("Unexpected GitHub test request: " + url);
+ };
+}
+
+test("single Worker routes OAuth metadata, authorization, callback, and protected MCP endpoints", async () => {
+ const directory = recordingDirectory();
+ const environment = actorEnvironment(directory);
+ const metadata = await worker.fetch(new Request(OAUTH_ISSUER + "/.well-known/oauth-authorization-server"), environment, { waitUntil() {} });
+ assert.equal(metadata.status, 200);
+ const metadataBody = await metadata.json();
+ assert.equal(metadataBody.authorization_endpoint, OAUTH_ISSUER + "/authorize");
+ const authorize = await worker.fetch(new Request(OAUTH_ISSUER + "/authorize"), environment, { waitUntil() {} });
+ assert.equal(authorize.status, 503);
+ assert.equal(authorize.headers.get("cache-control"), "no-store");
+ const callback = await worker.fetch(new Request(OAUTH_ISSUER + "/oauth/access/callback"), environment, { waitUntil() {} });
+ assert.equal(callback.status, 503);
+ const protectedRequest = await worker.fetch(req("/mcp", { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) }), environment, { waitUntil() {} });
+ assert.equal(protectedRequest.status, 401);
+ const noStorage = await worker.fetch(new Request(OAUTH_ISSUER + "/oauth/token", { method: "POST" }), { ...environment, OAUTH_KV: undefined }, { waitUntil() {} });
+ assert.equal(noStorage.status, 503);
+ assert.deepEqual(await noStorage.json(), { error: "oauth_storage_unavailable" });
+});
+
+test("a shared MCP bearer remains a Service Principal even when a caller supplies forged OAuth context", async () => {
+ const policyInputs = [];
+ const directory = recordingDirectory({ policyInputs });
+ const environment = actorEnvironment(directory);
+ const originalFetch = globalThis.fetch;
+ globalThis.fetch = mockGitHubReadApi();
+ try {
+  const response = await worker.fetch(scopedRpc("project_inspect", {
+   owner: "mohammadrezayaghoobi123-dev",
+   repo: "Chat-gpt",
+  }, env.MCP_AUTH_TOKEN), environment, {
+   waitUntil() {},
+   auth: { userId: "oidc-v1-forged" },
+   props: { identityVersion: 1, issuer: OIDC_ISSUER, subject: "forged-subject", principalId: "oidc:v1:forged" },
+  });
+  const body = await response.json();
+  assert.equal(body.result.isError, undefined);
+  assert.equal(policyInputs.length, 1);
+  assert.equal(policyInputs[0].principalId, "service:shared-mcp-bearer");
+  assert.notEqual(policyInputs[0].principalId, "oidc:v1:forged");
+ } finally {
+  globalThis.fetch = originalFetch;
+ }
+});
+
+test("OAuth Actor props derive the principal and ignore caller body and header identity claims", async () => {
+ const policyInputs = [];
+ const directory = recordingDirectory({ policyInputs });
+ const environment = actorEnvironment(directory);
+ const actor = await createActorAccessToken(environment);
+ const originalFetch = globalThis.fetch;
+ globalThis.fetch = mockGitHubReadApi();
+ try {
+  const response = await worker.fetch(scopedRpc("project_inspect", {
+   owner: "mohammadrezayaghoobi123-dev",
+   repo: "Chat-gpt",
+  }, actor.token, {
+   params: { user_id: "attacker-selected-user", principal_id: "attacker-principal" },
+   headers: { "x-user-id": "attacker-header", "x-principal-id": "attacker-principal" },
+  }), environment, { waitUntil() {} });
+  const body = await response.json();
+  assert.equal(body.result.isError, undefined);
+  assert.equal(policyInputs.length, 1);
+  assert.equal(policyInputs[0].principalId, actor.ids.principalId);
+  assert.notEqual(policyInputs[0].principalId, "attacker-selected-user");
+  assert.notEqual(policyInputs[0].principalId, "attacker-header");
+ } finally {
+  globalThis.fetch = originalFetch;
+ }
+});
+
+test("OAuth Actor rejects missing, tampered, or userId-mismatched protected props before GitHub", async () => {
+ const invalidCases = [
+  { label: "missing props", props: null },
+  { label: "tampered principal", props: { identityVersion: 1, issuer: OIDC_ISSUER, subject: OIDC_SUBJECT, principalId: "oidc:v1:tampered" } },
+  { label: "wrong user id", props: { identityVersion: 1, issuer: OIDC_ISSUER, subject: OIDC_SUBJECT, principalId: (await oidcIds(OIDC_ISSUER, OIDC_SUBJECT)).principalId }, userId: "oidc-v1-not-the-subject-digest" },
+ ];
+ for (const item of invalidCases) {
+  const directory = recordingDirectory();
+  const environment = actorEnvironment(directory);
+  const actor = await createActorAccessToken(environment, { props: item.props, userId: item.userId });
+  const originalFetch = globalThis.fetch;
+  let githubCalls = 0;
+  globalThis.fetch = async () => { githubCalls += 1; throw new Error("GitHub must not be called for invalid OAuth props"); };
+  try {
+   const response = await worker.fetch(scopedRpc("project_inspect", {
+    owner: "mohammadrezayaghoobi123-dev", repo: "Chat-gpt",
+   }, actor.token), environment, { waitUntil() {} });
+   assert.equal(response.status, 401, item.label);
+   assert.equal(githubCalls, 0, item.label);
+  } finally {
+   globalThis.fetch = originalFetch;
+  }
+ }
+});
+
+test("OAuth Actor membership and policy denial stop before GitHub", async () => {
+ for (const mode of ["membership", "policy"]) {
+  const policyInputs = [];
+  const directory = recordingDirectory({
+   membership: mode !== "membership",
+   effect: mode === "policy" ? "deny" : "allow",
+   policyInputs,
+  });
+  const environment = actorEnvironment(directory);
+  const actor = await createActorAccessToken(environment);
+  const originalFetch = globalThis.fetch;
+  let githubCalls = 0;
+  globalThis.fetch = async () => { githubCalls += 1; throw new Error("GitHub must not be called after denial"); };
+  try {
+   const response = await worker.fetch(scopedRpc("project_inspect", {
+    owner: "mohammadrezayaghoobi123-dev", repo: "Chat-gpt",
+   }, actor.token), environment, { waitUntil() {} });
+   const body = await response.json();
+   assert.equal(body.result.isError, true, mode);
+   assert.match(body.result.content[0].text, mode === "membership" ? /TENANT_MEMBERSHIP_REQUIRED/ : /PROJECT_ACCESS_DENIED/);
+   assert.equal(githubCalls, 0, mode);
+   if (mode === "membership") assert.equal(policyInputs.length, 0);
+   else assert.equal(policyInputs.length, 1);
+  } finally {
+   globalThis.fetch = originalFetch;
+  }
+ }
+});
+
+test("OAuth Actor cannot use create_change_pr even when shared service and GitHub credentials exist", async () => {
+ const environment = actorEnvironment(recordingDirectory());
+ const actor = await createActorAccessToken(environment);
+ const originalFetch = globalThis.fetch;
+ let githubCalls = 0;
+ globalThis.fetch = async () => { githubCalls += 1; throw new Error("Actor writes must never reach GitHub"); };
+ try {
+  const response = await worker.fetch(scopedRpc("create_change_pr", {
+   owner: "mohammadrezayaghoobi123-dev",
+   repo: "Chat-gpt",
+   title: "Actor write attempt",
+   summary: "Actor must remain read-only.",
+   files: [{ path: "docs/actor-write.md", content: "proposal" }],
+  }, actor.token), environment, { waitUntil() {} });
+  const body = await response.json();
+  assert.equal(body.result.isError, true);
+  assert.match(body.result.content[0].text, /Service Principal/);
+  assert.equal(githubCalls, 0);
+ } finally {
+  globalThis.fetch = originalFetch;
+ }
+});
+
 test("health reports cloud execution without laptop dependency",async()=>{const r=await worker.fetch(req("/healthz"),{});assert.equal(r.status,200);const b=await r.json();assert.equal(b.status,"ok");assert.equal(b.laptop_dependency,false);assert.equal(b.execution,"cloudflare-workers")});
 test("JSON API responses carry restrictive browser security headers",async()=>{
  const response=await worker.fetch(req("/healthz"),{});
@@ -678,6 +1017,18 @@ test("public and authentication-failure requests use independent key spaces",asy
  assert.deepEqual(keys,["auth-failure:203.0.113.10","public-mcp:203.0.113.10"]);
 });
 
+test("public read-only mode does not downgrade an invalid Authorization header when no shared token is configured",async()=>{
+ let key;
+ const response=await worker.fetch(requestWithAuthorization("Bearer invalid"),{
+  PUBLIC_READ_ONLY:"true",
+  MCP_RATE_LIMITER:{limit:async({key:rateKey})=>{key=rateKey;return{success:true}}}
+ });
+ assert.equal(key,"auth-failure:203.0.113.10");
+ assert.equal(response.status,401);
+ assert.equal(response.headers.get("www-authenticate"),"Bearer");
+ assert.deepEqual(await response.json(),{error:"unauthorized"});
+});
+
 
 test("health endpoint does not disclose whether credentials are configured",async()=>{
  const response=await worker.fetch(req("/healthz"),{GITHUB_TOKEN:"configured",MCP_AUTH_TOKEN:"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"});
@@ -1053,4 +1404,146 @@ test("create_change_pr records the verified shared-bearer service principal with
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+
+test("repository read tools reject missing tenant or project selectors before any GitHub request", async () => {
+  const originalFetch = globalThis.fetch;
+  let githubCalls = 0;
+  globalThis.fetch = async () => { githubCalls += 1; throw new Error("GitHub must not be called for missing scope"); };
+  try {
+    for (const [name, args] of [
+      ["project_inspect", { owner: "mohammadrezayaghoobi123-dev", repo: "Chat-gpt" }],
+      ["read_project_file", { owner: "mohammadrezayaghoobi123-dev", repo: "Chat-gpt", path: "README.md", tenant_id: "tenant-test" }],
+      ["read_project_file", { owner: "mohammadrezayaghoobi123-dev", repo: "Chat-gpt", path: "README.md", project_id: "project-test" }],
+    ]) {
+      const response = await worker.fetch(req("/mcp", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + env.MCP_AUTH_TOKEN,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 301, method: "tools/call", params: { name, arguments: args } }),
+      }), { ...env, GITHUB_TOKEN: "test-github-token" });
+      const body = await response.json();
+      assert.equal(body.result.isError, true, name);
+      assert.match(body.result.content[0].text, /Invalid tool arguments/, name);
+    }
+    assert.equal(githubCalls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Tenant Directory membership denial blocks repository reads before any GitHub request", async () => {
+  const originalFetch = globalThis.fetch;
+  let githubCalls = 0;
+  let policyCalls = 0;
+  globalThis.fetch = async () => { githubCalls += 1; throw new Error("GitHub must not be called without membership"); };
+  const noMembership = {
+    idFromName: name => name,
+    get: name => ({
+      async getActiveMembership() { return null; },
+      async authorizeProjectAction() { policyCalls += 1; return {}; },
+    }),
+  };
+  try {
+    for (const [name, args] of [
+      ["project_inspect", { owner: "mohammadrezayaghoobi123-dev", repo: "Chat-gpt" }],
+      ["read_project_file", { owner: "mohammadrezayaghoobi123-dev", repo: "Chat-gpt", path: "README.md" }],
+    ]) {
+      const response = await worker.fetch(rpc("tools/call", { name, arguments: args }), {
+        ...env, TENANT_DIRECTORY: noMembership, GITHUB_TOKEN: "test-github-token",
+      });
+      const body = await response.json();
+      assert.equal(body.result.isError, true, name);
+      assert.match(body.result.content[0].text, /TENANT_MEMBERSHIP_REQUIRED/, name);
+    }
+    assert.equal(policyCalls, 0);
+    assert.equal(githubCalls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Tenant Directory policy scope mismatch blocks repository reads before any GitHub request", async () => {
+  const originalFetch = globalThis.fetch;
+  let githubCalls = 0;
+  globalThis.fetch = async () => { githubCalls += 1; throw new Error("GitHub must not be called for mismatched policy scope"); };
+  const mismatchedDirectory = {
+    idFromName: name => name,
+    get: name => ({
+      async getActiveMembership(input) {
+        return {
+          tenantId: input.tenantId, principalId: input.principalId,
+          membershipId: "test-membership", role: "service-operator",
+          status: "active", version: 1,
+        };
+      },
+      async authorizeProjectAction(input) {
+        return {
+          principalId: input.principalId, tenantId: input.tenantId,
+          projectId: "attacker-selected-project", action: input.action,
+          resourceDigest: input.resourceDigest, membershipId: "test-membership",
+          membershipVersion: input.expectedMembershipVersion, policyScopeEpoch: 1,
+          policyRuleVersion: 1, effect: "allow", decisionId: "wrong-scope",
+          policyVersion: "test-policy-v1",
+        };
+      },
+    }),
+  };
+  try {
+    for (const [name, args] of [
+      ["project_inspect", { owner: "mohammadrezayaghoobi123-dev", repo: "Chat-gpt" }],
+      ["read_project_file", { owner: "mohammadrezayaghoobi123-dev", repo: "Chat-gpt", path: "README.md" }],
+    ]) {
+      const response = await worker.fetch(rpc("tools/call", { name, arguments: args }), {
+        ...env, TENANT_DIRECTORY: mismatchedDirectory, GITHUB_TOKEN: "test-github-token",
+      });
+      const body = await response.json();
+      assert.equal(body.result.isError, true, name);
+      assert.match(body.result.content[0].text, /POLICY_DECISION_SCOPE_MISMATCH/, name);
+    }
+    assert.equal(githubCalls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+test("OAuth Actor authentication does not depend on the shared Service Principal secret", async () => {
+ const policyInputs = [];
+ const directory = recordingDirectory({ policyInputs });
+ const environment = { ...actorEnvironment(directory), MCP_AUTH_TOKEN: undefined };
+ const actor = await createActorAccessToken(environment);
+ const originalFetch = globalThis.fetch;
+ globalThis.fetch = mockGitHubReadApi();
+ try {
+  const response = await worker.fetch(scopedRpc("project_inspect", {
+   owner: "mohammadrezayaghoobi123-dev", repo: "Chat-gpt",
+  }, actor.token), environment, { waitUntil() {} });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.result.isError, undefined);
+  assert.equal(policyInputs.length, 1);
+  assert.equal(policyInputs[0].principalId, actor.ids.principalId);
+ } finally {
+  globalThis.fetch = originalFetch;
+ }
+});
+
+test("partial OAuth issuer/resource configuration fails closed instead of falling back to bearer mode", async () => {
+ const environment = { ...actorEnvironment(), MCP_RESOURCE_URL: undefined };
+ const response = await worker.fetch(new Request(OAUTH_ISSUER + "/mcp", {
+  method: "POST",
+  headers: {
+   "content-type": "application/json",
+   accept: "application/json, text/event-stream",
+   "cf-connecting-ip": "203.0.113.10",
+  },
+  body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+ }), environment, { waitUntil() {} });
+ assert.equal(response.status, 503);
+ assert.deepEqual(await response.json(), { error: "server_misconfigured" });
 });

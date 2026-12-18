@@ -100,9 +100,8 @@ if [ ! -s "$full_report" ]; then
 fi
 "$PYTHON_BIN" "$VALIDATOR_SCRIPT" --baseline-report "$full_report"
 
-# Diagnostic phase: remove only the 31 independently pinned line exceptions.
-# This scan deliberately does not claim necessity PASS until a reviewed,
-# repository-pinned full-coordinate manifest exists and is compared below.
+# Necessity phase: remove only the 31 pinned line exceptions, then require
+# exact equality with the independently reviewed, repository-pinned manifest.
 "$PYTHON_BIN" "$VALIDATOR_SCRIPT" --necessity-config "$necessity_config"
 if [ ! -s "$necessity_config" ]; then
   echo "Reduced necessity configuration is missing or empty" >&2
@@ -176,5 +175,9 @@ for record in safe:
 print(f"NECESSITY_DIAGNOSTIC findings={len(safe)} identity_fields_only=true manifest_verification=NOT_RUN")
 PY
 
+"$PYTHON_BIN" "$VALIDATOR_SCRIPT" \
+  --necessity-report "$necessity_report" \
+  --necessity-manifest "security/gitleaks-necessity-manifest.json"
+
 echo "full-history baseline: PASS"
-echo "NECESSITY_NOT_RUN: UNKNOWN — diagnostic coordinates emitted; independent manifest review and exact comparison are still required."
+echo "GITLEAKS_ALLOWLIST_NECESSITY: PASS — reduced scan exactly matches the independent 31-record full-coordinate manifest."

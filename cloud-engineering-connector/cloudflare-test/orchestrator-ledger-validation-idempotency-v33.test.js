@@ -185,6 +185,8 @@ describe("OrchestratorLedger validation request idempotency schema v33", () => {
       expect(() => insertIdempotencyResult(sql, {
         idempotency_key_sha256: "f".repeat(64),
         receipt_jti: "mbv-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+        audit_event_id: "audit-large",
+        outbox_event_id: "outbox-large",
         result_snapshot_json: JSON.stringify({ payload: "x".repeat(32_769) }),
       })).toThrow(/CHECK constraint failed/);
       expect(() => insertIdempotencyResult(sql, {

@@ -173,7 +173,7 @@ This section supersedes earlier PR #715 HEAD and scan-status statements above wh
 
 The raw difference between Git object inventory counts and Gitleaks' `commits scanned` metric must not be interpreted as a missing-commit count without a per-commit reconciliation. Gitleaks v8.30.1 itself emits the qualification that its scanned-commit count may be smaller because some commits have no additions. Thus the previously recorded arithmetic differences (including 107/108 in historical observations) are **metric differences, not proof by themselves of incomplete traversal**. This observation does not establish that the exact set is complete: no independent per-commit partition mapping the reachable commit set to Gitleaks-processed commits has been produced.
 
-For current PR #715 HEAD `deb77efb6749a2b6670f248707fc29d4c11371fe`, Full History Secret Scan run `50194854749` failed at step 13, `Scan every fetched Git ref and reachable commit`; steps 1–12 succeeded. The safe job metadata establishes the failing step but does not expose its underlying cause. The redacted artifact's metadata was observed, but its contents were not read. Therefore the exact-head full-history result remains **FAIL / coverage NOT QUALIFIED**; do not infer a secret finding, false positive, scanner defect, or count-only failure without the redacted finding identities or equivalent safe diagnostics.
+Historical failure, superseded by the later exact-head success recorded in section 9: PR #715 HEAD `deb77efb6749a2b6670f248707fc29d4c11371fe`, run `50194854749`, failed at step 13 (`Scan every fetched Git ref and reachable commit`). At that historical snapshot, the safe job metadata established the failing step but not its cause. This failure does not describe the later HEAD `707deec5d01beb373da471ec1a321dbe0437ae95`; see section 9 for the completed exact-head run. Do not infer a secret finding, false positive, or scanner defect from the historical failure alone.
 
 The next valid reconciliation is to produce a privacy-safe partition with: (a) the exact fetched ref set and reachable commit set, (b) the exact Gitleaks commit IDs actually processed or an independently validated equivalent, (c) commits omitted only because they have no additions, and (d) explicit handling of merge commits already covered by the separate merge-resolution scanner. A positive aggregate count alone is insufficient. Do not weaken allowlists or the fail-closed exit behavior to make the workflow green.
 
@@ -186,7 +186,21 @@ This section is a normative qualification of every "Full History Secret Scan" re
 - Consequently, the scanner examines Git-reachable commits and their in-scope file changes under that configuration, but it does **not** traverse ZIP/TAR or other supported archive contents. A secret present only inside an archived file is outside the scanner's demonstrated coverage.
 - The independent inventory and count-parity checks intentionally mirror this depth-zero scope. Their success proves scope/count agreement for the configured scan; it does not prove that archive members were inspected.
 - Therefore, "Full History Secret Scan: SUCCESS" means only that the workflow completed successfully over its declared depth-zero Git-history scope. It MUST NOT be restated as "all repository content scanned", "archive contents covered", or proof that no secret exists in archived files.
-- The current PR #715 exact-head Full History Secret Scan run recorded for HEAD `1fc05070e2edb51d4e5d6af9777dcfb142b16a9f` is run `50297485772` (workflow SUCCESS). That result retains the archive exclusion above; it is not an archive-content security PASS.
+- Historical reference only: Full History Secret Scan run `50297485772` succeeded on commit `1fc05070e2edb51d4e5d6af9777dcfb142b16a9f`. It is not the current PR head and must not be used as evidence for later commits. The exact current-head result is recorded in section 9 and retains the archive exclusion above; it is not an archive-content security PASS.
 - Gitar's 2026-12-18 review explicitly identified the archive exclusion as a residual high-risk coverage limitation. This document records the limitation rather than weakening the scanner's fail-closed behavior or silently expanding the meaning of PASS.
 
 **Required future gate if archive coverage is required:** introduce a separately bounded archive-content scan with explicit format allowlist, recursion/depth and decompression-size limits, path traversal protection, symlink handling, encrypted/unsupported archive disposition, deterministic test fixtures, and independent count/coverage evidence. Until that work is implemented and verified, archive-content coverage remains **NOT SCANNED / UNKNOWN**.
+
+
+## 9. Exact current-head scan reconciliation — 2026-12-18
+
+This section supersedes prior PR #715 scan status statements for commits preceding the exact HEAD below. It is based on the completed GitHub Actions run and the downloaded count-parity artifact.
+
+- Exact PR #715 HEAD: `707deec5d01beb373da471ec1a321dbe0437ae95`.
+- Full History Secret Scan run `50316270470`: **SUCCESS**. Its single job completed all 18 steps successfully, including the two-parent merge-resolution scan and the scan of every fetched Git ref and reachable commit.
+- Gitleaks Allowlist Integrity run `50316270405`: **SUCCESS**; all job steps completed successfully.
+- Count-parity artifact `gitleaks-count-parity-e4-o4-records1-exit0`, artifact ID `17235836236`, SHA-256 `45dd8bbd99a4b3afde448fc5fa0bf817f778e5a8f6830ee3cbbffee4503adfdd`: parsed payload records `expected_eligible_text_diff_commits=4`, `observed_gitleaks_commits=4`, `count_record_count=1`, and `gitleaks_exit_code=0`.
+- This exact-head success resolves the prior scan-run failure for purposes of the current HEAD; it does not retroactively change the historical run outcomes.
+- The scan still uses `--max-archive-depth 0`. Archive members remain **NOT SCANNED / UNKNOWN** as stated in section 8. This is a qualified success only within the configured depth-zero Git-history scope.
+
+**Current exact-head disposition:** the two named security workflows above are PASS on `707deec5...`; archive-content coverage remains UNKNOWN; no archive scanner has been implemented. This does not qualify Phase 03, authorize Phase 04, or authorize merge/deployment.

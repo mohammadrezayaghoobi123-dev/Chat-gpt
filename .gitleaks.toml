@@ -465,5 +465,4 @@ condition = "AND"
 commits = ["1614dc26851bcf39385309d4883f990a44d75fcd"]
 paths = ['''^docs/security/2026-12-18-worker-access-oidc-integration-execution-ledger\.md$''']
 regexTarget = "line"
-regexes = ['''^\s*- Single Worker OAuth routing and distinct auth branches: `84fb168a85a26edac06b601f2bc7cfe157dc02e2`
-'']
+regexes = ['''^\s*- Single Worker OAuth routing and distinct auth branches: `84fb168a85a26edac06b601f2bc7cfe157dc02e2`$''']

@@ -6,7 +6,7 @@ import worker from "../worker.js";
 const ISSUER = "https://identity.example.test";
 const AUDIENCE = "cloud-engineering-connector";
 const JWKS_URL = "https://identity.example.test/.well-known/jwks.json";
-const NOW = 1_800_000_000_000;
+const NOW = Date.now();
 const SERVICE_TOKEN = "s".repeat(40);
 
 function b64(value) {

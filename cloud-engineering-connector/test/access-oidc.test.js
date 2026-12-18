@@ -208,3 +208,17 @@ test("cancels an oversized JWKS response stream before buffering it completely",
   assert.equal(cancelled, true);
   assert.equal(reads, 2);
 });
+
+test("JWKS retrieval refuses redirects so keys cannot be sourced from another origin", async () => {
+  const value = await fixture();
+  let redirectMode;
+  const identity = await verifyAccessIdToken({
+    ...value.options,
+    fetcher: async (_url, options) => {
+      redirectMode = options.redirect;
+      return value.fetcher(_url, options);
+    },
+  });
+  assert.equal(identity.subject, "access-subject-001");
+  assert.equal(redirectMode, "error");
+});

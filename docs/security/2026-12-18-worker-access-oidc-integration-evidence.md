@@ -2,8 +2,10 @@
 
 **Candidate branch:** `integration/worker-access-oidc-actor-20261218`  
 **Exact base commit:** `042e09bbc6c0e03985d6e281662c72f1fca63613`  
-**Evidence commit before this file:** `e85e0ed6f68b33de65c997d5b80491f0746f6836`  
-**Final exact-head CI:** `50384518188`  
+**Latest code head:** `1754ec984e74633f04e5387b91871d716d747958`  
+**Final exact-head CI (push):** `50385473695`  
+**Final exact-head CI (PR):** `50385478761`  
+**Final full-history scan:** `50385479004`  
 **Status:** automated code verification passed; full-history secret scan pending Draft PR; live Access configuration is unknown.
 
 ## 1. Traceability matrix
@@ -33,7 +35,7 @@
 | `50380555621` | Access ID-token verifier | 248 passed, 0 failed | Workers/Vitest, npm audit, syntax, Wrangler dry-runs passed |
 | `50382291526` | Access OAuth upstream transaction | 258 passed, 0 failed | Workers/Vitest, npm audit, syntax, Wrangler dry-runs passed |
 | `50383919513` | Single Worker Actor/Service separation | 266 passed, 0 failed | Workers/Vitest, npm audit, syntax, Wrangler dry-runs passed |
-| `50384518188` | Final adversarial additions | 268 passed, 0 failed | Workers/Vitest, npm audit, syntax, both Wrangler dry-runs passed; staging smoke skipped |
+| `50384518188` | Adversarial additions before scope gate | 268 passed, 0 failed | Workers/Vitest, npm audit, syntax, both Wrangler dry-runs passed; staging smoke skipped |\n| `50385473695` / `50385478761` | Final read-only scope gate | 269 passed, 0 failed | Workers/Vitest, npm audit, syntax, both Wrangler dry-runs passed; staging smoke skipped; push and PR CI succeeded |
 
 The CI tests use in-memory KV, deterministic Tenant Directory fixtures, mocked GitHub APIs, and generated signing keys. They do not prove live Cloudflare Access login, live KV durability, live Tenant Directory deployment, or live GitHub authorization.
 
@@ -43,7 +45,7 @@ The CI tests use in-memory KV, deterministic Tenant Directory fixtures, mocked G
 - No `.gitleaks.toml`, `security/**`, secret-scanner workflow, historical necessity manifest, or allowlist file was changed.
 - No live Access client secret, production token, nonce, or PKCE verifier is included in configuration or documentation.
 - Automated tests contain deterministic synthetic placeholders only (e.g. the test client secret string and generated test nonces/verifiers); they are not credentials and are never used outside the test harness.
-- Full-history Gitleaks PR-diff and all-ref scan: **PENDING**. No suppressions, allowlist exceptions, or historical necessity entries were added.
+- Gitleaks PR-diff scan: **PASS** — 30 commits scanned, `No leaks detected` (run `50385479004`).\n- Full fetched-ref/reachable-history scan: **FAIL / pre-existing baseline** — 10,255 commits scanned; 17 finding identities under `generic-api-key`; malformed=0, truncated=0. Every finding was emitted as `GITLEAKS_BASELINE_FINDING`, not as a PR-diff finding. No suppressions, allowlist exceptions, or historical necessity entries were added.\n- The all-history failure remains a release blocker until the 17 findings are individually reviewed and any real credential is revoked/rotated; do not mask them with allowlists.
 
 ## 4. Supported / rejected / disputed / unknown
 
@@ -76,4 +78,4 @@ The CI tests use in-memory KV, deterministic Tenant Directory fixtures, mocked G
 
 ## 5. Activation and release boundary
 
-No merge, deployment, Production change, Access app creation, secret creation, or live Cloudflare setting change occurred. `/authorize` and the callback remain fail-closed with HTTP 503 until the exact Access OIDC configuration contract in `cloud-engineering-connector/docs/access-oidc-configuration.md` is populated in the appropriate environment. A staging-only end-to-end sign-in is required before any Production consideration.
+No merge, deployment, Production change, Access app creation, secret creation, or live Cloudflare setting change occurred. The exact branch is 50 commits ahead / 0 behind its clean base and changes 18 files. `/authorize` and the callback remain fail-closed with HTTP 503 until the exact Access OIDC configuration contract in `cloud-engineering-connector/docs/access-oidc-configuration.md` is populated in the appropriate environment. A staging-only end-to-end sign-in is required before any Production consideration.

@@ -207,7 +207,7 @@ export async function verifyAccessIdToken({
     if (
       claims.iss !== issuer ||
       !(claims.aud === audience || Array.isArray(claims.aud) && claims.aud.includes(audience)) ||
-      Array.isArray(claims.aud) && claims.aud.length > 1 && claims.azp !== audience ||
+      claims.azp !== undefined && claims.azp !== audience ||
       claims.nonce !== nonce ||
       !nonEmpty(claims.sub, 256) ||
       !validEmail(claims.email) ||

@@ -53,6 +53,7 @@ async function fixture(overrides = {}) {
   };
   return {
     token,
+    jwk,
     jwksUri,
     fetcher,
     options: {
@@ -210,7 +211,7 @@ test("rejects a signature that does not match the issuer's JWKS key", async () =
 
 test("rejects a JWKS RSA key whose declared algorithm is HMAC", async () => {
   const value = await fixture();
-  const mismatchedJwk = { ...(await fixture()).jwk, alg: "HS256" };
+  const mismatchedJwk = { ...value.jwk, alg: "HS256" };
   await assert.rejects(
     verifyAccessIdToken({
       ...value.options,

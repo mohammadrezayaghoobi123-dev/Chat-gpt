@@ -216,7 +216,9 @@ export async function verifyAccessIdToken({
       !Number.isSafeInteger(claims.iat) ||
       claims.exp <= nowSeconds - clockSkewSeconds ||
       claims.iat > nowSeconds + clockSkewSeconds ||
+      claims.iat < nowSeconds - 86_400 - clockSkewSeconds ||
       claims.exp <= claims.iat ||
+      claims.exp - claims.iat > 86_400 ||
       claims.nbf !== undefined && (
         !Number.isSafeInteger(claims.nbf) ||
         claims.nbf > nowSeconds + clockSkewSeconds

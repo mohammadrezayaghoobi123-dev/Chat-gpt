@@ -1473,8 +1473,26 @@ describe("TenantDirectory historical Registry admission reservation proof", () =
       true,
       ["sign", "verify"],
     );
-    const privateJwk = await crypto.subtle.exportKey("jwk", reservationKeyPair.privateKey);
-    const publicJwk = await crypto.subtle.exportKey("jwk", reservationKeyPair.publicKey);
+    // Cloudflare's test WebCrypto implementation may expose non-Ed25519
+    // compatibility fields in exported JWK objects. Project only the RFC 8037
+    // Ed25519 members so the fixture exercises the same strict contract as production.
+    const exportedPrivateJwk = await crypto.subtle.exportKey("jwk", reservationKeyPair.privateKey);
+    const exportedPublicJwk = await crypto.subtle.exportKey("jwk", reservationKeyPair.publicKey);
+    const privateJwk = {
+      kty: exportedPrivateJwk.kty,
+      crv: exportedPrivateJwk.crv,
+      x: exportedPrivateJwk.x,
+      d: exportedPrivateJwk.d,
+      ext: exportedPrivateJwk.ext,
+      key_ops: exportedPrivateJwk.key_ops,
+    };
+    const publicJwk = {
+      kty: exportedPublicJwk.kty,
+      crv: exportedPublicJwk.crv,
+      x: exportedPublicJwk.x,
+      ext: exportedPublicJwk.ext,
+      key_ops: exportedPublicJwk.key_ops,
+    };
     await runInDurableObject(stub, instance => {
       instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS =
         JSON.stringify({ [reservationKeyId]: publicJwk });
@@ -1601,16 +1619,6 @@ describe("TenantDirectory historical Registry admission reservation proof", () =
       {},
     )).rejects.toMatchObject({ code: "REGISTRY_ADMISSION_RESERVATION_KEY_INVALID" });
 
-    throw new Error("REGISTRY_RESERVATION_JWK_METADATA " + JSON.stringify({
-      keys: Object.keys(privateJwk).sort(),
-      kty: privateJwk.kty,
-      crv: privateJwk.crv,
-      ext: privateJwk.ext,
-      key_ops: privateJwk.key_ops,
-      alg: privateJwk.alg ?? null,
-      dLength: privateJwk.d?.length ?? null,
-      xLength: privateJwk.x?.length ?? null,
-    }));
     const assertion = await createRegistryAdmissionReservationAssertion(
       { ...privateJwk, alg: "EdDSA" },
       reservationKeyId,

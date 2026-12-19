@@ -433,7 +433,6 @@ regexTarget = "line"
 regexes = ['''^\s*GENERIC_API_KEY_RULE_REGEX_SHA256 = "7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa"$''']
 
 [[allowlists]]
-[[allowlists]]
 description = "Public Worker OAuth routing commit SHA line 155 (84fb168a); Git commit identifier, not a credential."
 targetRules = ["generic-api-key"]
 condition = "AND"

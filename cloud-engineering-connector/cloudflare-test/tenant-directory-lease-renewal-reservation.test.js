@@ -70,6 +70,20 @@ async function provisionMembership(tenantId, principalId) {
   return { adapters, stub: env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId)), membershipId };
 }
 
+function expectExactPermitReplay(replay, first) {
+  expect(replay).toMatchObject({
+    reserved: true,
+    replay: true,
+    leaseRenewalReservationId: first.leaseRenewalReservationId,
+    requestDigest: first.requestDigest,
+    createdAt: first.createdAt,
+    permitIssued: true,
+    leaseRenewalPermitKey: { keyId: first.leaseRenewalPermitKey.keyId },
+  });
+  expect(replay.leaseRenewalPermit).toBe(first.leaseRenewalPermit);
+  expect(replay.leaseRenewalPermitJti).toBe(first.leaseRenewalPermitJti);
+}
+
 async function makeRenewalInput({
   tenantId,
   projectId,
@@ -241,19 +255,20 @@ describe("TenantDirectory serialized Lease-renewal reservations", () => {
       renewalOperationId: input.renewalOperationId,
       leaseRenewalReservationId: input.leaseRenewalReservationId,
     });
-    const replay = await adapters.leaseRenewalStore.reserveLeaseRenewal(exactRetry);
-    expect(replay).toMatchObject({
-      reserved: true,
-      replay: true,
-      leaseRenewalReservationId: first.leaseRenewalReservationId,
-      requestDigest: first.requestDigest,
-      createdAt: first.createdAt,
-      permitIssued: true,
-      leaseRenewalPermitKey: { keyId: first.leaseRenewalPermitKey.keyId },
+    const concurrentRetry = await makeRenewalInput({
+      tenantId, projectId, taskId, principalId, membershipId,
+      leaseUntil: input.leaseUntil,
+      leaseMs: input.leaseMs,
+      renewalOperationId: input.renewalOperationId,
+      leaseRenewalReservationId: input.leaseRenewalReservationId,
     });
+    const [replay, concurrentReplay] = await Promise.all([
+      adapters.leaseRenewalStore.reserveLeaseRenewal(exactRetry),
+      adapters.leaseRenewalStore.reserveLeaseRenewal(concurrentRetry),
+    ]);
     expect(replay.leaseRenewalPermit).toMatch(/^lrp1\./);
-    expect(replay.leaseRenewalPermit).toBe(first.leaseRenewalPermit);
-    expect(replay.leaseRenewalPermitJti).toBe(first.leaseRenewalPermitJti);
+    expectExactPermitReplay(replay, first);
+    expectExactPermitReplay(concurrentReplay, first);
 
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
@@ -272,6 +287,15 @@ describe("TenantDirectory serialized Lease-renewal reservations", () => {
         algorithm: "Ed25519",
         permit_jti: first.leaseRenewalPermitJti,
       });
+      expect(() => sql.exec(
+        "UPDATE tenant_directory_lease_renewal_permits SET permit_token='tampered' " +
+        "WHERE lease_renewal_reservation_id=?",
+        input.leaseRenewalReservationId,
+      )).toThrow();
+      expect(() => sql.exec(
+        "DELETE FROM tenant_directory_lease_renewal_permits WHERE lease_renewal_reservation_id=?",
+        input.leaseRenewalReservationId,
+      )).toThrow();
       const rows = sql.exec(
         "SELECT lease_renewal_reservation_id, renewal_operation_id, request_digest, lease_until, lease_generation " +
         "FROM tenant_directory_lease_renewal_reservations WHERE lease_renewal_reservation_id=?",

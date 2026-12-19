@@ -45,12 +45,27 @@ A canonical JSON tuple containing the version label `replay-registry-v1` and the
 Inside one synchronous storage transaction:
 
 1. Read the consumption row by the full identity tuple.
-2. If absent, insert the digest and first-consumption timestamp.
-3. If present with the same digest, return `REPLAY`.
-4. If present with a different digest, return `IDENTITY_CONFLICT`.
-5. Append the corresponding audit event.
+2. If absent, insert the digest and first-consumption timestamp and classify the request as `CONSUMED`.
+3. If present with the same digest, classify the request as `REPLAY`.
+4. If present with a different digest, classify the request as `IDENTITY_CONFLICT`.
+5. Insert or atomically update one `replay_audit_summary` row for the identity using a SQLite upsert.
 
-The consumption row has a database-enforced composite primary key. Audit insertion and first consumption are in the same transaction; an exception rolls both back. The audit table is append-only by this implementation's behavior, not cryptographically tamper-evident against privileged storage modification or whole-database rollback.
+The consumption row and its audit summary share the same full-identity composite primary key. The summary stores the immutable first-consumption timestamp, replay and conflict counters, first/last timestamps for each outcome, and the last outcome/time. Repeated attempts update counters in place; they do not append unbounded event rows. The SQL upsert performs counter increments inside the same transaction, avoiding application-side read/modify/write lost updates. If any write fails, consumption and summary changes roll back together.
+
+### Legacy audit migration
+
+On Durable Object initialization, schema creation and legacy migration execute in one synchronous storage transaction. If `replay_audit_events` exists, migration:
+
+- Rejects orphan events without a consumption row.
+- Requires exactly one `CONSUMED` event per consumed identity and no consumption without its corresponding event.
+- Verifies `CONSUMED` and `REPLAY` digests match the consumption digest, while `IDENTITY_CONFLICT` digests differ.
+- Aggregates counters and first/last event timestamps in event-ID order.
+- Reconciles the number of migrated summary rows with the number of legacy identities.
+- Drops `replay_audit_events` only after all checks pass, within the same transaction.
+
+Any inconsistency or SQL failure aborts the transaction. The old table remains intact and the Durable Object fails closed rather than silently discarding or guessing at historical data.
+
+The summary is bounded per identity, not globally bounded: new unique identities still consume storage, and no automatic TTL or deletion is applied to `replay_consumptions`. The summary is operational audit metadata, not an independently tamper-evident log; it does not prevent privileged modification, database deletion, or whole-database rollback.
 
 ## Outcomes
 
@@ -75,4 +90,4 @@ A retry is not idempotent success. There is no receipt-recovery read endpoint in
 
 ## Local verification
 
-The runtime test suite uses the Cloudflare Workers Vitest plugin and local SQLite-backed Durable Objects. It covers first consume, exact replay, digest conflict, distinct run attempts, concurrent consumers, forged identities, authentication failure, missing binding, and atomic audit insertion. These tests are necessary but do not establish live Cloudflare durability, independent audit integrity, or Production readiness.
+The runtime test suite uses the Cloudflare Workers Vitest plugin and local SQLite-backed Durable Objects. It covers first consume, exact replay, digest conflict, distinct run attempts, concurrent consumers, 1,000 replay plus 1,000 conflict attempts compacted into one summary row, valid legacy migration, fail-closed migration on orphan data, forged identities, authentication failure, missing binding, and atomic consumption/summary updates. These tests are necessary but do not establish live Cloudflare durability, independent audit integrity, anti-rollback, or Production readiness.

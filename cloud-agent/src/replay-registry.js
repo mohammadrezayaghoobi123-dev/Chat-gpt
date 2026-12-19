@@ -101,7 +101,34 @@ function initializeReplayRegistryStorage(storage) {
     const legacyExists = sql.exec(
       "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'replay_audit_events'"
     ).toArray().length > 0;
-    if (!legacyExists) return;
+    if (!legacyExists) {
+      const consumptionsWithoutSummary = sql.exec(`
+        SELECT COUNT(*) AS count
+        FROM replay_consumptions c
+        LEFT JOIN replay_audit_summary s
+          ON s.issuer = c.issuer
+         AND s.workflow_identity = c.workflow_identity
+         AND s.repository_id = c.repository_id
+         AND s.run_id = c.run_id
+         AND s.run_attempt = c.run_attempt
+        WHERE s.issuer IS NULL OR s.consumed_at != c.consumed_at
+      `).one().count;
+      const summariesWithoutConsumption = sql.exec(`
+        SELECT COUNT(*) AS count
+        FROM replay_audit_summary s
+        LEFT JOIN replay_consumptions c
+          ON c.issuer = s.issuer
+         AND c.workflow_identity = s.workflow_identity
+         AND c.repository_id = s.repository_id
+         AND c.run_id = s.run_id
+         AND c.run_attempt = s.run_attempt
+        WHERE c.issuer IS NULL OR c.consumed_at != s.consumed_at
+      `).one().count;
+      if (consumptionsWithoutSummary !== 0 || summariesWithoutConsumption !== 0) {
+        throw new Error("Replay registry storage has consumption/summary inconsistencies.");
+      }
+      return;
+    }
 
     const existingSummaryRows = sql.exec(
       "SELECT COUNT(*) AS count FROM replay_audit_summary"
@@ -170,7 +197,7 @@ function initializeReplayRegistryStorage(storage) {
          OR (e.outcome = 'IDENTITY_CONFLICT' AND e.record_sha256 = c.record_sha256)
     `).one().count;
     if (digestMismatches !== 0) {
-      throw new Error("Replay audit migration found a CONSUMED digest mismatch.");
+      throw new Error("Replay audit migration found an event digest mismatch.");
     }
 
     const legacyIdentityCount = sql.exec(`
@@ -364,35 +391,11 @@ export class ReplayRegistry extends DurableObject {
            ON CONFLICT (issuer, workflow_identity, repository_id, run_id, run_attempt)
            DO UPDATE SET
              replay_count = replay_audit_summary.replay_count + excluded.replay_count,
-             replay_first_at = CASE
-               WHEN excluded.replay_first_at IS NULL THEN replay_audit_summary.replay_first_at
-               WHEN replay_audit_summary.replay_first_at IS NULL
-                 OR excluded.replay_first_at < replay_audit_summary.replay_first_at
-               THEN excluded.replay_first_at
-               ELSE replay_audit_summary.replay_first_at
-             END,
-             replay_last_at = CASE
-               WHEN excluded.replay_last_at IS NULL THEN replay_audit_summary.replay_last_at
-               WHEN replay_audit_summary.replay_last_at IS NULL
-                 OR excluded.replay_last_at > replay_audit_summary.replay_last_at
-               THEN excluded.replay_last_at
-               ELSE replay_audit_summary.replay_last_at
-             END,
+             replay_first_at = COALESCE(replay_audit_summary.replay_first_at, excluded.replay_first_at),
+             replay_last_at = COALESCE(excluded.replay_last_at, replay_audit_summary.replay_last_at),
              conflict_count = replay_audit_summary.conflict_count + excluded.conflict_count,
-             conflict_first_at = CASE
-               WHEN excluded.conflict_first_at IS NULL THEN replay_audit_summary.conflict_first_at
-               WHEN replay_audit_summary.conflict_first_at IS NULL
-                 OR excluded.conflict_first_at < replay_audit_summary.conflict_first_at
-               THEN excluded.conflict_first_at
-               ELSE replay_audit_summary.conflict_first_at
-             END,
-             conflict_last_at = CASE
-               WHEN excluded.conflict_last_at IS NULL THEN replay_audit_summary.conflict_last_at
-               WHEN replay_audit_summary.conflict_last_at IS NULL
-                 OR excluded.conflict_last_at > replay_audit_summary.conflict_last_at
-               THEN excluded.conflict_last_at
-               ELSE replay_audit_summary.conflict_last_at
-             END,
+             conflict_first_at = COALESCE(replay_audit_summary.conflict_first_at, excluded.conflict_first_at),
+             conflict_last_at = COALESCE(excluded.conflict_last_at, replay_audit_summary.conflict_last_at),
              last_outcome = excluded.last_outcome,
              last_event_at = excluded.last_event_at`,
           ...identityArgs,

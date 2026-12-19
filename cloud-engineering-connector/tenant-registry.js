@@ -352,6 +352,10 @@ export class TenantRegistry extends DurableObject {
     this.ctx.blockConcurrencyWhile(async () => this.ensureSchema());
   }
 
+  async beforePermitAdmissionResolutionCommit() {
+    // Deliberate async seam for deterministic transaction-race tests.
+  }
+
   ensureSchema() {
     const environment = this.env.TENANT_REGISTRY_ENVIRONMENT;
     if (!ENVIRONMENTS.has(environment)) {
@@ -1961,6 +1965,7 @@ export class TenantRegistry extends DurableObject {
       return { ...latestResolution, replayed: true };
     }
 
+    await this.beforePermitAdmissionResolutionCommit();
     const nowMs = Date.now();
     if (!Number.isSafeInteger(nowMs) || nowMs < 1) {
       throw Object.assign(new Error("Tenant Registry clock is invalid."), {

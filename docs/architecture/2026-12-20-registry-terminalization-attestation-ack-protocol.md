@@ -1,13 +1,13 @@
 # Registry-bound Task Terminalization, Directory ACK, and Scope Release Protocol
 
 **Status:** design contract only; not implemented  
-**Baseline:** Chat-gpt PR #760 head `3b229458603757f68e0bd9e5c2d2bd722520f386`  
+**Baseline:** Chat-gpt PR #760 head `a317dd8b55246e7b2df1007b8c174f4070f7b5ae`  
 **Scope:** OrchestratorLedger, TenantDirectory, TenantRegistry  
 **Safety:** no merge, deploy, production mutation, or main-branch change is authorized by this document.
 
 ## 1. Problem statement
 
-PR #760 establishes historical Registry-admission proof transport: TenantDirectory verifies the immutable reservation and Ledger binds that proof into Terminal Receipt v3. It does not complete the Registry operation.
+PR #760 establishes historical Registry-admission proof transport: TenantDirectory verifies the immutable reservation and Ledger exposes the verified historical proof through `getHistoricalRegistryAdmissionProof`. The Task-level `getTerminalTaskReceipt` remains v2 and does not embed Registry authorization proof. This does not complete the Registry operation.
 
 The current code deliberately blocks Registry-bound Tasks from becoming terminal through ordinary worker transitions and ordinary completion-review submission with `REGISTRY_TERMINALIZATION_NOT_READY`. The current Ledger receipt is reconstructed from mutable Task/Admission/Review rows; it is not an immutable, independently attested terminal receipt.
 

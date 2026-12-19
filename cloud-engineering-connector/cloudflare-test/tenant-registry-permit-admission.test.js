@@ -661,7 +661,7 @@ describe("TenantRegistry permit admission fence", () => {
 
     await expectPermitScopeHeld(stub, tenantId, "DIRECTORY_RESERVATION_PROOF_INVALID");
   });
-  it("replays immutable v1 permit-resolution receipts after the v2 proof upgrade", async () => {
+  it("rejects immutable v1 permit-resolution receipts after the v2 proof upgrade", async () => {
     const tenantId = "tenant-permit-legacy-resolution-replay";
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName(tenantId));
     const { admission } = await prepareDirectoryTerminalResolution(stub, {

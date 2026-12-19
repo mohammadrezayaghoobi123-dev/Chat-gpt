@@ -203,7 +203,7 @@ describe("TenantDirectory Registry admission reservation", () => {
     const replay = await reserve(stub, assertion, claim);
     expect(replay).toMatchObject({
       reserved: true, replay: true, admissionId: "admission-reservation-001",
-      registryLinkageDigest: "b".repeat(64),
+      registryLinkageDigest: await registryLinkageDigestForClaim(claim),
       claimRequestId: claim.claimRequestId,
       claimAssertionJti: claim.claimAssertionJti,
       claimLeaseUntil: claim.claimLeaseUntil,
@@ -229,7 +229,7 @@ describe("TenantDirectory Registry admission reservation", () => {
       reservation: {
         found: true,
         admissionId: "admission-reservation-001",
-        registryLinkageDigest: "b".repeat(64),
+        registryLinkageDigest: await registryLinkageDigestForClaim(claim),
         claimRequestId: claim.claimRequestId,
         claimGeneration: claim.claimGeneration,
         claimAssertionJti: claim.claimAssertionJti,
@@ -265,7 +265,7 @@ describe("TenantDirectory Registry admission reservation", () => {
       "SELECT registry_linkage_digest FROM tenant_directory_registry_admission_reservations WHERE admission_id=?",
       "admission-reservation-001",
     ).toArray()[0]);
-    expect(row.registry_linkage_digest).toBe("b".repeat(64));
+    expect(row.registry_linkage_digest).toBe(await registryLinkageDigestForClaim(claim));
   });
 
   it("holds a reserved Outbox in LEASED and requires reconciliation after lease expiry", async () => {

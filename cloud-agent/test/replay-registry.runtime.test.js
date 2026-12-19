@@ -279,6 +279,7 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
       expect(() => new ReplayRegistry(state, testEnv)).toThrow();
       expect(sql.exec("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'replay_audit_events'").one().count).toBe(1);
       expect(sql.exec("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'replay_audit_summary'").one().count).toBe(0);
+      sql.exec("DROP TABLE replay_audit_events");
     });
   });
 
@@ -303,6 +304,11 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
         value.issuer, value.workflow_identity, value.repository_id, value.run_id, value.run_attempt
       ).one().count).toBe(1);
       expect(sql.exec("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'replay_audit_summary'").one().count).toBe(0);
+      sql.exec(
+        `DELETE FROM replay_consumptions
+         WHERE issuer = ? AND workflow_identity = ? AND repository_id = ? AND run_id = ? AND run_attempt = ?`,
+        value.issuer, value.workflow_identity, value.repository_id, value.run_id, value.run_attempt
+      );
     });
   });
 
@@ -321,6 +327,7 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
     const response = await consume(value);
     expect(response.status).toBe(503);
     await runInDurableObject(stub, async (_instance, state) => {
+      state.storage.sql.exec("DROP TRIGGER reject_replay_audit_summary");
       const identityArgs = [
         value.issuer, value.workflow_identity, value.repository_id, value.run_id, value.run_attempt
       ];

@@ -83,6 +83,128 @@ async function deriveOperationId(environment, tenantId, operationType, scheduler
   return "op-" + hex;
 }
 
+const REGISTRY_ADMISSION_PROOF_KEYS = [
+  "admissionId", "attemptNumber", "claimAssertionJti", "claimGeneration",
+  "claimLeaseUntil", "claimPrincipal", "claimRequestId", "environment",
+  "operationId", "outboxId", "projectId", "registryAcceptanceReceiptDigest",
+  "registryLinkageDigest", "registryOperationDigest", "reservationAssertion",
+  "reservationAssertionDigest", "reservationAssertionJti", "reservationKeyId",
+  "reservedAt", "taskId", "tenantId",
+].sort();
+
+export async function validateLedgerTerminalReceiptForPermitAdmission(ledgerReceipt, root, tenantId) {
+  if (!ledgerReceipt || typeof ledgerReceipt !== "object" || Array.isArray(ledgerReceipt) ||
+      !root || typeof root !== "object" || Array.isArray(root) ||
+      typeof tenantId !== "string" ||
+      ledgerReceipt.found !== true || ledgerReceipt.valid !== true ||
+      ledgerReceipt.taskId !== root.task_id ||
+      ledgerReceipt.tenantId !== tenantId ||
+      ledgerReceipt.projectId !== root.project_id ||
+      typeof ledgerReceipt.admissionId !== "string" || ledgerReceipt.admissionId.length < 1 ||
+      typeof ledgerReceipt.admissionJti !== "string" || ledgerReceipt.admissionJti.length < 1 ||
+      !/^[a-f0-9]{64}$/.test(ledgerReceipt.taskDigest ?? "") ||
+      !/^[a-f0-9]{64}$/.test(ledgerReceipt.grantDigest ?? "") ||
+      !Number.isSafeInteger(ledgerReceipt.version) || ledgerReceipt.version < 1 ||
+      !Number.isSafeInteger(ledgerReceipt.updatedAt) || ledgerReceipt.updatedAt < 1) {
+    return false;
+  }
+
+  const completionReview = ledgerReceipt.completionReview;
+  const completionReviewValid = ledgerReceipt.state !== "COMPLETED" || (
+    completionReview && typeof completionReview === "object" &&
+    !Array.isArray(completionReview) &&
+    typeof completionReview.reviewRequestId === "string" && completionReview.reviewRequestId.length > 0 &&
+    typeof completionReview.completionReviewReceiptId === "string" && completionReview.completionReviewReceiptId.length > 0 &&
+    ["SUPPORTED", "PROVISIONALLY_SUPPORTED"].includes(completionReview.reviewOutcome) &&
+    typeof completionReview.reviewReportDigest === "string" && /^[a-f0-9]{64}$/.test(completionReview.reviewReportDigest) &&
+    typeof completionReview.reviewerId === "string" && completionReview.reviewerId.length > 0 &&
+    typeof completionReview.reviewerJti === "string" && completionReview.reviewerJti.length > 0 &&
+    typeof completionReview.reviewerKeyId === "string" && completionReview.reviewerKeyId.length > 0 &&
+    completionReview.reviewerRole === "reviewer" &&
+    completionReview.reviewerOperation === "submitCompletionReview" &&
+    Number.isSafeInteger(completionReview.reviewerIssuedAt) &&
+    Number.isSafeInteger(completionReview.reviewerExpiresAt) &&
+    completionReview.reviewerExpiresAt > completionReview.reviewerIssuedAt &&
+    Number.isSafeInteger(completionReview.reviewerConsumedAt) &&
+    completionReview.reviewerConsumedAt >= completionReview.reviewerIssuedAt - 5 &&
+    completionReview.reviewerConsumedAt <= completionReview.reviewerExpiresAt + 5 &&
+    typeof completionReview.reviewerAssertionDigest === "string" && /^[a-f0-9]{64}$/.test(completionReview.reviewerAssertionDigest) &&
+    Number.isSafeInteger(completionReview.reviewerLeaseGeneration) && completionReview.reviewerLeaseGeneration > 0 &&
+    typeof completionReview.commitSha === "string" && /^[a-f0-9]{40}$/.test(completionReview.commitSha) &&
+    typeof completionReview.evidenceDigest === "string" && /^[a-f0-9]{64}$/.test(completionReview.evidenceDigest) &&
+    typeof completionReview.policyVersion === "string" && completionReview.policyVersion.length > 0 &&
+    (completionReview.reviewOutcome === "PROVISIONALLY_SUPPORTED"
+      ? completionReview.provisionalCompletionAuthorized === true &&
+        completionReview.provisionalCompletionPolicyVersion === completionReview.policyVersion
+      : completionReview.provisionalCompletionAuthorized === false &&
+        completionReview.provisionalCompletionPolicyVersion === "") &&
+    Number.isSafeInteger(completionReview.taskVersionBefore) &&
+    Number.isSafeInteger(completionReview.taskVersionAfter) &&
+    completionReview.taskVersionBefore > 0 &&
+    completionReview.taskVersionAfter === completionReview.taskVersionBefore + 1 &&
+    Number.isSafeInteger(completionReview.reviewReceiptCreatedAt) &&
+    completionReview.reviewReceiptCreatedAt > 0
+  );
+  if (!completionReviewValid) return false;
+
+  const receiptVersion = ledgerReceipt.receiptVersion;
+  const proof = ledgerReceipt.registryAdmissionProof ?? null;
+  if (receiptVersion !== 2 && receiptVersion !== 3) return false;
+  if (receiptVersion === 2 && proof !== null) return false;
+  if (receiptVersion === 3) {
+    if (!proof || typeof proof !== "object" || Array.isArray(proof) ||
+        Object.keys(proof).sort().join("|") !== REGISTRY_ADMISSION_PROOF_KEYS.join("|")) return false;
+    const identifier = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+    if (proof.admissionId !== ledgerReceipt.admissionId ||
+        proof.tenantId !== tenantId ||
+        proof.projectId !== root.project_id ||
+        proof.taskId !== root.task_id ||
+        proof.environment !== root.environment ||
+        proof.operationId !== root.operation_id ||
+        proof.attemptNumber !== Number(root.attempt_number) ||
+        proof.registryOperationDigest !== root.request_digest ||
+        !/^[a-f0-9]{64}$/.test(proof.registryOperationDigest ?? "") ||
+        !/^[a-f0-9]{64}$/.test(proof.registryAcceptanceReceiptDigest ?? "") ||
+        !/^[a-f0-9]{64}$/.test(proof.registryLinkageDigest ?? "") ||
+        proof.claimPrincipal !== "orchestrator-ledger" ||
+        typeof proof.claimRequestId !== "string" || !identifier.test(proof.claimRequestId) ||
+        !Number.isSafeInteger(proof.claimGeneration) || proof.claimGeneration < 1 ||
+        typeof proof.claimAssertionJti !== "string" || !identifier.test(proof.claimAssertionJti) ||
+        !Number.isSafeInteger(proof.claimLeaseUntil) || proof.claimLeaseUntil < 1 ||
+        typeof proof.outboxId !== "string" || !identifier.test(proof.outboxId) ||
+        typeof proof.operationId !== "string" || !/^op-[a-f0-9]{64}$/.test(proof.operationId) ||
+        !Number.isSafeInteger(proof.attemptNumber) || proof.attemptNumber < 1 || proof.attemptNumber > 8 ||
+        typeof proof.reservationAssertion !== "string" ||
+        proof.reservationAssertion.length < 1 || proof.reservationAssertion.length > 8192 ||
+        !/^[a-f0-9]{64}$/.test(proof.reservationAssertionDigest ?? "") ||
+        typeof proof.reservationAssertionJti !== "string" || !identifier.test(proof.reservationAssertionJti) ||
+        typeof proof.reservationKeyId !== "string" || !identifier.test(proof.reservationKeyId) ||
+        !Number.isSafeInteger(proof.reservedAt) || proof.reservedAt < 1 ||
+        proof.reservedAt > proof.claimLeaseUntil) return false;
+  }
+
+  const receiptPayload = {
+    receiptVersion,
+    taskId: ledgerReceipt.taskId,
+    tenantId: ledgerReceipt.tenantId,
+    projectId: ledgerReceipt.projectId,
+    state: ledgerReceipt.state,
+    version: ledgerReceipt.version,
+    updatedAt: ledgerReceipt.updatedAt,
+    admissionId: ledgerReceipt.admissionId,
+    admissionJti: ledgerReceipt.admissionJti,
+    taskDigest: ledgerReceipt.taskDigest,
+    grantDigest: ledgerReceipt.grantDigest,
+    completionReview,
+  };
+  if (receiptVersion === 3) receiptPayload.registryAdmissionProof = proof;
+  try {
+    return ledgerReceipt.receiptDigest === await sha256Canonical(receiptPayload);
+  } catch {
+    return false;
+  }
+}
+
 function loadPermitAdmissionResolution(sql, root, scope) {
   const operationId = root?.operation_id;
   if (typeof operationId !== "string" || !/^op-[a-f0-9]{64}$/.test(operationId)) {
@@ -1577,70 +1699,7 @@ export class TenantRegistry extends DurableObject {
     if (!ledgerReceipt || ledgerReceipt.found !== true) {
       return { resolved: false, replayed: false, reason: "TASK_NOT_FOUND" };
     }
-    const completionReview = ledgerReceipt.completionReview;
-    const completionReviewValid = ledgerReceipt.state !== "COMPLETED" || (
-      completionReview && typeof completionReview === "object" &&
-      !Array.isArray(completionReview) &&
-      typeof completionReview.reviewRequestId === "string" && completionReview.reviewRequestId.length > 0 &&
-      typeof completionReview.completionReviewReceiptId === "string" && completionReview.completionReviewReceiptId.length > 0 &&
-      ["SUPPORTED", "PROVISIONALLY_SUPPORTED"].includes(completionReview.reviewOutcome) &&
-      typeof completionReview.reviewReportDigest === "string" && /^[a-f0-9]{64}$/.test(completionReview.reviewReportDigest) &&
-      typeof completionReview.reviewerId === "string" && completionReview.reviewerId.length > 0 &&
-      typeof completionReview.reviewerJti === "string" && completionReview.reviewerJti.length > 0 &&
-      typeof completionReview.reviewerKeyId === "string" && completionReview.reviewerKeyId.length > 0 &&
-      completionReview.reviewerRole === "reviewer" &&
-      completionReview.reviewerOperation === "submitCompletionReview" &&
-      Number.isSafeInteger(completionReview.reviewerIssuedAt) &&
-      Number.isSafeInteger(completionReview.reviewerExpiresAt) &&
-      completionReview.reviewerExpiresAt > completionReview.reviewerIssuedAt &&
-      Number.isSafeInteger(completionReview.reviewerConsumedAt) &&
-      completionReview.reviewerConsumedAt >= completionReview.reviewerIssuedAt - 5 &&
-      completionReview.reviewerConsumedAt <= completionReview.reviewerExpiresAt + 5 &&
-      typeof completionReview.reviewerAssertionDigest === "string" && /^[a-f0-9]{64}$/.test(completionReview.reviewerAssertionDigest) &&
-      Number.isSafeInteger(completionReview.reviewerLeaseGeneration) && completionReview.reviewerLeaseGeneration > 0 &&
-      typeof completionReview.commitSha === "string" && /^[a-f0-9]{40}$/.test(completionReview.commitSha) &&
-      typeof completionReview.evidenceDigest === "string" && /^[a-f0-9]{64}$/.test(completionReview.evidenceDigest) &&
-      typeof completionReview.policyVersion === "string" && completionReview.policyVersion.length > 0 &&
-      (completionReview.reviewOutcome === "PROVISIONALLY_SUPPORTED"
-        ? completionReview.provisionalCompletionAuthorized === true &&
-          completionReview.provisionalCompletionPolicyVersion === completionReview.policyVersion
-        : completionReview.provisionalCompletionAuthorized === false &&
-          completionReview.provisionalCompletionPolicyVersion === "") &&
-      Number.isSafeInteger(completionReview.taskVersionBefore) &&
-      Number.isSafeInteger(completionReview.taskVersionAfter) &&
-      completionReview.taskVersionBefore > 0 &&
-      completionReview.taskVersionAfter === completionReview.taskVersionBefore + 1 &&
-      Number.isSafeInteger(completionReview.reviewReceiptCreatedAt) &&
-      completionReview.reviewReceiptCreatedAt > 0
-    );
-    if (ledgerReceipt.valid !== true ||
-        ledgerReceipt.receiptVersion !== 2 ||
-        ledgerReceipt.taskId !== root.task_id ||
-        ledgerReceipt.tenantId !== tenantId ||
-        ledgerReceipt.projectId !== root.project_id ||
-        !completionReviewValid) {
-      return {
-        resolved: false,
-        replayed: false,
-        operatorHold: true,
-        reason: "LEDGER_RECEIPT_INVALID",
-      };
-    }
-    const receiptPayload = {
-      receiptVersion: 2,
-      taskId: ledgerReceipt.taskId,
-      tenantId: ledgerReceipt.tenantId,
-      projectId: ledgerReceipt.projectId,
-      state: ledgerReceipt.state,
-      version: ledgerReceipt.version,
-      updatedAt: ledgerReceipt.updatedAt,
-      admissionId: ledgerReceipt.admissionId,
-      admissionJti: ledgerReceipt.admissionJti,
-      taskDigest: ledgerReceipt.taskDigest,
-      grantDigest: ledgerReceipt.grantDigest,
-      completionReview,
-    };
-    if (ledgerReceipt.receiptDigest !== await sha256Canonical(receiptPayload)) {
+    if (!await validateLedgerTerminalReceiptForPermitAdmission(ledgerReceipt, root, tenantId)) {
       return {
         resolved: false,
         replayed: false,

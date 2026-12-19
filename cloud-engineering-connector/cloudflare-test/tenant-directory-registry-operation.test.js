@@ -1533,7 +1533,7 @@ describe("TenantDirectory historical Registry admission reservation proof", () =
       schedulerNamespace: "scheduler-default",
       scheduledWindow: "window-001",
       attemptNumber: prepared.attemptNumber,
-      permitJti: "registry-permit-" + tenantId,
+      permitJti: "esp-registry-permit-" + tenantId,
       pauseEpoch: 0,
       policyVersion: "policy-v1",
       permitKeyPolicyRevision: 1,

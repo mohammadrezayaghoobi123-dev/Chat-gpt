@@ -1962,6 +1962,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       projectId: fixture.task.projectId,
       taskId: fixture.task.taskId,
       environment: "staging",
+      linkageVersion: 1,
       operationId: "op-" + "e".repeat(64),
       outboxId: "outbox-terminal-proof-substituted",
       attemptNumber: 1,

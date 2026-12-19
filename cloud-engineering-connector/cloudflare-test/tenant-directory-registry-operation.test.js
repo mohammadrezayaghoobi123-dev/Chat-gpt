@@ -1480,8 +1480,28 @@ describe("TenantDirectory historical Registry admission reservation proof", () =
         JSON.stringify({ [reservationKeyId]: { status: "active" } });
     });
 
-    const issuedAt = Math.floor(Date.now() / 1000);
+    const acceptanceReceiptDigest = "a".repeat(64);
     const admissionId = "admission-historical-proof-001";
+    const linkage = {
+      linkageVersion: 1,
+      tenantId,
+      projectId: context.projectId,
+      taskId: context.taskId,
+      environment: "staging",
+      admissionId,
+      operationId: prepared.operationId,
+      outboxId: accepted.outboxId,
+      attemptNumber: prepared.attemptNumber,
+      registryOperationDigest: context.registryOperationDigest,
+      registryAcceptanceReceiptDigest: acceptanceReceiptDigest,
+      claimRequestId: context.claimRequestId,
+      claimPrincipal: context.claimPrincipal,
+      claimGeneration: context.claimGeneration,
+      claimAssertionJti: context.claimAssertionJti,
+      claimLeaseUntil: context.claimLeaseUntil,
+    };
+    const registryLinkageDigest = await sha256Canonical(linkage);
+    const issuedAt = Math.floor(Date.now() / 1000);
     const assertion = await createRegistryAdmissionReservationAssertion(
       privateJwk,
       reservationKeyId,
@@ -1500,8 +1520,8 @@ describe("TenantDirectory historical Registry admission reservation proof", () =
         outboxId: accepted.outboxId,
         attemptNumber: prepared.attemptNumber,
         registryOperationDigest: context.registryOperationDigest,
-        registryAcceptanceReceiptDigest: context.registryAcceptanceReceiptDigest,
-        registryLinkageDigest: context.registryLinkageDigest,
+        registryAcceptanceReceiptDigest: acceptanceReceiptDigest,
+        registryLinkageDigest,
         claimRequestId: context.claimRequestId,
         claimPrincipal: context.claimPrincipal,
         claimGeneration: context.claimGeneration,

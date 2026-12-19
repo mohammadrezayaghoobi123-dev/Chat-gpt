@@ -13,6 +13,7 @@ SCRIPT = ROOT / "security" / "run_full_history_secret_scan.sh"
 sys.path.insert(0, str(ROOT / "security"))
 
 from validate_gitleaks_allowlists import (
+    EXPECTED_ALLOWLIST_COUNT,
     EXPECTED_LINE_EXCEPTIONS,
     build_necessity_config,
     verify_baseline_report,
@@ -235,13 +236,13 @@ class GitleaksNecessityContractTests(unittest.TestCase):
         self.assertTrue(verify_baseline_report({}))
         self.assertTrue(verify_baseline_report(None))
 
-    def test_necessity_config_removes_only_the_exact_thirteen_line_exceptions(self):
+    def test_necessity_config_removes_only_the_exact_historical_line_exceptions(self):
         with (ROOT / ".gitleaks.toml").open("rb") as handle:
             config = tomllib.load(handle)
         reduced = build_necessity_config(config)
         original = config["allowlists"]
         remaining = reduced["allowlists"]
-        self.assertEqual(len(original), 32)
+        self.assertEqual(len(original), EXPECTED_ALLOWLIST_COUNT)
         self.assertEqual(len(remaining), 17)
         removed = {
             entry["description"] for entry in original

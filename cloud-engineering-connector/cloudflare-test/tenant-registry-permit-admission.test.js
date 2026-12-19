@@ -1102,15 +1102,10 @@ describe("TenantRegistry permit admission fence", () => {
       outboxId: "directory-outbox-concurrent-resolution",
     });
 
-    let operationReceiptReads = 0;
-    let releaseOperationReceiptBarrier;
-    const operationReceiptBarrier = new Promise(resolve => {
-      releaseOperationReceiptBarrier = resolve;
-    });
-    let reservationProofReads = 0;
-    let releaseReservationProofBarrier;
-    const reservationProofBarrier = new Promise(resolve => {
-      releaseReservationProofBarrier = resolve;
+    let preflightArrivals = 0;
+    let releasePreflightBarrier;
+    const preflightBarrier = new Promise(resolve => {
+      releasePreflightBarrier = resolve;
     });
     const operationReceipt = {
       found: true,
@@ -1129,21 +1124,16 @@ describe("TenantRegistry permit admission fence", () => {
       sourceLedgerReceiptDigest: receipt.receiptDigest,
     };
     await runInDurableObject(stub, instance => {
+      instance.beforePermitAdmissionResolutionCommit = async () => {
+        preflightArrivals += 1;
+        if (preflightArrivals === 2) releasePreflightBarrier();
+        await preflightBarrier;
+      };
       instance.env.TENANT_DIRECTORY = {
         idFromName: value => value,
         get: () => ({
-          getRegistryOperationReceipt: async () => {
-            operationReceiptReads += 1;
-            if (operationReceiptReads === 2) releaseOperationReceiptBarrier();
-            await operationReceiptBarrier;
-            return operationReceipt;
-          },
-          getRegistryAdmissionReservation: async () => {
-            reservationProofReads += 1;
-            if (reservationProofReads === 2) releaseReservationProofBarrier();
-            await reservationProofBarrier;
-            return reservationProof;
-          },
+          getRegistryOperationReceipt: async () => operationReceipt,
+          getRegistryAdmissionReservation: async () => reservationProof,
         }),
       };
     });
@@ -1159,6 +1149,7 @@ describe("TenantRegistry permit admission fence", () => {
       stub.resolvePermitAdmission(scope),
     ]);
     expect(results.every(result => result.status === "fulfilled")).toBe(true);
+    expect(preflightArrivals).toBe(2);
     const values = results.map(result => result.value);
     expect(values.filter(result => result.replayed === false)).toHaveLength(1);
     expect(values.filter(result => result.replayed === true)).toHaveLength(1);

@@ -183,3 +183,87 @@ For PR #683 head `f0ce2b431a6195e91d9456f32fc0b6bad3da9d95`:
 Keep terminal outcome **UNKNOWN** and the Registry Scope Lock held until real independent evidence sources, authoritative policy snapshots, verifier trust separation, Ledger Terminal Receipt, Directory ACK, and Registry resolution are implemented and independently verified. Do not count project-controlled Ledger/Directory/Registry records or existing reviewer/reconciliation assertions as independent external-effect evidence without proven upstream lineage.
 
 This addendum is read-only with respect to runtime behavior. It does not authorize merge, deployment, live migration, Main/Production mutation, or Scope Lock release.
+
+
+## H. Live Cloudflare resource inventory — 2026-12-19 (read-only)
+
+**Method:** Cloudflare API GET requests only, through the connected account. The inventory records resource metadata and binding names/types only. No secret values, secret payloads, Worker source bundles, queue messages, database rows, or credentials were read.
+
+**Scope limitation:** the connected Cloudflare account list returned one account. These observations establish only the resources visible in that account; they do not prove that no external account, provider, or separately administered deployment exists.
+
+### H.1 Live Worker deployments
+
+The account's Worker Script inventory returned exactly three Workers:
+
+| Worker | Newest listed deployment version | Newest listed deployment time | Live binding observation |
+|---|---|---|---|
+| `chat-gpt111` | `b4667a11-aa74-49ca-8d29-2f7b62608de0` (100%) | 2026-11-03T14:29:40Z | No Durable Object namespace or Service Binding for Ledger, TenantDirectory, Admission Signer, or Scheduler was returned. |
+| `chat-gpt111-staging` | `2a3283f0-f443-4d51-885c-e30e4ff7434a` (100%) | 2026-11-02T19:15:06Z | `WRITE_CONTROL` is the only Durable Object binding returned. No Ledger, TenantDirectory, TenantRegistry, Admission Signer, or Scheduler binding was returned. |
+| `master-brain-cloud-agent` | `b5a8f54d-e2bc-4e3f-8a4b-b2172b739e2c` (100%) | 2026-11-03T14:17:53Z | Durable Object bindings are `AgentBudget` and `AgentSession`; no Artifact Service or terminal-evidence collection binding was returned. |
+
+Secret binding names and values are intentionally omitted from this inventory. Their presence is not used as evidence of any application integration.
+
+### H.2 Durable Objects and queues
+
+The live Durable Object Namespace inventory returned exactly three namespaces:
+
+- `AgentBudget` on `master-brain-cloud-agent`.
+- `AgentSession` on `master-brain-cloud-agent`.
+- `WriteControl` on `chat-gpt111-staging`.
+
+No live namespace for `OrchestratorLedger`, `TenantDirectory`, `TenantRegistry`, `AdmissionIntentQueue`, `AdmissionIssuanceRegistry`, or a Terminal Evidence Verifier was returned.
+
+The live Queue inventory returned six queues:
+
+- `chat-gpt111-orchestrator-outbox`
+- `chat-gpt111-orchestrator-outbox-dlq`
+- `chat-gpt111-orchestrator-outbox-dlq-quarantine`
+- `chat-gpt111-staging-orchestrator-outbox`
+- `chat-gpt111-staging-orchestrator-outbox-dlq`
+- `chat-gpt111-staging-orchestrator-outbox-dlq-quarantine`
+
+A separate GET of the consumer list for each of the six queue IDs returned **zero consumers**. Queue existence therefore does not establish a running publisher/consumer path, terminal ACK delivery, or reconciliation.
+
+### H.3 Storage inventory
+
+- D1 database listing returned **zero databases**.
+- R2 bucket listing returned Cloudflare error code `10042`: R2 must be enabled through the Cloudflare Dashboard. No R2 bucket inventory was available; this is not represented as a successful empty-bucket listing.
+- KV namespace listing returned only `chat-gpt111-oauth-production` and `chat-gpt111-oauth-staging`. No artifact/evidence namespace was observed.
+- No Artifact Service, independent evidence object store, or external witness source was identified in the inspected Cloudflare resources.
+
+### H.4 Source-manifest versus live-resource drift
+
+At PR #683 parent source head `8440c484f0e7f3ed599561228c6209e50be4477d`, the source manifests declare integrations not present in the live Worker settings inventory:
+
+| Source manifest | Blob SHA | Declared source-side integration |
+|---|---|---|
+| `cloud-engineering-connector/wrangler.toml` | `8d222e968bda6a7a2df2f3ec13a27bb6cc2c5d8f` | `ORCHESTRATOR_LEDGER`, `TENANT_DIRECTORY`, `ADMISSION_SIGNER`, `PLATFORM_ADMISSION_SCHEDULER`; Staging additionally declares `TENANT_REGISTRY`. |
+| `cloud-engineering-connector/platform-admission-signer/wrangler.toml` | `1193dabead270338d064038503ba0a6bccd277f4` | Separate Platform Admission Signer Worker and `ISSUANCE_REGISTRY`. |
+| `cloud-engineering-connector/platform-admission-scheduler/wrangler.toml` | `628ba21f03b3c77b411b7a3daa3f5209aca19a00` | Separate Scheduler Worker, `ADMISSION_INTENT_QUEUE`, Directory Signer and Platform Admission Signer service bindings, and Ledger binding. |
+| `cloud-engineering-connector/platform-admission-directory-signer/wrangler.toml` | `9cf2d5af2c23c55fb352a38dbe134af38c1c2181` | Separate Directory Signer Worker and TenantDirectory binding; Staging also declares TenantRegistry. |
+
+The live account inventory does not contain those separate Signer/Scheduler Workers or their Durable Object namespaces, and the live primary/staging Worker settings do not contain the source-declared Ledger/Directory/Signer/Scheduler bindings.
+
+**Classification:** source configuration exists, but live deployment parity is **UNVERIFIED / NOT OBSERVED**. The mismatch is a deployment/configuration gap, not evidence that the source code is absent. No deployment or binding change was attempted.
+
+### H.5 Evidence-source independence disposition
+
+None of the observed Cloudflare resources qualifies as an independent external-effect witness:
+
+- The three Workers are project-controlled deployments; their existence does not establish independent upstream observation.
+- The AgentBudget and AgentSession Durable Objects are control/runtime state, not independent evidence of an external effect.
+- The six Outbox/DLQ queues have no registered consumers.
+- OAuth KV namespaces are not an Artifact Service or immutable evidence store.
+- No R2 or D1 evidence store was observed in the connected account.
+
+The inventory therefore does not satisfy Phase 1's requirement for provenance-verified, independently administered evidence sources. A separate Worker name, a distinct KID, or a queue name must not be counted as an independent trust domain.
+
+### H.6 Required disposition
+
+1. Preserve `ARTIFACT_VERIFICATION_UNAVAILABLE` and `RECONCILIATION_HOLD` where independent evidence is unavailable.
+2. Keep terminal outcome `UNKNOWN`; do not issue a supported/rejected terminal decision from Task state, Outbox state, or an Executor assertion alone.
+3. Keep the Registry Scope Lock held. Do not release it based on this inventory.
+4. Do not infer production readiness from source manifests, local tests, or historical CI.
+5. The next valid Phase 1 action is to identify and independently verify a real external evidence provider/source and its administrative, credential, storage, failure-domain, and code/policy independence. No provider is selected or invented by this audit.
+
+**Safety:** this update records GET-only metadata. It performs no Worker deployment, binding/secret mutation, queue operation, database migration, merge, or Production change.

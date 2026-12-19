@@ -55,8 +55,9 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Synthetic scheduler idempotency fixture line 118 (da274eb8); not a credential.": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 118),
     "Synthetic scheduler fetch idempotency fixture line 160 (da274eb8); not a credential.": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 160),
     "Synthetic scheduler forged-intake idempotency fixture line 181 (da274eb8); not a credential.": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
+    "Historical signer assertion claim-name variable line 222 (95910c4e); schema identifier, not a credential.": ("95910c4e8fce4906359eda2593573464c79f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
 }
-EXPECTED_ALLOWLIST_COUNT = 48
+EXPECTED_ALLOWLIST_COUNT = 49
 TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"
 
 

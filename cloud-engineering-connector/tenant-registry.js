@@ -1237,9 +1237,7 @@ export class TenantRegistry extends DurableObject {
     const pendingExistingResolution = existingRootForResolution
       ? loadPermitAdmissionResolution(sql, existingRootForResolution, resolutionScope)
       : null;
-    const existingResolution = existingRootForResolution
-      ? await loadPermitAdmissionResolution(sql, existingRootForResolution, resolutionScope)
-      : null;
+    const existingResolution = await pendingExistingResolution;
     if (!existingRootForResolution && existingResolutionReceipt) {
       throw Object.assign(new Error("Tenant Registry resolution receipt has no admission root."), {
         code: "TENANT_REGISTRY_STATE_CORRUPT",

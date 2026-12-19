@@ -1130,8 +1130,26 @@ export class TenantDirectory extends DurableObject {
       "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations"
     ).one();
     const schemaVersionBefore = Number(migrationRow.version ?? 0);
-    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 17) {
+    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 18) {
       throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Tenant Directory schema version is unsupported.");
+    }
+
+    const leaseRenewalPermitTableBefore = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_lease_renewal_permits'"
+    ).toArray()[0];
+    const leaseRenewalPermitGuardsBefore = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_lease_renewal_permits_no_update', " +
+      "'tenant_directory_lease_renewal_permits_no_delete', " +
+      "'tenant_directory_lease_renewal_permits_no_replace', " +
+      "'tenant_directory_lease_renewal_permits_insert_guard')"
+    ).toArray();
+    if (schemaVersionBefore >= 18 &&
+        (!leaseRenewalPermitTableBefore || leaseRenewalPermitGuardsBefore.length !== 4)) {
+      throw fail(
+        "TENANT_DIRECTORY_SCHEMA_CORRUPT",
+        "Schema version 18 requires immutable Lease-renewal Permit issuance storage and all integrity guards."
+      );
     }
 
     const epochTableBefore = sql.exec(
@@ -1969,6 +1987,44 @@ export class TenantDirectory extends DurableObject {
     applyTenantDirectoryRegistrySchemaMigrationV15(this.ctx);
     applyTenantDirectoryRegistrySchemaMigrationV16(this.ctx);
     applyTenantDirectoryRegistrySchemaMigrationV17(this.ctx);
+    // Schema v18 stores the exact signed Lease-renewal Permit for an immutable
+    // reservation. A retry must return these exact bytes, never re-sign claims
+    // with a new iat/exp after a lost response.
+    applyTenantDirectorySchemaMigration(this.ctx, 18, [
+      "CREATE TABLE IF NOT EXISTS tenant_directory_lease_renewal_permits (" +
+      "lease_renewal_reservation_id TEXT PRIMARY KEY, request_digest TEXT NOT NULL CHECK(length(request_digest)=64 AND request_digest NOT GLOB '*[^0-9a-f]*'), " +
+      "permit_token TEXT NOT NULL, key_id TEXT NOT NULL, algorithm TEXT NOT NULL CHECK(algorithm='Ed25519'), " +
+      "public_key TEXT NOT NULL, issued_at INTEGER NOT NULL CHECK(issued_at>0), expires_at INTEGER NOT NULL CHECK(expires_at>issued_at), " +
+      "permit_jti TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL CHECK(created_at>0), " +
+      "FOREIGN KEY(lease_renewal_reservation_id) REFERENCES tenant_directory_lease_renewal_reservations(lease_renewal_reservation_id))",
+      ...appendOnlyTableTriggers("tenant_directory_lease_renewal_permits", "TENANT_DIRECTORY_LEASE_RENEWAL_PERMIT_IMMUTABLE"),
+      uniqueInsertTrigger(
+        "tenant_directory_lease_renewal_permits",
+        "p",
+        "p.lease_renewal_reservation_id=NEW.lease_renewal_reservation_id OR p.permit_jti=NEW.permit_jti",
+        "TENANT_DIRECTORY_LEASE_RENEWAL_PERMIT_CONFLICT",
+      ),
+      "CREATE TRIGGER IF NOT EXISTS tenant_directory_lease_renewal_permits_insert_guard " +
+      "BEFORE INSERT ON tenant_directory_lease_renewal_permits " +
+      "WHEN NOT EXISTS(SELECT 1 FROM tenant_directory_lease_renewal_reservations r " +
+      "WHERE r.lease_renewal_reservation_id=NEW.lease_renewal_reservation_id " +
+      "AND r.request_digest=NEW.request_digest AND r.expires_at>NEW.created_at) " +
+      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_LEASE_RENEWAL_PERMIT_RESERVATION_MISMATCH'); END",
+    ]);
+
+    const leaseRenewalPermitTable = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_lease_renewal_permits'"
+    ).toArray();
+    const leaseRenewalPermitGuards = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_lease_renewal_permits_no_update', " +
+      "'tenant_directory_lease_renewal_permits_no_delete', " +
+      "'tenant_directory_lease_renewal_permits_no_replace', " +
+      "'tenant_directory_lease_renewal_permits_insert_guard')"
+    ).toArray();
+    if (leaseRenewalPermitTable.length !== 1 || leaseRenewalPermitGuards.length !== 4) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 18 requires immutable Lease-renewal Permit issuance storage and all integrity guards.");
+    }
 
     const schemaVersionAfterRegistryMigration = Number(sql.exec("SELECT MAX(version) AS version FROM tenant_directory_schema_migrations").one().version ?? 0);
     const registryOutboxColumns = sql.exec(
@@ -5089,6 +5145,126 @@ export class TenantDirectory extends DurableObject {
     return signed;
   }
 
+  async #loadPersistedLeaseRenewalPermit(reservation) {
+    const row = this.ctx.storage.transactionSync(() => this.ctx.storage.sql.exec(
+      "SELECT * FROM tenant_directory_lease_renewal_permits WHERE lease_renewal_reservation_id=?",
+      reservation.leaseRenewalReservationId,
+    ).toArray()[0] ?? null);
+    if (!row) return null;
+
+    const expectedJti = "lrp-" + await sha256Canonical({
+      leaseRenewalReservationId: reservation.leaseRenewalReservationId,
+      requestDigest: reservation.requestDigest,
+    });
+    let parts;
+    let claims;
+    try {
+      parts = row.permit_token.split(".");
+      if (parts.length !== 4 || parts[0] !== "lrp1" || parts[1] !== row.key_id) throw new Error("invalid token");
+      const payloadBase64 = parts[2].replace(/-/g, "+").replace(/_/g, "/");
+      const payloadText = atob(payloadBase64 + "=".repeat((4 - payloadBase64.length % 4) % 4));
+      claims = JSON.parse(payloadText);
+    } catch {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The persisted Lease-renewal Permit is malformed.");
+    }
+    const expectedClaims = {
+      v: 1,
+      iss: START_PERMIT_ISSUER,
+      aud: START_PERMIT_AUDIENCE,
+      sub: reservation.principalId,
+      tenantId: reservation.tenantId,
+      projectId: reservation.projectId,
+      taskId: reservation.taskId,
+      taskDigest: reservation.taskDigest,
+      membershipId: reservation.membershipId,
+      membershipVersion: reservation.membershipVersion,
+      workerId: reservation.workerId,
+      action: reservation.action,
+      taskVersion: reservation.taskVersion,
+      taskState: reservation.taskState,
+      leaseWorkerId: reservation.leaseWorkerId,
+      leaseGeneration: reservation.leaseGeneration,
+      leaseUntil: reservation.leaseUntil,
+      leaseMs: reservation.leaseMs,
+      renewalOperationId: reservation.renewalOperationId,
+      leaseRenewalReservationId: reservation.leaseRenewalReservationId,
+      requestDigest: reservation.requestDigest,
+      iat: row.issued_at,
+      exp: row.expires_at,
+      jti: expectedJti,
+    };
+    if (row.request_digest !== reservation.requestDigest ||
+        row.algorithm !== "Ed25519" ||
+        row.permit_jti !== expectedJti ||
+        !Number.isSafeInteger(row.issued_at) || row.issued_at < 1 ||
+        !Number.isSafeInteger(row.expires_at) || row.expires_at <= row.issued_at ||
+        row.expires_at > Math.floor(reservation.expiresAt / 1000) ||
+        Object.keys(expectedClaims).some(key => claims[key] !== expectedClaims[key]) ||
+        Object.keys(claims).length !== Object.keys(expectedClaims).length) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The persisted Lease-renewal Permit does not match its immutable reservation.");
+    }
+    if (row.expires_at <= Math.floor(Date.now() / 1000)) {
+      throw fail("LEASE_RENEWAL_PERMIT_EXPIRED", "The original Lease-renewal Permit expired; a new reservation is required.");
+    }
+
+    const publicKeyBytes = base64ToBytes(row.public_key, 32, 32);
+    const signatureBase64 = parts[3].replace(/-/g, "+").replace(/_/g, "/");
+    const signatureBytes = base64ToBytes(
+      signatureBase64 + "=".repeat((4 - signatureBase64.length % 4) % 4), 64, 64,
+    );
+    try {
+      const publicKey = await crypto.subtle.importKey("raw", publicKeyBytes, ED25519, false, ["verify"]);
+      const valid = await crypto.subtle.verify(
+        ED25519, publicKey, signatureBytes, new TextEncoder().encode(parts.slice(0, 3).join(".")),
+      );
+      if (!valid) throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The persisted Lease-renewal Permit signature is invalid.");
+    } finally {
+      publicKeyBytes.fill(0);
+      signatureBytes.fill(0);
+    }
+    return {
+      ...reservation,
+      permitIssued: true,
+      leaseRenewalPermit: row.permit_token,
+      leaseRenewalPermitKey: {
+        keyId: row.key_id,
+        algorithm: row.algorithm,
+        status: "active",
+        publicKey: row.public_key,
+      },
+      leaseRenewalPermitIssuedAt: row.issued_at,
+      leaseRenewalPermitExpiresAt: row.expires_at,
+      leaseRenewalPermitJti: row.permit_jti,
+    };
+  }
+
+  async #persistLeaseRenewalPermit(reservation, permit) {
+    const createdAt = Date.now();
+    const row = this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      const existing = sql.exec(
+        "SELECT * FROM tenant_directory_lease_renewal_permits WHERE lease_renewal_reservation_id=?",
+        reservation.leaseRenewalReservationId,
+      ).toArray()[0];
+      if (!existing) {
+        sql.exec(
+          "INSERT INTO tenant_directory_lease_renewal_permits (" +
+          "lease_renewal_reservation_id, request_digest, permit_token, key_id, algorithm, public_key, " +
+          "issued_at, expires_at, permit_jti, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          reservation.leaseRenewalReservationId, reservation.requestDigest, permit.token,
+          permit.keyId, permit.algorithm, permit.publicKey, permit.issuedAt, permit.expiresAt,
+          permit.jti, createdAt,
+        );
+      }
+      return sql.exec(
+        "SELECT * FROM tenant_directory_lease_renewal_permits WHERE lease_renewal_reservation_id=?",
+        reservation.leaseRenewalReservationId,
+      ).toArray()[0] ?? null;
+    });
+    if (!row) throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The signed Lease-renewal Permit was not durably recorded.");
+    return row;
+  }
+
   async #issueLeaseRenewalPermit(reservation) {
     const initial = this.ctx.storage.transactionSync(() => this.ctx.storage.sql.exec(
       "SELECT request_digest, expires_at FROM tenant_directory_lease_renewal_reservations " +
@@ -5651,21 +5827,15 @@ export class TenantDirectory extends DurableObject {
     if (!reservation.reserved) return reservation;
 
     try {
-      const permit = await this.#issueLeaseRenewalPermit(reservation);
-      return {
-        ...reservation,
-        permitIssued: true,
-        leaseRenewalPermit: permit.token,
-        leaseRenewalPermitKey: {
-          keyId: permit.keyId,
-          algorithm: permit.algorithm,
-          status: permit.status,
-          publicKey: permit.publicKey,
-        },
-        leaseRenewalPermitIssuedAt: permit.issuedAt,
-        leaseRenewalPermitExpiresAt: permit.expiresAt,
-        leaseRenewalPermitJti: permit.jti,
-      };
+      const persistedPermit = await this.#loadPersistedLeaseRenewalPermit(reservation);
+      if (persistedPermit) return persistedPermit;
+      const signedPermit = await this.#issueLeaseRenewalPermit(reservation);
+      await this.#persistLeaseRenewalPermit(reservation, signedPermit);
+      const canonicalPermit = await this.#loadPersistedLeaseRenewalPermit(reservation);
+      if (!canonicalPermit) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The canonical Lease-renewal Permit could not be reloaded.");
+      }
+      return canonicalPermit;
     } catch (error) {
       return {
         ...reservation,

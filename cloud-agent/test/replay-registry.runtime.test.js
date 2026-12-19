@@ -179,7 +179,7 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
     const stub = await registryStub(value);
     await runInDurableObject(stub, async (_instance, state) => {
       const sql = state.storage.sql;
-      sql.exec("DROP TABLE replay_audit_summary");
+      sql.exec("DROP TABLE IF EXISTS replay_audit_summary");
       sql.exec(`
         CREATE TABLE replay_audit_events (
           event_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -235,7 +235,7 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
     const stub = await registryStub(value);
     await runInDurableObject(stub, async (_instance, state) => {
       const sql = state.storage.sql;
-      sql.exec("DROP TABLE replay_audit_summary");
+      sql.exec("DROP TABLE IF EXISTS replay_audit_summary");
       sql.exec(`
         CREATE TABLE replay_audit_events (
           event_id INTEGER PRIMARY KEY AUTOINCREMENT,

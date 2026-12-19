@@ -231,7 +231,7 @@ describe("OrchestratorLedger validation request idempotency schema v33", () => {
         result_snapshot_json: exactBoundarySnapshot,
       })).not.toThrow();
 
-      const oneByteOverSnapshot = exactBoundarySnapshot.replace(/x(?=\\"\\})/, "xx");
+      const oneByteOverSnapshot = exactBoundarySnapshot.slice(0, -2) + 'x"}';
       expect(new TextEncoder().encode(oneByteOverSnapshot).byteLength).toBe(32_769);
       expect(() => insertIdempotencyResult(sql, {
         idempotency_key_sha256: "e".repeat(64),

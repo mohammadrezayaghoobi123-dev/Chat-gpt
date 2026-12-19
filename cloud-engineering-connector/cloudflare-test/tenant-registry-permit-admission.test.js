@@ -776,9 +776,23 @@ describe("TenantRegistry permit admission fence", () => {
       receiptDigest: receipt.receiptDigest,
       resolutionEvidenceVersion: 2,
     });
-    const expectedReservationProof = Object.fromEntries(
-      Object.entries(reservationProof).filter(([key]) => key !== "found" && key !== "valid"),
-    );
+    const expectedReservationProof = {
+      admissionId: receipt.admissionId,
+      tenantId: "tenant-permit-release",
+      projectId: "project-001",
+      taskId: "task-release-001",
+      environment: "staging",
+      operationId: admission.operationId,
+      outboxId: "directory-outbox-release",
+      attemptNumber: 1,
+      registryOperationDigest: requestDigest,
+      registryAcceptanceReceiptDigest: "a".repeat(64),
+      registryLinkageDigest: "b".repeat(64),
+      reservationAssertionJti: "reservation-jti-001",
+      reservationKeyId: "reservation-key-001",
+      reservationDigest: "c".repeat(64),
+      reservedAt: reservationProof.reservedAt,
+    };
     expect(resolved.reservationProof).toEqual(expectedReservationProof);
     expect(resolved.reservationProofDigest).toMatch(/^[a-f0-9]{64}$/);
     expect(await admissionCounts(stub, "tenant-permit-release")).toEqual({

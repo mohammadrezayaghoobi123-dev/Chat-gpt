@@ -4988,6 +4988,12 @@ export class OrchestratorLedger extends DurableObject {
         return { updated: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
       now = consumedNowMs;
+      // READY is reserved for the independent Validation Receipt consumer.
+      // A worker assertion plus an execution Lease must never substitute for
+      // the Validator's signed, evidence-bound authorization.
+      if (nextState === "READY") {
+        return { updated: false, reason: "VALIDATION_RECEIPT_REQUIRED" };
+      }
       // Registry-bound Tasks cannot become terminal through the ordinary
       // worker transition path. The current Ledger receipt is reconstructed
       // from Task/Admission/Review rows and is not an immutable, signed

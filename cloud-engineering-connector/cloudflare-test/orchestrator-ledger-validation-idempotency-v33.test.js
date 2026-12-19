@@ -19,6 +19,20 @@ const RESULT_JSON = JSON.stringify({
 });
 const RESULT_DIGEST = "c".repeat(64);
 
+function jsonSnapshotAtByteLength(targetBytes) {
+  const encoder = new TextEncoder();
+  let payload = "é";
+  let snapshot = JSON.stringify({ payload });
+  const paddingBytes = targetBytes - encoder.encode(snapshot).byteLength;
+  if (paddingBytes < 0) throw new Error("Target JSON byte length is too small.");
+  payload += "x".repeat(paddingBytes);
+  snapshot = JSON.stringify({ payload });
+  if (encoder.encode(snapshot).byteLength !== targetBytes) {
+    throw new Error("Could not construct the requested UTF-8 JSON byte length.");
+  }
+  return snapshot;
+}
+
 function insertIdempotencyResult(sql, overrides = {}, conflictVerb = "INSERT") {
   const row = {
     principal_id: "validator-service",
@@ -207,12 +221,24 @@ describe("OrchestratorLedger validation request idempotency schema v33", () => {
       expect(() => insertIdempotencyResult(sql, {
         result_snapshot_json: "",
       })).toThrow(/CHECK constraint failed/);
+      const exactBoundarySnapshot = jsonSnapshotAtByteLength(32_768);
+      expect(new TextEncoder().encode(exactBoundarySnapshot).byteLength).toBe(32_768);
       expect(() => insertIdempotencyResult(sql, {
         idempotency_key_sha256: "f".repeat(64),
-        receipt_jti: "mbv-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
-        audit_event_id: "audit-large",
-        outbox_event_id: "outbox-large",
-        result_snapshot_json: JSON.stringify({ payload: "x".repeat(32_769) }),
+        receipt_jti: "mbv-DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
+        audit_event_id: "audit-edge",
+        outbox_event_id: "outbox-edge",
+        result_snapshot_json: exactBoundarySnapshot,
+      })).not.toThrow();
+
+      const oneByteOverSnapshot = exactBoundarySnapshot.replace(/x(?=\\"\\})/, "xx");
+      expect(new TextEncoder().encode(oneByteOverSnapshot).byteLength).toBe(32_769);
+      expect(() => insertIdempotencyResult(sql, {
+        idempotency_key_sha256: "e".repeat(64),
+        receipt_jti: "mbv-EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE",
+        audit_event_id: "audit-over-edge",
+        outbox_event_id: "outbox-over-edge",
+        result_snapshot_json: oneByteOverSnapshot,
       })).toThrow(/CHECK constraint failed/);
       expect(() => insertIdempotencyResult(sql, {
         result_snapshot_sha256: "not-a-digest",

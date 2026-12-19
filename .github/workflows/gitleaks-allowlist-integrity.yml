@@ -27,6 +27,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Fetch all remote branches for pinned historical evidence
+        run: git fetch --force --prune --no-tags origin '+refs/heads/*:refs/remotes/origin/*'
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:

@@ -1571,6 +1571,32 @@ describe("TenantDirectory historical Registry admission reservation proof", () =
       reservationDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
     });
 
+    const storedReservation = await runInDurableObject(stub, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT reservation_key_snapshot, reservation_key_snapshot_digest FROM tenant_directory_registry_admission_reservations WHERE admission_id=? AND tenant_id=?",
+        admissionId, tenantId,
+      ).one(),
+    );
+    const keySnapshot = JSON.parse(storedReservation.reservation_key_snapshot);
+    expect(keySnapshot).toMatchObject({
+      v: 1,
+      tenantId,
+      admissionId,
+      keyId: reservationKeyId,
+      statusAtReservation: "active",
+      publicJwk,
+    });
+    expect(storedReservation.reservation_key_snapshot_digest).toBe(await sha256Canonical(keySnapshot));
+
+    // Key removal/rotation must not erase the reservation-time trust decision.
+    await runInDurableObject(stub, instance => {
+      instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS = JSON.stringify({});
+      instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS = JSON.stringify({});
+    });
+    const rotatedProof = await stub.getRegistryAdmissionReservation({ admissionId, tenantId });
+    expect(rotatedProof).toMatchObject({ found: true, valid: true, reservationKeyId });
+
+    // Explicit revocation remains authoritative even for a historical snapshot.
     await runInDurableObject(stub, instance => {
       instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS =
         JSON.stringify({ [reservationKeyId]: { status: "revoked" } });

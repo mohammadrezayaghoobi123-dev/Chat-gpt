@@ -851,7 +851,9 @@ describe("TenantRegistry permit admission fence", () => {
         "pr-" + resolved.operationId.slice(3),
       ).one();
       const tampered = JSON.parse(stored.result_json);
-      delete tampered.reservationProof;
+      // Keep the proof shape valid while substituting a signed-claim identity.
+      // Replay must detect this even when every field remains syntactically valid.
+      tampered.reservationProof.reservationAssertionJti = "reservation-jti-forged";
       // Simulate storage corruption only inside this isolated test object. Restore
       // the append-only guard immediately; production triggers remain unchanged.
       instance.ctx.storage.sql.exec("DROP TRIGGER tenant_registry_change_receipts_no_update");

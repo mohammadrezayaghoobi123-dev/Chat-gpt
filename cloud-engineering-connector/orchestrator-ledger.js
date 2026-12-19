@@ -3889,6 +3889,7 @@ export class OrchestratorLedger extends DurableObject {
       }
       const historicalScopeValid =
         historical.valid === true &&
+        historical.linkageVersion === 1 &&
         historical.admissionId === admissionReceipt.admissionId &&
         historical.tenantId === tenantId &&
         historical.projectId === projectId &&
@@ -3937,6 +3938,7 @@ export class OrchestratorLedger extends DurableObject {
       }
       registryAdmissionProof = {
         admissionId: historical.admissionId,
+        linkageVersion: historical.linkageVersion,
         attemptNumber: historical.attemptNumber,
         claimAssertionJti: historical.claimAssertionJti,
         claimGeneration: historical.claimGeneration,

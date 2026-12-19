@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { verifyTenantRegistryAssertion } from "./identity/tenant-registry-assertion.js";
+import { verifyHistoricalRegistryAdmissionReservationAssertion } from "./identity/registry-admission-reservation-assertion.js";
 import { sha256Canonical } from "./orchestrator-protocol.js";
 
 const SCHEMA_VERSION = 5;
@@ -58,6 +59,15 @@ const REQUIRED_TRIGGER_SQL = {
     "CREATE TRIGGER tenant_registry_operation_scope_locks_release_guard BEFORE DELETE ON tenant_registry_operation_scope_locks WHEN NOT EXISTS(SELECT 1 FROM tenant_registry_events e JOIN tenant_registry_change_receipts r ON r.event_id = e.event_id WHERE e.event_type = 'tenant.permit.admission.resolved' AND e.aggregate_type = 'permit_admission' AND e.aggregate_id = (OLD.tenant_id || ':' || OLD.operation_id) AND e.aggregate_revision = 2 AND e.tenant_id = OLD.tenant_id AND e.environment = OLD.environment AND e.to_state = 'COMPLETED' AND e.request_digest = (SELECT request_digest FROM tenant_registry_permit_admissions WHERE tenant_id = OLD.tenant_id AND operation_id = OLD.operation_id) AND r.change_id = ('pr-' || substr(OLD.operation_id, 4)) AND r.tenant_id = OLD.tenant_id AND length(r.request_digest) = 64 AND r.request_digest NOT GLOB '*[^0-9a-f]*') BEGIN SELECT RAISE(ABORT, 'tenant registry operation scope lock requires an authoritative completion receipt'); END",
 };
 const REQUIRED_TABLES_SET = new Set(REQUIRED_TABLES);
+
+function parseRegistryReservationConfig(value) {
+  if (typeof value === "string") {
+    try { value = JSON.parse(value); } catch { return null; }
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+      Object.getPrototypeOf(value) !== Object.prototype) return null;
+  return value;
+}
 const V4_SCOPE_INDEX_SQL =
   "CREATE UNIQUE INDEX tenant_registry_permit_admissions_by_scope " +
   "ON tenant_registry_permit_admissions(tenant_id, operation_type, scheduler_namespace)";
@@ -86,13 +96,13 @@ async function deriveOperationId(environment, tenantId, operationType, scheduler
 const REGISTRY_ADMISSION_PROOF_KEYS = [
   "admissionId", "attemptNumber", "claimAssertionJti", "claimGeneration",
   "claimLeaseUntil", "claimPrincipal", "claimRequestId", "environment",
-  "operationId", "outboxId", "projectId", "registryAcceptanceReceiptDigest",
+  "linkageVersion", "operationId", "outboxId", "projectId", "registryAcceptanceReceiptDigest",
   "registryLinkageDigest", "registryOperationDigest", "reservationAssertion",
   "reservationAssertionDigest", "reservationAssertionJti", "reservationKeyId",
   "reservedAt", "taskId", "tenantId",
 ].sort();
 
-export async function validateLedgerTerminalReceiptForPermitAdmission(ledgerReceipt, root, tenantId) {
+export async function validateLedgerTerminalReceiptForPermitAdmission(ledgerReceipt, root, tenantId, reservationVerification = {}) {
   if (!ledgerReceipt || typeof ledgerReceipt !== "object" || Array.isArray(ledgerReceipt) ||
       !root || typeof root !== "object" || Array.isArray(root) ||
       typeof tenantId !== "string" ||
@@ -160,6 +170,7 @@ export async function validateLedgerTerminalReceiptForPermitAdmission(ledgerRece
         proof.projectId !== root.project_id ||
         proof.taskId !== root.task_id ||
         proof.environment !== root.environment ||
+        proof.linkageVersion !== 1 ||
         proof.operationId !== root.operation_id ||
         proof.attemptNumber !== Number(root.attempt_number) ||
         proof.registryOperationDigest !== root.request_digest ||
@@ -193,6 +204,62 @@ export async function validateLedgerTerminalReceiptForPermitAdmission(ledgerRece
       return false;
     }
     if (assertionDigest !== proof.reservationAssertionDigest) return false;
+
+    const linkage = {
+      admissionId: proof.admissionId,
+      attemptNumber: proof.attemptNumber,
+      claimAssertionJti: proof.claimAssertionJti,
+      claimGeneration: proof.claimGeneration,
+      claimLeaseUntil: proof.claimLeaseUntil,
+      claimPrincipal: proof.claimPrincipal,
+      claimRequestId: proof.claimRequestId,
+      environment: proof.environment,
+      linkageVersion: proof.linkageVersion,
+      operationId: proof.operationId,
+      outboxId: proof.outboxId,
+      projectId: proof.projectId,
+      registryAcceptanceReceiptDigest: proof.registryAcceptanceReceiptDigest,
+      registryOperationDigest: proof.registryOperationDigest,
+      taskId: proof.taskId,
+      tenantId: proof.tenantId,
+    };
+    if (await sha256Canonical(linkage) !== proof.registryLinkageDigest) return false;
+
+    const publicKeys = parseRegistryReservationConfig(reservationVerification?.reservationPublicKeys);
+    const keyStatus = parseRegistryReservationConfig(reservationVerification?.reservationKeyStatus);
+    if (!publicKeys || !keyStatus) return false;
+    const expectedClaims = {
+      admissionId: proof.admissionId,
+      attemptNumber: proof.attemptNumber,
+      claimAssertionJti: proof.claimAssertionJti,
+      claimGeneration: proof.claimGeneration,
+      claimLeaseUntil: proof.claimLeaseUntil,
+      claimPrincipal: proof.claimPrincipal,
+      claimRequestId: proof.claimRequestId,
+      environment: proof.environment,
+      operationId: proof.operationId,
+      outboxId: proof.outboxId,
+      projectId: proof.projectId,
+      registryAcceptanceReceiptDigest: proof.registryAcceptanceReceiptDigest,
+      registryLinkageDigest: proof.registryLinkageDigest,
+      registryOperationDigest: proof.registryOperationDigest,
+      taskId: proof.taskId,
+      tenantId: proof.tenantId,
+    };
+    let verifiedReservation;
+    try {
+      verifiedReservation = await verifyHistoricalRegistryAdmissionReservationAssertion(
+        proof.reservationAssertion,
+        publicKeys,
+        keyStatus,
+        expectedClaims,
+        proof.reservedAt,
+      );
+    } catch {
+      return false;
+    }
+    if (verifiedReservation.keyId !== proof.reservationKeyId ||
+        verifiedReservation.jti !== proof.reservationAssertionJti) return false;
   }
 
   const receiptPayload = {
@@ -1711,7 +1778,10 @@ export class TenantRegistry extends DurableObject {
     if (!ledgerReceipt || ledgerReceipt.found !== true) {
       return { resolved: false, replayed: false, reason: "TASK_NOT_FOUND" };
     }
-    if (!await validateLedgerTerminalReceiptForPermitAdmission(ledgerReceipt, root, tenantId)) {
+    if (!await validateLedgerTerminalReceiptForPermitAdmission(ledgerReceipt, root, tenantId, {
+      reservationPublicKeys: this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS,
+      reservationKeyStatus: this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS,
+    })) {
       return {
         resolved: false,
         replayed: false,

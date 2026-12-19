@@ -5,6 +5,7 @@ import * as entrypoint from "../index.js";
 import { evaluateTenantRegistryIntegrity, inspectTenantRegistrySchemaObjects, validateLedgerTerminalReceiptForPermitAdmission } from "../tenant-registry.js";
 import { sha256Canonical } from "../orchestrator-protocol.js";
 import { createTenantRegistryAssertion } from "../identity/tenant-registry-assertion.js";
+import { createRegistryAdmissionReservationAssertion } from "../identity/registry-admission-reservation-assertion.js";
 
 
 const registryAssertionKeys = { registryA: "c".repeat(64) };
@@ -713,28 +714,71 @@ describe("TenantRegistry Ledger terminal receipt contract", () => {
       attempt_number: 1,
       request_digest: "a".repeat(64),
     };
-    const proof = {
+    const reservedAt = Date.now();
+    const claimLeaseUntil = reservedAt + 120_000;
+    const linkage = {
       admissionId: "admission-1",
       attemptNumber: 1,
       claimAssertionJti: "claim-jti-1",
       claimGeneration: 1,
-      claimLeaseUntil: 2000,
+      claimLeaseUntil,
       claimPrincipal: "orchestrator-ledger",
       claimRequestId: "claim-1",
       environment: "staging",
+      linkageVersion: 1,
       operationId: root.operation_id,
       outboxId: "outbox-1",
       projectId: root.project_id,
       registryAcceptanceReceiptDigest: "b".repeat(64),
-      registryLinkageDigest: "c".repeat(64),
       registryOperationDigest: root.request_digest,
-      reservationAssertion: "signed-reservation-assertion",
-      reservationAssertionDigest: await sha256Text("signed-reservation-assertion"),
-      reservationAssertionJti: "reservation-jti-1",
-      reservationKeyId: "registry-key-1",
-      reservedAt: 1000,
       taskId: root.task_id,
       tenantId,
+    };
+    const registryLinkageDigest = await sha256Canonical(linkage);
+    const nowSeconds = Math.floor(reservedAt / 1000);
+    const claims = {
+      v: 1,
+      iss: "platform-admission-directory-signer",
+      aud: "tenant-directory",
+      sub: "service:platform-admission-directory-signer",
+      operation: "reserveRegistryAdmission",
+      admissionId: linkage.admissionId,
+      attemptNumber: linkage.attemptNumber,
+      claimAssertionJti: linkage.claimAssertionJti,
+      claimGeneration: linkage.claimGeneration,
+      claimLeaseUntil: linkage.claimLeaseUntil,
+      claimPrincipal: linkage.claimPrincipal,
+      claimRequestId: linkage.claimRequestId,
+      environment: linkage.environment,
+      operationId: linkage.operationId,
+      outboxId: linkage.outboxId,
+      projectId: linkage.projectId,
+      registryAcceptanceReceiptDigest: linkage.registryAcceptanceReceiptDigest,
+      registryLinkageDigest,
+      registryOperationDigest: linkage.registryOperationDigest,
+      taskId: linkage.taskId,
+      tenantId: linkage.tenantId,
+      jti: "reservation-jti-1",
+      iat: nowSeconds,
+      exp: nowSeconds + 20,
+    };
+    const keyId = "registry-key-1";
+    const keyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+    const publicJwk = await crypto.subtle.exportKey("jwk", keyPair.publicKey);
+    const privateJwk = await crypto.subtle.exportKey("jwk", keyPair.privateKey);
+    const publicKeys = {
+      [keyId]: { kty: "OKP", crv: "Ed25519", x: publicJwk.x, ext: true, key_ops: ["verify"] },
+    };
+    const reservationKeyStatus = { [keyId]: { status: "active" } };
+    const reservationAssertion = await createRegistryAdmissionReservationAssertion(privateJwk, keyId, claims);
+    const proof = {
+      ...linkage,
+      registryLinkageDigest,
+      reservationAssertion,
+      reservationAssertionDigest: await sha256Text(reservationAssertion),
+      reservationAssertionJti: claims.jti,
+      reservationKeyId: keyId,
+      reservedAt,
     };
     const receipt = {
       found: true,
@@ -769,14 +813,17 @@ describe("TenantRegistry Ledger terminal receipt contract", () => {
     };
     if (receiptVersion === 3) payload.registryAdmissionProof = proof;
     receipt.receiptDigest = await sha256Canonical(payload);
-    return { receipt, root, tenantId, proof };
+    return { receipt, root, tenantId, proof, reservationPublicKeys: publicKeys, reservationKeyStatus };
   }
 
   it("accepts a legacy v2 receipt whose canonical digest omits the transport null proof field", async () => {
     const fixture = await makeReceiptFixture(2);
     expect(fixture.receipt.registryAdmissionProof).toBeNull();
     expect(await validateLedgerTerminalReceiptForPermitAdmission(
-      fixture.receipt, fixture.root, fixture.tenantId,
+      fixture.receipt, fixture.root, fixture.tenantId, {
+        reservationPublicKeys: fixture.reservationPublicKeys,
+        reservationKeyStatus: fixture.reservationKeyStatus,
+      },
     )).toBe(true);
   });
 
@@ -808,7 +855,10 @@ describe("TenantRegistry Ledger terminal receipt contract", () => {
     };
     receipt.receiptDigest = await sha256Canonical(payload);
     expect(await validateLedgerTerminalReceiptForPermitAdmission(
-      receipt, fixture.root, fixture.tenantId,
+      receipt, fixture.root, fixture.tenantId, {
+        reservationPublicKeys: fixture.reservationPublicKeys,
+        reservationKeyStatus: fixture.reservationKeyStatus,
+      },
     )).toBe(false);
   });
 
@@ -847,4 +897,43 @@ describe("TenantRegistry Ledger terminal receipt contract", () => {
       receipt, fixture.root, fixture.tenantId,
     )).toBe(false);
   });
+  it("rejects a v3 receipt with a tampered signed assertion even when both public digests are recomputed", async () => {
+    const fixture = await makeReceiptFixture(3);
+    const substituted = {
+      ...fixture.proof,
+      reservationAssertion: fixture.proof.reservationAssertion.slice(0, -1) + "A",
+    };
+    substituted.reservationAssertionDigest = await sha256Text(substituted.reservationAssertion);
+    const receipt = { ...fixture.receipt, registryAdmissionProof: substituted };
+    const payload = {
+      receiptVersion: 3,
+      taskId: receipt.taskId,
+      tenantId: receipt.tenantId,
+      projectId: receipt.projectId,
+      state: receipt.state,
+      version: receipt.version,
+      updatedAt: receipt.updatedAt,
+      admissionId: receipt.admissionId,
+      admissionJti: receipt.admissionJti,
+      taskDigest: receipt.taskDigest,
+      grantDigest: receipt.grantDigest,
+      completionReview: receipt.completionReview,
+      registryAdmissionProof: substituted,
+    };
+    receipt.receiptDigest = await sha256Canonical(payload);
+    expect(await validateLedgerTerminalReceiptForPermitAdmission(
+      receipt, fixture.root, fixture.tenantId, {
+        reservationPublicKeys: fixture.reservationPublicKeys,
+        reservationKeyStatus: fixture.reservationKeyStatus,
+      },
+    )).toBe(false);
+  });
+
+  it("rejects a v3 receipt when the reservation verification key set is unavailable", async () => {
+    const fixture = await makeReceiptFixture(3);
+    expect(await validateLedgerTerminalReceiptForPermitAdmission(
+      fixture.receipt, fixture.root, fixture.tenantId,
+    )).toBe(false);
+  });
+
 });

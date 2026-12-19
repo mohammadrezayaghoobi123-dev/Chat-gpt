@@ -3347,6 +3347,18 @@ export class TenantDirectory extends DurableObject {
       finalizationGuards.length === 4;
     const leaseRenewalReservationIntegrity = Boolean(leaseRenewalReservationTable) &&
       leaseRenewalReservationGuards.length === 4;
+    const leaseRenewalPermitTable = sql.exec(
+      "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_lease_renewal_permits'"
+    ).toArray()[0];
+    const leaseRenewalPermitGuards = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_lease_renewal_permits_no_update', " +
+      "'tenant_directory_lease_renewal_permits_no_delete', " +
+      "'tenant_directory_lease_renewal_permits_no_replace', " +
+      "'tenant_directory_lease_renewal_permits_insert_guard')"
+    ).toArray();
+    const leaseRenewalPermitIntegrity = Boolean(leaseRenewalPermitTable) &&
+      leaseRenewalPermitGuards.length === 4;
     const registryOperationTables = TENANT_DIRECTORY_REGISTRY_TABLES;
     const registryOperationTriggers = TENANT_DIRECTORY_REGISTRY_TRIGGERS;
     const registryOperationStorageIntegrity =
@@ -3365,15 +3377,16 @@ export class TenantDirectory extends DurableObject {
       registryOperationTriggers.every(name =>
         sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='trigger' AND name=?", name).toArray().length === 1);
     return {
-      ok: Number(row.version) === 17 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
+      ok: Number(row.version) === 18 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
         Boolean(rotationTable) && verifyGraceColumn && Boolean(rewrapTable) &&
         Boolean(emergencyTable) && membershipRevocationIntegrity &&
         membershipRevocationFinalizationIntegrity && leaseRenewalReservationIntegrity &&
-        registryOperationStorageIntegrity,
+        leaseRenewalPermitIntegrity && registryOperationStorageIntegrity,
       schemaVersion: Number(row.version ?? 0),
       membershipRevocationIntegrity,
       membershipRevocationFinalizationIntegrity,
       leaseRenewalReservationIntegrity,
+      leaseRenewalPermitIntegrity,
     };
   }
   async #verifyAdmin(assertion, operation, tenantId, projectId, target, now) {

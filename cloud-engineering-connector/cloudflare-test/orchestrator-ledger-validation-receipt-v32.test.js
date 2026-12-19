@@ -6,6 +6,22 @@ function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
 }
 
+async function expectTamperedV32TrustTriggerToFailClosed(ledgerName, triggerName, replacementDdl) {
+  const ledger = ledgerFor(ledgerName);
+  await runInDurableObject(ledger, async instance => {
+    const sql = instance.ctx.storage.sql;
+    sql.exec("DROP TRIGGER " + triggerName);
+    sql.exec(replacementDdl);
+    expect(instance.ping()).toMatchObject({
+      ok: false,
+      storage: { validationReceiptIntegrity: false },
+    });
+    expect(() => instance.ensureSchema()).toThrowError(expect.objectContaining({
+      code: "LEDGER_SCHEMA_CORRUPT",
+    }));
+  });
+}
+
 const POLICY_FINGERPRINT = "a".repeat(64);
 const RECEIPT_DIGEST = "b".repeat(64);
 const EVIDENCE_DIGEST = "c".repeat(64);
@@ -16,7 +32,7 @@ describe("OrchestratorLedger validation receipt schema v32", () => {
     await runInDurableObject(ledger, async instance => {
       const sql = instance.ctx.storage.sql;
       const tables = new Set(sql.exec("SELECT name FROM sqlite_master WHERE type='table'").toArray().map(row => row.name));
-      expect(instance.ping().schemaVersion).toBe(32);
+      expect(instance.ping().schemaVersion).toBe(33);
       expect(instance.ping().storage.validationReceiptIntegrity).toBe(true);
       expect(tables.has("orchestrator_validation_key_policy_high_water")).toBe(true);
       expect(tables.has("orchestrator_validation_receipts")).toBe(true);
@@ -39,6 +55,16 @@ describe("OrchestratorLedger validation receipt schema v32", () => {
       )).toThrow();
       expect(() => sql.exec(
         "UPDATE orchestrator_validation_key_policy_high_water SET policy_revision=0 WHERE singleton_id=1",
+      )).toThrow();
+      expect(() => sql.exec(
+        "UPDATE orchestrator_validation_key_policy_high_water " +
+        "SET policy_revision=2, observed_at=102 WHERE singleton_id=1",
+      )).toThrow();
+      expect(() => sql.exec(
+        "UPDATE orchestrator_validation_key_policy_high_water " +
+        "SET policy_revision=2, policy_fingerprint=?, active_kid='validator-key-2', " +
+        "verify_only_kid='validator-key-2', verify_only_until=1000, observed_at=102 WHERE singleton_id=1",
+        "d".repeat(64),
       )).toThrow();
       expect(() => sql.exec(
         "DELETE FROM orchestrator_validation_key_policy_high_water WHERE singleton_id=1",
@@ -201,8 +227,55 @@ describe("OrchestratorLedger validation receipt schema v32", () => {
         "mbv-CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
       )).toThrow();
       instance.ensureSchema();
-      expect(instance.ping().schemaVersion).toBe(32);
+      expect(instance.ping().schemaVersion).toBe(33);
     });
+  });
+
+  it("fails closed when v32 trust-boundary triggers retain expected phrases but add bypass conditions", async () => {
+    await expectTamperedV32TrustTriggerToFailClosed(
+      "validation-v32-key-policy-bypass",
+      "orchestrator_validation_key_policy_high_water_monotonic",
+      `CREATE TRIGGER orchestrator_validation_key_policy_high_water_monotonic
+       BEFORE UPDATE ON orchestrator_validation_key_policy_high_water
+       WHEN 0 AND (NEW.singleton_id != OLD.singleton_id OR
+         NEW.policy_revision <= OLD.policy_revision OR
+         NEW.observed_at <= OLD.observed_at)
+       BEGIN SELECT RAISE(ABORT, 'validation key-policy high-water must increase'); END`,
+    );
+    await expectTamperedV32TrustTriggerToFailClosed(
+      "validation-v32-receipt-update-bypass",
+      "orchestrator_validation_receipts_no_update",
+      `CREATE TRIGGER orchestrator_validation_receipts_no_update
+       BEFORE UPDATE ON orchestrator_validation_receipts
+       WHEN 0
+       BEGIN SELECT RAISE(ABORT, 'validation receipts are immutable'); END`,
+    );
+    await expectTamperedV32TrustTriggerToFailClosed(
+      "validation-v32-consumption-guard-bypass",
+      "orchestrator_validation_receipt_consumptions_insert_guard",
+      `CREATE TRIGGER orchestrator_validation_receipt_consumptions_insert_guard
+       BEFORE INSERT ON orchestrator_validation_receipt_consumptions
+       WHEN 0 AND NOT EXISTS (
+         SELECT 1 FROM orchestrator_validation_receipts AS receipt
+         WHERE receipt.jti = NEW.jti
+           AND receipt.task_id = NEW.task_id
+           AND receipt.tenant_id = NEW.tenant_id
+           AND receipt.project_id = NEW.project_id
+           AND receipt.task_version + 1 = NEW.resulting_task_version
+           AND NEW.consumed_at BETWEEN receipt.issued_at AND receipt.expires_at
+       )
+       BEGIN SELECT RAISE(ABORT, 'validation receipt consumption does not match an unexpired receipt'); END`,
+    );
+    await expectTamperedV32TrustTriggerToFailClosed(
+      "validation-v32-consumption-replace-bypass",
+      "orchestrator_validation_receipt_consumptions_no_replace",
+      `CREATE TRIGGER orchestrator_validation_receipt_consumptions_no_replace
+       BEFORE INSERT ON orchestrator_validation_receipt_consumptions
+       WHEN EXISTS (
+         SELECT 1 FROM orchestrator_validation_receipt_consumptions WHERE jti = NEW.jti
+       ) AND 0
+       BEGIN SELECT RAISE(ABORT, 'validation receipt JTI can only be consumed once'); END`,
+    );
   });
 
   it("fails readiness when a Validation receipt table loses its required CHECK constraints", async () => {

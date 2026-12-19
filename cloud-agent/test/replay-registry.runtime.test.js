@@ -83,6 +83,15 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
     const outcomes = await Promise.all(responses.map(response => response.json()));
     expect(outcomes.filter(item => item.status === "CONSUMED")).toHaveLength(1);
     expect(outcomes.filter(item => item.status === "REPLAY")).toHaveLength(15);
+    const stub = await registryStub(value);
+    await runInDurableObject(stub, async (_instance, state) => {
+      const summary = state.storage.sql.exec(
+        `SELECT replay_count FROM replay_audit_summary
+         WHERE issuer = ? AND workflow_identity = ? AND repository_id = ? AND run_id = ? AND run_attempt = ?`,
+        value.issuer, value.workflow_identity, value.repository_id, value.run_id, value.run_attempt
+      ).one();
+      expect(summary.replay_count).toBe(15);
+    });
   });
 
   it("fails closed for missing or incorrect registry credentials", async () => {
@@ -205,8 +214,10 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
       );
       for (const [digest, outcome, occurredAt] of [
         [value.record_sha256, "CONSUMED", consumedAt],
+        [value.record_sha256, "REPLAY", "2026-12-19T10:03:00.000Z"],
         [value.record_sha256, "REPLAY", "2026-12-19T10:01:00.000Z"],
-        ["e".repeat(64), "IDENTITY_CONFLICT", "2026-12-19T10:02:00.000Z"]
+        ["e".repeat(64), "IDENTITY_CONFLICT", "2026-12-19T10:04:00.000Z"],
+        ["f".repeat(64), "IDENTITY_CONFLICT", "2026-12-19T10:02:00.000Z"]
       ]) {
         sql.exec(
           `INSERT INTO replay_audit_events
@@ -222,8 +233,12 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
         ...identityArgs
       ).one();
       expect(summary.consumed_at).toBe(consumedAt);
-      expect(summary.replay_count).toBe(1);
-      expect(summary.conflict_count).toBe(1);
+      expect(summary.replay_count).toBe(2);
+      expect(summary.replay_first_at).toBe("2026-12-19T10:03:00.000Z");
+      expect(summary.replay_last_at).toBe("2026-12-19T10:01:00.000Z");
+      expect(summary.conflict_count).toBe(2);
+      expect(summary.conflict_first_at).toBe("2026-12-19T10:04:00.000Z");
+      expect(summary.conflict_last_at).toBe("2026-12-19T10:02:00.000Z");
       expect(summary.last_outcome).toBe("IDENTITY_CONFLICT");
       expect(summary.last_event_at).toBe("2026-12-19T10:02:00.000Z");
       expect(sql.exec("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'replay_audit_events'").one().count).toBe(0);
@@ -261,6 +276,55 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
       expect(() => new ReplayRegistry(state, testEnv)).toThrow();
       expect(sql.exec("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'replay_audit_events'").one().count).toBe(1);
       expect(sql.exec("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'replay_audit_summary'").one().count).toBe(0);
+    });
+  });
+
+  it("fails closed when consumption data exists but its summary is missing", async () => {
+    const value = payload();
+    const stub = await registryStub(value);
+    await runInDurableObject(stub, async (_instance, state) => {
+      const sql = state.storage.sql;
+      sql.exec("DROP TABLE IF EXISTS replay_audit_summary");
+      sql.exec(
+        `INSERT INTO replay_consumptions
+         (issuer, workflow_identity, repository_id, run_id, run_attempt, record_sha256, consumed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        value.issuer, value.workflow_identity, value.repository_id, value.run_id, value.run_attempt,
+        value.record_sha256, "2026-12-19T10:00:00.000Z"
+      );
+      expect(() => new ReplayRegistry(state, testEnv)).toThrow();
+      expect(sql.exec("SELECT COUNT(*) AS count FROM replay_consumptions").one().count).toBe(1);
+      expect(sql.exec("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'replay_audit_summary'").one().count).toBe(0);
+    });
+  });
+
+  it("rolls back first consumption when the audit summary write fails", async () => {
+    const value = payload();
+    const stub = await registryStub(value);
+    await runInDurableObject(stub, async (_instance, state) => {
+      state.storage.sql.exec(`
+        CREATE TRIGGER reject_replay_audit_summary
+        BEFORE INSERT ON replay_audit_summary
+        BEGIN
+          SELECT RAISE(ABORT, 'injected summary write failure');
+        END
+      `);
+    });
+    const response = await consume(value);
+    expect(response.status).toBe(503);
+    await runInDurableObject(stub, async (_instance, state) => {
+      const identityArgs = [
+        value.issuer, value.workflow_identity, value.repository_id, value.run_id, value.run_attempt
+      ];
+      const identityWhere = "WHERE issuer = ? AND workflow_identity = ? AND repository_id = ? AND run_id = ? AND run_attempt = ?";
+      expect(state.storage.sql.exec(
+        `SELECT COUNT(*) AS count FROM replay_consumptions ${identityWhere}`,
+        ...identityArgs
+      ).one().count).toBe(0);
+      expect(state.storage.sql.exec(
+        `SELECT COUNT(*) AS count FROM replay_audit_summary ${identityWhere}`,
+        ...identityArgs
+      ).one().count).toBe(0);
     });
   });
 

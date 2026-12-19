@@ -425,3 +425,171 @@ it("exposes historical reservations through the tenant-bound Ledger adapter", as
     tenantId: "another-tenant",
   })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCOPE_MISMATCH" });
 });
+
+
+it("acknowledges a Registry operation only from its terminal Ledger receipt and preserves the scope lock", async () => {
+  const tenantId = "tenant-registry-terminal-ack-red";
+  const { stub, privateJwk } = await prepareDirectory(tenantId);
+  const claim = await prepareClaim(stub, tenantId);
+  const assertion = await makeReservationAssertion(privateJwk, claim);
+  await reserve(stub, assertion, claim);
+  const historical = await stub.getHistoricalRegistryAdmissionReservation({
+    admissionId: "admission-reservation-001",
+    tenantId,
+  });
+  expect(historical).toMatchObject({ found: true, valid: true });
+
+  const registryAdmissionProof = {
+    admissionId: historical.admissionId,
+    linkageVersion: historical.linkageVersion,
+    attemptNumber: historical.attemptNumber,
+    claimAssertionJti: historical.claimAssertionJti,
+    claimGeneration: historical.claimGeneration,
+    claimLeaseUntil: historical.claimLeaseUntil,
+    claimPrincipal: historical.claimPrincipal,
+    claimRequestId: historical.claimRequestId,
+    environment: historical.environment,
+    operationId: historical.operationId,
+    outboxId: historical.outboxId,
+    projectId: historical.projectId,
+    registryAcceptanceReceiptDigest: historical.registryAcceptanceReceiptDigest,
+    registryLinkageDigest: historical.registryLinkageDigest,
+    registryOperationDigest: historical.registryOperationDigest,
+    reservationAssertion: historical.reservationAssertion,
+    reservationAssertionDigest: historical.reservationDigest,
+    reservationAssertionJti: historical.reservationAssertionJti,
+    reservationKeyId: historical.reservationKeyId,
+    reservedAt: historical.reservedAt,
+    taskId: historical.taskId,
+    tenantId: historical.tenantId,
+  };
+  const now = Date.now();
+  const completionReview = {
+    reviewRequestId: "review-request-1",
+    completionReviewReceiptId: "completion-review-1",
+    reviewOutcome: "SUPPORTED",
+    reviewReportDigest: "1".repeat(64),
+    reviewerId: "reviewer-1",
+    reviewerJti: "reviewer-jti-1",
+    reviewerKeyId: "reviewer-key-1",
+    reviewerRole: "reviewer",
+    reviewerOperation: "submitCompletionReview",
+    reviewerIssuedAt: now - 20,
+    reviewerExpiresAt: now + 20,
+    reviewerConsumedAt: now - 10,
+    reviewerAssertionDigest: "2".repeat(64),
+    reviewerLeaseGeneration: 1,
+    commitSha: "a".repeat(40),
+    evidenceDigest: "3".repeat(64),
+    policyVersion: "policy-v1",
+    provisionalCompletionAuthorized: false,
+    provisionalCompletionPolicyVersion: "",
+    taskVersionBefore: 1,
+    taskVersionAfter: 2,
+    reviewReceiptCreatedAt: now - 5,
+  };
+  const ledgerReceipt = {
+    found: true,
+    valid: true,
+    terminal: true,
+    receiptVersion: 3,
+    taskId: claim.taskId,
+    tenantId,
+    projectId: claim.projectId,
+    state: "COMPLETED",
+    version: 2,
+    updatedAt: now,
+    admissionId: "admission-reservation-001",
+    admissionJti: "admission-jti-1",
+    taskDigest: "4".repeat(64),
+    grantDigest: "5".repeat(64),
+    completionReview,
+    registryAdmissionProof,
+  };
+  const receiptPayload = {
+    receiptVersion: ledgerReceipt.receiptVersion,
+    taskId: ledgerReceipt.taskId,
+    tenantId: ledgerReceipt.tenantId,
+    projectId: ledgerReceipt.projectId,
+    state: ledgerReceipt.state,
+    version: ledgerReceipt.version,
+    updatedAt: ledgerReceipt.updatedAt,
+    admissionId: ledgerReceipt.admissionId,
+    admissionJti: ledgerReceipt.admissionJti,
+    taskDigest: ledgerReceipt.taskDigest,
+    grantDigest: ledgerReceipt.grantDigest,
+    completionReview,
+    registryAdmissionProof,
+  };
+  ledgerReceipt.receiptDigest = await sha256Canonical(receiptPayload);
+  const ledgerCalls = [];
+  const ledgerBinding = {
+    idFromName: name => name,
+    get: name => ({
+      getTerminalTaskReceipt: async input => {
+        ledgerCalls.push({ name, input });
+        return ledgerReceipt;
+      },
+    }),
+  };
+  await runInDurableObject(stub, instance => {
+    instance.env.ORCHESTRATOR_LEDGER = ledgerBinding;
+  });
+
+  expect(typeof stub.acknowledgeRegistryOperation).toBe("function");
+  const acknowledged = await stub.acknowledgeRegistryOperation({
+    operationId: claim.operationId,
+    tenantId,
+    environment: "staging",
+    requestDigest: claim.requestDigest,
+  });
+  expect(acknowledged).toMatchObject({
+    found: true,
+    valid: true,
+    terminal: true,
+    replayed: false,
+    outboxState: "ACKNOWLEDGED",
+    sourceLedgerReceiptDigest: ledgerReceipt.receiptDigest,
+  });
+  expect(ledgerCalls).toEqual([{
+    name: "platform-task-admission-global-v1",
+    input: { taskId: claim.taskId, tenantId, projectId: claim.projectId },
+  }]);
+
+  const terminalReceipt = await stub.getRegistryOperationReceipt({
+    operationId: claim.operationId,
+    tenantId,
+    environment: "staging",
+    requestDigest: claim.requestDigest,
+  });
+  expect(terminalReceipt).toMatchObject({
+    found: true,
+    valid: true,
+    terminal: true,
+    operationState: "COMPLETED",
+    outboxState: "ACKNOWLEDGED",
+    eventRevision: 2,
+    sourceLedgerReceiptDigest: ledgerReceipt.receiptDigest,
+  });
+  const scopeLock = await runInDurableObject(stub, instance =>
+    instance.ctx.storage.sql.exec(
+      "SELECT operation_id FROM tenant_directory_registry_operation_scope_locks WHERE tenant_id=?",
+      tenantId,
+    ).toArray()[0] ?? null);
+  expect(scopeLock).toEqual({ operation_id: claim.operationId });
+
+  const replay = await stub.acknowledgeRegistryOperation({
+    operationId: claim.operationId,
+    tenantId,
+    environment: "staging",
+    requestDigest: claim.requestDigest,
+  });
+  expect(replay).toMatchObject({
+    found: true,
+    valid: true,
+    terminal: true,
+    replayed: true,
+    outboxState: "ACKNOWLEDGED",
+    sourceLedgerReceiptDigest: ledgerReceipt.receiptDigest,
+  });
+});

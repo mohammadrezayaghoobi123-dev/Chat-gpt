@@ -5145,6 +5145,35 @@ export class TenantDirectory extends DurableObject {
     return signed;
   }
 
+  #leaseRenewalPermitClaims(reservation, issuedAt, expiresAt, jti) {
+    return {
+      v: 1,
+      iss: START_PERMIT_ISSUER,
+      aud: START_PERMIT_AUDIENCE,
+      sub: reservation.principalId,
+      tenantId: reservation.tenantId,
+      projectId: reservation.projectId,
+      taskId: reservation.taskId,
+      taskDigest: reservation.taskDigest,
+      membershipId: reservation.membershipId,
+      membershipVersion: reservation.membershipVersion,
+      workerId: reservation.workerId,
+      action: reservation.action,
+      taskVersion: reservation.taskVersion,
+      taskState: reservation.taskState,
+      leaseWorkerId: reservation.leaseWorkerId,
+      leaseGeneration: reservation.leaseGeneration,
+      leaseUntil: reservation.leaseUntil,
+      leaseMs: reservation.leaseMs,
+      renewalOperationId: reservation.renewalOperationId,
+      leaseRenewalReservationId: reservation.leaseRenewalReservationId,
+      requestDigest: reservation.requestDigest,
+      iat: issuedAt,
+      exp: expiresAt,
+      jti,
+    };
+  }
+
   async #loadPersistedLeaseRenewalPermit(reservation) {
     const row = this.ctx.storage.transactionSync(() => this.ctx.storage.sql.exec(
       "SELECT * FROM tenant_directory_lease_renewal_permits WHERE lease_renewal_reservation_id=?",
@@ -5167,32 +5196,9 @@ export class TenantDirectory extends DurableObject {
     } catch {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The persisted Lease-renewal Permit is malformed.");
     }
-    const expectedClaims = {
-      v: 1,
-      iss: START_PERMIT_ISSUER,
-      aud: START_PERMIT_AUDIENCE,
-      sub: reservation.principalId,
-      tenantId: reservation.tenantId,
-      projectId: reservation.projectId,
-      taskId: reservation.taskId,
-      taskDigest: reservation.taskDigest,
-      membershipId: reservation.membershipId,
-      membershipVersion: reservation.membershipVersion,
-      workerId: reservation.workerId,
-      action: reservation.action,
-      taskVersion: reservation.taskVersion,
-      taskState: reservation.taskState,
-      leaseWorkerId: reservation.leaseWorkerId,
-      leaseGeneration: reservation.leaseGeneration,
-      leaseUntil: reservation.leaseUntil,
-      leaseMs: reservation.leaseMs,
-      renewalOperationId: reservation.renewalOperationId,
-      leaseRenewalReservationId: reservation.leaseRenewalReservationId,
-      requestDigest: reservation.requestDigest,
-      iat: row.issued_at,
-      exp: row.expires_at,
-      jti: expectedJti,
-    };
+    const expectedClaims = this.#leaseRenewalPermitClaims(
+      reservation, row.issued_at, row.expires_at, expectedJti,
+    );
     if (row.request_digest !== reservation.requestDigest ||
         row.algorithm !== "Ed25519" ||
         row.permit_jti !== expectedJti ||
@@ -5296,32 +5302,7 @@ export class TenantDirectory extends DurableObject {
       leaseRenewalReservationId: reservation.leaseRenewalReservationId,
       requestDigest: reservation.requestDigest,
     });
-    const claims = {
-      v: 1,
-      iss: START_PERMIT_ISSUER,
-      aud: START_PERMIT_AUDIENCE,
-      sub: reservation.principalId,
-      tenantId: reservation.tenantId,
-      projectId: reservation.projectId,
-      taskId: reservation.taskId,
-      taskDigest: reservation.taskDigest,
-      membershipId: reservation.membershipId,
-      membershipVersion: reservation.membershipVersion,
-      workerId: reservation.workerId,
-      action: reservation.action,
-      taskVersion: reservation.taskVersion,
-      taskState: reservation.taskState,
-      leaseWorkerId: reservation.leaseWorkerId,
-      leaseGeneration: reservation.leaseGeneration,
-      leaseUntil: reservation.leaseUntil,
-      leaseMs: reservation.leaseMs,
-      renewalOperationId: reservation.renewalOperationId,
-      leaseRenewalReservationId: reservation.leaseRenewalReservationId,
-      requestDigest: reservation.requestDigest,
-      iat: issuedAt,
-      exp: expiresAt,
-      jti,
-    };
+    const claims = this.#leaseRenewalPermitClaims(reservation, issuedAt, expiresAt, jti);
     const signed = await this.#signTenantPermit({
       reservation,
       keyRecord,

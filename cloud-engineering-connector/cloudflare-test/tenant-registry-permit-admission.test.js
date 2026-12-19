@@ -3,6 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createTenantRegistryAssertion } from "../identity/tenant-registry-assertion.js";
 import { sha256Canonical } from "../orchestrator-protocol.js";
+import { makeSignedRegistryTerminalReceiptFixture } from "./registry-terminal-receipt-fixture.js";
 
 const keys = { registryA: "c".repeat(64) };
 const keyPolicy = { activeKid: "registryA", verifyOnlyUntil: {} };
@@ -164,7 +165,7 @@ async function makeLedgerReceipt({
   };
 }
 
-async function installLedgerReceipt(stub, receipt) {
+async function installLedgerReceipt(stub, receipt, verification = null, issuedDigest = receipt.receiptDigest) {
   await runInDurableObject(stub, instance => {
     instance.env.ORCHESTRATOR_LEDGER = {
       idFromName: name => {
@@ -174,20 +175,60 @@ async function installLedgerReceipt(stub, receipt) {
       get: name => {
         expect(name).toBe("platform-task-admission-global-v1");
         return ({
-        getTerminalTaskReceipt: async request => {
-          expect(request).toEqual({
-            taskId: receipt.taskId,
-            tenantId: receipt.tenantId,
-            projectId: receipt.projectId,
-          });
-          return receipt;
-        },
-      });
+          issueRegistryTerminalReceipt: async request => {
+            expect(request).toEqual({
+              taskId: receipt.taskId,
+              tenantId: receipt.tenantId,
+              projectId: receipt.projectId,
+            });
+            if (receipt.terminal === false) {
+              return { issued: false, replay: false, reason: "TASK_NOT_TERMINAL", state: receipt.state };
+            }
+            if (receipt.terminal === true && receipt.state && receipt.state !== "COMPLETED") {
+              return {
+                issued: false,
+                replay: false,
+                reason: "TERMINAL_TASK_REQUIRES_ADJUDICATION",
+                state: receipt.state,
+              };
+            }
+            return { issued: true, replay: false, receiptDigest: issuedDigest };
+          },
+          getRegistryTerminalReceipt: async request => {
+            expect(request).toEqual({
+              taskId: receipt.taskId,
+              tenantId: receipt.tenantId,
+              projectId: receipt.projectId,
+            });
+            return receipt;
+          },
+        });
       },
     };
+    if (verification) {
+      instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS =
+        JSON.stringify(verification.reservationPublicKeys);
+      instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS =
+        JSON.stringify(verification.reservationKeyStatus);
+      instance.env.TENANT_REGISTRY_ORCHESTRATOR_LEDGER_TERMINAL_PUBLIC_KEYS =
+        JSON.stringify(verification.ledgerTerminalPublicKeys);
+      instance.env.TENANT_REGISTRY_ORCHESTRATOR_LEDGER_TERMINAL_KEY_STATUS =
+        JSON.stringify(verification.ledgerTerminalKeyStatus);
+    }
   });
 }
 
+
+async function installSignedLedgerReceiptForTenant(stub, tenantId, issuedDigestOverride = null) {
+  const root = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
+    "SELECT * FROM tenant_registry_permit_admissions WHERE tenant_id = ?",
+    tenantId,
+  ).toArray()[0]);
+  expect(root).toBeTruthy();
+  const fixture = await makeSignedRegistryTerminalReceiptFixture(root);
+  await installLedgerReceipt(stub, fixture.receipt, fixture.verification, issuedDigestOverride ?? fixture.receipt.receiptDigest);
+  return fixture.receipt;
+}
 
 async function installDirectoryOperationReceipt(stub, receipt) {
   await runInDurableObject(stub, instance => {
@@ -463,11 +504,7 @@ describe("TenantRegistry permit admission fence", () => {
       taskId: "task-directory-not-terminal",
       permitJti: "esp-directory-not-terminal",
     });
-    const ledgerReceipt = await makeLedgerReceipt({
-      tenantId: "tenant-directory-not-terminal",
-      taskId: "task-directory-not-terminal",
-    });
-    await installLedgerReceipt(stub, ledgerReceipt);
+    const ledgerReceipt = await installSignedLedgerReceiptForTenant(stub, "tenant-directory-not-terminal");
     await installDirectoryOperationReceipt(stub, {
       found: true,
       valid: true,
@@ -504,6 +541,39 @@ describe("TenantRegistry permit admission fence", () => {
     });
   });
 
+  it("rejects an issuance response whose digest differs from the persisted signed Registry receipt", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-issuance-digest-mismatch"));
+    await setupTenant(stub, "tenant-issuance-digest-mismatch");
+    await reserve(stub, {
+      tenantId: "tenant-issuance-digest-mismatch",
+      taskId: "task-issuance-digest-mismatch",
+      permitJti: "esp-issuance-digest-mismatch",
+    });
+    await installSignedLedgerReceiptForTenant(
+      stub,
+      "tenant-issuance-digest-mismatch",
+      "9".repeat(64),
+    );
+
+    const result = await stub.resolvePermitAdmission({
+      tenantId: "tenant-issuance-digest-mismatch",
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+      scheduledWindow: "window-001",
+    });
+    expect(result).toMatchObject({
+      resolved: false,
+      replayed: false,
+      operatorHold: true,
+      reason: "LEDGER_REGISTRY_TERMINAL_RECEIPT_ISSUANCE_MISMATCH",
+    });
+    expect(await admissionCounts(stub, "tenant-issuance-digest-mismatch")).toMatchObject({
+      roots: 1,
+      locks: 1,
+      resolutionReceipts: 0,
+    });
+  });
+
   it("releases the operation scope only after a Directory terminal receipt bound to the Ledger completion", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-scope-release"));
     await setupTenant(stub, "tenant-permit-release");
@@ -512,12 +582,7 @@ describe("TenantRegistry permit admission fence", () => {
       taskId: "task-release-001",
       permitJti: "esp-release-001",
     });
-    const receipt = await makeLedgerReceipt({
-      tenantId: "tenant-permit-release",
-      projectId: "project-001",
-      taskId: "task-release-001",
-    });
-    await installLedgerReceipt(stub, receipt);
+    const receipt = await installSignedLedgerReceiptForTenant(stub, "tenant-permit-release");
     await installDirectoryOperationReceipt(stub, {
       found: true,
       valid: true,
@@ -612,11 +677,7 @@ describe("TenantRegistry permit admission fence", () => {
       taskId: "task-directory-digest-mismatch",
       permitJti: "esp-directory-digest-mismatch",
     });
-    const receipt = await makeLedgerReceipt({
-      tenantId: "tenant-directory-digest-mismatch",
-      taskId: "task-directory-digest-mismatch",
-    });
-    await installLedgerReceipt(stub, receipt);
+    const receipt = await installSignedLedgerReceiptForTenant(stub, "tenant-directory-digest-mismatch");
     await installDirectoryOperationReceipt(stub, {
       found: true,
       valid: true,
@@ -725,7 +786,7 @@ describe("TenantRegistry permit admission fence", () => {
     });
     await installLedgerReceipt(stub, { ...receipt, receiptDigest: "0".repeat(64) });
 
-    await expectPermitScopeHeld(stub, "tenant-permit-forged", "LEDGER_RECEIPT_INVALID");
+    await expectPermitScopeHeld(stub, "tenant-permit-forged", "LEDGER_REGISTRY_TERMINAL_RECEIPT_INVALID");
   });
 
   it("serializes permit admission against the active-to-suspending lifecycle fence", async () => {
@@ -827,7 +888,7 @@ describe("TenantRegistry permit admission fence", () => {
     }
   });
 
-  it("accepts the Ledger v2 completion-review receipt contract before checking Directory terminality", async () => {
+  it("requires a signed Registry v1 receipt before checking Directory terminality", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-ledger-v2-contract"));
     await setupTenant(stub, "tenant-ledger-v2-contract");
     const admission = await reserve(stub, {
@@ -835,37 +896,7 @@ describe("TenantRegistry permit admission fence", () => {
       taskId: "task-ledger-v2-contract",
       permitJti: "esp-ledger-v2-contract",
     });
-    const completionReview = makeCompletionReview({
-      reviewRequestId: "review-request-v2",
-      completionReviewReceiptId: "review-receipt-v2",
-      reviewReportDigest: "a".repeat(64),
-      reviewerId: "reviewer-v2",
-      reviewerJti: "review-jti-v2",
-      reviewerKeyId: "reviewer-key-v2",
-      reviewerAssertionDigest: "c".repeat(64),
-    });
-    const payload = {
-      receiptVersion: 2,
-      taskId: "task-ledger-v2-contract",
-      tenantId: "tenant-ledger-v2-contract",
-      projectId: "project-001",
-      state: "COMPLETED",
-      version: 3,
-      updatedAt: 123456,
-      admissionId: "admission-v2",
-      admissionJti: "admission-jti-v2",
-      taskDigest: "a".repeat(64),
-      grantDigest: "b".repeat(64),
-      completionReview,
-    };
-    const receipt = {
-      found: true,
-      valid: true,
-      terminal: true,
-      ...payload,
-      receiptDigest: await sha256Canonical(payload),
-    };
-    await installLedgerReceipt(stub, receipt);
+    const receipt = await installSignedLedgerReceiptForTenant(stub, "tenant-ledger-v2-contract");
     await installDirectoryOperationReceipt(stub, {
       found: true,
       valid: true,

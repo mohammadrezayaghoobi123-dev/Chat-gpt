@@ -2,9 +2,9 @@
 
 > **For agentic workers:** Execute task-by-task with test-first changes. Keep each task independently reviewable.
 
-**Goal:** Add a distinct, durable, signed Registry-specific terminalization receipt for a proposed terminal transition, derived from the immutable Task Admission Receipt, persisted Completion Review evidence, Registry linkage, and historical Directory reservation.
+**Goal:** Add a distinct, durable, signed Registry-specific terminal receipt for an already-terminal Task, derived from the unchanged Task-level v2 receipt, persisted Completion Review evidence, immutable Registry linkage, and historical Directory reservation.
 
-**Architecture:** `getTerminalTaskReceipt` remains the existing Task-level v2 API and must not carry Registry authorization semantics. A separate Registry terminalization operation is prepared before the Task reaches a terminal state: it persists the Completion Review receipt, binds the proposed terminal state and current Task version, adds the immutable Registry linkage and historical Directory reservation proof, then signs and persists the canonical receipt with a dedicated Orchestrator Ledger Ed25519 key. Directory ACK and the final Task transition are separate gates; TenantRegistry later verifies the persisted Registry receipt and Directory ACK before releasing its own Scope Lock.
+**Architecture:** `getTerminalTaskReceipt` remains the existing Task-level v2 API and its payload/digest are unchanged. A valid Completion Review first commits the Task terminal state and immutable review evidence. Ledger then issues and persists a separate Registry-specific v1 receipt that nests the Task v2 digest and binds the exact Registry linkage plus historical Directory reservation. TenantRegistry obtains this signed receipt, independently verifies it, and passes it to TenantDirectory for ACK. TenantDirectory atomically records the terminal ACK and changes its Outbox to ACKNOWLEDGED; TenantRegistry releases the Scope Lock only after verifying the Directory ACK. The Task is not transitioned again after ACK.
 
 **Tech Stack:** Cloudflare Durable Objects, SQLite migrations, JavaScript ES modules, Ed25519 compact assertions, Vitest.
 
@@ -14,12 +14,13 @@
 
 - Preserve the Task-level `getTerminalTaskReceipt` v2 payload and digest exactly.
 - Registry authorization must use a separate `getRegistryTerminalReceipt` API; Task ID alone never implies Registry authorization.
-- A Registry terminalization receipt is a pre-transition authorization: it binds the current Task state/version and proposed terminal state. For `COMPLETED`, it requires a valid persisted Completion Review receipt before the final Task transition.
+- Registry terminal authorization is a separate post-terminal receipt; a valid Completion Review may terminalize a Registry-bound Task, but that Task receipt alone never authorizes Directory ACK or Scope Lock release.
 - Bind the exact tenant, project, task, environment, operation, outbox, attempt, request digest, admission ID, claim request/principal/JTI/generation/lease, and Registry linkage digest.
 - Include the historical Directory reservation assertion and its digest; verify the reservation linkage before issuing the terminal receipt.
 - Use a dedicated Ledger terminal-receipt Ed25519 key; never reuse Registry reservation, Worker Assertion, Validation Receipt, or Platform Admission Signer keys.
 - Missing signing configuration, missing proof, invalid proof, unknown key, invalid signature, or scope mismatch must fail closed.
 - Persist the signed receipt immutably so retries return the exact same assertion and digest.
+- The assertion's maximum 120-second lifetime bounds its issuance window; the signed receipt is a durable attestation, not a short-lived bearer token. Consumers verify it at its signed `iat` (and reject future-issued assertions), then enforce the full scope tuple and idempotent receipt digest. This preserves safe crash recovery after the assertion's `exp`.
 - No Directory ACK, Outbox transition, Scope Lock release, schema deployment, merge, or production mutation in INT-01C.
 
 ## Review Focus
@@ -28,7 +29,7 @@
 - Tenant/project/task/environment/operation/outbox/attempt/generation/request-digest substitution must be rejected.
 - Missing, malformed, rotated, revoked, or unavailable signing keys must fail closed.
 - Concurrent creation and exact replay must produce one immutable receipt; conflicting replay must return conflict.
-- A retry after Directory ACK must return the persisted receipt without requiring the historical Directory Scope Lock to remain present; the final Task transition must require the exact persisted Directory ACK.
+- Exact retries return the same immutable Registry receipt and assertion. Directory ACK is idempotent and binds the receipt digest; Scope Lock remains held until TenantRegistry verifies that ACK.
 - The existing Task-level v2 API and its exact digest must remain unchanged for Registry and non-Registry Tasks.
 
 ---
@@ -71,9 +72,9 @@
 - Test: `cloud-engineering-connector/cloudflare-test/orchestrator-ledger-admission.test.js`
 
 **Interface:**
-- Add a dedicated Registry terminalization preparation operation that consumes a validated Completion Review request/report and returns a persisted Registry-specific v1 receipt.
+- Add `issueRegistryTerminalReceipt({ taskId, tenantId, projectId })`, which derives the terminal Task v2 receipt and historical Directory proof, signs and immutably persists the Registry-specific v1 receipt; exact retry returns the original assertion.
 - Keep `getTerminalTaskReceipt({ taskId, tenantId, projectId })` unchanged at v2.
-- The Registry-specific v1 payload binds the Task Admission Receipt digest, current Task state/version, proposed terminal state, persisted Completion Review receipt identity/digest, exact Registry linkage tuple, historical reservation proof, canonical receipt digest, and signed Ledger assertion.
+- The Registry-specific v1 payload binds the Task-level v2 receipt digest and full receipt, actual terminal state/version/update time, persisted Completion Review receipt identity/report digest, exact Registry linkage tuple, historical reservation proof, canonical receipt digest, and signed Ledger assertion.
 - Add a read-only retrieval method for the persisted Registry terminal receipt; exact retries return the same signed assertion.
 
 - [ ] Add regression tests proving the Task-level API remains v2 and does not contain Registry proof.
@@ -93,7 +94,7 @@
 - Verify the nested Task-level v2 receipt digest.
 - Verify the Registry-specific receipt digest and exact linkage tuple.
 - Independently verify the Directory reservation assertion and Ledger terminal assertion using separately configured public-key sets.
-- Call `getRegistryTerminalReceipt`, never treat the Task-level receipt as Registry authorization.
+- Call `issueRegistryTerminalReceipt` followed by read-only `getRegistryTerminalReceipt`; never treat the Task-level v2 receipt as Registry authorization.
 
 - [ ] Add tests for valid Registry receipt, wrong root tuple, substituted linkage, tampered Ledger signature with recomputed public digests, missing keys, and v2 Task receipt compatibility.
 - [ ] Implement the consumer verification and switch the Registry admission path to the distinct Ledger API.

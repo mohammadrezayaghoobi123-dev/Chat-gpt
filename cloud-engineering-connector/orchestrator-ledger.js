@@ -116,7 +116,7 @@ function hasExpectedValidationReceiptStorage(sql) {
         verify_only_until INTEGER NOT NULL CHECK(verify_only_until >= 0),
         observed_at INTEGER NOT NULL CHECK(observed_at > 0),
         CHECK((verify_only_kid IS NULL AND verify_only_until = 0) OR
-              (verify_only_kid IS NOT NULL AND verify_only_until > 0))
+              (verify_only_kid IS NOT NULL AND verify_only_until > 0 AND verify_only_kid != active_kid))
       )
     `)],
     ["orchestrator_validation_receipts", normalizeDdl(`
@@ -169,6 +169,7 @@ function hasExpectedValidationReceiptStorage(sql) {
       BEFORE UPDATE ON orchestrator_validation_key_policy_high_water
       WHEN NEW.singleton_id != OLD.singleton_id OR
            NEW.policy_revision <= OLD.policy_revision OR
+           NEW.policy_fingerprint = OLD.policy_fingerprint OR
            NEW.observed_at <= OLD.observed_at
       BEGIN SELECT RAISE(ABORT, 'validation key-policy high-water must increase'); END
     `)],
@@ -2534,7 +2535,7 @@ export class OrchestratorLedger extends DurableObject {
           verify_only_until INTEGER NOT NULL CHECK(verify_only_until >= 0),
           observed_at INTEGER NOT NULL CHECK(observed_at > 0),
           CHECK((verify_only_kid IS NULL AND verify_only_until = 0) OR
-                (verify_only_kid IS NOT NULL AND verify_only_until > 0))
+                (verify_only_kid IS NOT NULL AND verify_only_until > 0 AND verify_only_kid != active_kid))
         )
       `);
       sql.exec(`
@@ -2542,6 +2543,7 @@ export class OrchestratorLedger extends DurableObject {
         BEFORE UPDATE ON orchestrator_validation_key_policy_high_water
         WHEN NEW.singleton_id != OLD.singleton_id OR
              NEW.policy_revision <= OLD.policy_revision OR
+           NEW.policy_fingerprint = OLD.policy_fingerprint OR
              NEW.observed_at <= OLD.observed_at
         BEGIN
           SELECT RAISE(ABORT, 'validation key-policy high-water must increase');

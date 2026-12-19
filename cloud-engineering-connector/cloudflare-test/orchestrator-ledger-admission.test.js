@@ -1675,7 +1675,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         found: true,
         valid: true,
         terminal: false,
-        receiptVersion: 3,
+        receiptVersion: 2,
         registryAdmissionProof: null,
       });
     });

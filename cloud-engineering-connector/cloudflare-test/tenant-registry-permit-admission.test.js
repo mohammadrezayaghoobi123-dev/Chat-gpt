@@ -661,6 +661,64 @@ describe("TenantRegistry permit admission fence", () => {
     });
   });
 
+  it("holds the scope when a historical Directory reservation proof is replayed across tenants", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-reservation-proof-cross-tenant"));
+    await setupTenant(stub, "tenant-reservation-proof-cross-tenant");
+    const admission = await reserve(stub, {
+      tenantId: "tenant-reservation-proof-cross-tenant",
+      taskId: "task-reservation-proof-cross-tenant",
+      permitJti: "esp-reservation-proof-cross-tenant",
+    });
+    const receipt = await makeLedgerReceipt({
+      tenantId: "tenant-reservation-proof-cross-tenant",
+      taskId: "task-reservation-proof-cross-tenant",
+    });
+    await installLedgerReceipt(stub, receipt);
+    await installDirectoryOperationReceipt(stub, {
+      found: true,
+      valid: true,
+      terminal: true,
+      environment: "staging",
+      tenantId: "tenant-reservation-proof-cross-tenant",
+      operationId: admission.operationId,
+      requestDigest,
+      operationState: "COMPLETED",
+      outboxState: "ACKNOWLEDGED",
+      outboxId: "directory-outbox-cross-tenant",
+      attemptNumber: 1,
+      eventId: "directory-terminal-cross-tenant",
+      eventRevision: 2,
+      sourceLedgerReceiptDigest: receipt.receiptDigest,
+    }, makeDirectoryReservationProof({
+      admissionId: receipt.admissionId,
+      tenantId: "tenant-attacker",
+      projectId: receipt.projectId,
+      taskId: receipt.taskId,
+      operationId: admission.operationId,
+      outboxId: "directory-outbox-cross-tenant",
+      attemptNumber: 1,
+    }));
+
+    const result = await stub.resolvePermitAdmission({
+      tenantId: "tenant-reservation-proof-cross-tenant",
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+      scheduledWindow: "window-001",
+    });
+
+    expect(result).toMatchObject({
+      resolved: false,
+      replayed: false,
+      operatorHold: true,
+      reason: "DIRECTORY_RESERVATION_PROOF_INVALID",
+    });
+    expect(await admissionCounts(stub, "tenant-reservation-proof-cross-tenant")).toMatchObject({
+      roots: 1,
+      locks: 1,
+      resolutionReceipts: 0,
+    });
+  });
+
   it("releases the operation scope only after a Directory terminal receipt bound to the Ledger completion", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-scope-release"));
     await setupTenant(stub, "tenant-permit-release");

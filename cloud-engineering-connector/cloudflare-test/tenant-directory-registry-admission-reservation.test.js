@@ -305,6 +305,7 @@ it("retains historical reservation proof after the original claim lease expires"
     admissionId: "admission-reservation-001",
     tenantId,
   });
+  console.log("HISTORICAL_AFTER_LEASE", historical);
   expect(historical).toMatchObject({
     found: true,
     valid: true,
@@ -378,5 +379,6 @@ it("allows historical verification with a retained verify-only key after the sig
     admissionId: "admission-reservation-001",
     tenantId,
   });
+  console.log("HISTORICAL_VERIFY_ONLY", historical);
   expect(historical).toMatchObject({ found: true, valid: true, reservedAt });
 });

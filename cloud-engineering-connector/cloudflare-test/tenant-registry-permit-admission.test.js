@@ -661,6 +661,79 @@ describe("TenantRegistry permit admission fence", () => {
 
     await expectPermitScopeHeld(stub, tenantId, "DIRECTORY_RESERVATION_PROOF_INVALID");
   });
+  it("replays immutable v1 permit-resolution receipts after the v2 proof upgrade", async () => {
+    const tenantId = "tenant-permit-legacy-resolution-replay";
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName(tenantId));
+    const { admission } = await prepareDirectoryTerminalResolution(stub, {
+      tenantId,
+      taskId: "task-legacy-resolution-replay",
+      permitJti: "esp-legacy-resolution-replay",
+      eventId: "directory-terminal-legacy-resolution",
+      outboxId: "directory-outbox-legacy-resolution",
+    });
+    const scope = {
+      tenantId,
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+      scheduledWindow: "window-001",
+    };
+    const first = await stub.resolvePermitAdmission(scope);
+    expect(first).toMatchObject({ resolved: true, replayed: false, resolutionEvidenceVersion: 2 });
+
+    // Simulate the exact immutable v1 on-disk representation produced by the
+    // pre-upgrade reader: legacy event ID and no v2 reservation-proof fields.
+    const legacyEventId = "tr-resolved-" + admission.operationId.slice(3);
+    await runInDurableObject(stub, instance => {
+      const changeId = "pr-" + admission.operationId.slice(3);
+      const stored = instance.ctx.storage.sql.exec(
+        "SELECT result_json FROM tenant_registry_change_receipts WHERE change_id = ?",
+        changeId,
+      ).one();
+      const legacy = JSON.parse(stored.result_json);
+      delete legacy.resolutionEvidenceVersion;
+      delete legacy.reservationProof;
+      delete legacy.reservationProofDigest;
+      legacy.resolutionEventId = legacyEventId;
+
+      instance.ctx.storage.sql.exec("DROP TRIGGER tenant_registry_events_no_update");
+      instance.ctx.storage.sql.exec("DROP TRIGGER tenant_registry_change_receipts_no_update");
+      instance.ctx.storage.sql.exec(
+        "UPDATE tenant_registry_events SET event_id = ? WHERE event_id = ?",
+        legacyEventId,
+        first.resolutionEventId,
+      );
+      instance.ctx.storage.sql.exec(
+        "UPDATE tenant_registry_change_receipts SET event_id = ?, result_json = ? WHERE change_id = ?",
+        legacyEventId,
+        JSON.stringify(legacy),
+        changeId,
+      );
+      instance.ctx.storage.sql.exec(
+        "CREATE TRIGGER tenant_registry_events_no_update BEFORE UPDATE ON tenant_registry_events " +
+        "BEGIN SELECT RAISE(ABORT, 'tenant registry events are append-only'); END",
+      );
+      instance.ctx.storage.sql.exec(
+        "CREATE TRIGGER tenant_registry_change_receipts_no_update BEFORE UPDATE ON tenant_registry_change_receipts " +
+        "BEGIN SELECT RAISE(ABORT, 'tenant registry change receipts are append-only'); END",
+      );
+    });
+
+    const replay = await stub.resolvePermitAdmission(scope);
+    expect(replay).toMatchObject({
+      resolved: true,
+      replayed: true,
+      operationId: admission.operationId,
+      resolutionEventId: legacyEventId,
+    });
+    expect(replay.resolutionEvidenceVersion).toBeUndefined();
+    expect(replay.reservationProof).toBeUndefined();
+    expect(await admissionCounts(stub, tenantId)).toMatchObject({
+      roots: 1,
+      resolutionReceipts: 1,
+      locks: 0,
+    });
+  });
+
   it("releases the operation scope only after a Directory terminal receipt bound to the Ledger completion", async () => {
     const tenantId = "tenant-permit-release";
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName(tenantId));

@@ -288,6 +288,7 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
     await runInDurableObject(stub, async (_instance, state) => {
       const sql = state.storage.sql;
       sql.exec("DROP TABLE IF EXISTS replay_audit_summary");
+      sql.exec("DROP TABLE IF EXISTS replay_audit_events");
       sql.exec(
         `INSERT INTO replay_consumptions
          (issuer, workflow_identity, repository_id, run_id, run_attempt, record_sha256, consumed_at)

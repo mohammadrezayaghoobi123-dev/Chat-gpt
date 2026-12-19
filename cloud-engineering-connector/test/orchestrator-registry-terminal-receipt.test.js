@@ -36,6 +36,7 @@ async function fixture() {
     attemptNumber: 1,
     registryOperationDigest: "c".repeat(64),
     registryLinkageDigest: "d".repeat(64),
+    registryAcceptanceReceiptDigest: "7".repeat(64),
     claimRequestId: "claim-request-001",
     claimPrincipal: "orchestrator-ledger",
     claimGeneration: 4,

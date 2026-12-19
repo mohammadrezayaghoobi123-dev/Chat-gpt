@@ -2076,7 +2076,7 @@ export class TenantDirectory extends DurableObject {
           "WHERE o.delivery_state='LEASED' AND (" + registryOutboxActiveClaimInvalidSql("o") + ")"
         ).one().count)
       : 1;
-    if (schemaVersionAfterRegistryMigration !== 17 ||
+    if (schemaVersionAfterRegistryMigration !== 18 ||
         !hasRequiredV15OutboxColumns || !hasRequiredV15EventColumns ||
         invalidRegistryClaimEvents !== 0 || invalidRegistryClaimProvenance !== 0 || invalidActiveRegistryClaims !== 0 ||
         !hasClaimEventTable || registryClaimEventTriggers.length !== 4 ||
@@ -2084,7 +2084,7 @@ export class TenantDirectory extends DurableObject {
       !registryAdmissionReservationTriggersValid(sql) ||
         !registryClaimTriggerDefinitionsValid(sql, { requireV16Provenance: true }) ||
         sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_claim_migration_quarantine'").toArray().length !== 1) {
-      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 15 requires complete durable Registry claim identity, append-only events, unique indexes, and verified active claims.");
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 18 requires complete Registry claim integrity and immutable Lease-renewal Permit issuance storage.");
     }
 
     const registryOperationTables = TENANT_DIRECTORY_REGISTRY_TABLES;

@@ -733,6 +733,15 @@ describe("TenantRegistry permit admission fence", () => {
       taskId: "task-release-001",
     });
     await installLedgerReceipt(stub, receipt);
+    const reservationProof = makeDirectoryReservationProof({
+      admissionId: receipt.admissionId,
+      tenantId: "tenant-permit-release",
+      projectId: receipt.projectId,
+      taskId: receipt.taskId,
+      operationId: admission.operationId,
+      outboxId: "directory-outbox-release",
+      attemptNumber: 1,
+    });
     await installDirectoryOperationReceipt(stub, {
       found: true,
       valid: true,
@@ -748,15 +757,7 @@ describe("TenantRegistry permit admission fence", () => {
       eventId: "directory-terminal-event-002",
       eventRevision: 2,
       sourceLedgerReceiptDigest: receipt.receiptDigest,
-    }, makeDirectoryReservationProof({
-      admissionId: receipt.admissionId,
-      tenantId: "tenant-permit-release",
-      projectId: receipt.projectId,
-      taskId: receipt.taskId,
-      operationId: admission.operationId,
-      outboxId: "directory-outbox-release",
-      attemptNumber: 1,
-    }));
+    }, reservationProof);
 
     const scope = {
       tenantId: "tenant-permit-release",
@@ -774,24 +775,12 @@ describe("TenantRegistry permit admission fence", () => {
       terminalState: "COMPLETED",
       receiptDigest: receipt.receiptDigest,
       resolutionEvidenceVersion: 2,
-      reservationProof: {
-        admissionId: receipt.admissionId,
-        tenantId: "tenant-permit-release",
-        projectId: receipt.projectId,
-        taskId: receipt.taskId,
-        environment: "staging",
-        operationId: admission.operationId,
-        outboxId: "directory-outbox-release",
-        attemptNumber: 1,
-        registryOperationDigest: requestDigest,
-        registryAcceptanceReceiptDigest: "a".repeat(64),
-        registryLinkageDigest: "b".repeat(64),
-        reservationAssertionJti: "reservation-jti-001",
-        reservationKeyId: "reservation-key-001",
-        reservationDigest: "c".repeat(64),
-        reservedAt: expect.any(Number),
-      },
     });
+    const expectedReservationProof = Object.fromEntries(
+      Object.entries(reservationProof).filter(([key]) => key !== "found" && key !== "valid"),
+    );
+    expect(resolved.reservationProof).toEqual(expectedReservationProof);
+    expect(resolved.reservationProofDigest).toMatch(/^[a-f0-9]{64}$/);
     expect(await admissionCounts(stub, "tenant-permit-release")).toEqual({
       roots: 1,
       jtis: 1,

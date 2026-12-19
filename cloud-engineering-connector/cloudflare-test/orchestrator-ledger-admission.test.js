@@ -1617,6 +1617,47 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+  it("fails closed when a legacy Registry claim attempt exists without an immutable linkage digest", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("terminal-registry-legacy-claim-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const created = await createTask(instance, fixture);
+      expect(created.created).toBe(true);
+      const now = Date.now();
+      instance.ctx.storage.sql.exec(
+        "INSERT INTO orchestrator_registry_claim_attempts (" +
+          "claim_request_id, tenant_id, project_id, task_id, environment, operation_type, " +
+          "scheduler_namespace, operation_id, outbox_id, attempt_number, request_digest, " +
+          "claim_assertion, claim_assertion_jti, lease_ms, status, created_at, updated_at" +
+        ") VALUES (?, ?, ?, ?, 'staging', 'execution_start', ?, ?, ?, 1, ?, 'synthetic-claim', ?, 1000, 'PREPARED', ?, ?)",
+        "legacy-claim-" + crypto.randomUUID(),
+        fixture.task.tenantId,
+        fixture.task.projectId,
+        fixture.task.taskId,
+        "scheduler-" + crypto.randomUUID(),
+        "op-" + "f".repeat(64),
+        "outbox-legacy-claim",
+        "a".repeat(64),
+        "legacy-claim-jti",
+        now,
+        now,
+      );
+      const receipt = await instance.getTerminalTaskReceipt({
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+      });
+      expect(receipt).toMatchObject({
+        found: true,
+        valid: false,
+        terminal: false,
+        reason: "TASK_REGISTRY_HISTORICAL_RESERVATION_INVALID",
+      });
+    });
+  });
+
   it("preserves non-Registry Task receipt behavior without requesting Registry proof", async () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("terminal-no-registry-proof-" + crypto.randomUUID());

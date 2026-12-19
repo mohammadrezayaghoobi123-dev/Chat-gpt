@@ -3851,7 +3851,15 @@ export class OrchestratorLedger extends DurableObject {
 
 
     let registryAdmissionProof = null;
-    if (admissionReceipt.registryLinkageDigest !== undefined) {
+    const registryBound = hasRegistryTerminalizationBinding(sql, { taskId, tenantId, projectId });
+    const hasRegistryLinkageDigest = admissionReceipt.registryLinkageDigest !== undefined;
+    if (registryBound !== hasRegistryLinkageDigest) {
+      return {
+        found: true, valid: false, terminal: false,
+        reason: "TASK_REGISTRY_HISTORICAL_RESERVATION_INVALID",
+      };
+    }
+    if (registryBound) {
       if (!SHA256.test(admissionReceipt.registryLinkageDigest ?? "") ||
           typeof admissionReceipt.admissionId !== "string" ||
           !IDENTIFIER.test(admissionReceipt.admissionId)) {

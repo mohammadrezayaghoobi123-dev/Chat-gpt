@@ -2003,4 +2003,50 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       });
     });
   });
+  it("keeps the Task-level receipt v2 unchanged for Registry-bound Tasks", async () => {
+    const registryLinkageDigest = "d".repeat(64);
+    const fixture = await makeAdmissionFixture({ registryLinkageDigest });
+    const ledger = ledgerFor("task-receipt-v2-registry-isolation-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      instance.env.TENANT_DIRECTORY = {
+        idFromName: name => name,
+        get: () => ({
+          getHistoricalRegistryAdmissionReservation: async () => {
+            throw new Error("Task-level receipt must not request Registry proof");
+          },
+        }),
+      };
+      const created = await createTask(instance, fixture);
+      expect(created.created).toBe(true);
+      const receipt = await instance.getTerminalTaskReceipt({
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+      });
+      expect(receipt).toMatchObject({
+        found: true,
+        valid: true,
+        terminal: false,
+        receiptVersion: 2,
+      });
+      expect(receipt).not.toHaveProperty("registryAdmissionProof");
+      expect(receipt.receiptDigest).toBe(await sha256Canonical({
+        receiptVersion: 2,
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        state: fixture.task.state,
+        version: fixture.task.version,
+        updatedAt: fixture.task.updatedAt,
+        admissionId: fixture.claims.admissionId,
+        admissionJti: fixture.claims.jti,
+        taskDigest: fixture.claims.taskDigest,
+        grantDigest: fixture.digest,
+        completionReview: null,
+      }));
+    });
+  });
+
 });

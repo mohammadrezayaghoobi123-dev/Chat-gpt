@@ -718,7 +718,13 @@ describe("TenantRegistry permit admission fence", () => {
       );
     });
 
-    await expect(stub.resolvePermitAdmission(scope)).rejects.toMatchObject({
+    let legacyResolutionError;
+    try {
+      await stub.resolvePermitAdmission(scope);
+    } catch (error) {
+      legacyResolutionError = error;
+    }
+    expect(legacyResolutionError).toMatchObject({
       code: "TENANT_REGISTRY_STATE_CORRUPT",
     });
     // The historical bytes remain immutable and the already-released scope is

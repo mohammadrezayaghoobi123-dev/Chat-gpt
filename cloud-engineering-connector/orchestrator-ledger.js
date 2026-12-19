@@ -3970,6 +3970,7 @@ export class OrchestratorLedger extends DurableObject {
         tenantId: historical.tenantId,
       };
     }
+    }
 
     const payload = {
       receiptVersion: includeRegistryProof ? 3 : 2,

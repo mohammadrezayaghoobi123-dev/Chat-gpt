@@ -1091,4 +1091,103 @@ describe("TenantRegistry permit admission fence", () => {
       resolutionReceipts: 0,
     });
   });
+  it("replays concurrent identical permit resolutions after the first atomic commit", async () => {
+    const tenantId = "tenant-permit-concurrent-resolution";
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName(tenantId));
+    const { admission, receipt, reservationProof } = await prepareDirectoryTerminalResolution(stub, {
+      tenantId,
+      taskId: "task-concurrent-resolution",
+      permitJti: "esp-concurrent-resolution",
+      eventId: "directory-terminal-concurrent-resolution",
+      outboxId: "directory-outbox-concurrent-resolution",
+    });
+
+    let operationReceiptReads = 0;
+    let releaseOperationReceiptBarrier;
+    const operationReceiptBarrier = new Promise(resolve => {
+      releaseOperationReceiptBarrier = resolve;
+    });
+    let reservationProofReads = 0;
+    let releaseReservationProofBarrier;
+    const reservationProofBarrier = new Promise(resolve => {
+      releaseReservationProofBarrier = resolve;
+    });
+    const operationReceipt = {
+      found: true,
+      valid: true,
+      terminal: true,
+      environment: "staging",
+      tenantId,
+      operationId: admission.operationId,
+      requestDigest,
+      operationState: "COMPLETED",
+      outboxState: "ACKNOWLEDGED",
+      outboxId: "directory-outbox-concurrent-resolution",
+      attemptNumber: 1,
+      eventId: "directory-terminal-concurrent-resolution",
+      eventRevision: 2,
+      sourceLedgerReceiptDigest: receipt.receiptDigest,
+    };
+    await runInDurableObject(stub, instance => {
+      instance.env.TENANT_DIRECTORY = {
+        idFromName: value => value,
+        get: () => ({
+          getRegistryOperationReceipt: async () => {
+            operationReceiptReads += 1;
+            if (operationReceiptReads === 2) releaseOperationReceiptBarrier();
+            await operationReceiptBarrier;
+            return operationReceipt;
+          },
+          getRegistryAdmissionReservation: async () => {
+            reservationProofReads += 1;
+            if (reservationProofReads === 2) releaseReservationProofBarrier();
+            await reservationProofBarrier;
+            return reservationProof;
+          },
+        }),
+      };
+    });
+
+    const scope = {
+      tenantId,
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+      scheduledWindow: "window-001",
+    };
+    const results = await Promise.allSettled([
+      stub.resolvePermitAdmission(scope),
+      stub.resolvePermitAdmission(scope),
+    ]);
+    expect(results.every(result => result.status === "fulfilled")).toBe(true);
+    const values = results.map(result => result.value);
+    expect(values.filter(result => result.replayed === false)).toHaveLength(1);
+    expect(values.filter(result => result.replayed === true)).toHaveLength(1);
+    expect(values[0]).toMatchObject({
+      resolved: true,
+      tenantId,
+      operationId: admission.operationId,
+      receiptDigest: receipt.receiptDigest,
+    });
+    expect(values[1]).toMatchObject({
+      resolved: true,
+      tenantId,
+      operationId: admission.operationId,
+      receiptDigest: receipt.receiptDigest,
+    });
+    expect(await admissionCounts(stub, tenantId)).toEqual({
+      roots: 1,
+      jtis: 1,
+      receipts: 1,
+      resolutionReceipts: 1,
+      locks: 0,
+    });
+    const resolutionEvents = await runInDurableObject(stub, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT event_id FROM tenant_registry_events WHERE tenant_id = ? AND event_type = 'tenant.permit.admission.resolved'",
+        tenantId,
+      ).toArray(),
+    );
+    expect(resolutionEvents).toHaveLength(1);
+  });
+
 });

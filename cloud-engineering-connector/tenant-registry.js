@@ -1248,6 +1248,23 @@ export class TenantRegistry extends DurableObject {
     let result;
 
     this.ctx.storage.transactionSync(() => {
+      // The resolution proof is validated asynchronously before transactionSync.
+      // Re-read its durable identity at the transaction boundary so concurrent
+      // resolution cannot make any reserve branch consume a stale pre-await snapshot.
+      const currentRootForResolution = sql.exec(
+        "SELECT event_id FROM tenant_registry_permit_admissions WHERE tenant_id = ? AND operation_id = ?",
+        tenantId, operationId,
+      ).toArray()[0] ?? null;
+      const currentResolutionReceipt = sql.exec(
+        "SELECT result_json FROM tenant_registry_change_receipts WHERE change_id = ?",
+        "pr-" + operationDigest,
+      ).toArray()[0] ?? null;
+      if ((existingRootForResolution?.event_id ?? null) !== (currentRootForResolution?.event_id ?? null) ||
+          (existingResolutionReceipt?.result_json ?? null) !== (currentResolutionReceipt?.result_json ?? null)) {
+        throw Object.assign(new Error("Tenant Registry resolution state changed during permit reservation."), {
+          code: "TENANT_REGISTRY_STATE_CORRUPT",
+        });
+      }
       const integrity = this.inspectIntegritySync();
       if (!integrity.ready) {
         throw Object.assign(new Error("Tenant Registry schema is not ready."), {
@@ -1333,23 +1350,6 @@ export class TenantRegistry extends DurableObject {
         return { receipt, event };
       };
       const scopeIsLocked = () => {
-        // The resolution proof is validated asynchronously before transactionSync.
-        // Re-read its durable identity inside the transaction so a concurrent
-        // resolution cannot make this branch consume a stale pre-await snapshot.
-        const currentRootForResolution = sql.exec(
-          "SELECT event_id FROM tenant_registry_permit_admissions WHERE tenant_id = ? AND operation_id = ?",
-          tenantId, operationId,
-        ).toArray()[0] ?? null;
-        const currentResolutionReceipt = sql.exec(
-          "SELECT result_json FROM tenant_registry_change_receipts WHERE change_id = ?",
-          "pr-" + operationDigest,
-        ).toArray()[0] ?? null;
-        if ((existingRootForResolution?.event_id ?? null) !== (currentRootForResolution?.event_id ?? null) ||
-            (existingResolutionReceipt?.result_json ?? null) !== (currentResolutionReceipt?.result_json ?? null)) {
-          throw Object.assign(new Error("Tenant Registry resolution state changed during permit reservation."), {
-            code: "TENANT_REGISTRY_STATE_CORRUPT",
-          });
-        }
         const lock = sql.exec(
           "SELECT operation_id, environment FROM tenant_registry_operation_scope_locks " +
           "WHERE tenant_id = ? AND operation_type = ? AND scheduler_namespace = ?",

@@ -83,7 +83,7 @@ async function deriveOperationId(environment, tenantId, operationType, scheduler
   return "op-" + hex;
 }
 
-function loadPermitAdmissionResolution(sql, root, scope) {
+async function loadPermitAdmissionResolution(sql, root, scope) {
   const operationId = root?.operation_id;
   if (typeof operationId !== "string" || !/^op-[a-f0-9]{64}$/.test(operationId)) {
     throw Object.assign(new Error("Tenant Registry permit operation identity is corrupt."), {
@@ -92,20 +92,19 @@ function loadPermitAdmissionResolution(sql, root, scope) {
   }
   const operationDigest = operationId.slice(3);
   const changeId = "pr-" + operationDigest;
-  const eventId = "tr-resolved-" + operationDigest;
   const aggregateId = scope.tenantId + ":" + operationId;
   const receipt = sql.exec(
     "SELECT tenant_id, request_digest, event_id, result_json FROM tenant_registry_change_receipts WHERE change_id = ?",
     changeId,
   ).toArray()[0] ?? null;
-  const event = sql.exec(
+  const events = sql.exec(
     "SELECT event_id, aggregate_type, aggregate_id, aggregate_revision, tenant_id, environment, " +
     "event_type, from_state, to_state, tenant_revision, actor_or_service_identity, assertion_jti, reason_code, request_digest " +
-    "FROM tenant_registry_events WHERE event_id = ?",
-    eventId,
-  ).toArray()[0] ?? null;
+    "FROM tenant_registry_events WHERE aggregate_id = ? AND event_type = 'tenant.permit.admission.resolved'",
+    aggregateId,
+  ).toArray();
 
-  if (!receipt && !event) return null;
+  if (!receipt && events.length === 0) return null;
 
   let result;
   try {
@@ -113,8 +112,21 @@ function loadPermitAdmissionResolution(sql, root, scope) {
   } catch {
     result = null;
   }
+  let proofDigest = null;
+  try {
+    if (result?.reservationProof && typeof result.reservationProof === "object" &&
+        !Array.isArray(result.reservationProof)) {
+      proofDigest = await sha256Canonical(result.reservationProof);
+    }
+  } catch {
+    proofDigest = null;
+  }
+  const eventId = typeof proofDigest === "string" && /^[a-f0-9]{64}$/.test(proofDigest)
+    ? "tr-resolved-" + proofDigest
+    : null;
+  const event = events.length === 1 ? events[0] : null;
   const digest = receipt?.request_digest;
-  if (!receipt || !event ||
+  if (!receipt || !event || !eventId ||
       receipt.tenant_id !== scope.tenantId ||
       receipt.event_id !== eventId ||
       typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest) ||
@@ -131,6 +143,7 @@ function loadPermitAdmissionResolution(sql, root, scope) {
       result.terminalState !== "COMPLETED" ||
       result.receiptDigest !== digest ||
       result.resolutionEvidenceVersion !== 2 ||
+      result.reservationProofDigest !== proofDigest ||
       result.resolutionEventId !== eventId ||
       !Number.isSafeInteger(result.resolvedAt) || result.resolvedAt < 1 ||
       !result.reservationProof || typeof result.reservationProof !== "object" ||
@@ -205,7 +218,12 @@ function loadPermitAdmissionScopeLockOwner(sql, lock, scope) {
       code: "TENANT_REGISTRY_STATE_CORRUPT",
     });
   }
-  if (loadPermitAdmissionResolution(sql, ownerRoot, scope)) {
+  const resolutionChangeId = "pr-" + lock.operation_id.slice(3);
+  const resolutionReceipt = sql.exec(
+    "SELECT 1 AS present FROM tenant_registry_change_receipts WHERE change_id = ?",
+    resolutionChangeId,
+  ).toArray()[0];
+  if (resolutionReceipt) {
     throw Object.assign(new Error("Tenant Registry resolved operation still owns an active scope lock."), {
       code: "TENANT_REGISTRY_STATE_CORRUPT",
     });
@@ -1188,11 +1206,26 @@ export class TenantRegistry extends DurableObject {
     );
     const operationDigest = operationId.slice(3);
     const changeId = "pa-" + operationDigest;
-    const resolutionChangeId = "pr-" + operationDigest;
-    const resolutionEventId = "tr-resolved-" + operationDigest;
     const aggregateId = tenantId + ":" + operationId;
     const eventId = "tr-event-" + verified.jti;
     const sql = this.ctx.storage.sql;
+    const resolutionScope = { tenantId, environment, operationType, schedulerNamespace };
+    const existingRootForResolution = sql.exec(
+      "SELECT * FROM tenant_registry_permit_admissions WHERE tenant_id = ? AND operation_id = ?",
+      tenantId, operationId,
+    ).toArray()[0] ?? null;
+    const existingResolutionReceipt = sql.exec(
+      "SELECT 1 AS present FROM tenant_registry_change_receipts WHERE change_id = ?",
+      "pr-" + operationDigest,
+    ).toArray()[0];
+    const existingResolution = existingRootForResolution
+      ? await loadPermitAdmissionResolution(sql, existingRootForResolution, resolutionScope)
+      : null;
+    if (!existingRootForResolution && existingResolutionReceipt) {
+      throw Object.assign(new Error("Tenant Registry resolution receipt has no admission root."), {
+        code: "TENANT_REGISTRY_STATE_CORRUPT",
+      });
+    }
     let result;
 
     this.ctx.storage.transactionSync(() => {
@@ -1281,14 +1314,13 @@ export class TenantRegistry extends DurableObject {
         return { receipt, event };
       };
       const scopeIsLocked = () => {
-        const scope = { tenantId, environment, operationType, schedulerNamespace };
         const lock = sql.exec(
           "SELECT operation_id, environment FROM tenant_registry_operation_scope_locks " +
           "WHERE tenant_id = ? AND operation_type = ? AND scheduler_namespace = ?",
           tenantId, operationType, schedulerNamespace,
         ).toArray()[0] ?? null;
-        const lockOwner = loadPermitAdmissionScopeLockOwner(sql, lock, scope);
-        const resolution = loadPermitAdmissionResolution(sql, existingRoot, scope);
+        const lockOwner = loadPermitAdmissionScopeLockOwner(sql, lock, resolutionScope);
+        const resolution = existingResolution;
         if (lock) {
           if (lock.operation_id === operationId) {
             if (resolution) {
@@ -1541,7 +1573,6 @@ export class TenantRegistry extends DurableObject {
     );
     const operationDigest = operationId.slice(3);
     const changeId = "pr-" + operationDigest;
-    const eventId = "tr-resolved-" + operationDigest;
     const aggregateId = tenantId + ":" + operationId;
     const sql = this.ctx.storage.sql;
     const root = sql.exec(
@@ -1566,7 +1597,7 @@ export class TenantRegistry extends DurableObject {
       tenantId, operationType, schedulerNamespace,
     ).toArray()[0] ?? null;
     const lockOwner = loadPermitAdmissionScopeLockOwner(sql, existingLock, scope);
-    const priorResolution = loadPermitAdmissionResolution(sql, root, scope);
+    const priorResolution = await loadPermitAdmissionResolution(sql, root, scope);
     if (priorResolution) {
       if (existingLock?.operation_id === operationId) {
         throw Object.assign(new Error("Tenant Registry resolved admission still owns its scope lock."), {
@@ -1802,6 +1833,40 @@ export class TenantRegistry extends DurableObject {
       };
     }
 
+    const persistedReservationProof = {
+      admissionId: reservationProof.admissionId,
+      tenantId: reservationProof.tenantId,
+      projectId: reservationProof.projectId,
+      taskId: reservationProof.taskId,
+      environment: reservationProof.environment,
+      operationId: reservationProof.operationId,
+      outboxId: reservationProof.outboxId,
+      attemptNumber: reservationProof.attemptNumber,
+      registryOperationDigest: reservationProof.registryOperationDigest,
+      registryAcceptanceReceiptDigest: reservationProof.registryAcceptanceReceiptDigest,
+      registryLinkageDigest: reservationProof.registryLinkageDigest,
+      reservationAssertionJti: reservationProof.reservationAssertionJti,
+      reservationKeyId: reservationProof.reservationKeyId,
+      reservationDigest: reservationProof.reservationDigest,
+      reservedAt: reservationProof.reservedAt,
+    };
+    const reservationProofDigest = await sha256Canonical(persistedReservationProof);
+    const eventId = "tr-resolved-" + reservationProofDigest;
+    const latestResolution = await loadPermitAdmissionResolution(sql, root, scope);
+    if (latestResolution) {
+      const latestLock = sql.exec(
+        "SELECT operation_id FROM tenant_registry_operation_scope_locks " +
+        "WHERE tenant_id = ? AND operation_type = ? AND scheduler_namespace = ?",
+        tenantId, operationType, schedulerNamespace,
+      ).toArray()[0] ?? null;
+      if (latestLock?.operation_id === operationId) {
+        throw Object.assign(new Error("Tenant Registry resolved admission still owns an active scope lock."), {
+          code: "TENANT_REGISTRY_STATE_CORRUPT",
+        });
+      }
+      return { ...latestResolution, replayed: true };
+    }
+
     const nowMs = Date.now();
     if (!Number.isSafeInteger(nowMs) || nowMs < 1) {
       throw Object.assign(new Error("Tenant Registry clock is invalid."), {
@@ -1844,16 +1909,6 @@ export class TenantRegistry extends DurableObject {
         });
       }
       const transactionLockOwner = loadPermitAdmissionScopeLockOwner(sql, currentLock, scope);
-      const concurrentResolution = loadPermitAdmissionResolution(sql, currentRoot, scope);
-      if (concurrentResolution) {
-        if (currentLock?.operation_id === operationId) {
-          throw Object.assign(new Error("Tenant Registry resolved admission still owns its scope lock."), {
-            code: "TENANT_REGISTRY_STATE_CORRUPT",
-          });
-        }
-        result = { ...concurrentResolution, replayed: true };
-        return;
-      }
       if (!currentLock || currentLock.operation_id !== operationId || !transactionLockOwner) {
         throw Object.assign(new Error("Tenant Registry operation scope lock changed during resolution."), {
           code: "TENANT_REGISTRY_STATE_CORRUPT",
@@ -1883,23 +1938,8 @@ export class TenantRegistry extends DurableObject {
         admissionJti: ledgerReceipt.admissionJti,
         receiptDigest: ledgerReceipt.receiptDigest,
         resolutionEvidenceVersion: 2,
-        reservationProof: {
-          admissionId: reservationProof.admissionId,
-          tenantId: reservationProof.tenantId,
-          projectId: reservationProof.projectId,
-          taskId: reservationProof.taskId,
-          environment: reservationProof.environment,
-          operationId: reservationProof.operationId,
-          outboxId: reservationProof.outboxId,
-          attemptNumber: reservationProof.attemptNumber,
-          registryOperationDigest: reservationProof.registryOperationDigest,
-          registryAcceptanceReceiptDigest: reservationProof.registryAcceptanceReceiptDigest,
-          registryLinkageDigest: reservationProof.registryLinkageDigest,
-          reservationAssertionJti: reservationProof.reservationAssertionJti,
-          reservationKeyId: reservationProof.reservationKeyId,
-          reservationDigest: reservationProof.reservationDigest,
-          reservedAt: reservationProof.reservedAt,
-        },
+        reservationProof: persistedReservationProof,
+        reservationProofDigest,
         resolutionEventId: eventId,
         resolvedAt: nowMs,
       };

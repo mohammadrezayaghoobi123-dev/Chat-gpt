@@ -230,6 +230,9 @@ describe("TenantDirectory serialized Lease-renewal reservations", () => {
     publicKeyBytes.fill(0);
     signatureBytes.fill(0);
 
+    // Cross a wall-clock second boundary: replay must return the exact
+    // previously issued token, not re-sign the same JTI with a new iat.
+    await new Promise(resolve => setTimeout(resolve, 1_100));
     const exactRetry = await makeRenewalInput({
       tenantId, projectId, taskId, principalId, membershipId,
       leaseUntil: input.leaseUntil,

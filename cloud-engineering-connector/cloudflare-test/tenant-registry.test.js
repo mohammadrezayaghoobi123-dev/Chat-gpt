@@ -820,17 +820,17 @@ describe("TenantRegistry Ledger terminal receipt contract", () => {
     const fixture = await makeReceiptFixture(2);
     expect(fixture.receipt.registryAdmissionProof).toBeNull();
     expect(await validateLedgerTerminalReceiptForPermitAdmission(
-      fixture.receipt, fixture.root, fixture.tenantId, {
-        reservationPublicKeys: fixture.reservationPublicKeys,
-        reservationKeyStatus: fixture.reservationKeyStatus,
-      },
+      fixture.receipt, fixture.root, fixture.tenantId,
     )).toBe(true);
   });
 
   it("accepts a v3 receipt only when the historical Registry proof is bound to the permit root", async () => {
     const fixture = await makeReceiptFixture(3);
     expect(await validateLedgerTerminalReceiptForPermitAdmission(
-      fixture.receipt, fixture.root, fixture.tenantId,
+      fixture.receipt, fixture.root, fixture.tenantId, {
+        reservationPublicKeys: fixture.reservationPublicKeys,
+        reservationKeyStatus: fixture.reservationKeyStatus,
+      },
     )).toBe(true);
   });
 
@@ -886,7 +886,10 @@ describe("TenantRegistry Ledger terminal receipt contract", () => {
     };
     receipt.receiptDigest = await sha256Canonical(payload);
     expect(await validateLedgerTerminalReceiptForPermitAdmission(
-      receipt, fixture.root, fixture.tenantId,
+      receipt, fixture.root, fixture.tenantId, {
+        reservationPublicKeys: fixture.reservationPublicKeys,
+        reservationKeyStatus: fixture.reservationKeyStatus,
+      },
     )).toBe(false);
   });
 

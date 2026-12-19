@@ -83,7 +83,7 @@ async function deriveOperationId(environment, tenantId, operationType, scheduler
   return "op-" + hex;
 }
 
-async function loadPermitAdmissionResolution(sql, root, scope) {
+function loadPermitAdmissionResolution(sql, root, scope) {
   const operationId = root?.operation_id;
   if (typeof operationId !== "string" || !/^op-[a-f0-9]{64}$/.test(operationId)) {
     throw Object.assign(new Error("Tenant Registry permit operation identity is corrupt."), {
@@ -106,7 +106,8 @@ async function loadPermitAdmissionResolution(sql, root, scope) {
 
   if (!receipt && events.length === 0) return null;
 
-  let result;
+  return (async () => {
+    let result;
   try {
     result = JSON.parse(receipt?.result_json ?? "");
   } catch {
@@ -193,7 +194,8 @@ async function loadPermitAdmissionResolution(sql, root, scope) {
       code: "TENANT_REGISTRY_STATE_CORRUPT",
     });
   }
-  return result;
+    return result;
+  })();
 }
 
 function loadPermitAdmissionScopeLockOwner(sql, lock, scope) {
@@ -1218,8 +1220,11 @@ export class TenantRegistry extends DurableObject {
       "SELECT 1 AS present FROM tenant_registry_change_receipts WHERE change_id = ?",
       "pr-" + operationDigest,
     ).toArray()[0];
-    const existingResolution = existingRootForResolution
-      ? await loadPermitAdmissionResolution(sql, existingRootForResolution, resolutionScope)
+    const pendingExistingResolution = existingRootForResolution
+      ? loadPermitAdmissionResolution(sql, existingRootForResolution, resolutionScope)
+      : null;
+    const existingResolution = pendingExistingResolution
+      ? await pendingExistingResolution
       : null;
     if (!existingRootForResolution && existingResolutionReceipt) {
       throw Object.assign(new Error("Tenant Registry resolution receipt has no admission root."), {
@@ -1852,7 +1857,8 @@ export class TenantRegistry extends DurableObject {
     };
     const reservationProofDigest = await sha256Canonical(persistedReservationProof);
     const eventId = "tr-resolved-" + reservationProofDigest;
-    const latestResolution = await loadPermitAdmissionResolution(sql, root, scope);
+    const pendingLatestResolution = loadPermitAdmissionResolution(sql, root, scope);
+    const latestResolution = pendingLatestResolution ? await pendingLatestResolution : null;
     if (latestResolution) {
       const latestLock = sql.exec(
         "SELECT operation_id FROM tenant_registry_operation_scope_locks " +

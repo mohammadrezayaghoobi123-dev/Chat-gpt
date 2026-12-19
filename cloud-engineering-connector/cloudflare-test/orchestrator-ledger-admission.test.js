@@ -1615,4 +1615,27 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       });
     });
   });
+
+  it("preserves non-Registry Task receipt behavior without requesting Registry proof", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("terminal-no-registry-proof-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const created = await createTask(instance, fixture);
+      expect(created.created).toBe(true);
+      const receipt = await instance.getTerminalTaskReceipt({
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+      });
+      expect(receipt).toMatchObject({
+        found: true,
+        valid: true,
+        terminal: false,
+        receiptVersion: 3,
+        registryAdmissionProof: null,
+      });
+    });
+  });
 });

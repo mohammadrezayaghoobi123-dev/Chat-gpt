@@ -60,6 +60,10 @@ export function createTenantDirectoryAdapters(namespace, selectedTenantId) {
         assertTenant(input);
         return stub.claimRegistryOperationOutbox(input);
       },
+      async getHistoricalReservation(input) {
+        assertTenant(input);
+        return stub.getHistoricalRegistryAdmissionReservation(input);
+      },
       async getReservationContext(input) {
         assertTenant(input);
         return stub.getRegistryAdmissionReservationContext(input);

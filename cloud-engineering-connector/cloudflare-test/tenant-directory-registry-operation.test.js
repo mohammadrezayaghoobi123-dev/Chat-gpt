@@ -1593,16 +1593,16 @@ describe("TenantDirectory historical Registry admission reservation proof", () =
     };
     const registryLinkageDigest = await taskRegistryLinkageDigest(linkage);
     const issuedAt = Math.floor(Date.now() / 1000);
-    // WebCrypto-exported Ed25519 JWKs include alg: "Ed25519".
-    // Reject conflicting algorithm metadata rather than silently accepting it.
+    // RFC 8037 identifies Ed25519 JWKs with the JOSE alg value "EdDSA".
+    // Accept that standard metadata and reject a conflicting algorithm.
     await expect(createRegistryAdmissionReservationAssertion(
-      { ...privateJwk, alg: "EdDSA" },
+      { ...privateJwk, alg: "RS256" },
       reservationKeyId,
       {},
     )).rejects.toMatchObject({ code: "REGISTRY_ADMISSION_RESERVATION_KEY_INVALID" });
 
     const assertion = await createRegistryAdmissionReservationAssertion(
-      privateJwk,
+      { ...privateJwk, alg: "EdDSA" },
       reservationKeyId,
       {
         v: 1,

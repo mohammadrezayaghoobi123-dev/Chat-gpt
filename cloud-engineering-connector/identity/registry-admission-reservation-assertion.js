@@ -84,7 +84,7 @@ function validateJwk(jwk, privateRequired) {
   if (!jwk || typeof jwk !== "object" || Array.isArray(jwk) ||
       (actualKeys.join(",") !== expectedKeys.join(",") &&
        actualKeys.join(",") !== expectedKeysWithAlg.join(",")) ||
-      (jwk.alg !== undefined && jwk.alg !== "Ed25519") ||
+      (jwk.alg !== undefined && jwk.alg !== "EdDSA") ||
       jwk.kty !== "OKP" || jwk.crv !== "Ed25519" || jwk.ext !== true ||
       !Array.isArray(jwk.key_ops) || jwk.key_ops.length !== 1 || jwk.key_ops[0] !== expectedOperation ||
       typeof jwk.x !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(jwk.x) ||

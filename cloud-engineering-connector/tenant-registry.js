@@ -131,9 +131,9 @@ function loadPermitAdmissionResolution(sql, root, scope) {
     result = null;
   }
 
-  // Preserve replay compatibility for immutable v1 receipts written before
-  // reservation-proof evidence was added. This path is read-only: it validates
-  // the original receipt/event contract and never upgrades or rewrites history.
+  // A v1 resolution receipt has no durable Directory reservation proof.
+  // It cannot authorize replay or scope-release under the v2 evidence contract.
+  // Fail closed without rewriting the immutable historical receipt or event.
   const isLegacyResolution = Boolean(
     result && typeof result === "object" && !Array.isArray(result) &&
     result.resolutionEvidenceVersion === undefined &&
@@ -141,48 +141,9 @@ function loadPermitAdmissionResolution(sql, root, scope) {
     result.reservationProofDigest === undefined
   );
   if (isLegacyResolution) {
-    const legacyEventId = "tr-resolved-" + operationDigest;
-    const legacyEvent = events.length === 1 ? events[0] : null;
-    const legacyDigest = receipt?.request_digest;
-    if (!receipt || !legacyEvent ||
-        receipt.tenant_id !== scope.tenantId ||
-        receipt.event_id !== legacyEventId ||
-        typeof legacyDigest !== "string" || !/^[a-f0-9]{64}$/.test(legacyDigest) ||
-        result.resolved !== true ||
-        result.tenantId !== scope.tenantId ||
-        result.environment !== scope.environment ||
-        result.operationId !== operationId ||
-        result.operationType !== scope.operationType ||
-        result.schedulerNamespace !== scope.schedulerNamespace ||
-        result.scheduledWindow !== root.scheduled_window ||
-        result.taskId !== root.task_id ||
-        result.projectId !== root.project_id ||
-        result.terminalState !== "COMPLETED" ||
-        result.receiptDigest !== legacyDigest ||
-        result.resolutionEventId !== legacyEventId ||
-        !Number.isSafeInteger(result.resolvedAt) || result.resolvedAt < 1 ||
-        legacyEvent.event_id !== legacyEventId ||
-        legacyEvent.aggregate_type !== "permit_admission" ||
-        legacyEvent.aggregate_id !== aggregateId ||
-        Number(legacyEvent.aggregate_revision) !== 2 ||
-        legacyEvent.tenant_id !== scope.tenantId ||
-        legacyEvent.environment !== scope.environment ||
-        legacyEvent.event_type !== "tenant.permit.admission.resolved" ||
-        legacyEvent.from_state !== "RESERVED" ||
-        legacyEvent.to_state !== "COMPLETED" ||
-        Number(legacyEvent.tenant_revision) !== Number(root.tenant_revision) ||
-        legacyEvent.actor_or_service_identity !== "orchestrator-ledger" ||
-        legacyEvent.reason_code !== "ledger_task_completed" ||
-        legacyEvent.request_digest !== root.request_digest ||
-        legacyEvent.assertion_jti !== (result.admissionJti ?? null) ||
-        (result.admissionJti !== undefined &&
-          (typeof result.admissionJti !== "string" || result.admissionJti.length < 1)) ||
-        receipt.result_json !== JSON.stringify(result)) {
-      throw Object.assign(new Error("Tenant Registry legacy permit resolution receipt or event is inconsistent."), {
-        code: "TENANT_REGISTRY_STATE_CORRUPT",
-      });
-    }
-    return result;
+    throw Object.assign(new Error("Tenant Registry legacy permit resolution lacks v2 reservation proof."), {
+      code: "TENANT_REGISTRY_STATE_CORRUPT",
+    });
   }
 
   let proofDigest = null;

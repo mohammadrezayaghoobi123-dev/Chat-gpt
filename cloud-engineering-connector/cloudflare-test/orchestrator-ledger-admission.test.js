@@ -195,10 +195,12 @@ async function prepareRealDirectoryReservation({ tenantId, projectId, taskId, ad
     registryAcceptanceReceiptDigest, registryOperationDigest: requestDigest, taskId, tenantId,
   };
   const registryLinkageDigest = await sha256Canonical(linkage);
+  const signedLinkage = { ...linkage };
+  delete signedLinkage.linkageVersion;
   const reservationClaims = {
     v: 1, iss: "platform-admission-directory-signer", aud: "tenant-directory",
     sub: "service:platform-admission-directory-signer", operation: "reserveRegistryAdmission",
-    ...linkage, jti: "reservation-jti-" + suffix, iat: Math.floor(Date.now() / 1000),
+    ...signedLinkage, jti: "reservation-jti-" + suffix, iat: Math.floor(Date.now() / 1000),
     exp: Math.floor(Date.now() / 1000) + 60,
     registryLinkageDigest,
   };

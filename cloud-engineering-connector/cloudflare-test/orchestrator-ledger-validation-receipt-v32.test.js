@@ -57,6 +57,16 @@ describe("OrchestratorLedger validation receipt schema v32", () => {
         "UPDATE orchestrator_validation_key_policy_high_water SET policy_revision=0 WHERE singleton_id=1",
       )).toThrow();
       expect(() => sql.exec(
+        "UPDATE orchestrator_validation_key_policy_high_water " +
+        "SET policy_revision=2, observed_at=102 WHERE singleton_id=1",
+      )).toThrow();
+      expect(() => sql.exec(
+        "UPDATE orchestrator_validation_key_policy_high_water " +
+        "SET policy_revision=2, policy_fingerprint=?, active_kid='validator-key-2', " +
+        "verify_only_kid='validator-key-2', verify_only_until=1000, observed_at=102 WHERE singleton_id=1",
+        "d".repeat(64),
+      )).toThrow();
+      expect(() => sql.exec(
         "DELETE FROM orchestrator_validation_key_policy_high_water WHERE singleton_id=1",
       )).toThrow();
       expect(() => sql.exec(

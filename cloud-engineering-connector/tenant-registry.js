@@ -181,6 +181,18 @@ export async function validateLedgerTerminalReceiptForPermitAdmission(ledgerRece
         typeof proof.reservationKeyId !== "string" || !identifier.test(proof.reservationKeyId) ||
         !Number.isSafeInteger(proof.reservedAt) || proof.reservedAt < 1 ||
         proof.reservedAt > proof.claimLeaseUntil) return false;
+    let assertionDigest;
+    try {
+      const digestBytes = await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(proof.reservationAssertion),
+      );
+      assertionDigest = Array.from(new Uint8Array(digestBytes), byte =>
+        byte.toString(16).padStart(2, "0")).join("");
+    } catch {
+      return false;
+    }
+    if (assertionDigest !== proof.reservationAssertionDigest) return false;
   }
 
   const receiptPayload = {

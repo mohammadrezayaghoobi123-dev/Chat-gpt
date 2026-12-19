@@ -130,8 +130,35 @@ function loadPermitAdmissionResolution(sql, root, scope) {
       result.projectId !== root.project_id ||
       result.terminalState !== "COMPLETED" ||
       result.receiptDigest !== digest ||
+      result.resolutionEvidenceVersion !== 2 ||
       result.resolutionEventId !== eventId ||
       !Number.isSafeInteger(result.resolvedAt) || result.resolvedAt < 1 ||
+      !result.reservationProof || typeof result.reservationProof !== "object" ||
+      Array.isArray(result.reservationProof) ||
+      Object.keys(result.reservationProof).sort().join(",") !==
+        ["admissionId", "attemptNumber", "environment", "operationId", "outboxId",
+          "projectId", "registryAcceptanceReceiptDigest", "registryLinkageDigest",
+          "registryOperationDigest", "reservationAssertionJti", "reservationDigest",
+          "reservationKeyId", "reservedAt", "taskId", "tenantId"].sort().join(",") ||
+      result.reservationProof.admissionId !== result.admissionId ||
+      result.reservationProof.tenantId !== scope.tenantId ||
+      result.reservationProof.projectId !== root.project_id ||
+      result.reservationProof.taskId !== root.task_id ||
+      result.reservationProof.environment !== scope.environment ||
+      result.reservationProof.operationId !== operationId ||
+      typeof result.reservationProof.outboxId !== "string" ||
+      !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(result.reservationProof.outboxId) ||
+      result.reservationProof.attemptNumber !== Number(root.attempt_number) ||
+      result.reservationProof.registryOperationDigest !== root.request_digest ||
+      !/^[a-f0-9]{64}$/.test(result.reservationProof.registryAcceptanceReceiptDigest ?? "") ||
+      !/^[a-f0-9]{64}$/.test(result.reservationProof.registryLinkageDigest ?? "") ||
+      !/^[a-f0-9]{64}$/.test(result.reservationProof.reservationDigest ?? "") ||
+      typeof result.reservationProof.reservationAssertionJti !== "string" ||
+      !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(result.reservationProof.reservationAssertionJti) ||
+      typeof result.reservationProof.reservationKeyId !== "string" ||
+      !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(result.reservationProof.reservationKeyId) ||
+      !Number.isSafeInteger(result.reservationProof.reservedAt) ||
+      result.reservationProof.reservedAt < 1 ||
       event.event_id !== eventId ||
       event.aggregate_type !== "permit_admission" ||
       event.aggregate_id !== aggregateId ||
@@ -1855,6 +1882,24 @@ export class TenantRegistry extends DurableObject {
         admissionId: ledgerReceipt.admissionId,
         admissionJti: ledgerReceipt.admissionJti,
         receiptDigest: ledgerReceipt.receiptDigest,
+        resolutionEvidenceVersion: 2,
+        reservationProof: {
+          admissionId: reservationProof.admissionId,
+          tenantId: reservationProof.tenantId,
+          projectId: reservationProof.projectId,
+          taskId: reservationProof.taskId,
+          environment: reservationProof.environment,
+          operationId: reservationProof.operationId,
+          outboxId: reservationProof.outboxId,
+          attemptNumber: reservationProof.attemptNumber,
+          registryOperationDigest: reservationProof.registryOperationDigest,
+          registryAcceptanceReceiptDigest: reservationProof.registryAcceptanceReceiptDigest,
+          registryLinkageDigest: reservationProof.registryLinkageDigest,
+          reservationAssertionJti: reservationProof.reservationAssertionJti,
+          reservationKeyId: reservationProof.reservationKeyId,
+          reservationDigest: reservationProof.reservationDigest,
+          reservedAt: reservationProof.reservedAt,
+        },
         resolutionEventId: eventId,
         resolvedAt: nowMs,
       };

@@ -773,6 +773,24 @@ describe("TenantRegistry permit admission fence", () => {
       projectId: "project-001",
       terminalState: "COMPLETED",
       receiptDigest: receipt.receiptDigest,
+      resolutionEvidenceVersion: 2,
+      reservationProof: {
+        admissionId: receipt.admissionId,
+        tenantId: "tenant-permit-release",
+        projectId: receipt.projectId,
+        taskId: receipt.taskId,
+        environment: "staging",
+        operationId: admission.operationId,
+        outboxId: "directory-outbox-release",
+        attemptNumber: 1,
+        registryOperationDigest: requestDigest,
+        registryAcceptanceReceiptDigest: "a".repeat(64),
+        registryLinkageDigest: "b".repeat(64),
+        reservationAssertionJti: "reservation-jti-001",
+        reservationKeyId: "reservation-key-001",
+        reservationDigest: "c".repeat(64),
+        reservedAt: expect.any(Number),
+      },
     });
     expect(await admissionCounts(stub, "tenant-permit-release")).toEqual({
       roots: 1,
@@ -825,6 +843,23 @@ describe("TenantRegistry permit admission fence", () => {
       receipts: 2,
       resolutionReceipts: 1,
       locks: 1,
+    });
+
+    await runInDurableObject(stub, instance => {
+      const stored = instance.ctx.storage.sql.exec(
+        "SELECT result_json FROM tenant_registry_change_receipts WHERE change_id = ?",
+        "pr-" + resolved.operationId.slice(3),
+      ).one();
+      const tampered = JSON.parse(stored.result_json);
+      delete tampered.reservationProof;
+      instance.ctx.storage.sql.exec(
+        "UPDATE tenant_registry_change_receipts SET result_json = ? WHERE change_id = ?",
+        JSON.stringify(tampered),
+        "pr-" + resolved.operationId.slice(3),
+      );
+    });
+    await expect(stub.resolvePermitAdmission(scope)).rejects.toMatchObject({
+      code: "TENANT_REGISTRY_STATE_CORRUPT",
     });
   });
 

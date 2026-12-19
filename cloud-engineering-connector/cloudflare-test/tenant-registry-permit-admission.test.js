@@ -189,23 +189,115 @@ async function installLedgerReceipt(stub, receipt) {
 }
 
 
-async function installDirectoryOperationReceipt(stub, receipt) {
+async function installDirectoryOperationReceipt(stub, receipt, reservationProof) {
   await runInDurableObject(stub, instance => {
     instance.env.TENANT_DIRECTORY = {
       idFromName: tenantId => tenantId,
-      get: () => ({
-        getRegistryOperationReceipt: async request => {
-          expect(request).toEqual({
-            operationId: receipt.operationId,
-            tenantId: receipt.tenantId,
-            environment: receipt.environment,
-            requestDigest: receipt.requestDigest,
-          });
-          return receipt;
-        },
-      }),
+      get: () => {
+        const directory = {
+          getRegistryOperationReceipt: async request => {
+            expect(request).toEqual({
+              operationId: receipt.operationId,
+              tenantId: receipt.tenantId,
+              environment: receipt.environment,
+              requestDigest: receipt.requestDigest,
+            });
+            return receipt;
+          },
+        };
+        if (reservationProof !== undefined) {
+          directory.getRegistryAdmissionReservation = async request => {
+            expect(request).toEqual({
+              admissionId: reservationProof.admissionId,
+              tenantId: receipt.tenantId,
+            });
+            return reservationProof;
+          };
+        }
+        return directory;
+      },
     };
   });
+}
+
+function makeDirectoryReservationProof({
+  admissionId = "admission-001",
+  tenantId,
+  projectId = "project-001",
+  taskId = "task-001",
+  environment = "staging",
+  operationId,
+  outboxId = "directory-outbox-001",
+  attemptNumber = 1,
+  registryOperationDigest = requestDigest,
+  registryAcceptanceReceiptDigest = "a".repeat(64),
+  registryLinkageDigest = "b".repeat(64),
+  reservationAssertionJti = "reservation-jti-001",
+  reservationKeyId = "reservation-key-001",
+  reservationDigest = "c".repeat(64),
+  reservedAt = Date.now(),
+} = {}) {
+  return {
+    found: true,
+    valid: true,
+    admissionId,
+    tenantId,
+    projectId,
+    taskId,
+    environment,
+    operationId,
+    outboxId,
+    attemptNumber,
+    registryOperationDigest,
+    registryAcceptanceReceiptDigest,
+    registryLinkageDigest,
+    reservationAssertionJti,
+    reservationKeyId,
+    reservationDigest,
+    reservedAt,
+  };
+}
+
+async function prepareDirectoryTerminalResolution(stub, {
+  tenantId,
+  taskId,
+  permitJti,
+  eventId,
+  outboxId,
+  reservationProofOverrides = {},
+}) {
+  await setupTenant(stub, tenantId);
+  const admission = await reserve(stub, { tenantId, taskId, permitJti });
+  const receipt = await makeLedgerReceipt({ tenantId, taskId });
+  const reservationProof = reservationProofOverrides === null
+    ? undefined
+    : makeDirectoryReservationProof({
+      admissionId: receipt.admissionId,
+      tenantId,
+      projectId: receipt.projectId,
+      taskId,
+      operationId: admission.operationId,
+      outboxId,
+      ...reservationProofOverrides,
+    });
+  await installLedgerReceipt(stub, receipt);
+  await installDirectoryOperationReceipt(stub, {
+    found: true,
+    valid: true,
+    terminal: true,
+    environment: "staging",
+    tenantId,
+    operationId: admission.operationId,
+    requestDigest,
+    operationState: "COMPLETED",
+    outboxState: "ACKNOWLEDGED",
+    ...(outboxId ? { outboxId } : {}),
+    attemptNumber: 1,
+    eventId,
+    eventRevision: 2,
+    sourceLedgerReceiptDigest: receipt.receiptDigest,
+  }, reservationProof);
+  return { admission, receipt, reservationProof };
 }
 
 async function admissionCounts(stub, tenantId) {
@@ -243,25 +335,24 @@ async function expectNoAdmission(stub, tenantId) {
   });
 }
 
-async function expectPermitScopeHeld(stub, tenantId, reason) {
+async function expectPermitResolution(stub, tenantId, expected) {
   const result = await stub.resolvePermitAdmission({
     tenantId,
     operationType: "execution_start",
     schedulerNamespace: "scheduler-default",
     scheduledWindow: "window-001",
   });
-  expect(result).toMatchObject({
-    resolved: false,
-    replayed: false,
-    operatorHold: true,
-    reason,
-  });
+  expect(result).toMatchObject({ resolved: false, replayed: false, ...expected });
   expect(await admissionCounts(stub, tenantId)).toMatchObject({
     roots: 1,
     locks: 1,
     resolutionReceipts: 0,
   });
   return result;
+}
+
+async function expectPermitScopeHeld(stub, tenantId, reason) {
+  return expectPermitResolution(stub, tenantId, { operatorHold: true, reason });
 }
 
 describe("TenantRegistry permit admission fence", () => {
@@ -455,25 +546,65 @@ describe("TenantRegistry permit admission fence", () => {
     });
   });
 
+  it("keeps the scope locked when Directory namespace lookup throws", async () => {
+    const tenantId = "tenant-directory-namespace-lookup-failure";
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName(tenantId));
+    await setupTenant(stub, tenantId);
+    await reserve(stub, {
+      tenantId,
+      taskId: "task-directory-namespace-lookup-failure",
+      permitJti: "esp-directory-namespace-lookup-failure",
+    });
+    const receipt = await makeLedgerReceipt({
+      tenantId,
+      taskId: "task-directory-namespace-lookup-failure",
+    });
+    await installLedgerReceipt(stub, receipt);
+    await runInDurableObject(stub, instance => {
+      instance.env.TENANT_DIRECTORY = {
+        idFromName: () => "directory-id",
+        get: () => {
+          throw new Error("simulated namespace lookup failure");
+        },
+      };
+    });
+
+    const result = await stub.resolvePermitAdmission({
+      tenantId,
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+      scheduledWindow: "window-001",
+    });
+
+    expect(result).toMatchObject({
+      resolved: false,
+      replayed: false,
+      reason: "DIRECTORY_RECEIPT_UNAVAILABLE",
+    });
+    expect(await admissionCounts(stub, tenantId)).toMatchObject({
+      roots: 1,
+      locks: 1,
+      resolutionReceipts: 0,
+    });
+  });
+
   it("does not release the scope from a Ledger completion while the Directory operation is non-terminal", async () => {
-    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-directory-not-terminal"));
-    await setupTenant(stub, "tenant-directory-not-terminal");
+    const tenantId = "tenant-directory-not-terminal";
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName(tenantId));
+    await setupTenant(stub, tenantId);
     const admission = await reserve(stub, {
-      tenantId: "tenant-directory-not-terminal",
+      tenantId,
       taskId: "task-directory-not-terminal",
       permitJti: "esp-directory-not-terminal",
     });
-    const ledgerReceipt = await makeLedgerReceipt({
-      tenantId: "tenant-directory-not-terminal",
-      taskId: "task-directory-not-terminal",
-    });
+    const ledgerReceipt = await makeLedgerReceipt({ tenantId, taskId: "task-directory-not-terminal" });
     await installLedgerReceipt(stub, ledgerReceipt);
     await installDirectoryOperationReceipt(stub, {
       found: true,
       valid: true,
       terminal: false,
       environment: "staging",
-      tenantId: "tenant-directory-not-terminal",
+      tenantId,
       operationId: admission.operationId,
       requestDigest,
       operationState: "ACCEPTED",
@@ -483,55 +614,62 @@ describe("TenantRegistry permit admission fence", () => {
       eventRevision: 1,
     });
 
-    const result = await stub.resolvePermitAdmission({
-      tenantId: "tenant-directory-not-terminal",
-      operationType: "execution_start",
-      schedulerNamespace: "scheduler-default",
-      scheduledWindow: "window-001",
-    });
-
-    expect(result).toMatchObject({
-      resolved: false,
-      replayed: false,
+    await expectPermitResolution(stub, tenantId, {
       reason: "DIRECTORY_OPERATION_NOT_TERMINAL",
       operationState: "ACCEPTED",
       outboxState: "READY",
     });
-    expect(await admissionCounts(stub, "tenant-directory-not-terminal")).toMatchObject({
-      roots: 1,
-      locks: 1,
-      resolutionReceipts: 0,
-    });
   });
+  it("does not release the scope when the historical Directory reservation proof is unavailable", async () => {
+    const tenantId = "tenant-reservation-proof-missing";
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName(tenantId));
+    await prepareDirectoryTerminalResolution(stub, {
+      tenantId,
+      taskId: "task-reservation-proof-missing",
+      permitJti: "esp-reservation-proof-missing",
+      eventId: "directory-terminal-without-reservation-proof",
+      reservationProofOverrides: null,
+    });
 
+    await expectPermitScopeHeld(stub, tenantId, "DIRECTORY_RESERVATION_PROOF_UNAVAILABLE");
+  });
+  it("holds the scope when the historical Directory reservation proof has substituted Registry linkage", async () => {
+    const tenantId = "tenant-reservation-proof-mismatch";
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName(tenantId));
+    await prepareDirectoryTerminalResolution(stub, {
+      tenantId,
+      taskId: "task-reservation-proof-mismatch",
+      permitJti: "esp-reservation-proof-mismatch",
+      eventId: "directory-terminal-proof-mismatch",
+      outboxId: "directory-outbox-proof-mismatch",
+      reservationProofOverrides: { registryOperationDigest: "e".repeat(64) },
+    });
+
+    await expectPermitScopeHeld(stub, tenantId, "DIRECTORY_RESERVATION_PROOF_INVALID");
+  });
+  it("holds the scope when a historical Directory reservation proof is replayed across tenants", async () => {
+    const tenantId = "tenant-reservation-proof-cross-tenant";
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName(tenantId));
+    await prepareDirectoryTerminalResolution(stub, {
+      tenantId,
+      taskId: "task-reservation-proof-cross-tenant",
+      permitJti: "esp-reservation-proof-cross-tenant",
+      eventId: "directory-terminal-cross-tenant",
+      outboxId: "directory-outbox-cross-tenant",
+      reservationProofOverrides: { tenantId: "tenant-attacker" },
+    });
+
+    await expectPermitScopeHeld(stub, tenantId, "DIRECTORY_RESERVATION_PROOF_INVALID");
+  });
   it("releases the operation scope only after a Directory terminal receipt bound to the Ledger completion", async () => {
-    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-scope-release"));
-    await setupTenant(stub, "tenant-permit-release");
-    const admission = await reserve(stub, {
-      tenantId: "tenant-permit-release",
+    const tenantId = "tenant-permit-release";
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName(tenantId));
+    const { admission, receipt, reservationProof } = await prepareDirectoryTerminalResolution(stub, {
+      tenantId,
       taskId: "task-release-001",
       permitJti: "esp-release-001",
-    });
-    const receipt = await makeLedgerReceipt({
-      tenantId: "tenant-permit-release",
-      projectId: "project-001",
-      taskId: "task-release-001",
-    });
-    await installLedgerReceipt(stub, receipt);
-    await installDirectoryOperationReceipt(stub, {
-      found: true,
-      valid: true,
-      terminal: true,
-      environment: "staging",
-      tenantId: "tenant-permit-release",
-      operationId: admission.operationId,
-      requestDigest,
-      operationState: "COMPLETED",
-      outboxState: "ACKNOWLEDGED",
-      attemptNumber: 1,
       eventId: "directory-terminal-event-002",
-      eventRevision: 2,
-      sourceLedgerReceiptDigest: receipt.receiptDigest,
+      outboxId: "directory-outbox-release",
     });
 
     const scope = {

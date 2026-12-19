@@ -1666,9 +1666,10 @@ export class TenantRegistry extends DurableObject {
     if (!directoryNamespace?.get || !directoryNamespace?.idFromName) {
       return { resolved: false, replayed: false, reason: "DIRECTORY_BINDING_UNAVAILABLE" };
     }
+    let directory;
     let directoryReceipt;
     try {
-      const directory = directoryNamespace.get(directoryNamespace.idFromName(tenantId));
+      directory = directoryNamespace.get(directoryNamespace.idFromName(tenantId));
       directoryReceipt = await directory.getRegistryOperationReceipt({
         operationId: root.operation_id,
         tenantId,
@@ -1718,6 +1719,60 @@ export class TenantRegistry extends DurableObject {
         reason: "DIRECTORY_OPERATION_NOT_TERMINAL",
         operationState: directoryReceipt.operationState,
         outboxState: directoryReceipt.outboxState,
+      };
+    }
+
+    // Historical reservation proof is admission provenance, not terminal evidence.
+    // Require it as an additional immutable linkage check without weakening the
+    // independent Ledger receipt and Directory terminal-ACK predicates above.
+    let reservationProof;
+    try {
+      if (typeof directory.getRegistryAdmissionReservation !== "function") {
+        throw new Error("Historical reservation proof reader is unavailable.");
+      }
+      reservationProof = await directory.getRegistryAdmissionReservation({
+        admissionId: ledgerReceipt.admissionId,
+        tenantId,
+      });
+    } catch {
+      return {
+        resolved: false,
+        replayed: false,
+        operatorHold: true,
+        reason: "DIRECTORY_RESERVATION_PROOF_UNAVAILABLE",
+      };
+    }
+
+    const reservationProofValid = Boolean(
+      reservationProof &&
+      reservationProof.found === true &&
+      reservationProof.valid === true &&
+      reservationProof.admissionId === ledgerReceipt.admissionId &&
+      reservationProof.tenantId === tenantId &&
+      reservationProof.projectId === root.project_id &&
+      reservationProof.taskId === root.task_id &&
+      reservationProof.environment === environment &&
+      reservationProof.operationId === root.operation_id &&
+      reservationProof.outboxId === directoryReceipt.outboxId &&
+      Number.isSafeInteger(reservationProof.attemptNumber) &&
+      reservationProof.attemptNumber === Number(root.attempt_number) &&
+      reservationProof.registryOperationDigest === root.request_digest &&
+      /^[a-f0-9]{64}$/.test(reservationProof.registryAcceptanceReceiptDigest ?? "") &&
+      /^[a-f0-9]{64}$/.test(reservationProof.registryLinkageDigest ?? "") &&
+      /^[a-f0-9]{64}$/.test(reservationProof.reservationDigest ?? "") &&
+      typeof reservationProof.reservationAssertionJti === "string" &&
+      /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(reservationProof.reservationAssertionJti) &&
+      typeof reservationProof.reservationKeyId === "string" &&
+      /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(reservationProof.reservationKeyId) &&
+      Number.isSafeInteger(reservationProof.reservedAt) &&
+      reservationProof.reservedAt > 0
+    );
+    if (!reservationProofValid) {
+      return {
+        resolved: false,
+        replayed: false,
+        operatorHold: true,
+        reason: "DIRECTORY_RESERVATION_PROOF_INVALID",
       };
     }
 

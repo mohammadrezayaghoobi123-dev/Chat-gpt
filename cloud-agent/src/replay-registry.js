@@ -166,8 +166,8 @@ function initializeReplayRegistryStorage(storage) {
        AND c.repository_id = e.repository_id
        AND c.run_id = e.run_id
        AND c.run_attempt = e.run_attempt
-      WHERE e.outcome = 'CONSUMED'
-        AND e.record_sha256 != c.record_sha256
+      WHERE (e.outcome IN ('CONSUMED', 'REPLAY') AND e.record_sha256 != c.record_sha256)
+         OR (e.outcome = 'IDENTITY_CONFLICT' AND e.record_sha256 = c.record_sha256)
     `).one().count;
     if (digestMismatches !== 0) {
       throw new Error("Replay audit migration found a CONSUMED digest mismatch.");
@@ -197,11 +197,55 @@ function initializeReplayRegistryStorage(storage) {
         c.run_attempt,
         c.consumed_at,
         SUM(CASE WHEN e.outcome = 'REPLAY' THEN 1 ELSE 0 END),
-        MIN(CASE WHEN e.outcome = 'REPLAY' THEN e.occurred_at END),
-        MAX(CASE WHEN e.outcome = 'REPLAY' THEN e.occurred_at END),
+        (
+          SELECT first_replay.occurred_at
+          FROM replay_audit_events first_replay
+          WHERE first_replay.issuer = c.issuer
+            AND first_replay.workflow_identity = c.workflow_identity
+            AND first_replay.repository_id = c.repository_id
+            AND first_replay.run_id = c.run_id
+            AND first_replay.run_attempt = c.run_attempt
+            AND first_replay.outcome = 'REPLAY'
+          ORDER BY first_replay.event_id ASC
+          LIMIT 1
+        ),
+        (
+          SELECT last_replay.occurred_at
+          FROM replay_audit_events last_replay
+          WHERE last_replay.issuer = c.issuer
+            AND last_replay.workflow_identity = c.workflow_identity
+            AND last_replay.repository_id = c.repository_id
+            AND last_replay.run_id = c.run_id
+            AND last_replay.run_attempt = c.run_attempt
+            AND last_replay.outcome = 'REPLAY'
+          ORDER BY last_replay.event_id DESC
+          LIMIT 1
+        ),
         SUM(CASE WHEN e.outcome = 'IDENTITY_CONFLICT' THEN 1 ELSE 0 END),
-        MIN(CASE WHEN e.outcome = 'IDENTITY_CONFLICT' THEN e.occurred_at END),
-        MAX(CASE WHEN e.outcome = 'IDENTITY_CONFLICT' THEN e.occurred_at END),
+        (
+          SELECT first_conflict.occurred_at
+          FROM replay_audit_events first_conflict
+          WHERE first_conflict.issuer = c.issuer
+            AND first_conflict.workflow_identity = c.workflow_identity
+            AND first_conflict.repository_id = c.repository_id
+            AND first_conflict.run_id = c.run_id
+            AND first_conflict.run_attempt = c.run_attempt
+            AND first_conflict.outcome = 'IDENTITY_CONFLICT'
+          ORDER BY first_conflict.event_id ASC
+          LIMIT 1
+        ),
+        (
+          SELECT last_conflict.occurred_at
+          FROM replay_audit_events last_conflict
+          WHERE last_conflict.issuer = c.issuer
+            AND last_conflict.workflow_identity = c.workflow_identity
+            AND last_conflict.repository_id = c.repository_id
+            AND last_conflict.run_id = c.run_id
+            AND last_conflict.run_attempt = c.run_attempt
+            AND last_conflict.outcome = 'IDENTITY_CONFLICT'
+          ORDER BY last_conflict.event_id DESC
+          LIMIT 1
+        ),
         (
           SELECT latest.outcome
           FROM replay_audit_events latest
@@ -213,7 +257,17 @@ function initializeReplayRegistryStorage(storage) {
           ORDER BY latest.event_id DESC
           LIMIT 1
         ),
-        MAX(e.occurred_at)
+        (
+          SELECT latest.occurred_at
+          FROM replay_audit_events latest
+          WHERE latest.issuer = c.issuer
+            AND latest.workflow_identity = c.workflow_identity
+            AND latest.repository_id = c.repository_id
+            AND latest.run_id = c.run_id
+            AND latest.run_attempt = c.run_attempt
+          ORDER BY latest.event_id DESC
+          LIMIT 1
+        )
       FROM replay_consumptions c
       JOIN replay_audit_events e
         ON e.issuer = c.issuer

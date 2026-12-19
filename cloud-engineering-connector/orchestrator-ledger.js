@@ -3617,7 +3617,7 @@ export class OrchestratorLedger extends DurableObject {
     return this._getTerminalTaskReceipt(input, false);
   }
 
-  getRegistryTerminalReceipt(input = {}) {
+  getHistoricalRegistryAdmissionProof(input = {}) {
     return this._getTerminalTaskReceipt(input, true);
   }
 

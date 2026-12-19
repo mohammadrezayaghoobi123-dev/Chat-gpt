@@ -505,6 +505,48 @@ describe("TenantRegistry permit admission fence", () => {
     });
   });
 
+  it("keeps the scope locked when Directory namespace lookup throws", async () => {
+    const tenantId = "tenant-directory-namespace-lookup-failure";
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName(tenantId));
+    await setupTenant(stub, tenantId);
+    await reserve(stub, {
+      tenantId,
+      taskId: "task-directory-namespace-lookup-failure",
+      permitJti: "esp-directory-namespace-lookup-failure",
+    });
+    const receipt = await makeLedgerReceipt({
+      tenantId,
+      taskId: "task-directory-namespace-lookup-failure",
+    });
+    await installLedgerReceipt(stub, receipt);
+    await runInDurableObject(stub, instance => {
+      instance.env.TENANT_DIRECTORY = {
+        idFromName: () => "directory-id",
+        get: () => {
+          throw new Error("simulated namespace lookup failure");
+        },
+      };
+    });
+
+    const result = await stub.resolvePermitAdmission({
+      tenantId,
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+      scheduledWindow: "window-001",
+    });
+
+    expect(result).toMatchObject({
+      resolved: false,
+      replayed: false,
+      reason: "DIRECTORY_RECEIPT_UNAVAILABLE",
+    });
+    expect(await admissionCounts(stub, tenantId)).toMatchObject({
+      roots: 1,
+      locks: 1,
+      resolutionReceipts: 0,
+    });
+  });
+
   it("does not release the scope from a Ledger completion while the Directory operation is non-terminal", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-directory-not-terminal"));
     await setupTenant(stub, "tenant-directory-not-terminal");

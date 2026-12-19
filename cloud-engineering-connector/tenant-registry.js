@@ -1760,9 +1760,10 @@ export class TenantRegistry extends DurableObject {
     if (!directoryNamespace?.get || !directoryNamespace?.idFromName) {
       return { resolved: false, replayed: false, reason: "DIRECTORY_BINDING_UNAVAILABLE" };
     }
-    const directory = directoryNamespace.get(directoryNamespace.idFromName(tenantId));
+    let directory;
     let directoryReceipt;
     try {
+      directory = directoryNamespace.get(directoryNamespace.idFromName(tenantId));
       directoryReceipt = await directory.getRegistryOperationReceipt({
         operationId: root.operation_id,
         tenantId,

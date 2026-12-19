@@ -14,6 +14,15 @@ async function expectSchemaCorruptAfterMutation(tenantId, mutation) {
   ).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCHEMA_CORRUPT" });
 }
 
+function dropLeaseRenewalPermitV18(sql) {
+  sql.exec("DROP TRIGGER IF EXISTS tenant_directory_lease_renewal_permits_insert_guard");
+  sql.exec("DROP TRIGGER IF EXISTS tenant_directory_lease_renewal_permits_no_replace");
+  sql.exec("DROP TRIGGER IF EXISTS tenant_directory_lease_renewal_permits_no_delete");
+  sql.exec("DROP TRIGGER IF EXISTS tenant_directory_lease_renewal_permits_no_update");
+  sql.exec("DROP TABLE IF EXISTS tenant_directory_lease_renewal_permits");
+  sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=18");
+}
+
 async function schemaState(stub) {
   return runInDurableObject(stub, instance => {
     const sql = instance.ctx.storage.sql;
@@ -78,6 +87,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     const stub = await directoryFor("tenant-v13-lease-prequarantine-snapshot");
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
+      dropLeaseRenewalPermitV18(sql);
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_insert_guard");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_update");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_delete");
@@ -159,7 +169,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     await runInDurableObject(stub, instance => instance.ensureSchema());
 
     const after = await schemaState(stub);
-    expect(after.version).toBe(17);
+    expect(after.version).toBe(18);
     const migrated = await runInDurableObject(stub, instance => ({
       row: instance.ctx.storage.sql.exec(
         "SELECT delivery_state, claim_generation, attempt_count, lease_until, last_error_code " +
@@ -213,6 +223,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     // the audited PR #618 v14 layout explicitly, then remove the v15/v16 markers.
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
+      dropLeaseRenewalPermitV18(sql);
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_insert_guard");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_update");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_delete");
@@ -345,7 +356,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
 
     await runInDurableObject(stub, instance => instance.ensureSchema());
     const afterFirstBoot = await schemaState(stub);
-    expect(afterFirstBoot.version).toBe(17);
+    expect(afterFirstBoot.version).toBe(18);
     expect(afterFirstBoot.outboxColumns).toEqual(expect.arrayContaining([
       "claim_request_id",
       "claim_request_digest",
@@ -459,6 +470,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     const stub = await directoryFor("tenant-v15-unknown-mixed-shape");
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
+      dropLeaseRenewalPermitV18(sql);
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_insert_guard");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_update");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_delete");
@@ -503,6 +515,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     const stub = await directoryFor("tenant-v15-631-shape");
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
+      dropLeaseRenewalPermitV18(sql);
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_insert_guard");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_update");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_delete");
@@ -713,7 +726,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     });
     await runInDurableObject(stub, instance => instance.ensureSchema());
     const normalized = await schemaState(stub);
-    expect(normalized.version).toBe(17);
+    expect(normalized.version).toBe(18);
     expect(normalized.outboxColumns).toEqual(expect.arrayContaining([
       "claim_request_id",
       "claim_request_digest",

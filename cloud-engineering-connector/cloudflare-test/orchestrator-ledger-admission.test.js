@@ -197,11 +197,12 @@ async function prepareRealDirectoryReservation({ tenantId, projectId, taskId, ad
   const registryLinkageDigest = await sha256Canonical(linkage);
   const signedLinkage = { ...linkage };
   delete signedLinkage.linkageVersion;
+  const reservationIssuedAt = Math.floor(Date.now() / 1000);
   const reservationClaims = {
     v: 1, iss: "platform-admission-directory-signer", aud: "tenant-directory",
     sub: "service:platform-admission-directory-signer", operation: "reserveRegistryAdmission",
-    ...signedLinkage, jti: "reservation-jti-" + suffix, iat: Math.floor(Date.now() / 1000),
-    exp: Math.floor(Date.now() / 1000) + 60,
+    ...signedLinkage, jti: "reservation-jti-" + suffix, iat: reservationIssuedAt,
+    exp: reservationIssuedAt + 20,
     registryLinkageDigest,
   };
   const reservationAssertion = await createRegistryAdmissionReservationAssertion(
@@ -1854,6 +1855,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       projectId: fixture.task.projectId,
       taskId: fixture.task.taskId,
       environment: "staging",
+      linkageVersion: 1,
       operationId: "op-" + "e".repeat(64),
       outboxId: "outbox-terminal-proof",
       attemptNumber: 1,
@@ -1873,6 +1875,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     };
     const expectedProof = {
       admissionId: historical.admissionId,
+      linkageVersion: historical.linkageVersion,
       attemptNumber: historical.attemptNumber,
       claimAssertionJti: historical.claimAssertionJti,
       claimGeneration: historical.claimGeneration,

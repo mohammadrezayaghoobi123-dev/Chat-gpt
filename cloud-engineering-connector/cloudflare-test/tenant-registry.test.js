@@ -764,8 +764,15 @@ describe("TenantRegistry Ledger terminal receipt contract", () => {
     };
     const keyId = "registry-key-1";
     const keyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
-    const publicJwk = await crypto.subtle.exportKey("jwk", keyPair.publicKey);
-    const privateJwk = await crypto.subtle.exportKey("jwk", keyPair.privateKey);
+    const exportedPublicJwk = await crypto.subtle.exportKey("jwk", keyPair.publicKey);
+    const exportedPrivateJwk = await crypto.subtle.exportKey("jwk", keyPair.privateKey);
+    const publicJwk = {
+      kty: "OKP", crv: "Ed25519", x: exportedPublicJwk.x, ext: true, key_ops: ["verify"],
+    };
+    const privateJwk = {
+      kty: "OKP", crv: "Ed25519", x: exportedPrivateJwk.x, d: exportedPrivateJwk.d,
+      ext: true, key_ops: ["sign"],
+    };
     const publicKeys = {
       [keyId]: { kty: "OKP", crv: "Ed25519", x: publicJwk.x, ext: true, key_ops: ["verify"] },
     };

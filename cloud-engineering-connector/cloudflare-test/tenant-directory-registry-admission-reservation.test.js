@@ -402,3 +402,26 @@ it("allows historical verification with a retained verify-only key after the sig
   });
   expect(historical).toMatchObject({ found: true, valid: true, reservedAt });
 });
+
+
+it("exposes historical reservations through the tenant-bound Ledger adapter", async () => {
+  const tenantId = "tenant-registry-reservation-adapter-history";
+  const { stub, privateJwk } = await prepareDirectory(tenantId);
+  const claim = await prepareClaim(stub, tenantId);
+  const assertion = await makeReservationAssertion(privateJwk, claim);
+  await reserve(stub, assertion, claim);
+  const adapter = createTenantDirectoryAdapters(env.TENANT_DIRECTORY, tenantId);
+  const historical = await adapter.registryAdmissionStore.getHistoricalReservation({
+    admissionId: "admission-reservation-001",
+    tenantId,
+  });
+  expect(historical).toMatchObject({
+    found: true,
+    valid: true,
+    registryLinkageDigest: await registryLinkageDigestForClaim(claim),
+  });
+  await expect(adapter.registryAdmissionStore.getHistoricalReservation({
+    admissionId: "admission-reservation-001",
+    tenantId: "another-tenant",
+  })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCOPE_MISMATCH" });
+});

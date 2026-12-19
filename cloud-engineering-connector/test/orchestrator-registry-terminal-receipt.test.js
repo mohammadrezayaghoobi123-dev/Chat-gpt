@@ -34,7 +34,7 @@ async function fixture() {
     operationId: "registry-operation-001",
     outboxId: "registry-outbox-001",
     attemptNumber: 1,
-    requestDigest: "c".repeat(64),
+    registryOperationDigest: "c".repeat(64),
     registryLinkageDigest: "d".repeat(64),
     claimRequestId: "claim-request-001",
     claimPrincipal: "orchestrator-ledger",

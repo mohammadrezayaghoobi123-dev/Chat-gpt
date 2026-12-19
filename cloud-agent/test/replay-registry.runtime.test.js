@@ -114,11 +114,21 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
     await consume({ ...value, record_sha256: "c".repeat(64) });
     const stub = await registryStub(value);
     await runInDurableObject(stub, async (_instance, state) => {
+      const identityArgs = [
+        value.issuer,
+        value.workflow_identity,
+        value.repository_id,
+        value.run_id,
+        value.run_attempt
+      ];
+      const identityWhere = "WHERE issuer = ? AND workflow_identity = ? AND repository_id = ? AND run_id = ? AND run_attempt = ?";
       const consumptions = state.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM replay_consumptions"
+        `SELECT COUNT(*) AS count FROM replay_consumptions ${identityWhere}`,
+        ...identityArgs
       ).one().count;
       const events = state.storage.sql.exec(
-        "SELECT outcome FROM replay_audit_events ORDER BY event_id"
+        `SELECT outcome FROM replay_audit_events ${identityWhere} ORDER BY event_id`,
+        ...identityArgs
       ).toArray().map(row => row.outcome);
       expect(consumptions).toBe(1);
       expect(events).toEqual(["CONSUMED", "REPLAY", "IDENTITY_CONFLICT"]);

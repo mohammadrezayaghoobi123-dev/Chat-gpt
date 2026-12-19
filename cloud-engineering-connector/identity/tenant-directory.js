@@ -44,6 +44,14 @@ function defaultDeny({
     decisionId: "default-deny-" + crypto.randomUUID(), policyVersion: "default-deny-v1",
   };
 }
+function tenantDefaultDeny({ principalId, tenantId, action, resourceDigest, membershipId = null, membershipVersion = null, policyScopeEpoch = 0 }) {
+  return {
+    principalId, tenantId, action, resourceDigest, membershipId, membershipVersion,
+    policyScopeEpoch, policyRuleVersion: null, effect: "deny",
+    decisionId: "default-deny-" + crypto.randomUUID(), policyVersion: "default-deny-v1",
+  };
+}
+
 function membershipRecord(row) {
   if (!row) return null;
   if (!Number.isSafeInteger(row.version) || row.version < 1) {
@@ -70,7 +78,7 @@ export class TenantDirectory extends DurableObject {
       "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations"
     ).one();
     const schemaVersionBefore = Number(migrationRow.version ?? 0);
-    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 2) {
+    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 3) {
       throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Tenant Directory schema version is unsupported.");
     }
 
@@ -139,7 +147,7 @@ export class TenantDirectory extends DurableObject {
           Date.now()
         );
       });
-      return;
+      return this.ensureSchema();
     }
 
     // Once v2 is committed, missing authorization history is corruption.
@@ -156,11 +164,54 @@ export class TenantDirectory extends DurableObject {
         "Schema version 2 is missing a valid epoch for persisted policy history."
       );
     }
+
+    const tenantPolicyTables = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('tenant_action_policy_rules','tenant_action_policy_epochs') ORDER BY name"
+    ).toArray();
+    if (schemaVersionBefore < 3) {
+      if (tenantPolicyTables.length !== 0) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "A partial tenant-action policy schema exists before migration v3.");
+      }
+      this.ctx.storage.transactionSync(() => {
+        sql.exec(
+          "CREATE TABLE tenant_action_policy_rules (" +
+          "tenant_id TEXT NOT NULL, principal_id TEXT NOT NULL, action TEXT NOT NULL, resource_digest TEXT NOT NULL, " +
+          "effect TEXT NOT NULL CHECK(effect IN ('allow','deny')), policy_version TEXT NOT NULL, decision_id TEXT NOT NULL, " +
+          "status TEXT NOT NULL CHECK(status IN ('active','disabled')), version INTEGER NOT NULL CHECK(version > 0), " +
+          "created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, " +
+          "PRIMARY KEY(tenant_id, principal_id, action, resource_digest))"
+        );
+        sql.exec(
+          "CREATE INDEX tenant_action_policy_rules_active ON tenant_action_policy_rules(tenant_id, principal_id, action, status)"
+        );
+        sql.exec(
+          "CREATE TABLE tenant_action_policy_epochs (" +
+          "tenant_id TEXT NOT NULL, principal_id TEXT NOT NULL, action TEXT NOT NULL, " +
+          "epoch INTEGER NOT NULL CHECK(epoch > 0), updated_at INTEGER NOT NULL, " +
+          "PRIMARY KEY(tenant_id, principal_id, action))"
+        );
+        sql.exec(
+          "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(3, ?)",
+          Date.now()
+        );
+      });
+    } else if (tenantPolicyTables.length !== 2) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 3 requires both tenant-action policy tables.");
+    }
+
+    const missingTenantEpoch = sql.exec(
+      "SELECT p.tenant_id, p.principal_id, p.action FROM tenant_action_policy_rules p " +
+      "LEFT JOIN tenant_action_policy_epochs e ON e.tenant_id=p.tenant_id AND e.principal_id=p.principal_id AND e.action=p.action " +
+      "WHERE e.tenant_id IS NULL OR typeof(e.epoch) <> 'integer' OR e.epoch < 1 LIMIT 1"
+    ).toArray()[0];
+    if (missingTenantEpoch) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 3 is missing a valid epoch for tenant policy history.");
+    }
   }
 
   ping() {
     const row = this.ctx.storage.sql.exec("SELECT MAX(version) AS version FROM tenant_directory_schema_migrations").one();
-    return { ok: Number(row.version) === 2, schemaVersion: Number(row.version ?? 0) };
+    return { ok: Number(row.version) === 3, schemaVersion: Number(row.version ?? 0) };
   }
   async #verifyAdmin(assertion, operation, tenantId, projectId, target, now) {
     try {
@@ -221,6 +272,57 @@ export class TenantDirectory extends DurableObject {
       );
     }
     return nextEpoch;
+  }
+
+  #advanceTenantActionEpoch(sql, scope, now, { allowInitial = false } = {}) {
+    const current = sql.exec(
+      "SELECT epoch FROM tenant_action_policy_epochs WHERE tenant_id=? AND principal_id=? AND action=?",
+      scope.tenantId, scope.principalId, scope.action
+    ).toArray()[0];
+    const hasPolicyHistory = sql.exec(
+      "SELECT 1 AS present FROM tenant_action_policy_rules WHERE tenant_id=? AND principal_id=? AND action=? LIMIT 1",
+      scope.tenantId, scope.principalId, scope.action
+    ).toArray()[0];
+    if (!current && hasPolicyHistory && !allowInitial) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "A tenant-action policy scope is missing its monotonic epoch.");
+    }
+    const currentEpoch = current ? Number(current.epoch) : 0;
+    if (current && (!Number.isSafeInteger(currentEpoch) || currentEpoch < 1)) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The persisted tenant-action policy epoch is invalid.");
+    }
+    const nextEpoch = current ? nextVersion(currentEpoch, "Tenant action policy epoch") : 1;
+    if (current) {
+      sql.exec(
+        "UPDATE tenant_action_policy_epochs SET epoch=?, updated_at=? WHERE tenant_id=? AND principal_id=? AND action=?",
+        nextEpoch, now, scope.tenantId, scope.principalId, scope.action
+      );
+    } else {
+      sql.exec(
+        "INSERT INTO tenant_action_policy_epochs(tenant_id, principal_id, action, epoch, updated_at) VALUES(?, ?, ?, ?, ?)",
+        scope.tenantId, scope.principalId, scope.action, nextEpoch, now
+      );
+    }
+    return nextEpoch;
+  }
+
+  #disableTenantMembershipPolicies(sql, tenantId, principalId, now) {
+    const affected = sql.exec(
+      "SELECT DISTINCT action FROM tenant_action_policy_rules WHERE tenant_id=? AND principal_id=? AND status='active' ORDER BY action",
+      tenantId, principalId
+    ).toArray();
+    const activeVersions = sql.exec(
+      "SELECT version FROM tenant_action_policy_rules WHERE tenant_id=? AND principal_id=? AND status='active'",
+      tenantId, principalId
+    ).toArray();
+    for (const row of activeVersions) nextVersion(row.version, "Tenant policy rule");
+    sql.exec(
+      "UPDATE tenant_action_policy_rules SET status='disabled', version=version+1, updated_at=? WHERE tenant_id=? AND principal_id=? AND status='active'",
+      now, tenantId, principalId
+    );
+    return affected.map(row => ({
+      action: row.action,
+      epoch: this.#advanceTenantActionEpoch(sql, { tenantId, principalId, action: row.action }, now),
+    }));
   }
 
   #disableMembershipPolicies(sql, tenantId, principalId, now) {
@@ -300,8 +402,11 @@ export class TenantDirectory extends DurableObject {
       const affectedPolicyScopes = status !== "active"
         ? this.#disableMembershipPolicies(sql, tenantId, principalId, now)
         : [];
-      const auditDetails = affectedPolicyScopes.length
-        ? { ...target, affectedPolicyScopes }
+      const affectedTenantPolicyScopes = status !== "active"
+        ? this.#disableTenantMembershipPolicies(sql, tenantId, principalId, now)
+        : [];
+      const auditDetails = affectedPolicyScopes.length || affectedTenantPolicyScopes.length
+        ? { ...target, affectedPolicyScopes, affectedTenantPolicyScopes }
         : target;
       const auditEventId = this.#appendAuditEvent(
         sql, verified, "upsertMembership", tenantId, null, target,
@@ -311,7 +416,7 @@ export class TenantDirectory extends DurableObject {
         "SELECT tenant_id, principal_id, membership_id, role, status, version FROM tenant_memberships WHERE tenant_id=? AND principal_id=?",
         tenantId, principalId
       ).one());
-      return { ...membership, auditEventId, affectedPolicyScopes };
+      return { ...membership, auditEventId, affectedPolicyScopes, affectedTenantPolicyScopes };
     });
   }
 
@@ -336,12 +441,13 @@ export class TenantDirectory extends DurableObject {
         nextMembershipVersion, now, now, tenantId, principalId, expectedVersion
       );
       const affectedPolicyScopes = this.#disableMembershipPolicies(sql, tenantId, principalId, now);
-      const auditDetails = { ...target, affectedPolicyScopes };
+      const affectedTenantPolicyScopes = this.#disableTenantMembershipPolicies(sql, tenantId, principalId, now);
+      const auditDetails = { ...target, affectedPolicyScopes, affectedTenantPolicyScopes };
       const auditEventId = this.#appendAuditEvent(
         sql, verified, "revokeMembership", tenantId, null, target,
         current.version, nextMembershipVersion, now, auditDetails
       );
-      return { revoked: true, tenantId, principalId, version: nextMembershipVersion, auditEventId, affectedPolicyScopes };
+      return { revoked: true, tenantId, principalId, version: nextMembershipVersion, auditEventId, affectedPolicyScopes, affectedTenantPolicyScopes };
     });
   }
 
@@ -395,6 +501,143 @@ export class TenantDirectory extends DurableObject {
         tenantId, projectId, principalId, action, resourceDigest, effect,
         policyVersion, decisionId, status, version: nextRuleVersion,
         policyScopeEpoch, auditEventId,
+      };
+    });
+  }
+
+  async upsertTenantPolicy(input) {
+    const tenantId = identifier(input?.tenantId, "tenantId");
+    const principalId = identifier(input?.principalId, "principalId");
+    const action = requiredString(input?.action, "action", 128);
+    if (action === "*" || action.includes("*")) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Tenant policy actions must be exact; wildcard actions are prohibited.");
+    }
+    const resourceDigest = input?.resourceDigest;
+    if (resourceDigest !== "*" && !SHA256.test(resourceDigest ?? "")) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "resourceDigest must be a SHA-256 digest or explicit resource wildcard.");
+    }
+    const effect = input?.effect;
+    const status = input?.status;
+    if (!POLICY_EFFECTS.has(effect) || !POLICY_STATUSES.has(status)) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Tenant policy effect or status is invalid.");
+    }
+    const policyVersion = requiredString(input?.policyVersion, "policyVersion", 128);
+    const expectedVersion = version(input?.expectedVersion);
+    const now = timestamp(input?.now);
+    const target = { principalId, action, resourceDigest, effect, policyVersion, status, expectedVersion };
+    const verified = await this.#verifyAdmin(input?.assertion, "upsertTenantPolicy", tenantId, null, target, now);
+    const decisionId = "tenant-policy-" + crypto.randomUUID();
+
+    return this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      const current = sql.exec(
+        "SELECT version, created_at FROM tenant_action_policy_rules WHERE tenant_id=? AND principal_id=? AND action=? AND resource_digest=?",
+        tenantId, principalId, action, resourceDigest
+      ).toArray()[0];
+      if (!current && expectedVersion !== 0) {
+        throw fail("TENANT_DIRECTORY_VERSION_CONFLICT", "Tenant policy rule does not exist at the expected version.");
+      }
+      if (current && current.version !== expectedVersion) {
+        throw fail("TENANT_DIRECTORY_VERSION_CONFLICT", "Tenant policy rule version changed.");
+      }
+      const scopeHistory = sql.exec(
+        "SELECT 1 AS present FROM tenant_action_policy_rules WHERE tenant_id=? AND principal_id=? AND action=? LIMIT 1",
+        tenantId, principalId, action
+      ).toArray()[0];
+      const nextRuleVersion = current ? nextVersion(current.version, "Tenant policy rule") : 1;
+      sql.exec(
+        "INSERT INTO tenant_action_policy_rules(tenant_id, principal_id, action, resource_digest, effect, policy_version, decision_id, status, version, created_at, updated_at) " +
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(tenant_id, principal_id, action, resource_digest) DO UPDATE SET " +
+        "effect=excluded.effect, policy_version=excluded.policy_version, decision_id=excluded.decision_id, status=excluded.status, " +
+        "version=excluded.version, updated_at=excluded.updated_at",
+        tenantId, principalId, action, resourceDigest, effect, policyVersion, decisionId, status,
+        nextRuleVersion, current?.created_at ?? now, now
+      );
+      const policyScopeEpoch = this.#advanceTenantActionEpoch(
+        sql, { tenantId, principalId, action }, now, { allowInitial: !scopeHistory }
+      );
+      const auditDetails = { ...target, policyScopeEpoch };
+      const auditEventId = this.#appendAuditEvent(
+        sql, verified, "upsertTenantPolicy", tenantId, null, target,
+        current?.version ?? null, nextRuleVersion, now, auditDetails
+      );
+      return {
+        tenantId, principalId, action, resourceDigest, effect, policyVersion,
+        decisionId, status, version: nextRuleVersion, policyScopeEpoch, auditEventId,
+      };
+    });
+  }
+
+  authorizeTenantAction(input) {
+    const tenantId = identifier(input?.tenantId, "tenantId");
+    const principalId = identifier(input?.principalId, "principalId");
+    const action = requiredString(input?.action, "action", 128);
+    if (action === "*" || action.includes("*")) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Tenant policy actions must be exact; wildcard actions are prohibited.");
+    }
+    const resourceDigest = input?.resourceDigest;
+    if (!SHA256.test(resourceDigest ?? "")) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "resourceDigest must be a SHA-256 digest.");
+    }
+    const expectedMembershipVersion = input?.expectedMembershipVersion;
+    if (!Number.isSafeInteger(expectedMembershipVersion) || expectedMembershipVersion < 1) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "expectedMembershipVersion must be a positive safe integer.");
+    }
+
+    return this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      const membership = sql.exec(
+        "SELECT membership_id, status, version FROM tenant_memberships WHERE tenant_id=? AND principal_id=?",
+        tenantId, principalId
+      ).toArray()[0];
+      const epochRow = sql.exec(
+        "SELECT epoch FROM tenant_action_policy_epochs WHERE tenant_id=? AND principal_id=? AND action=?",
+        tenantId, principalId, action
+      ).toArray()[0];
+      const hasPolicyHistory = sql.exec(
+        "SELECT 1 AS present FROM tenant_action_policy_rules WHERE tenant_id=? AND principal_id=? AND action=? LIMIT 1",
+        tenantId, principalId, action
+      ).toArray()[0];
+      if (!epochRow && hasPolicyHistory) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "A tenant-action policy scope with persisted rules is missing its epoch.");
+      }
+      const numericEpoch = epochRow ? Number(epochRow.epoch) : 0;
+      if (!Number.isSafeInteger(numericEpoch) || (epochRow ? numericEpoch < 1 : numericEpoch !== 0)) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The tenant-action policy epoch is invalid.");
+      }
+      const membershipVersion = membership ? Number(membership.version) : null;
+      if (membership && (!Number.isSafeInteger(membershipVersion) || membershipVersion < 1)) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The persisted membership version is invalid.");
+      }
+      const snapshot = {
+        membershipId: membership?.membership_id ?? null,
+        membershipVersion,
+        policyScopeEpoch: numericEpoch,
+      };
+      if (!membership || membership.status !== "active") {
+        return tenantDefaultDeny({ principalId, tenantId, action, resourceDigest, ...snapshot });
+      }
+      if (membershipVersion !== expectedMembershipVersion) {
+        throw fail("TENANT_DIRECTORY_MEMBERSHIP_VERSION_STALE", "Tenant membership changed after its context was resolved.");
+      }
+
+      const rule = sql.exec(
+        "SELECT effect, policy_version, decision_id, version FROM tenant_action_policy_rules " +
+        "WHERE tenant_id=? AND principal_id=? AND action=? AND status='active' " +
+        "AND resource_digest IN (?, '*') ORDER BY CASE WHEN resource_digest=? THEN 0 ELSE 1 END LIMIT 1",
+        tenantId, principalId, action, resourceDigest, resourceDigest
+      ).toArray()[0];
+      if (!rule) {
+        return tenantDefaultDeny({ principalId, tenantId, action, resourceDigest, ...snapshot });
+      }
+      const policyRuleVersion = Number(rule.version);
+      if (!Number.isSafeInteger(policyRuleVersion) || policyRuleVersion < 1) {
+        throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "The persisted tenant policy-rule version is invalid.");
+      }
+      return {
+        principalId, tenantId, action, resourceDigest, ...snapshot,
+        effect: rule.effect, decisionId: rule.decision_id,
+        policyVersion: rule.policy_version, policyRuleVersion,
       };
     });
   }

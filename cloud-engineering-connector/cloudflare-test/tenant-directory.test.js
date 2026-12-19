@@ -299,6 +299,8 @@ describe("persistent Tenant Directory", () => {
       // The constructor has initialized the current v2 schema. Rewind only this
       // isolated test DO to the persisted v1 shape to model an upgrade from legacy data.
       sql.exec("DROP TABLE tenant_policy_scope_epochs");
+      sql.exec("DROP TABLE IF EXISTS tenant_action_policy_rules");
+      sql.exec("DROP TABLE IF EXISTS tenant_action_policy_epochs");
       sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version > 1");
       sql.exec(
         "INSERT INTO tenant_project_policy_rules(tenant_id, project_id, principal_id, action, resource_digest, effect, policy_version, decision_id, status, version, created_at, updated_at) " +
@@ -338,7 +340,7 @@ describe("persistent Tenant Directory", () => {
     });
 
     expect(migrated).toEqual({
-      schema: { ok: true, schemaVersion: 2 },
+      schema: { ok: true, schemaVersion: 3 },
       epochTablePresent: true,
       initialEpoch: 1,
       preservedEpoch: 7,
@@ -388,7 +390,7 @@ describe("persistent Tenant Directory", () => {
     expect(outcome).toEqual({
       errorCode: "TENANT_DIRECTORY_SCHEMA_CORRUPT",
       epochCount: 0,
-      schema: { ok: true, schemaVersion: 2 },
+      schema: { ok: true, schemaVersion: 3 },
     });
   });
 
@@ -442,7 +444,7 @@ describe("persistent Tenant Directory", () => {
     });
 
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
-    await expect(stub.ping()).resolves.toMatchObject({ ok: true, schemaVersion: 2 });
+    await expect(stub.ping()).resolves.toMatchObject({ ok: true, schemaVersion: 3 });
   });
 
   it("advances each distinct policy scope once when membership is revoked", async () => {
@@ -709,7 +711,9 @@ describe("persistent Tenant Directory", () => {
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
     await runInDurableObject(stub, instance => {
       instance.ctx.storage.sql.exec("DROP TABLE tenant_policy_scope_epochs");
-      instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=2");
+      instance.ctx.storage.sql.exec("DROP TABLE IF EXISTS tenant_action_policy_rules");
+      instance.ctx.storage.sql.exec("DROP TABLE IF EXISTS tenant_action_policy_epochs");
+      instance.ctx.storage.sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version > 1");
       instance.ensureSchema();
     });
 
@@ -720,7 +724,7 @@ describe("persistent Tenant Directory", () => {
         tenantId, "project-migration", principalId, "project.read",
       ).one().epoch),
     }));
-    expect(state.ping).toEqual({ ok: true, schemaVersion: 2 });
+    expect(state.ping).toEqual({ ok: true, schemaVersion: 3 });
     expect(state.epoch).toBe(1);
 
     await runInDurableObject(stub, instance => {
@@ -753,7 +757,7 @@ describe("persistent Tenant Directory", () => {
     const tenantId = "tenant-epoch-schema-corruption";
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
     await runInDurableObject(stub, instance => {
-      expect(instance.ping()).toEqual({ ok: true, schemaVersion: 2 });
+      expect(instance.ping()).toEqual({ ok: true, schemaVersion: 3 });
       instance.ctx.storage.sql.exec("DROP TABLE tenant_policy_scope_epochs");
     });
     await expect(runInDurableObject(stub, instance => instance.ensureSchema()))

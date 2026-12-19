@@ -718,15 +718,11 @@ describe("TenantRegistry permit admission fence", () => {
       );
     });
 
-    const replay = await stub.resolvePermitAdmission(scope);
-    expect(replay).toMatchObject({
-      resolved: true,
-      replayed: true,
-      operationId: admission.operationId,
-      resolutionEventId: legacyEventId,
+    await expect(stub.resolvePermitAdmission(scope)).rejects.toMatchObject({
+      code: "TENANT_REGISTRY_STATE_CORRUPT",
     });
-    expect(replay.resolutionEvidenceVersion).toBeUndefined();
-    expect(replay.reservationProof).toBeUndefined();
+    // The historical bytes remain immutable and the already-released scope is
+    // not re-opened or silently relabelled as proof-verified.
     expect(await admissionCounts(stub, tenantId)).toMatchObject({
       roots: 1,
       resolutionReceipts: 1,

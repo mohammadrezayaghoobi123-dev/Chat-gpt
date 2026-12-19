@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { webcrypto } from "node:crypto";
 
 const coreSource = await readFile(new URL("../src/core.js", import.meta.url), "utf8");
-const workerSource = await readFile(new URL("../src/worker.js", import.meta.url), "utf8");
+const workerSource = (await readFile(new URL("../src/worker.js", import.meta.url), "utf8")).replace('import { ReplayRegistry, replayRegistryObjectName, validateReplayPayload } from "./replay-registry.js";', 'class ReplayRegistry {} async function replayRegistryObjectName() { return "stub"; } function validateReplayPayload(value) { return value; }');
 const coreUrl = "data:text/javascript;base64," + Buffer.from(coreSource).toString("base64");
 const testableWorkerSource = workerSource
   .replace(

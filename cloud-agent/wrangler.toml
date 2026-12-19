@@ -15,6 +15,10 @@ class_name = "AgentSession"
 name = "AGENT_BUDGET"
 class_name = "AgentBudget"
 
+[[durable_objects.bindings]]
+name = "REPLAY_REGISTRY"
+class_name = "ReplayRegistry"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["AgentSession"]
@@ -22,6 +26,10 @@ new_sqlite_classes = ["AgentSession"]
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["AgentBudget"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["ReplayRegistry"]
 
 [[ratelimits]]
 name = "AGENT_RATE_LIMITER"

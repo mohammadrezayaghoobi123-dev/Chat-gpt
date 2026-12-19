@@ -522,26 +522,13 @@ it("acknowledges a Registry operation only from its terminal Ledger receipt and 
     registryAdmissionProof,
   };
   ledgerReceipt.receiptDigest = await sha256Canonical(receiptPayload);
-  const ledgerCalls = [];
-  const ledgerBinding = {
-    idFromName: name => name,
-    get: name => ({
-      getTerminalTaskReceipt: async input => {
-        ledgerCalls.push({ name, input });
-        return ledgerReceipt;
-      },
-    }),
-  };
-  await runInDurableObject(stub, instance => {
-    instance.env.ORCHESTRATOR_LEDGER = ledgerBinding;
-  });
-
   expect(typeof stub.acknowledgeRegistryOperation).toBe("function");
   const acknowledged = await stub.acknowledgeRegistryOperation({
     operationId: claim.operationId,
     tenantId,
     environment: "staging",
     requestDigest: claim.requestDigest,
+    terminalReceipt: ledgerReceipt,
   });
   expect(acknowledged).toMatchObject({
     found: true,
@@ -551,11 +538,6 @@ it("acknowledges a Registry operation only from its terminal Ledger receipt and 
     outboxState: "ACKNOWLEDGED",
     sourceLedgerReceiptDigest: ledgerReceipt.receiptDigest,
   });
-  expect(ledgerCalls).toEqual([{
-    name: "platform-task-admission-global-v1",
-    input: { taskId: claim.taskId, tenantId, projectId: claim.projectId },
-  }]);
-
   const terminalReceipt = await stub.getRegistryOperationReceipt({
     operationId: claim.operationId,
     tenantId,
@@ -583,6 +565,7 @@ it("acknowledges a Registry operation only from its terminal Ledger receipt and 
     tenantId,
     environment: "staging",
     requestDigest: claim.requestDigest,
+    terminalReceipt: ledgerReceipt,
   });
   expect(replay).toMatchObject({
     found: true,

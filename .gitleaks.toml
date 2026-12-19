@@ -395,15 +395,6 @@ regexTarget = "line"
 regexes = ['''^\s*SECRET="0123456789abcdef0123456789abcdef"$''']
 
 [[allowlists]]
-description = "Historical signer assertion claim-key code identifier line 222 (95910c4e); not a credential."
-targetRules = ["generic-api-key"]
-condition = "AND"
-commits = ["95910c4e8fce4906359eda2e3343153489c00f60"]
-paths = ['''^cloud-engineering-connector/identity/tenant-directory-signer-assertion\.js$''']
-regexTarget = "line"
-regexes = ['''^\s*const claimKeys = version === 1 \? CLAIM_KEYS_V1 : CLAIM_KEYS_V2;$''']
-
-[[allowlists]]
 description = "Public Backend auth-middleware Git blob identifier in historical project-state audit line 112; not a credential."
 targetRules = ["generic-api-key"]
 condition = "AND"

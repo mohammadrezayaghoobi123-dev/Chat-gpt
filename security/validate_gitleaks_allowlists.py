@@ -48,7 +48,6 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Synthetic scheduler idempotency_key fixture line 567 (49fac6b5); not a credential.": ("49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js", 567),
     "Historical synthetic Gitleaks shell-test marker line 11 (3c54bb9e); deterministic test data, not a credential.": ("3c54bb9e2c7e211c70dfaa1597ad7372e73186c1", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
     "Historical synthetic Gitleaks shell-test marker line 11 (61b8d4cb); deterministic test data, not a credential.": ("61b8d4cbab25414695f51fc1569b9e7f2155f003", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
-    "Historical signer assertion claim-key code identifier line 222 (95910c4e); not a credential.": ("95910c4e8fce4906359eda2e3343153489c00f60", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
     "Public Backend auth-middleware Git blob identifier in historical project-state audit line 112; not a credential.": ("3694e1ada1f02acead5eba2e3343153489c00f60", "docs/project-state/LIVE_REVALIDATION_2026-12-07.md", 112),
     "Historical allowlist-manifest metadata line 259; synthetic test policy data, not a credential.": ("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 259),
     "Historical allowlist-manifest metadata line 260; synthetic test policy data, not a credential.": ("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 260),
@@ -57,7 +56,7 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Synthetic scheduler fetch idempotency fixture line 160 (da274eb8); not a credential.": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 160),
     "Synthetic scheduler forged-intake idempotency fixture line 181 (da274eb8); not a credential.": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
 }
-EXPECTED_ALLOWLIST_COUNT = 49
+EXPECTED_ALLOWLIST_COUNT = 48
 TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"
 
 

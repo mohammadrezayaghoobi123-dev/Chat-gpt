@@ -1722,7 +1722,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       const created = await createTask(instance, fixture);
       expect(created.created).toBe(true);
 
-      const receipt = await instance.getTerminalTaskReceipt({
+      const receipt = await instance.getRegistryTerminalReceipt({
         taskId: fixture.task.taskId,
         tenantId: fixture.task.tenantId,
         projectId: fixture.task.projectId,
@@ -1763,7 +1763,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         now,
         now,
       );
-      const receipt = await instance.getTerminalTaskReceipt({
+      const receipt = await instance.getRegistryTerminalReceipt({
         taskId: fixture.task.taskId,
         tenantId: fixture.task.tenantId,
         projectId: fixture.task.projectId,
@@ -1795,7 +1795,6 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         valid: true,
         terminal: false,
         receiptVersion: 2,
-        registryAdmissionProof: null,
       });
     });
   });
@@ -1819,7 +1818,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
       const created = await createTask(instance, fixture);
       expect(created.created).toBe(true);
-      const receipt = await instance.getTerminalTaskReceipt({ taskId, tenantId, projectId });
+      const receipt = await instance.getRegistryTerminalReceipt({ taskId, tenantId, projectId });
       expect(receipt).toMatchObject({
         found: true,
         valid: true,
@@ -1916,7 +1915,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       };
       const created = await createTask(instance, fixture);
       expect(created.created).toBe(true);
-      const receipt = await instance.getTerminalTaskReceipt({
+      const receipt = await instance.getRegistryTerminalReceipt({
         taskId: fixture.task.taskId,
         tenantId: fixture.task.tenantId,
         projectId: fixture.task.projectId,
@@ -1990,7 +1989,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       };
       const created = await createTask(instance, fixture);
       expect(created.created).toBe(true);
-      const receipt = await instance.getTerminalTaskReceipt({
+      const receipt = await instance.getRegistryTerminalReceipt({
         taskId: fixture.task.taskId,
         tenantId: fixture.task.tenantId,
         projectId: fixture.task.projectId,

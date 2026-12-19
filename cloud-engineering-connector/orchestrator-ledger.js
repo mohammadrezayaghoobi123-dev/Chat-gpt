@@ -3613,7 +3613,15 @@ export class OrchestratorLedger extends DurableObject {
     });
   }
 
-  async getTerminalTaskReceipt({ taskId, tenantId, projectId } = {}) {
+  getTerminalTaskReceipt(input = {}) {
+    return this._getTerminalTaskReceipt(input, false);
+  }
+
+  getRegistryTerminalReceipt(input = {}) {
+    return this._getTerminalTaskReceipt(input, true);
+  }
+
+  async _getTerminalTaskReceipt({ taskId, tenantId, projectId } = {}, includeRegistryProof = false) {
     try {
       identifier(taskId, "taskId");
       identifier(tenantId, "tenantId");
@@ -3851,7 +3859,8 @@ export class OrchestratorLedger extends DurableObject {
 
 
     let registryAdmissionProof = null;
-    const registryBound = hasRegistryTerminalizationBinding(sql, { taskId, tenantId, projectId });
+    if (includeRegistryProof) {
+      const registryBound = hasRegistryTerminalizationBinding(sql, { taskId, tenantId, projectId });
     const hasRegistryLinkageDigest = admissionReceipt.registryLinkageDigest !== undefined;
     if (registryBound !== hasRegistryLinkageDigest) {
       return {
@@ -3963,7 +3972,7 @@ export class OrchestratorLedger extends DurableObject {
     }
 
     const payload = {
-      receiptVersion: registryAdmissionProof ? 3 : 2,
+      receiptVersion: includeRegistryProof ? 3 : 2,
       taskId,
       tenantId,
       projectId,
@@ -3975,14 +3984,14 @@ export class OrchestratorLedger extends DurableObject {
       taskDigest: admissionReceipt.taskDigest,
       grantDigest: admissionReceipt.grantDigest,
       completionReview: completionReviewProof,
-      ...(registryAdmissionProof ? { registryAdmissionProof } : {}),
+      ...(includeRegistryProof && registryAdmissionProof ? { registryAdmissionProof } : {}),
     };
     return {
       found: true,
       valid: true,
       terminal: isTerminalTaskState(row.state),
       ...payload,
-      registryAdmissionProof,
+      ...(includeRegistryProof ? { registryAdmissionProof } : {}),
       receiptDigest: await sha256Canonical(payload),
     };
   }

@@ -39,8 +39,25 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Computed scheduler idempotency identifier line 277 (2729a325).": ("2729a325991c989cbab182967135aa76f864ac29", "cloud-engineering-connector/worker.js", 277),
     "Public Staging OAuth KV namespace ID in historical contract test line 147 (1523614e).": ("1523614ee89cf99fc31a6731b57eeed6fbf25bc2", "cloud-engineering-connector/test/staging-release-contract.test.js", 147),
     "Public Staging OAuth KV namespace ID in historical release contract line 192 (e06a5cc6).": ("e06a5cc6de17c3538916b687939899aa3e0b7915", "cloud-engineering-connector/staging-release-contract.js", 192),
+    "Historical Worker OAuth routing commit identifier line 155; source commit reference, not a credential.": ("1614dc26851bcf39385309d4883f990a44d75fcd", "docs/security/2026-12-18-worker-access-oidc-integration-execution-ledger.md", 155),
+    "Historical Gitleaks regex fingerprint test fixture line 315 (8d00c96d); SHA-256 metadata, not a credential.": ("8d00c96d0817be5aa6437be9cf10cc05c7314575", "security/tests/test_full_history_scan_orchestration.py", 315),
+    "Historical Gitleaks regex fingerprint test fixture line 315 (fb79e2eb); SHA-256 metadata, not a credential.": ("fb79e2eb4ca471356b41a4e605149bc906b7d47f", "security/tests/test_full_history_scan_orchestration.py", 315),
+    "Historical Gitleaks regex fingerprint test fixture line 315 (a0eacc02); SHA-256 metadata, not a credential.": ("a0eacc025682d4f5dc174a8f1344e3bb67974d23", "security/tests/test_full_history_scan_orchestration.py", 315),
+    "Historical Gitleaks rule fingerprint constant line 458 (6cb32e78); SHA-256 metadata, not a credential.": ("6cb32e784ead2c2e7604093a8490e4d2cede46c0", "security/validate_gitleaks_allowlists.py", 458),
+    "Synthetic scheduler idempotencyKey fixture line 546 (49fac6b5); not a credential.": ("49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js", 546),
+    "Synthetic scheduler idempotency_key fixture line 567 (49fac6b5); not a credential.": ("49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js", 567),
+    "Historical synthetic Gitleaks shell-test marker line 11 (3c54bb9e); deterministic test data, not a credential.": ("3c54bb9e2c7e211c70dfaa1597ad7372e73186c1", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
+    "Historical synthetic Gitleaks shell-test marker line 11 (61b8d4cb); deterministic test data, not a credential.": ("61b8d4cbab25414695f51fc1569b9e7f2155f003", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
+    "Historical signer assertion claim-key code identifier line 222 (95910c4e); not a credential.": ("95910c4e8fce4906359eda2e3343153489c00f60", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
+    "Public Backend auth-middleware Git blob identifier in historical project-state audit line 112; not a credential.": ("3694e1ada1f02acead5eba2e3343153489c00f60", "docs/project-state/LIVE_REVALIDATION_2026-12-07.md", 112),
+    "Historical allowlist-manifest metadata line 259; synthetic test policy data, not a credential.": ("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 259),
+    "Historical allowlist-manifest metadata line 260; synthetic test policy data, not a credential.": ("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 260),
+    "Historical allowlist-manifest metadata line 261; synthetic test policy data, not a credential.": ("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 261),
+    "Synthetic scheduler idempotency fixture line 118 (da274eb8); not a credential.": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 118),
+    "Synthetic scheduler fetch idempotency fixture line 160 (da274eb8); not a credential.": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 160),
+    "Synthetic scheduler forged-intake idempotency fixture line 181 (da274eb8); not a credential.": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
 }
-EXPECTED_ALLOWLIST_COUNT = 32
+EXPECTED_ALLOWLIST_COUNT = 49
 TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"
 
 

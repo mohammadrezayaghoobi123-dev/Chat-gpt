@@ -2,7 +2,8 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import * as entrypoint from "../index.js";
-import { evaluateTenantRegistryIntegrity, inspectTenantRegistrySchemaObjects } from "../tenant-registry.js";
+import { evaluateTenantRegistryIntegrity, inspectTenantRegistrySchemaObjects, validateLedgerTerminalReceiptForPermitAdmission } from "../tenant-registry.js";
+import { sha256Canonical } from "../orchestrator-protocol.js";
 import { createTenantRegistryAssertion } from "../identity/tenant-registry-assertion.js";
 
 
@@ -688,5 +689,162 @@ describe("TenantRegistry atomic enrollment and audit", () => {
     });
     expect(rejectionCode).toBe("TENANT_REGISTRY_ASSERTION_REJECTED");
     expect(await stub.getHealth()).toMatchObject({ tenantCount: 0, ready: true });
+  });
+});
+
+
+describe("TenantRegistry Ledger terminal receipt contract", () => {
+  async function sha256Text(value) {
+    const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+    return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
+  }
+
+  async function makeReceiptFixture(receiptVersion) {
+    const tenantId = "tenant-receipt-v3";
+    const root = {
+      tenant_id: tenantId,
+      environment: "staging",
+      operation_id: "op-" + "f".repeat(64),
+      operation_type: "execution_start",
+      scheduler_namespace: "scheduler-1",
+      scheduled_window: "window-1",
+      project_id: "project-1",
+      task_id: "task-1",
+      attempt_number: 1,
+      request_digest: "a".repeat(64),
+    };
+    const proof = {
+      admissionId: "admission-1",
+      attemptNumber: 1,
+      claimAssertionJti: "claim-jti-1",
+      claimGeneration: 1,
+      claimLeaseUntil: 2000,
+      claimPrincipal: "orchestrator-ledger",
+      claimRequestId: "claim-1",
+      environment: "staging",
+      operationId: root.operation_id,
+      outboxId: "outbox-1",
+      projectId: root.project_id,
+      registryAcceptanceReceiptDigest: "b".repeat(64),
+      registryLinkageDigest: "c".repeat(64),
+      registryOperationDigest: root.request_digest,
+      reservationAssertion: "signed-reservation-assertion",
+      reservationAssertionDigest: await sha256Text("signed-reservation-assertion"),
+      reservationAssertionJti: "reservation-jti-1",
+      reservationKeyId: "registry-key-1",
+      reservedAt: 1000,
+      taskId: root.task_id,
+      tenantId,
+    };
+    const receipt = {
+      found: true,
+      valid: true,
+      receiptVersion,
+      taskId: root.task_id,
+      tenantId,
+      projectId: root.project_id,
+      state: "RUNNING",
+      version: 1,
+      updatedAt: 100,
+      admissionId: proof.admissionId,
+      admissionJti: "admission-jti-1",
+      taskDigest: "d".repeat(64),
+      grantDigest: "e".repeat(64),
+      completionReview: null,
+      registryAdmissionProof: receiptVersion === 3 ? proof : null,
+    };
+    const payload = {
+      receiptVersion,
+      taskId: receipt.taskId,
+      tenantId: receipt.tenantId,
+      projectId: receipt.projectId,
+      state: receipt.state,
+      version: receipt.version,
+      updatedAt: receipt.updatedAt,
+      admissionId: receipt.admissionId,
+      admissionJti: receipt.admissionJti,
+      taskDigest: receipt.taskDigest,
+      grantDigest: receipt.grantDigest,
+      completionReview: receipt.completionReview,
+    };
+    if (receiptVersion === 3) payload.registryAdmissionProof = proof;
+    receipt.receiptDigest = await sha256Canonical(payload);
+    return { receipt, root, tenantId, proof };
+  }
+
+  it("accepts a legacy v2 receipt whose canonical digest omits the transport null proof field", async () => {
+    const fixture = await makeReceiptFixture(2);
+    expect(fixture.receipt.registryAdmissionProof).toBeNull();
+    expect(await validateLedgerTerminalReceiptForPermitAdmission(
+      fixture.receipt, fixture.root, fixture.tenantId,
+    )).toBe(true);
+  });
+
+  it("accepts a v3 receipt only when the historical Registry proof is bound to the permit root", async () => {
+    const fixture = await makeReceiptFixture(3);
+    expect(await validateLedgerTerminalReceiptForPermitAdmission(
+      fixture.receipt, fixture.root, fixture.tenantId,
+    )).toBe(true);
+  });
+
+  it("rejects a v3 proof whose operation identity differs from the immutable permit root", async () => {
+    const fixture = await makeReceiptFixture(3);
+    const substituted = { ...fixture.proof, operationId: "op-" + "0".repeat(64) };
+    const receipt = { ...fixture.receipt, registryAdmissionProof: substituted };
+    const payload = {
+      receiptVersion: 3,
+      taskId: receipt.taskId,
+      tenantId: receipt.tenantId,
+      projectId: receipt.projectId,
+      state: receipt.state,
+      version: receipt.version,
+      updatedAt: receipt.updatedAt,
+      admissionId: receipt.admissionId,
+      admissionJti: receipt.admissionJti,
+      taskDigest: receipt.taskDigest,
+      grantDigest: receipt.grantDigest,
+      completionReview: receipt.completionReview,
+      registryAdmissionProof: substituted,
+    };
+    receipt.receiptDigest = await sha256Canonical(payload);
+    expect(await validateLedgerTerminalReceiptForPermitAdmission(
+      receipt, fixture.root, fixture.tenantId,
+    )).toBe(false);
+  });
+
+  it("rejects a v3 proof whose raw reservation assertion digest is substituted", async () => {
+    const fixture = await makeReceiptFixture(3);
+    const substituted = {
+      ...fixture.proof,
+      reservationAssertionDigest: "9".repeat(64),
+    };
+    const receipt = { ...fixture.receipt, registryAdmissionProof: substituted };
+    const payload = {
+      receiptVersion: 3,
+      taskId: receipt.taskId,
+      tenantId: receipt.tenantId,
+      projectId: receipt.projectId,
+      state: receipt.state,
+      version: receipt.version,
+      updatedAt: receipt.updatedAt,
+      admissionId: receipt.admissionId,
+      admissionJti: receipt.admissionJti,
+      taskDigest: receipt.taskDigest,
+      grantDigest: receipt.grantDigest,
+      completionReview: receipt.completionReview,
+      registryAdmissionProof: substituted,
+    };
+    receipt.receiptDigest = await sha256Canonical(payload);
+    expect(await validateLedgerTerminalReceiptForPermitAdmission(
+      receipt, fixture.root, fixture.tenantId,
+    )).toBe(false);
+  });
+
+  it("rejects a v2 receipt that attempts to carry a Registry proof outside its versioned contract", async () => {
+    const fixture = await makeReceiptFixture(2);
+    const receipt = { ...fixture.receipt, registryAdmissionProof: fixture.proof };
+    expect(await validateLedgerTerminalReceiptForPermitAdmission(
+      receipt, fixture.root, fixture.tenantId,
+    )).toBe(false);
   });
 });

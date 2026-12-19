@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createRegistryAdmissionReservationAssertion } from "../identity/registry-admission-reservation-assertion.js";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 
 const keyId = "registryA";
 const workerKeyId = "workerA";
@@ -108,6 +109,27 @@ async function prepareClaim(stub, tenantId, leaseMs = 120_000) {
   };
 }
 
+async function registryLinkageDigestForClaim(claim) {
+  return sha256Canonical({
+    admissionId: "admission-reservation-001",
+    attemptNumber: claim.attemptNumber,
+    claimAssertionJti: claim.claimAssertionJti,
+    claimGeneration: claim.claimGeneration,
+    claimLeaseUntil: claim.claimLeaseUntil,
+    claimPrincipal: claim.claimPrincipal,
+    claimRequestId: claim.claimRequestId,
+    environment: "staging",
+    linkageVersion: 1,
+    operationId: claim.operationId,
+    outboxId: claim.outboxId,
+    projectId: claim.projectId,
+    registryAcceptanceReceiptDigest: "a".repeat(64),
+    registryOperationDigest: claim.requestDigest,
+    taskId: claim.taskId,
+    tenantId: claim.tenantId,
+  });
+}
+
 async function makeReservationAssertion(privateJwk, claim, overrides = {}) {
   const now = Math.floor(Date.now() / 1000);
   const linkage = {
@@ -121,7 +143,7 @@ async function makeReservationAssertion(privateJwk, claim, overrides = {}) {
     attemptNumber: claim.attemptNumber,
     registryOperationDigest: claim.requestDigest,
     registryAcceptanceReceiptDigest: "a".repeat(64),
-    registryLinkageDigest: "b".repeat(64),
+    registryLinkageDigest: await registryLinkageDigestForClaim(claim),
     claimRequestId: claim.claimRequestId,
     claimPrincipal: claim.claimPrincipal,
     claimGeneration: claim.claimGeneration,
@@ -249,10 +271,10 @@ describe("TenantDirectory Registry admission reservation", () => {
   it("holds a reserved Outbox in LEASED and requires reconciliation after lease expiry", async () => {
     const tenantId = "tenant-registry-admission-fence";
     const { stub, privateJwk } = await prepareDirectory(tenantId);
-    const claim = await prepareClaim(stub, tenantId, 1000);
+    const claim = await prepareClaim(stub, tenantId, 3000);
     const assertion = await makeReservationAssertion(privateJwk, claim);
     await reserve(stub, assertion, claim);
-    await new Promise(resolve => setTimeout(resolve, 1100));
+    await new Promise(resolve => setTimeout(resolve, 3100));
     const followUpClaimRequestId = "claim-reservation-after-expiry";
     const followUpAssertion = await makeFollowUpClaimAssertion(claim, followUpClaimRequestId, 1000);
     const followUp = await stub.claimRegistryOperationOutbox({
@@ -305,7 +327,6 @@ it("retains historical reservation proof after the original claim lease expires"
     admissionId: "admission-reservation-001",
     tenantId,
   });
-  console.log("HISTORICAL_AFTER_LEASE", historical);
   expect(historical).toMatchObject({
     found: true,
     valid: true,
@@ -379,6 +400,5 @@ it("allows historical verification with a retained verify-only key after the sig
     admissionId: "admission-reservation-001",
     tenantId,
   });
-  console.log("HISTORICAL_VERIFY_ONLY", historical);
   expect(historical).toMatchObject({ found: true, valid: true, reservedAt });
 });

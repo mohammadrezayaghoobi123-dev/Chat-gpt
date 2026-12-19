@@ -20,9 +20,10 @@ const REQUIRED_KEYS = [
 
 export function validateReplayPayload(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const keys = Object.keys(value).sort();
-  if (keys.length !== REQUIRED_KEYS.length ||
-      keys.some((key, index) => key !== [...REQUIRED_KEYS].sort()[index])) return null;
+  const expectedKeys = [...REQUIRED_KEYS].sort((left, right) => left.localeCompare(right));
+  const keys = Object.keys(value).sort((left, right) => left.localeCompare(right));
+  if (keys.length !== expectedKeys.length ||
+      keys.some((key, index) => key !== expectedKeys[index])) return null;
   if (value.issuer !== TRUSTED_REPLAY_IDENTITY.issuer ||
       value.workflow_identity !== TRUSTED_REPLAY_IDENTITY.workflow_identity ||
       value.repository_id !== TRUSTED_REPLAY_IDENTITY.repository_id ||

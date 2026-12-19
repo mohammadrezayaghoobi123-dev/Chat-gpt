@@ -5105,7 +5105,10 @@ export class TenantDirectory extends DurableObject {
       throw fail("LEASE_RENEWAL_SIGNER_UNAVAILABLE", "No active tenant execution signing key is available.");
     }
 
-    const issuedAt = Math.floor(Date.now() / 1000);
+    // Bind iat/exp to the immutable reservation commit time, not the
+    // retry wall clock. Otherwise an exact retry across a second boundary
+    // would mint a different signed token for the same one-time JTI.
+    const issuedAt = Math.floor(reservation.createdAt / 1000);
     const expiresAt = Math.min(
       issuedAt + START_PERMIT_LIFETIME_SECONDS,
       Math.floor(reservation.expiresAt / 1000),

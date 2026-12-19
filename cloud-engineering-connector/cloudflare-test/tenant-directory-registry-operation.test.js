@@ -1601,6 +1601,16 @@ describe("TenantDirectory historical Registry admission reservation proof", () =
       {},
     )).rejects.toMatchObject({ code: "REGISTRY_ADMISSION_RESERVATION_KEY_INVALID" });
 
+    console.log("REGISTRY_RESERVATION_JWK_METADATA", JSON.stringify({
+      keys: Object.keys(privateJwk).sort(),
+      kty: privateJwk.kty,
+      crv: privateJwk.crv,
+      ext: privateJwk.ext,
+      key_ops: privateJwk.key_ops,
+      alg: privateJwk.alg ?? null,
+      dLength: privateJwk.d?.length ?? null,
+      xLength: privateJwk.x?.length ?? null,
+    }));
     const assertion = await createRegistryAdmissionReservationAssertion(
       { ...privateJwk, alg: "EdDSA" },
       reservationKeyId,

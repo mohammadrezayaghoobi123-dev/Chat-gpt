@@ -3,6 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createRegistryAdmissionReservationAssertion } from "../identity/registry-admission-reservation-assertion.js";
+import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 
 const keyId = "registryA";
@@ -108,6 +109,27 @@ async function prepareClaim(stub, tenantId, leaseMs = 120_000) {
   };
 }
 
+async function registryLinkageDigestForClaim(claim) {
+  return sha256Canonical({
+    admissionId: "admission-reservation-001",
+    attemptNumber: claim.attemptNumber,
+    claimAssertionJti: claim.claimAssertionJti,
+    claimGeneration: claim.claimGeneration,
+    claimLeaseUntil: claim.claimLeaseUntil,
+    claimPrincipal: claim.claimPrincipal,
+    claimRequestId: claim.claimRequestId,
+    environment: "staging",
+    linkageVersion: 1,
+    operationId: claim.operationId,
+    outboxId: claim.outboxId,
+    projectId: claim.projectId,
+    registryAcceptanceReceiptDigest: "a".repeat(64),
+    registryOperationDigest: claim.requestDigest,
+    taskId: claim.taskId,
+    tenantId: claim.tenantId,
+  });
+}
+
 async function makeReservationAssertion(privateJwk, claim, overrides = {}) {
   const now = Math.floor(Date.now() / 1000);
   const linkage = {
@@ -121,7 +143,7 @@ async function makeReservationAssertion(privateJwk, claim, overrides = {}) {
     attemptNumber: claim.attemptNumber,
     registryOperationDigest: claim.requestDigest,
     registryAcceptanceReceiptDigest: "a".repeat(64),
-    registryLinkageDigest: "b".repeat(64),
+    registryLinkageDigest: await registryLinkageDigestForClaim(claim),
     claimRequestId: claim.claimRequestId,
     claimPrincipal: claim.claimPrincipal,
     claimGeneration: claim.claimGeneration,
@@ -181,7 +203,7 @@ describe("TenantDirectory Registry admission reservation", () => {
     const replay = await reserve(stub, assertion, claim);
     expect(replay).toMatchObject({
       reserved: true, replay: true, admissionId: "admission-reservation-001",
-      registryLinkageDigest: "b".repeat(64),
+      registryLinkageDigest: await registryLinkageDigestForClaim(claim),
       claimRequestId: claim.claimRequestId,
       claimAssertionJti: claim.claimAssertionJti,
       claimLeaseUntil: claim.claimLeaseUntil,
@@ -207,7 +229,7 @@ describe("TenantDirectory Registry admission reservation", () => {
       reservation: {
         found: true,
         admissionId: "admission-reservation-001",
-        registryLinkageDigest: "b".repeat(64),
+        registryLinkageDigest: await registryLinkageDigestForClaim(claim),
         claimRequestId: claim.claimRequestId,
         claimGeneration: claim.claimGeneration,
         claimAssertionJti: claim.claimAssertionJti,
@@ -243,7 +265,7 @@ describe("TenantDirectory Registry admission reservation", () => {
       "SELECT registry_linkage_digest FROM tenant_directory_registry_admission_reservations WHERE admission_id=?",
       "admission-reservation-001",
     ).toArray()[0]);
-    expect(row.registry_linkage_digest).toBe("b".repeat(64));
+    expect(row.registry_linkage_digest).toBe(await registryLinkageDigestForClaim(claim));
   });
 
   it("holds a reserved Outbox in LEASED and requires reconciliation after lease expiry", async () => {
@@ -292,3 +314,139 @@ describe("TenantDirectory Registry admission reservation", () => {
     expect(row).toMatchObject({ delivery_state: "LEASED", claim_generation: 1 });
   });
 });
+
+
+  it("retains historical reservation proof after the original claim lease expires while rejecting live admission reads", async () => {
+    const tenantId = "tenant-registry-reservation-expired-claim-history";
+    const { stub, privateJwk } = await prepareDirectory(tenantId);
+    const claim = await prepareClaim(stub, tenantId, 1000);
+    const assertion = await makeReservationAssertion(privateJwk, claim);
+    await reserve(stub, assertion, claim);
+
+    await new Promise(resolve => setTimeout(resolve, 1100));
+
+    const historical = await stub.getHistoricalRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(historical).toMatchObject({
+      found: true,
+      valid: true,
+      admissionId: "admission-reservation-001",
+      tenantId,
+      claimLeaseUntil: claim.claimLeaseUntil,
+      reservationAssertionJti: "reservation-jti-001",
+    });
+
+    const live = await stub.getRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(live).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_EXPIRED",
+    });
+  });
+
+  it("rejects historical reservation proof when the original acceptance event actor is tampered", async () => {
+    const tenantId = "tenant-registry-historical-acceptance-actor-tamper";
+    const { stub, privateJwk } = await prepareDirectory(tenantId);
+    const claim = await prepareClaim(stub, tenantId);
+    const assertion = await makeReservationAssertion(privateJwk, claim);
+    await reserve(stub, assertion, claim);
+
+    const acceptanceId = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
+      "SELECT acceptance_id FROM tenant_directory_registry_operations WHERE operation_id=?",
+      claim.operationId,
+    ).toArray()[0].acceptance_id);
+
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      const triggers = sql.exec(
+        "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name=? ORDER BY name",
+        "tenant_directory_registry_operation_events",
+      ).toArray();
+      expect(triggers.length).toBeGreaterThan(0);
+      for (const trigger of triggers) {
+        const name = trigger.name.replaceAll('"', '""');
+        sql.exec('DROP TRIGGER "' + name + '"');
+      }
+      try {
+        sql.exec(
+          "UPDATE tenant_directory_registry_operation_events SET actor_id='attacker' WHERE event_id=?",
+          acceptanceId,
+        );
+      } finally {
+        for (const trigger of triggers) sql.exec(trigger.sql);
+      }
+    });
+
+    const historical = await stub.getHistoricalRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(historical).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID",
+    });
+  });
+
+
+  it("allows historical verification with a retained verify-only key but denies live admission reads", async () => {
+    const tenantId = "tenant-registry-reservation-verify-only-history";
+    const { stub, privateJwk } = await prepareDirectory(tenantId);
+    const claim = await prepareClaim(stub, tenantId);
+    const assertion = await makeReservationAssertion(privateJwk, claim);
+    await reserve(stub, assertion, claim);
+    const reservedAt = await runInDurableObject(stub, instance => Number(instance.ctx.storage.sql.exec(
+      "SELECT reserved_at FROM tenant_directory_registry_admission_reservations WHERE admission_id=?",
+      "admission-reservation-001",
+    ).toArray()[0].reserved_at));
+    const verifyOnlyUntil = reservedAt + 500;
+    await new Promise(resolve => setTimeout(resolve, 600));
+    await runInDurableObject(stub, instance => {
+      instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS = JSON.stringify({
+        [keyId]: { status: "verify_only", verifyOnlyUntil },
+      });
+    });
+
+    const historical = await stub.getHistoricalRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(historical).toMatchObject({ found: true, valid: true, reservedAt });
+    const live = await stub.getRegistryAdmissionReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(live).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID",
+    });
+  });
+
+  it("exposes tenant-scoped live and historical reservation readers through the Ledger adapter", async () => {
+    const tenantId = "tenant-registry-reservation-adapter";
+    const { stub, privateJwk } = await prepareDirectory(tenantId);
+    const claim = await prepareClaim(stub, tenantId);
+    const assertion = await makeReservationAssertion(privateJwk, claim);
+    await reserve(stub, assertion, claim);
+    const adapter = createTenantDirectoryAdapters(env.TENANT_DIRECTORY, tenantId);
+    const historical = await adapter.registryAdmissionStore.getHistoricalReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    const live = await adapter.registryAdmissionStore.getReservation({
+      admissionId: "admission-reservation-001",
+      tenantId,
+    });
+    expect(historical).toMatchObject({ found: true, valid: true });
+    expect(live).toMatchObject({ found: true, valid: true });
+    await expect(adapter.registryAdmissionStore.getHistoricalReservation({
+      admissionId: "admission-reservation-001",
+      tenantId: "another-tenant",
+    })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCOPE_MISMATCH" });
+  });

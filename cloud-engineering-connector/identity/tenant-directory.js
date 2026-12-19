@@ -4,7 +4,7 @@ import { verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createTenantDirectorySignerAssertion } from "./tenant-directory-signer-assertion.js";
 import { createMembershipRevocationTransitionAssertion } from "../orchestrator-authorization-transition.js";
-import { verifyRegistryAdmissionReservationAssertion } from "./registry-admission-reservation-assertion.js";
+import { verifyRegistryAdmissionReservationAssertion, verifyHistoricalRegistryAdmissionReservationAssertion } from "./registry-admission-reservation-assertion.js";
 import { applyNullableUniqueColumnMigration } from "../sqlite-migration-helpers.js";
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -2656,6 +2656,336 @@ export class TenantDirectory extends DurableObject {
     });
     return result;
   }
+
+
+  async getHistoricalRegistryAdmissionReservation(input = {}) {
+    if (!this.ping().ok) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Tenant Directory Registry admission reservation storage is not ready.");
+    }
+    const expectedKeys = ["admissionId", "tenantId"].sort(compareCodeUnits);
+    const actualKeys = Object.keys(input ?? {}).sort(compareCodeUnits);
+    if (actualKeys.length !== expectedKeys.length ||
+        actualKeys.some((key, index) => key !== expectedKeys[index])) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Historical Registry admission reservation lookup contains unknown or missing fields.");
+    }
+    const admissionId = identifier(input.admissionId, "admissionId");
+    const tenantId = identifier(input.tenantId, "tenantId");
+    if (this.ctx.id?.name !== tenantId) {
+      throw fail("TENANT_DIRECTORY_NAMESPACE_MISMATCH", "Historical Registry admission reservation tenant does not match this named TenantDirectory Durable Object.");
+    }
+
+    const sql = this.ctx.storage.sql;
+    const row = sql.exec(
+      "SELECT * FROM tenant_directory_registry_admission_reservations WHERE admission_id=? AND tenant_id=?",
+      admissionId, tenantId,
+    ).toArray()[0] ?? null;
+    if (!row) return { found: false, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_NOT_FOUND" };
+
+    const root = sql.exec(
+      "SELECT * FROM tenant_directory_registry_operations WHERE operation_id=? AND tenant_id=?",
+      row.operation_id, tenantId,
+    ).toArray()[0] ?? null;
+    const outbox = sql.exec(
+      "SELECT outbox_id, operation_id, attempt_number, tenant_id, environment " +
+        "FROM tenant_directory_registry_operation_outbox WHERE outbox_id=? AND operation_id=? AND tenant_id=?",
+      row.outbox_id, row.operation_id, tenantId,
+    ).toArray()[0] ?? null;
+    const attempt = sql.exec(
+      "SELECT * FROM tenant_directory_registry_operation_attempts WHERE operation_id=? AND attempt_number=?",
+      row.operation_id, row.attempt_number,
+    ).toArray()[0] ?? null;
+    const claimEvent = sql.exec(
+      "SELECT * FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? AND claim_generation=?",
+      row.outbox_id, row.claim_generation,
+    ).toArray()[0] ?? null;
+    const acceptanceEvent = sql.exec(
+      "SELECT * FROM tenant_directory_registry_operation_events WHERE operation_id=? AND aggregate_revision=1",
+      row.operation_id,
+    ).toArray()[0] ?? null;
+    const scopeLock = root ? sql.exec(
+      "SELECT operation_id FROM tenant_directory_registry_operation_scope_locks WHERE tenant_id=? AND operation_type=? AND scheduler_namespace=?",
+      tenantId, root.operation_type, root.scheduler_namespace,
+    ).toArray()[0] ?? null : null;
+    const auditEvent = root?.audit_event_id ? sql.exec(
+      "SELECT event_id, tenant_id, project_id, actor_id, operation, target_digest, before_version, after_version, details_json, created_at " +
+        "FROM tenant_directory_audit_events WHERE event_id=?",
+      root.audit_event_id,
+    ).toArray()[0] ?? null : null;
+
+    const linkage = {
+      admissionId: row.admission_id,
+      attemptNumber: Number(row.attempt_number),
+      claimAssertionJti: row.claim_assertion_jti,
+      claimGeneration: Number(row.claim_generation),
+      claimLeaseUntil: Number(row.claim_lease_until),
+      claimPrincipal: row.claim_principal,
+      claimRequestId: row.claim_request_id,
+      environment: row.environment,
+      linkageVersion: 1,
+      operationId: row.operation_id,
+      outboxId: row.outbox_id,
+      projectId: row.project_id,
+      registryAcceptanceReceiptDigest: row.registry_acceptance_receipt_digest,
+      registryOperationDigest: row.registry_operation_digest,
+      taskId: row.task_id,
+      tenantId: row.tenant_id,
+    };
+    let linkageDigest;
+    try {
+      linkageDigest = await sha256Canonical(linkage);
+    } catch {
+      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID" };
+    }
+
+    const expectedAuditDetails = root && attempt ? {
+      operationId: row.operation_id,
+      taskId: root.task_id,
+      operationType: root.operation_type,
+      schedulerNamespace: root.scheduler_namespace,
+      scheduledWindow: root.scheduled_window,
+      permitId: attempt.permit_id,
+      permitJti: attempt.permit_jti,
+      requestDigest: row.registry_operation_digest,
+    } : null;
+    const valid = Boolean(
+      row.tenant_id === tenantId &&
+      row.admission_id === admissionId &&
+      (row.environment === "staging" || row.environment === "production") &&
+      /^op-[a-f0-9]{64}$/.test(row.operation_id ?? "") &&
+      typeof row.outbox_id === "string" && IDENTIFIER.test(row.outbox_id) &&
+      typeof row.project_id === "string" && IDENTIFIER.test(row.project_id) &&
+      typeof row.task_id === "string" && IDENTIFIER.test(row.task_id) &&
+      Number.isSafeInteger(Number(row.attempt_number)) && Number(row.attempt_number) >= 1 && Number(row.attempt_number) <= 8 &&
+      SHA256.test(row.registry_operation_digest ?? "") &&
+      SHA256.test(row.registry_acceptance_receipt_digest ?? "") &&
+      SHA256.test(row.registry_linkage_digest ?? "") &&
+      row.registry_linkage_digest === linkageDigest &&
+      row.claim_principal === "orchestrator-ledger" &&
+      typeof row.claim_request_id === "string" && IDENTIFIER.test(row.claim_request_id) &&
+      Number.isSafeInteger(Number(row.claim_generation)) && Number(row.claim_generation) >= 1 &&
+      typeof row.claim_assertion_jti === "string" && IDENTIFIER.test(row.claim_assertion_jti) &&
+      Number.isSafeInteger(Number(row.claim_lease_until)) && Number(row.claim_lease_until) > Number(row.reserved_at) &&
+      typeof row.reservation_assertion_jti === "string" && IDENTIFIER.test(row.reservation_assertion_jti) &&
+      typeof row.reservation_key_id === "string" && IDENTIFIER.test(row.reservation_key_id) &&
+      typeof row.reservation_assertion === "string" && row.reservation_assertion.length > 0 && row.reservation_assertion.length <= 8192 &&
+      Number.isSafeInteger(Number(row.reserved_at)) && Number(row.reserved_at) >= 1 &&
+      root && root.tenant_id === tenantId && root.environment === row.environment &&
+      root.operation_id === row.operation_id && root.project_id === row.project_id &&
+      root.task_id === row.task_id && root.request_digest === row.registry_operation_digest &&
+      typeof root.acceptance_id === "string" && IDENTIFIER.test(root.acceptance_id) &&
+      typeof root.audit_event_id === "string" && IDENTIFIER.test(root.audit_event_id) &&
+      attempt && attempt.tenant_id === tenantId && attempt.environment === row.environment &&
+      Number(attempt.attempt_number) === Number(row.attempt_number) &&
+      attempt.request_digest === row.registry_operation_digest &&
+      claimEvent && claimEvent.provenance_status === "VERIFIED_V16" &&
+      claimEvent.event_type === "registry.outbox.claimed" &&
+      claimEvent.operation_id === row.operation_id && claimEvent.outbox_id === row.outbox_id &&
+      Number(claimEvent.attempt_number) === Number(row.attempt_number) &&
+      claimEvent.tenant_id === tenantId && claimEvent.environment === row.environment &&
+      claimEvent.request_digest === row.registry_operation_digest &&
+      claimEvent.claim_request_id === row.claim_request_id &&
+      claimEvent.claim_principal === row.claim_principal &&
+      claimEvent.claim_assertion_jti === row.claim_assertion_jti &&
+      Number(claimEvent.claim_generation) === Number(row.claim_generation) &&
+      Number(claimEvent.lease_until) === Number(row.claim_lease_until) &&
+      acceptanceEvent && acceptanceEvent.operation_id === row.operation_id &&
+      acceptanceEvent.event_id === root.acceptance_id &&
+      Number(acceptanceEvent.aggregate_revision) === 1 &&
+      acceptanceEvent.tenant_id === tenantId &&
+      acceptanceEvent.environment === row.environment &&
+      acceptanceEvent.event_type === "registry.operation.accepted" &&
+      acceptanceEvent.from_state === null &&
+      acceptanceEvent.to_state === "ACCEPTED" &&
+      acceptanceEvent.actor_id === "tenant-registry" &&
+      acceptanceEvent.request_digest === row.registry_operation_digest &&
+      acceptanceEvent.acceptance_id === root.acceptance_id &&
+      acceptanceEvent.outbox_id === row.outbox_id &&
+      auditEvent && auditEvent.event_id === root.audit_event_id &&
+      auditEvent.tenant_id === tenantId &&
+      auditEvent.project_id === root.project_id &&
+      auditEvent.actor_id === "tenant-registry" &&
+      auditEvent.operation === "acceptRegistryOperation" &&
+      auditEvent.target_digest === row.registry_operation_digest &&
+      auditEvent.before_version === null &&
+      Number(auditEvent.after_version) === 1 &&
+      auditEvent.details_json === JSON.stringify(expectedAuditDetails) &&
+      Number(auditEvent.created_at) === Number(root.created_at) &&
+      scopeLock?.operation_id === row.operation_id &&
+      outbox && outbox.outbox_id === row.outbox_id &&
+      outbox.operation_id === row.operation_id &&
+      Number(outbox.attempt_number) === Number(row.attempt_number) &&
+      outbox.tenant_id === tenantId &&
+      outbox.environment === row.environment
+    );
+    if (!valid) {
+      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID" };
+    }
+
+    let publicKeys;
+    let keyStatus;
+    let verifiedHistoricalAssertion;
+    try {
+      publicKeys = JSON.parse(this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS ?? "");
+      keyStatus = JSON.parse(this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS ?? "");
+      // Historical evidence may use a retained verify-only key, but only when
+      // both the signed iat and persisted reservedAt precede verifyOnlyUntil.
+      verifiedHistoricalAssertion = await verifyHistoricalRegistryAdmissionReservationAssertion(
+        row.reservation_assertion,
+        publicKeys,
+        keyStatus,
+        {
+          admissionId: row.admission_id,
+          tenantId,
+          projectId: row.project_id,
+          taskId: row.task_id,
+          environment: row.environment,
+          operationId: row.operation_id,
+          outboxId: row.outbox_id,
+          attemptNumber: Number(row.attempt_number),
+          registryOperationDigest: row.registry_operation_digest,
+          registryAcceptanceReceiptDigest: row.registry_acceptance_receipt_digest,
+          registryLinkageDigest: linkageDigest,
+          claimRequestId: row.claim_request_id,
+          claimPrincipal: row.claim_principal,
+          claimGeneration: Number(row.claim_generation),
+          claimAssertionJti: row.claim_assertion_jti,
+          claimLeaseUntil: Number(row.claim_lease_until),
+        },
+        Number(row.reserved_at),
+      );
+    } catch {
+      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID" };
+    }
+    if (verifiedHistoricalAssertion.jti !== row.reservation_assertion_jti ||
+        verifiedHistoricalAssertion.keyId !== row.reservation_key_id) {
+      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID" };
+    }
+
+    let reservationDigest;
+    try {
+      const assertionBytes = new TextEncoder().encode(row.reservation_assertion);
+      const digestBytes = await crypto.subtle.digest("SHA-256", assertionBytes);
+      reservationDigest = Array.from(new Uint8Array(digestBytes), byte =>
+        byte.toString(16).padStart(2, "0")).join("");
+    } catch {
+      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID" };
+    }
+    if (!SHA256.test(reservationDigest)) {
+      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID" };
+    }
+    return {
+      found: true,
+      valid: true,
+      ...linkage,
+      registryLinkageDigest: linkageDigest,
+      reservationAssertionJti: row.reservation_assertion_jti,
+      reservationKeyId: row.reservation_key_id,
+      reservationDigest,
+      reservedAt: Number(row.reserved_at),
+    };
+  }
+
+  async getRegistryAdmissionReservation(input = {}) {
+    const historical = await this.getHistoricalRegistryAdmissionReservation(input);
+    if (historical.found !== true || historical.valid !== true) return historical;
+
+    const sql = this.ctx.storage.sql;
+    const outbox = sql.exec(
+      "SELECT * FROM tenant_directory_registry_operation_outbox WHERE outbox_id=? AND operation_id=? AND tenant_id=?",
+      historical.outboxId, historical.operationId, historical.tenantId,
+    ).toArray()[0] ?? null;
+    if (!outbox || outbox.outbox_id !== historical.outboxId ||
+        outbox.operation_id !== historical.operationId ||
+        outbox.tenant_id !== historical.tenantId ||
+        outbox.environment !== historical.environment ||
+        Number(outbox.attempt_number) !== historical.attemptNumber ||
+        outbox.delivery_state !== "LEASED" ||
+        outbox.claim_principal !== historical.claimPrincipal ||
+        outbox.claim_request_digest !== historical.registryOperationDigest ||
+        outbox.claim_request_id !== historical.claimRequestId ||
+        Number(outbox.claim_generation) !== historical.claimGeneration ||
+        outbox.claim_assertion_jti !== historical.claimAssertionJti ||
+        Number(outbox.lease_until) !== historical.claimLeaseUntil) {
+      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_INVALID" };
+    }
+    if (Number(outbox.lease_until) <= Date.now()) {
+      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_RESERVATION_EXPIRED" };
+    }
+
+    const acceptance = this.getRegistryOperationReceipt({
+      operationId: historical.operationId,
+      tenantId: historical.tenantId,
+      environment: historical.environment,
+      requestDigest: historical.registryOperationDigest,
+    });
+    if (!acceptance.found || !acceptance.valid || acceptance.outboxState !== "LEASED" ||
+        acceptance.tenantId !== historical.tenantId ||
+        acceptance.environment !== historical.environment ||
+        acceptance.operationId !== historical.operationId ||
+        acceptance.requestDigest !== historical.registryOperationDigest ||
+        acceptance.attemptNumber !== historical.attemptNumber ||
+        acceptance.projectId !== historical.projectId ||
+        acceptance.taskId !== historical.taskId) {
+      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ACCEPTANCE_INVALID" };
+    }
+
+    // Historical proof may accept a non-revoked verify-only key for evidence
+    // created within its recorded verification interval. The live admission
+    // reader deliberately retains the original active-key-only policy.
+    const reservationRow = sql.exec(
+      "SELECT reservation_assertion FROM tenant_directory_registry_admission_reservations " +
+        "WHERE admission_id=? AND tenant_id=?",
+      historical.admissionId, historical.tenantId,
+    ).toArray()[0] ?? null;
+    let publicKeys;
+    let keyStatus;
+    let verifiedLiveAssertion;
+    try {
+      if (!reservationRow || typeof reservationRow.reservation_assertion !== "string") {
+        throw fail("TENANT_DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID", "Stored live Registry reservation assertion is missing.");
+      }
+      publicKeys = JSON.parse(this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS ?? "");
+      keyStatus = JSON.parse(this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS ?? "");
+      const liveKeyStatus = keyStatus[historical.reservationKeyId];
+      if (!liveKeyStatus || liveKeyStatus.status !== "active" || Object.keys(liveKeyStatus).length !== 1) {
+        return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID" };
+      }
+      // This is the live admission policy: re-check with the active-key-only
+      // verifier after the historical proof and current Outbox checks pass.
+      verifiedLiveAssertion = await verifyRegistryAdmissionReservationAssertion(
+        reservationRow.reservation_assertion,
+        publicKeys,
+        keyStatus,
+        {
+          admissionId: historical.admissionId,
+          tenantId: historical.tenantId,
+          projectId: historical.projectId,
+          taskId: historical.taskId,
+          environment: historical.environment,
+          operationId: historical.operationId,
+          outboxId: historical.outboxId,
+          attemptNumber: historical.attemptNumber,
+          registryOperationDigest: historical.registryOperationDigest,
+          registryAcceptanceReceiptDigest: historical.registryAcceptanceReceiptDigest,
+          registryLinkageDigest: historical.registryLinkageDigest,
+          claimRequestId: historical.claimRequestId,
+          claimPrincipal: historical.claimPrincipal,
+          claimGeneration: historical.claimGeneration,
+          claimAssertionJti: historical.claimAssertionJti,
+          claimLeaseUntil: historical.claimLeaseUntil,
+        },
+        historical.reservedAt,
+      );
+    } catch {
+      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID" };
+    }
+    if (verifiedLiveAssertion.jti !== historical.reservationAssertionJti ||
+        verifiedLiveAssertion.keyId !== historical.reservationKeyId) {
+      return { found: true, valid: false, reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID" };
+    }
+    return historical;
+  }
+
 
 
   getRegistryAdmissionReservationContext(input = {}) {

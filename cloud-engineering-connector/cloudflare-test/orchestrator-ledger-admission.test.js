@@ -1790,6 +1790,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         tenantId: fixture.task.tenantId,
         projectId: fixture.task.projectId,
       });
+      console.log("TASK_RECEIPT_V2_DEBUG", JSON.stringify(receipt));
       expect(receipt).toMatchObject({
         found: true,
         valid: true,

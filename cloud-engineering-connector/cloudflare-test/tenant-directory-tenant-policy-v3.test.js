@@ -26,6 +26,27 @@ async function adminAssertion(keySet, operation, tenantId, nowMs, target) {
   });
 }
 
+async function provisionMembership(adapters, keySet, tenantId, membership, now) {
+  const assertion = await createTenantDirectoryAdminAssertion(keySet, "test", {
+    subject: "tenant-directory-provisioner",
+    operation: "upsertMembership",
+    tenantId,
+    projectId: null,
+    nowMs: now,
+    target: membership,
+  });
+  return adapters.provisioningStore.upsertMembership({
+    assertion, tenantId, ...membership, now,
+  });
+}
+
+async function provisionTenantPolicy(adapters, keySet, tenantId, policy, now) {
+  return adapters.provisioningStore.upsertTenantPolicy({
+    assertion: await adminAssertion(keySet, "upsertTenantPolicy", tenantId, now, policy),
+    tenantId, ...policy, now,
+  });
+}
+
 async function sha256(value) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
@@ -61,13 +82,7 @@ describe("Tenant Directory tenant-level policy v3", () => {
       principalId, membershipId: "membership-v3-no-escalation", role: "tenant-member",
       status: "active", expectedVersion: 0,
     };
-    await adapters.provisioningStore.upsertMembership({
-      assertion: await createTenantDirectoryAdminAssertion(keySet, "test", {
-        subject: "tenant-directory-provisioner", operation: "upsertMembership",
-        tenantId, projectId: null, nowMs: now, target: membershipTarget,
-      }),
-      tenantId, ...membershipTarget, now,
-    });
+    await provisionMembership(adapters, keySet, tenantId, membershipTarget, now);
 
     const resourceDigest = await sha256("null");
     const projectTarget = {
@@ -132,23 +147,14 @@ describe("Tenant Directory tenant-level policy v3", () => {
       principalId, membershipId: "membership-v3-membership-revoke", role: "tenant-member",
       status: "active", expectedVersion: 0,
     };
-    await adapters.provisioningStore.upsertMembership({
-      assertion: await createTenantDirectoryAdminAssertion(keySet, "test", {
-        subject: "tenant-directory-provisioner", operation: "upsertMembership",
-        tenantId, projectId: null, nowMs: now, target: membership,
-      }),
-      tenantId, ...membership, now,
-    });
+    await provisionMembership(adapters, keySet, tenantId, membership, now);
 
     const resourceDigest = await sha256("membership-revoke-resource");
     const policy = {
       principalId, action: "project.create", resourceDigest, effect: "allow",
       policyVersion: "tenant-policy-revoke-v1", status: "active", expectedVersion: 0,
     };
-    await adapters.provisioningStore.upsertTenantPolicy({
-      assertion: await adminAssertion(keySet, "upsertTenantPolicy", tenantId, now + 1, policy),
-      tenantId, ...policy, now: now + 1,
-    });
+    await provisionTenantPolicy(adapters, keySet, tenantId, policy, now + 1);
 
     const revoked = await adapters.provisioningStore.revokeMembership({
       assertion: await adminAssertion(keySet, "revokeMembership", tenantId, now + 2, {
@@ -177,13 +183,7 @@ describe("Tenant Directory tenant-level policy v3", () => {
       principalId, membershipId: "membership-v3-membership-suspend", role: "tenant-member",
       status: "active", expectedVersion: 0,
     };
-    await adapters.provisioningStore.upsertMembership({
-      assertion: await createTenantDirectoryAdminAssertion(keySet, "test", {
-        subject: "tenant-directory-provisioner", operation: "upsertMembership",
-        tenantId, projectId: null, nowMs: now, target: membership,
-      }),
-      tenantId, ...membership, now,
-    });
+    await provisionMembership(adapters, keySet, tenantId, membership, now);
 
     const resourceDigest = await sha256("membership-suspend-resource");
     const policy = {
@@ -242,23 +242,14 @@ describe("Tenant Directory tenant-level policy v3", () => {
       principalId, membershipId: "membership-v3-policy-write", role: "tenant-member",
       status: "active", expectedVersion: 0,
     };
-    await adapters.provisioningStore.upsertMembership({
-      assertion: await createTenantDirectoryAdminAssertion(keySet, "test", {
-        subject: "tenant-directory-provisioner", operation: "upsertMembership",
-        tenantId, projectId: null, nowMs: now, target: membership,
-      }),
-      tenantId, ...membership, now,
-    });
+    await provisionMembership(adapters, keySet, tenantId, membership, now);
 
     const resourceDigest = await sha256('{"operation":"create","schema":"mb.resource.v1","type":"project_create_request"}');
     const target = {
       principalId, action: "project.create", resourceDigest, effect: "allow",
       policyVersion: "tenant-policy-v1", status: "active", expectedVersion: 0,
     };
-    const saved = await adapters.provisioningStore.upsertTenantPolicy({
-      assertion: await adminAssertion(keySet, "upsertTenantPolicy", tenantId, now + 1, target),
-      tenantId, ...target, now: now + 1,
-    });
+    const saved = await provisionTenantPolicy(adapters, keySet, tenantId, target, now + 1);
     expect(saved).toMatchObject({
       tenantId, principalId, action: "project.create", resourceDigest,
       effect: "allow", policyVersion: "tenant-policy-v1", version: 1,

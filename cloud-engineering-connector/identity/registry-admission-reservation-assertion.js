@@ -83,12 +83,13 @@ function validateJwk(jwk, privateRequired) {
   ]);
   if (!jwk || typeof jwk !== "object" || Array.isArray(jwk) ||
       Object.keys(jwk).some(key => !knownJwkMembers.has(key)) ||
-      (jwk.alg !== undefined && jwk.alg !== "EdDSA" && jwk.alg !== "Ed25519")) {
+      (jwk.alg !== undefined && jwk.alg !== "EdDSA")) {
     throw reject("REGISTRY_ADMISSION_RESERVATION_KEY_INVALID");
   }
 
-  // Some WebCrypto implementations materialize optional members for other JWK
-  // key types as own properties with value undefined. They are not serialized
+  // RFC 8037 defines "EdDSA" as the JOSE alg identifier for Ed25519 keys.
+  // Some WebCrypto implementations also materialize optional members for other
+  // JWK key types as own properties with value undefined; these are not serialized
   // JWK members and must not make an otherwise exact Ed25519 key fail validation.
   // Remove undefined optional members and alg metadata before importing the key;
   // the algorithm is fixed by the validated OKP/Ed25519 shape below.

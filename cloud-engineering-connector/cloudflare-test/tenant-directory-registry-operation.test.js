@@ -1614,8 +1614,13 @@ describe("TenantDirectory historical Registry admission reservation proof", () =
       reservationKeyId,
       {},
     )).rejects.toMatchObject({ code: "REGISTRY_ADMISSION_RESERVATION_KEY_INVALID" });
+    await expect(createRegistryAdmissionReservationAssertion(
+      { ...privateJwk, alg: "Ed25519" },
+      reservationKeyId,
+      {},
+    )).rejects.toMatchObject({ code: "REGISTRY_ADMISSION_RESERVATION_KEY_INVALID" });
 
-    expect([undefined, "EdDSA", "Ed25519"]).toContain(privateJwk.alg);
+    expect(privateJwk.alg).toBe("EdDSA");
     const reservationClaims = {
       v: 1,
       iss: "platform-admission-directory-signer",

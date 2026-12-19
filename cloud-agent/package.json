@@ -14,7 +14,13 @@
     "check": "node --check src/core.js && node --check src/worker.js && node --check src/budget.js && node --check src/replay-registry.js && node --check test/core.test.js && node --check test/worker.test.js && node --check test/session-capability.test.js && node --check test/runtime.test.js && node --check test/budget.runtime.test.js && node --check test/principal.runtime.test.js && node --check test/replay-registry.runtime.test.js && node --check vitest.config.js"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "1.4.11",
-    "vitest": "4.1.12"
+    "@cloudflare/vitest-plugin": "1.13.0",
+    "vite": "8.3.7",
+    "vitest": "5.0.4",
+    "wrangler": "4.176.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true,
+    "workerd@1.20261216.1": true
   }
 }

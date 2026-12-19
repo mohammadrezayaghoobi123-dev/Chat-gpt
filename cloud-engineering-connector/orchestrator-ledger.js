@@ -99,7 +99,7 @@ function hasExpectedAdmissionKeysetTriggers(sql) {
 
 function hasExpectedValidationReceiptStorage(sql) {
   const normalizeDdl = value => typeof value === "string"
-    ? value.replace(/\\s+/g, " ").trim()
+    ? value.replace(/\s+/g, " ").trim()
     : "";
 
   // The v32 tables and triggers form a trust boundary. Fragment matching

@@ -63,11 +63,10 @@ function json(data, status = 200) {
   });
 }
 
-export class ReplayRegistry extends DurableObject {
-  constructor(ctx, env) {
-    super(ctx, env);
-    this.sql = ctx.storage.sql;
-    this.sql.exec(`
+function initializeReplayRegistryStorage(storage) {
+  const sql = storage.sql;
+  storage.transactionSync(() => {
+    sql.exec(`
       CREATE TABLE IF NOT EXISTS replay_consumptions (
         issuer TEXT NOT NULL,
         workflow_identity TEXT NOT NULL,
@@ -79,19 +78,168 @@ export class ReplayRegistry extends DurableObject {
         PRIMARY KEY (issuer, workflow_identity, repository_id, run_id, run_attempt)
       )
     `);
-    this.sql.exec(`
-      CREATE TABLE IF NOT EXISTS replay_audit_events (
-        event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sql.exec(`
+      CREATE TABLE IF NOT EXISTS replay_audit_summary (
         issuer TEXT NOT NULL,
         workflow_identity TEXT NOT NULL,
         repository_id INTEGER NOT NULL,
         run_id INTEGER NOT NULL,
         run_attempt INTEGER NOT NULL,
-        record_sha256 TEXT NOT NULL,
-        outcome TEXT NOT NULL CHECK (outcome IN ('CONSUMED', 'REPLAY', 'IDENTITY_CONFLICT')),
-        occurred_at TEXT NOT NULL
+        consumed_at TEXT NOT NULL,
+        replay_count INTEGER NOT NULL DEFAULT 0 CHECK (replay_count >= 0),
+        replay_first_at TEXT,
+        replay_last_at TEXT,
+        conflict_count INTEGER NOT NULL DEFAULT 0 CHECK (conflict_count >= 0),
+        conflict_first_at TEXT,
+        conflict_last_at TEXT,
+        last_outcome TEXT NOT NULL CHECK (last_outcome IN ('CONSUMED', 'REPLAY', 'IDENTITY_CONFLICT')),
+        last_event_at TEXT NOT NULL,
+        PRIMARY KEY (issuer, workflow_identity, repository_id, run_id, run_attempt)
       )
     `);
+
+    const legacyExists = sql.exec(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'replay_audit_events'"
+    ).toArray().length > 0;
+    if (!legacyExists) return;
+
+    const existingSummaryRows = sql.exec(
+      "SELECT COUNT(*) AS count FROM replay_audit_summary"
+    ).one().count;
+    if (existingSummaryRows !== 0) {
+      throw new Error("Replay audit migration found a partially populated summary table.");
+    }
+
+    const orphanEvents = sql.exec(`
+      SELECT COUNT(*) AS count
+      FROM replay_audit_events e
+      LEFT JOIN replay_consumptions c
+        ON c.issuer = e.issuer
+       AND c.workflow_identity = e.workflow_identity
+       AND c.repository_id = e.repository_id
+       AND c.run_id = e.run_id
+       AND c.run_attempt = e.run_attempt
+      WHERE c.issuer IS NULL
+    `).one().count;
+    if (orphanEvents !== 0) {
+      throw new Error("Replay audit migration found events without a consumption record.");
+    }
+
+    const invalidConsumedEventGroups = sql.exec(`
+      SELECT COUNT(*) AS count
+      FROM (
+        SELECT issuer, workflow_identity, repository_id, run_id, run_attempt,
+               SUM(CASE WHEN outcome = 'CONSUMED' THEN 1 ELSE 0 END) AS consumed_count
+        FROM replay_audit_events
+        GROUP BY issuer, workflow_identity, repository_id, run_id, run_attempt
+        HAVING consumed_count != 1
+      )
+    `).one().count;
+    if (invalidConsumedEventGroups !== 0) {
+      throw new Error("Replay audit migration found an identity without exactly one CONSUMED event.");
+    }
+
+    const consumptionsWithoutAudit = sql.exec(`
+      SELECT COUNT(*) AS count
+      FROM replay_consumptions c
+      WHERE NOT EXISTS (
+        SELECT 1
+        FROM replay_audit_events e
+        WHERE e.issuer = c.issuer
+          AND e.workflow_identity = c.workflow_identity
+          AND e.repository_id = c.repository_id
+          AND e.run_id = c.run_id
+          AND e.run_attempt = c.run_attempt
+          AND e.outcome = 'CONSUMED'
+      )
+    `).one().count;
+    if (consumptionsWithoutAudit !== 0) {
+      throw new Error("Replay audit migration found consumption records without a CONSUMED event.");
+    }
+
+    const digestMismatches = sql.exec(`
+      SELECT COUNT(*) AS count
+      FROM replay_audit_events e
+      JOIN replay_consumptions c
+        ON c.issuer = e.issuer
+       AND c.workflow_identity = e.workflow_identity
+       AND c.repository_id = e.repository_id
+       AND c.run_id = e.run_id
+       AND c.run_attempt = e.run_attempt
+      WHERE e.outcome = 'CONSUMED'
+        AND e.record_sha256 != c.record_sha256
+    `).one().count;
+    if (digestMismatches !== 0) {
+      throw new Error("Replay audit migration found a CONSUMED digest mismatch.");
+    }
+
+    const legacyIdentityCount = sql.exec(`
+      SELECT COUNT(*) AS count
+      FROM (
+        SELECT issuer, workflow_identity, repository_id, run_id, run_attempt
+        FROM replay_audit_events
+        GROUP BY issuer, workflow_identity, repository_id, run_id, run_attempt
+      )
+    `).one().count;
+
+    sql.exec(`
+      INSERT INTO replay_audit_summary (
+        issuer, workflow_identity, repository_id, run_id, run_attempt, consumed_at,
+        replay_count, replay_first_at, replay_last_at,
+        conflict_count, conflict_first_at, conflict_last_at,
+        last_outcome, last_event_at
+      )
+      SELECT
+        c.issuer,
+        c.workflow_identity,
+        c.repository_id,
+        c.run_id,
+        c.run_attempt,
+        c.consumed_at,
+        SUM(CASE WHEN e.outcome = 'REPLAY' THEN 1 ELSE 0 END),
+        MIN(CASE WHEN e.outcome = 'REPLAY' THEN e.occurred_at END),
+        MAX(CASE WHEN e.outcome = 'REPLAY' THEN e.occurred_at END),
+        SUM(CASE WHEN e.outcome = 'IDENTITY_CONFLICT' THEN 1 ELSE 0 END),
+        MIN(CASE WHEN e.outcome = 'IDENTITY_CONFLICT' THEN e.occurred_at END),
+        MAX(CASE WHEN e.outcome = 'IDENTITY_CONFLICT' THEN e.occurred_at END),
+        (
+          SELECT latest.outcome
+          FROM replay_audit_events latest
+          WHERE latest.issuer = c.issuer
+            AND latest.workflow_identity = c.workflow_identity
+            AND latest.repository_id = c.repository_id
+            AND latest.run_id = c.run_id
+            AND latest.run_attempt = c.run_attempt
+          ORDER BY latest.event_id DESC
+          LIMIT 1
+        ),
+        MAX(e.occurred_at)
+      FROM replay_consumptions c
+      JOIN replay_audit_events e
+        ON e.issuer = c.issuer
+       AND e.workflow_identity = c.workflow_identity
+       AND e.repository_id = c.repository_id
+       AND e.run_id = c.run_id
+       AND e.run_attempt = c.run_attempt
+      GROUP BY c.issuer, c.workflow_identity, c.repository_id, c.run_id, c.run_attempt, c.consumed_at
+    `);
+
+    const migratedSummaryRows = sql.exec(
+      "SELECT COUNT(*) AS count FROM replay_audit_summary"
+    ).one().count;
+    if (migratedSummaryRows !== legacyIdentityCount) {
+      throw new Error("Replay audit migration aggregate count did not reconcile.");
+    }
+
+    sql.exec("DROP TABLE replay_audit_events");
+  });
+}
+
+export class ReplayRegistry extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    initializeReplayRegistryStorage(ctx.storage);
   }
 
   async fetch(request) {
@@ -152,11 +300,55 @@ export class ReplayRegistry extends DurableObject {
         }
 
         this.sql.exec(
-          `INSERT INTO replay_audit_events
-           (issuer, workflow_identity, repository_id, run_id, run_attempt, record_sha256, outcome, occurred_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO replay_audit_summary (
+             issuer, workflow_identity, repository_id, run_id, run_attempt, consumed_at,
+             replay_count, replay_first_at, replay_last_at,
+             conflict_count, conflict_first_at, conflict_last_at,
+             last_outcome, last_event_at
+           )
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (issuer, workflow_identity, repository_id, run_id, run_attempt)
+           DO UPDATE SET
+             replay_count = replay_audit_summary.replay_count + excluded.replay_count,
+             replay_first_at = CASE
+               WHEN excluded.replay_first_at IS NULL THEN replay_audit_summary.replay_first_at
+               WHEN replay_audit_summary.replay_first_at IS NULL
+                 OR excluded.replay_first_at < replay_audit_summary.replay_first_at
+               THEN excluded.replay_first_at
+               ELSE replay_audit_summary.replay_first_at
+             END,
+             replay_last_at = CASE
+               WHEN excluded.replay_last_at IS NULL THEN replay_audit_summary.replay_last_at
+               WHEN replay_audit_summary.replay_last_at IS NULL
+                 OR excluded.replay_last_at > replay_audit_summary.replay_last_at
+               THEN excluded.replay_last_at
+               ELSE replay_audit_summary.replay_last_at
+             END,
+             conflict_count = replay_audit_summary.conflict_count + excluded.conflict_count,
+             conflict_first_at = CASE
+               WHEN excluded.conflict_first_at IS NULL THEN replay_audit_summary.conflict_first_at
+               WHEN replay_audit_summary.conflict_first_at IS NULL
+                 OR excluded.conflict_first_at < replay_audit_summary.conflict_first_at
+               THEN excluded.conflict_first_at
+               ELSE replay_audit_summary.conflict_first_at
+             END,
+             conflict_last_at = CASE
+               WHEN excluded.conflict_last_at IS NULL THEN replay_audit_summary.conflict_last_at
+               WHEN replay_audit_summary.conflict_last_at IS NULL
+                 OR excluded.conflict_last_at > replay_audit_summary.conflict_last_at
+               THEN excluded.conflict_last_at
+               ELSE replay_audit_summary.conflict_last_at
+             END,
+             last_outcome = excluded.last_outcome,
+             last_event_at = excluded.last_event_at`,
           ...identityArgs,
-          parsed.record_sha256,
+          consumedAt,
+          outcome === "REPLAY" ? 1 : 0,
+          outcome === "REPLAY" ? occurredAt : null,
+          outcome === "REPLAY" ? occurredAt : null,
+          outcome === "IDENTITY_CONFLICT" ? 1 : 0,
+          outcome === "IDENTITY_CONFLICT" ? occurredAt : null,
+          outcome === "IDENTITY_CONFLICT" ? occurredAt : null,
           outcome,
           occurredAt
         );

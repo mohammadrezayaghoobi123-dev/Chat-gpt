@@ -75,6 +75,24 @@ test("MCP resource rejects missing and invalid bearer tokens before invoking the
   assert.equal(handlerCalls, 0);
 });
 
+
+test("authorization endpoint remains unavailable until interactive identity is configured", async () => {
+  const provider = createOAuthProvider({
+    issuer: ISSUER,
+    resource: RESOURCE,
+    apiHandler: { async fetch() { throw new Error("resource handler must not run"); } },
+  });
+  const response = await provider.fetch(new Request(
+    ISSUER + "/authorize?response_type=code&client_id=unconfigured-client&code_challenge_method=S256"
+  ), env(), { waitUntil() {} });
+
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.match(await response.text(), /Interactive sign-in is not configured yet/);
+  assert.equal(response.headers.get("location"), null);
+});
+
+
 test("OAuth protocol endpoints fail closed with an explicit unavailable response when OAUTH_KV is absent", async () => {
   const provider = createOAuthProvider({
     issuer: ISSUER,

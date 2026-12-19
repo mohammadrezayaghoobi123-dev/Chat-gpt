@@ -77,9 +77,14 @@ function validateJwk(jwk, privateRequired) {
   const allowedKeys = privateRequired
     ? ["crv", "d", "ext", "key_ops", "kty", "x"]
     : ["crv", "ext", "key_ops", "kty", "x"];
+  const actualKeys = Object.keys(jwk ?? {}).sort((left, right) => left.localeCompare(right, "en"));
+  const expectedKeys = [...allowedKeys].sort((left, right) => left.localeCompare(right, "en"));
+  const expectedKeysWithAlg = [...expectedKeys, "alg"].sort((left, right) => left.localeCompare(right, "en"));
   const expectedOperation = privateRequired ? "sign" : "verify";
   if (!jwk || typeof jwk !== "object" || Array.isArray(jwk) ||
-      Object.keys(jwk).sort((left, right) => left.localeCompare(right, "en")).join(",") !== [...allowedKeys].sort((left, right) => left.localeCompare(right, "en")).join(",") ||
+      (actualKeys.join(",") !== expectedKeys.join(",") &&
+       actualKeys.join(",") !== expectedKeysWithAlg.join(",")) ||
+      (jwk.alg !== undefined && jwk.alg !== "Ed25519") ||
       jwk.kty !== "OKP" || jwk.crv !== "Ed25519" || jwk.ext !== true ||
       !Array.isArray(jwk.key_ops) || jwk.key_ops.length !== 1 || jwk.key_ops[0] !== expectedOperation ||
       typeof jwk.x !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(jwk.x) ||

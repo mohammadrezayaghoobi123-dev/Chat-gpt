@@ -189,8 +189,10 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
     await runInDurableObject(stub, async (_instance, state) => {
       const sql = state.storage.sql;
       sql.exec("DROP TABLE IF EXISTS replay_audit_summary");
+      sql.exec("DROP TABLE IF EXISTS replay_audit_events");
+      sql.exec("DELETE FROM replay_consumptions");
       sql.exec(`
-        CREATE TABLE IF NOT EXISTS replay_audit_events (
+        CREATE TABLE replay_audit_events (
           event_id INTEGER PRIMARY KEY AUTOINCREMENT,
           issuer TEXT NOT NULL,
           workflow_identity TEXT NOT NULL,
@@ -251,8 +253,9 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
     await runInDurableObject(stub, async (_instance, state) => {
       const sql = state.storage.sql;
       sql.exec("DROP TABLE IF EXISTS replay_audit_summary");
+      sql.exec("DROP TABLE IF EXISTS replay_audit_events");
       sql.exec(`
-        CREATE TABLE IF NOT EXISTS replay_audit_events (
+        CREATE TABLE replay_audit_events (
           event_id INTEGER PRIMARY KEY AUTOINCREMENT,
           issuer TEXT NOT NULL,
           workflow_identity TEXT NOT NULL,
@@ -293,7 +296,11 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
         value.record_sha256, "2026-12-19T10:00:00.000Z"
       );
       expect(() => new ReplayRegistry(state, testEnv)).toThrow();
-      expect(sql.exec("SELECT COUNT(*) AS count FROM replay_consumptions").one().count).toBe(1);
+      expect(sql.exec(
+        `SELECT COUNT(*) AS count FROM replay_consumptions
+         WHERE issuer = ? AND workflow_identity = ? AND repository_id = ? AND run_id = ? AND run_attempt = ?`,
+        value.issuer, value.workflow_identity, value.repository_id, value.run_id, value.run_attempt
+      ).one().count).toBe(1);
       expect(sql.exec("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'replay_audit_summary'").one().count).toBe(0);
     });
   });

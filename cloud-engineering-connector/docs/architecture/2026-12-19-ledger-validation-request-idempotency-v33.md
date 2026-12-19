@@ -66,11 +66,12 @@ Do not fabricate missing revisions, infer Registry revision from attempt numbers
 
 ## Verification boundary
 
-PR #746 exact head `7d9db3ce7f48be24b9775341b5ede290707549b2`:
-- Cloud Engineering Connector CI run `50398677151`: success (49 main Cloudflare test files / 485 tests; additional Signer and Scheduler suites 10 tests each; syntax checks and Wrangler dry-runs passed).
-- Full History Secret Scan run `50398677239`: success (10,657 commits; 241 two-parent merges, 240 eligible, zero unsupported/unscanned; Gitleaks reported no leaks).
+PR #746 exact head `5f27c0bc87bcade0f681cd2803e37b1d0c010c98`:
+- Cloud Engineering Connector CI run [`50453859480`](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/actions/runs/50453859480): **SUCCESS**. Test job passed, including dependency advisory audit, test suite, JavaScript syntax, and Wrangler configuration checks.
+- Full History Secret Scan run [`50453859434`](https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/actions/runs/50453859434): **SUCCESS**. Gitleaks PR diff and fetched refs scan plus merge-resolution/history checks passed.
+- Staging post-deploy smoke: **SKIPPED**. No live deployment or runtime behavior is claimed.
 
-These checks establish source-level tests and history-scan status only. They do not establish live Validator, Artifact, Registry, Membership, Scheduler, staging, or Production behavior. Post-deploy staging smoke was skipped.
+Historical checks on earlier heads are not evidence for the current head. These current checks establish source-level test and secret-scan status only. They do not establish live Validator, Artifact, Registry, Membership, Scheduler, staging, or Production behavior.
 
 ## Safety
 

@@ -12,7 +12,7 @@ import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } fro
 import { isReconciliationBlocked } from "./orchestrator-reconciliation-probe.js";
 import { verifyOwnerAssertion } from "./orchestrator-owner-assertion.js";
 import { applyIndexMigration, applyNullableUniqueColumnMigration } from "./sqlite-migration-helpers.js";
-import { admissionTextDigest, decodeTaskAdmissionGrantClaims, normalizeTaskForAdmission, taskAdmissionDigest, taskAdmissionGrantDigest, verifyTaskAdmissionGrant } from "./orchestrator-admission.js";
+import { admissionTextDigest, decodeTaskAdmissionGrantClaims, normalizeTaskForAdmission, taskAdmissionDigest, taskAdmissionGrantDigest, taskAdmissionProofDigest, taskAdmissionRequestDigest, taskAdmissionKeysetFingerprint, verifyTaskAdmissionGrant } from "./orchestrator-admission.js";
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
@@ -26,6 +26,108 @@ const SECRET_FIELD = /(?:secret|token|password|credential|api[_-]?key|private[_-
 
 function fail(message, code = "INVALID_INPUT") {
   return Object.assign(new TypeError(message), { code });
+}
+
+function observeAdmissionKeysetHighWater(sql, keysetVersion, keysetFingerprint, observedAt) {
+  const current = sql.exec(
+    "SELECT keyset_version, keyset_fingerprint FROM orchestrator_admission_keyset_high_water WHERE singleton_id = 1",
+  ).toArray()[0];
+  if (!current) {
+    sql.exec(
+      "INSERT INTO orchestrator_admission_keyset_high_water (singleton_id, keyset_version, keyset_fingerprint, observed_at) VALUES (1, ?, ?, ?)",
+      keysetVersion, keysetFingerprint, observedAt,
+    );
+    return true;
+  }
+  if (keysetVersion < current.keyset_version) return false;
+  if (keysetVersion === current.keyset_version) {
+    return keysetFingerprint === current.keyset_fingerprint;
+  }
+  sql.exec(
+    "UPDATE orchestrator_admission_keyset_high_water SET keyset_version = ?, keyset_fingerprint = ?, observed_at = ? WHERE singleton_id = 1 AND keyset_version < ?",
+    keysetVersion, keysetFingerprint, observedAt, keysetVersion,
+  );
+  const advanced = sql.exec(
+    "SELECT keyset_version, keyset_fingerprint FROM orchestrator_admission_keyset_high_water WHERE singleton_id = 1",
+  ).toArray()[0];
+  return advanced?.keyset_version === keysetVersion &&
+    advanced?.keyset_fingerprint === keysetFingerprint;
+}
+
+
+function hasExpectedAdmissionKeysetTable(sql) {
+  const row = sql.exec(
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_admission_keyset_high_water'",
+  ).toArray()[0];
+  const definition = typeof row?.sql === "string"
+    ? row.sql.replace(/\s+/g, " ").trim().toLowerCase()
+    : "";
+  return definition ===
+    "create table orchestrator_admission_keyset_high_water (" +
+    " singleton_id integer primary key check(singleton_id = 1)," +
+    " keyset_version integer not null check(keyset_version > 0)," +
+    " keyset_fingerprint text not null check(length(keyset_fingerprint) = 64 and keyset_fingerprint not glob '*[^0-9a-f]*')," +
+    " observed_at integer not null check(observed_at > 0)" +
+    " )";
+}
+
+function hasExpectedAdmissionKeysetTriggers(sql) {
+  const expected = new Map([
+    ["orchestrator_admission_keyset_high_water_monotonic",
+      "create trigger orchestrator_admission_keyset_high_water_monotonic before update on orchestrator_admission_keyset_high_water when new.singleton_id != old.singleton_id or new.keyset_version <= old.keyset_version begin select raise(abort, 'admission keyset high-water version must increase'); end"],
+    ["orchestrator_admission_keyset_high_water_no_delete",
+      "create trigger orchestrator_admission_keyset_high_water_no_delete before delete on orchestrator_admission_keyset_high_water begin select raise(abort, 'admission keyset high-water is immutable'); end"],
+    ["orchestrator_admission_keyset_high_water_no_replace",
+      "create trigger orchestrator_admission_keyset_high_water_no_replace before insert on orchestrator_admission_keyset_high_water when exists ( select 1 from orchestrator_admission_keyset_high_water where singleton_id = new.singleton_id ) begin select raise(abort, 'admission keyset high-water cannot be replaced'); end"],
+  ]);
+  const rows = sql.exec(
+    "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'orchestrator_admission_keyset_high_water_monotonic'," +
+      "'orchestrator_admission_keyset_high_water_no_delete'," +
+      "'orchestrator_admission_keyset_high_water_no_replace')",
+  ).toArray();
+  if (rows.length !== expected.size) return false;
+  for (const row of rows) {
+    const expectedSql = expected.get(row.name);
+    const actualSql = typeof row.sql === "string"
+      ? row.sql.replace(/\s+/g, " ").trim().toLowerCase()
+      : "";
+    if (!expectedSql || actualSql !== expectedSql) return false;
+  }
+  return true;
+}
+
+function hasExpectedRegistryClaimIntentNoReplaceTrigger(sql) {
+  const row = sql.exec(
+    "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='orchestrator_registry_claim_attempts_no_replace'",
+  ).toArray()[0];
+  const actual = typeof row?.sql === "string"
+    ? row.sql.replace(/\s+/g, " ").trim().toLowerCase()
+    : "";
+  const expected =
+    "create trigger orchestrator_registry_claim_attempts_no_replace " +
+    "before insert on orchestrator_registry_claim_attempts " +
+    "when exists ( select 1 from orchestrator_registry_claim_attempts as existing " +
+    "where ( existing.claim_request_id = new.claim_request_id or " +
+    "(existing.tenant_id = new.tenant_id and existing.project_id = new.project_id and " +
+    "existing.task_id = new.task_id and existing.environment = new.environment and " +
+    "existing.operation_type = new.operation_type and existing.operation_id = new.operation_id and " +
+    "existing.outbox_id = new.outbox_id and existing.attempt_number = new.attempt_number) ) " +
+    "and ( existing.claim_request_id is not new.claim_request_id or " +
+    "existing.tenant_id is not new.tenant_id or existing.project_id is not new.project_id or " +
+    "existing.task_id is not new.task_id or existing.environment is not new.environment or " +
+    "existing.operation_type is not new.operation_type or " +
+    "existing.scheduler_namespace is not new.scheduler_namespace or " +
+    "existing.operation_id is not new.operation_id or existing.outbox_id is not new.outbox_id or " +
+    "existing.attempt_number is not new.attempt_number or existing.request_digest is not new.request_digest or " +
+    "existing.claim_assertion is not new.claim_assertion or " +
+    "existing.claim_assertion_jti is not new.claim_assertion_jti or existing.lease_ms is not new.lease_ms or " +
+    "existing.status is not new.status or existing.claim_generation is not new.claim_generation or " +
+    "existing.claim_event_id is not new.claim_event_id or existing.lease_until is not new.lease_until or " +
+    "existing.terminal_reason is not new.terminal_reason or existing.created_at is not new.created_at or " +
+    "existing.updated_at is not new.updated_at ) ) " +
+    "begin select raise(abort, 'registry_claim_attempt_immutable'); end";
+  return actual === expected;
 }
 
 function hasExpectedReconciliationIndex(sql) {
@@ -415,6 +517,24 @@ function hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId }) {
     taskId, tenantId, projectId,
   ).toArray()[0]);
 }
+
+function hasRegistryTerminalizationBinding(sql, { taskId, tenantId, projectId }) {
+  const admissionBinding = sql.exec(
+    "SELECT registry_linkage_digest FROM orchestrator_task_admission_receipts " +
+    "WHERE task_id=? AND tenant_id=? AND project_id=?",
+    taskId, tenantId, projectId,
+  ).toArray()[0] ?? null;
+  const registryClaimAttempt = sql.exec(
+    "SELECT 1 AS present FROM orchestrator_registry_claim_attempts " +
+    "WHERE task_id=? AND tenant_id=? AND project_id=? LIMIT 1",
+    taskId, tenantId, projectId,
+  ).toArray()[0] ?? null;
+  return Boolean(
+    (admissionBinding?.registry_linkage_digest !== null &&
+      admissionBinding?.registry_linkage_digest !== undefined) ||
+    registryClaimAttempt !== null
+  );
+}
 function taskAdmissionReceiptFromRow(row) {
   if (!row) return null;
   return {
@@ -435,6 +555,9 @@ function taskAdmissionReceiptFromRow(row) {
     policyRuleVersion: row.policy_rule_version,
     policyRuleResourceDigest: row.policy_rule_resource_digest,
     policyDecisionId: row.policy_decision_id,
+    ...(row.registry_linkage_digest
+      ? { registryLinkageDigest: row.registry_linkage_digest }
+      : {}),
     issuedAt: row.issued_at,
     expiresAt: row.expires_at,
     keyId: row.key_id,
@@ -1908,6 +2031,224 @@ export class OrchestratorLedger extends DurableObject {
       }
 
     });
+
+    // Schema v29: persist the highest trusted Platform Admission keyset
+    // version and its canonical fingerprint. A version cannot move backward,
+    // and a fingerprint cannot change without a version increase.
+    this.ctx.storage.transactionSync(() => {
+      const highWaterMigrationApplied = sql.exec(
+        "SELECT 1 FROM orchestrator_schema_migrations WHERE version = 29",
+      ).toArray().length > 0;
+      const highWaterTableExists = sql.exec(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='orchestrator_admission_keyset_high_water'",
+      ).toArray().length > 0;
+      if (highWaterMigrationApplied && !highWaterTableExists) {
+        throw fail(
+          "Ledger schema version 29 is recorded but its durable Admission keyset high-water table is missing.",
+          "LEDGER_SCHEMA_CORRUPT",
+        );
+      }
+      sql.exec(`
+        CREATE TABLE IF NOT EXISTS orchestrator_admission_keyset_high_water (
+          singleton_id INTEGER PRIMARY KEY CHECK(singleton_id = 1),
+          keyset_version INTEGER NOT NULL CHECK(keyset_version > 0),
+          keyset_fingerprint TEXT NOT NULL CHECK(length(keyset_fingerprint) = 64 AND keyset_fingerprint NOT GLOB '*[^0-9a-f]*'),
+          observed_at INTEGER NOT NULL CHECK(observed_at > 0)
+        )
+      `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_admission_keyset_high_water_monotonic
+        BEFORE UPDATE ON orchestrator_admission_keyset_high_water
+        WHEN NEW.singleton_id != OLD.singleton_id OR NEW.keyset_version <= OLD.keyset_version
+        BEGIN
+          SELECT RAISE(ABORT, 'admission keyset high-water version must increase');
+        END
+      `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_admission_keyset_high_water_no_delete
+        BEFORE DELETE ON orchestrator_admission_keyset_high_water
+        BEGIN
+          SELECT RAISE(ABORT, 'admission keyset high-water is immutable');
+        END
+      `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_admission_keyset_high_water_no_replace
+        BEFORE INSERT ON orchestrator_admission_keyset_high_water
+        WHEN EXISTS (
+          SELECT 1 FROM orchestrator_admission_keyset_high_water
+          WHERE singleton_id = NEW.singleton_id
+        )
+        BEGIN
+          SELECT RAISE(ABORT, 'admission keyset high-water cannot be replaced');
+        END
+      `);
+      sql.exec(
+        "INSERT OR IGNORE INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (29, ?, ?)",
+        Date.now(),
+        "Persist monotonic Platform Admission keyset version and canonical keyset fingerprint",
+      );
+      const highWaterColumns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_admission_keyset_high_water)")
+          .toArray().map(column => column.name),
+      );
+      if (!["singleton_id", "keyset_version", "keyset_fingerprint", "observed_at"]
+        .every(column => highWaterColumns.has(column)) ||
+          !hasExpectedAdmissionKeysetTable(sql) || !hasExpectedAdmissionKeysetTriggers(sql)) {
+        throw fail("Ledger schema version 29 requires durable monotonic Admission keyset controls.", "LEDGER_SCHEMA_CORRUPT");
+      }
+    });
+
+    // Schema v30: persist Registry Outbox claim intent before the Directory RPC.
+    // This is distinct from v20 execution-start intent: it exists before Task creation.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT 1 FROM orchestrator_schema_migrations WHERE version = 30",
+      ).toArray().length > 0;
+      const tableExists = sql.exec(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='orchestrator_registry_claim_attempts'",
+      ).toArray().length > 0;
+      if (applied && !tableExists) {
+        throw fail("Ledger schema version 30 is recorded but Registry claim intent storage is missing.", "LEDGER_SCHEMA_CORRUPT");
+      }
+      sql.exec(`
+        CREATE TABLE IF NOT EXISTS orchestrator_registry_claim_attempts (
+          claim_request_id TEXT PRIMARY KEY,
+          tenant_id TEXT NOT NULL,
+          project_id TEXT NOT NULL,
+          task_id TEXT NOT NULL,
+          environment TEXT NOT NULL CHECK(environment IN ('staging','production')),
+          operation_type TEXT NOT NULL CHECK(operation_type = 'execution_start'),
+          scheduler_namespace TEXT NOT NULL,
+          operation_id TEXT NOT NULL,
+          outbox_id TEXT NOT NULL,
+          attempt_number INTEGER NOT NULL CHECK(attempt_number BETWEEN 1 AND 8),
+          request_digest TEXT NOT NULL CHECK(length(request_digest) = 64 AND request_digest NOT GLOB '*[^0-9a-f]*'),
+          claim_assertion TEXT NOT NULL CHECK(length(claim_assertion) BETWEEN 1 AND 4096),
+          claim_assertion_jti TEXT NOT NULL,
+          lease_ms INTEGER NOT NULL CHECK(lease_ms BETWEEN 1000 AND 300000),
+          status TEXT NOT NULL CHECK(status IN ('PREPARED','CLAIMED','RECONCILIATION_REQUIRED','REJECTED')),
+          claim_generation INTEGER CHECK(claim_generation IS NULL OR claim_generation > 0),
+          claim_event_id TEXT,
+          lease_until INTEGER CHECK(lease_until IS NULL OR lease_until > 0),
+          terminal_reason TEXT,
+          created_at INTEGER NOT NULL CHECK(created_at > 0),
+          updated_at INTEGER NOT NULL CHECK(updated_at >= created_at),
+          UNIQUE(tenant_id, project_id, task_id, environment, operation_type, operation_id, outbox_id, attempt_number)
+        )
+      `);
+      sql.exec(
+        "CREATE INDEX IF NOT EXISTS orchestrator_registry_claim_attempts_by_task " +
+        "ON orchestrator_registry_claim_attempts(tenant_id, project_id, task_id, status, created_at)",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS orchestrator_registry_claim_attempts_transition_guard " +
+        "BEFORE UPDATE ON orchestrator_registry_claim_attempts " +
+        "WHEN OLD.status <> 'PREPARED' OR NEW.status NOT IN ('CLAIMED','RECONCILIATION_REQUIRED','REJECTED') OR " +
+        "NEW.claim_request_id IS NOT OLD.claim_request_id OR NEW.tenant_id IS NOT OLD.tenant_id OR " +
+        "NEW.project_id IS NOT OLD.project_id OR NEW.task_id IS NOT OLD.task_id OR " +
+        "NEW.environment IS NOT OLD.environment OR NEW.operation_type IS NOT OLD.operation_type OR " +
+        "NEW.scheduler_namespace IS NOT OLD.scheduler_namespace OR NEW.operation_id IS NOT OLD.operation_id OR " +
+        "NEW.outbox_id IS NOT OLD.outbox_id OR NEW.attempt_number IS NOT OLD.attempt_number OR " +
+        "NEW.request_digest IS NOT OLD.request_digest OR NEW.claim_assertion IS NOT OLD.claim_assertion OR " +
+        "NEW.claim_assertion_jti IS NOT OLD.claim_assertion_jti OR NEW.lease_ms IS NOT OLD.lease_ms OR " +
+        "NEW.created_at IS NOT OLD.created_at OR NEW.updated_at < OLD.updated_at OR " +
+        "(NEW.status = 'CLAIMED' AND (NEW.claim_generation IS NULL OR NEW.claim_event_id IS NULL OR NEW.lease_until IS NULL OR NEW.terminal_reason IS NOT NULL)) OR " +
+        "(NEW.status <> 'CLAIMED' AND (NEW.claim_generation IS NOT NULL OR NEW.claim_event_id IS NOT NULL OR NEW.lease_until IS NOT NULL)) OR " +
+        "(NEW.status = 'RECONCILIATION_REQUIRED' AND NEW.terminal_reason IS NULL) OR " +
+        "(NEW.status = 'REJECTED' AND NEW.terminal_reason IS NULL) " +
+        "BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_ATTEMPT_TRANSITION_INVALID'); END",
+      );
+      sql.exec(
+        "CREATE TRIGGER IF NOT EXISTS orchestrator_registry_claim_attempts_no_delete " +
+        "BEFORE DELETE ON orchestrator_registry_claim_attempts " +
+        "BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_ATTEMPT_IMMUTABLE'); END",
+      );
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_registry_claim_attempts_no_replace
+        BEFORE INSERT ON orchestrator_registry_claim_attempts
+        WHEN EXISTS (
+          SELECT 1 FROM orchestrator_registry_claim_attempts AS existing
+          WHERE (
+            existing.claim_request_id = NEW.claim_request_id OR
+            (existing.tenant_id = NEW.tenant_id AND existing.project_id = NEW.project_id AND
+             existing.task_id = NEW.task_id AND existing.environment = NEW.environment AND
+             existing.operation_type = NEW.operation_type AND existing.operation_id = NEW.operation_id AND
+             existing.outbox_id = NEW.outbox_id AND existing.attempt_number = NEW.attempt_number)
+          )
+          AND (
+            existing.claim_request_id IS NOT NEW.claim_request_id OR
+            existing.tenant_id IS NOT NEW.tenant_id OR existing.project_id IS NOT NEW.project_id OR
+            existing.task_id IS NOT NEW.task_id OR existing.environment IS NOT NEW.environment OR
+            existing.operation_type IS NOT NEW.operation_type OR
+            existing.scheduler_namespace IS NOT NEW.scheduler_namespace OR
+            existing.operation_id IS NOT NEW.operation_id OR existing.outbox_id IS NOT NEW.outbox_id OR
+            existing.attempt_number IS NOT NEW.attempt_number OR existing.request_digest IS NOT NEW.request_digest OR
+            existing.claim_assertion IS NOT NEW.claim_assertion OR
+            existing.claim_assertion_jti IS NOT NEW.claim_assertion_jti OR existing.lease_ms IS NOT NEW.lease_ms OR
+            existing.status IS NOT NEW.status OR existing.claim_generation IS NOT NEW.claim_generation OR
+            existing.claim_event_id IS NOT NEW.claim_event_id OR existing.lease_until IS NOT NEW.lease_until OR
+            existing.terminal_reason IS NOT NEW.terminal_reason OR existing.created_at IS NOT NEW.created_at OR
+            existing.updated_at IS NOT NEW.updated_at
+          )
+        )
+        BEGIN SELECT RAISE(ABORT, 'REGISTRY_CLAIM_ATTEMPT_IMMUTABLE'); END
+      `);
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (30, ?, ?)",
+          Date.now(),
+          "Persist pre-admission Registry Outbox claim intent and exact signed assertion for eviction-safe replay",
+        );
+      }
+    });
+    const registryClaimTable = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_registry_claim_attempts'",
+    ).toArray();
+    const registryClaimTriggers = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'orchestrator_registry_claim_attempts_transition_guard','orchestrator_registry_claim_attempts_no_delete','orchestrator_registry_claim_attempts_no_replace')",
+    ).toArray();
+    const registryClaimIndexes = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='index' AND name='orchestrator_registry_claim_attempts_by_task'",
+    ).toArray();
+    if (registryClaimTable.length !== 1 || registryClaimTriggers.length !== 3 || !hasExpectedRegistryClaimIntentNoReplaceTrigger(sql) || registryClaimIndexes.length !== 1) {
+      throw fail("Schema version 30 requires durable append-only Registry claim intents.", "LEDGER_SCHEMA_CORRUPT");
+    }
+
+    // Schema v31: bind an optional Registry linkage digest into the immutable
+    // Task Admission Receipt. NULL preserves the exact base-admission contract.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT 1 FROM orchestrator_schema_migrations WHERE version = 31",
+      ).toArray().length > 0;
+      const columns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)")
+          .toArray().map(row => row.name),
+      );
+      if (!columns.has("registry_linkage_digest")) {
+        if (applied) {
+          throw fail("Ledger schema version 31 is recorded but Registry linkage receipt storage is missing.", "LEDGER_SCHEMA_CORRUPT");
+        }
+        sql.exec(
+          "ALTER TABLE orchestrator_task_admission_receipts ADD COLUMN registry_linkage_digest TEXT " +
+          "CHECK(registry_linkage_digest IS NULL OR (length(registry_linkage_digest) = 64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*'))",
+        );
+      }
+      if (!applied) {
+        sql.exec(
+          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (31, ?, ?)",
+          Date.now(),
+          "Bind optional Registry linkage digest into immutable Task Admission Receipt and task.admitted evidence",
+        );
+      }
+    });
+    const admissionReceiptColumns = new Set(
+      sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)")
+        .toArray().map(row => row.name),
+    );
+    if (!admissionReceiptColumns.has("registry_linkage_digest")) {
+      throw fail("Schema version 31 requires Registry linkage digest in immutable Admission Receipts.", "LEDGER_SCHEMA_CORRUPT");
+    }
   }
 
   ping() {
@@ -1933,8 +2274,28 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_membership_authorization_fences",
       "orchestrator_membership_revocation_receipts",
       "orchestrator_lease_renewal_receipts",
+      "orchestrator_admission_keyset_high_water",
+      "orchestrator_registry_claim_attempts",
     ].every(name => tableNames.has(name));
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
+    const registryClaimTriggers = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'orchestrator_registry_claim_attempts_transition_guard','orchestrator_registry_claim_attempts_no_delete','orchestrator_registry_claim_attempts_no_replace')",
+    ).toArray();
+    const registryClaimIndexes = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='index' AND name='orchestrator_registry_claim_attempts_by_task'",
+    ).toArray();
+    const registryClaimIntentIntegrity =
+      tableNames.has("orchestrator_registry_claim_attempts") &&
+      registryClaimTriggers.length === 3 && hasExpectedRegistryClaimIntentNoReplaceTrigger(sql) && registryClaimIndexes.length === 1;
+    const admissionReceiptTableSql = sql.exec(
+      "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts'",
+    ).toArray()[0]?.sql ?? "";
+    const admissionReceiptLinkageIntegrity = admissionReceiptTableSql.includes(
+      "registry_linkage_digest TEXT CHECK(registry_linkage_digest IS NULL OR (length(registry_linkage_digest) = 64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*'))",
+    );
+    const admissionKeysetIntegrity =
+      hasExpectedAdmissionKeysetTable(sql) && hasExpectedAdmissionKeysetTriggers(sql);
     const membershipFenceTriggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
         "'orchestrator_membership_authorization_fences_no_delete'," +
@@ -1975,12 +2336,13 @@ export class OrchestratorLedger extends DurableObject {
     ].every(column => completionReceiptColumns.has(column));
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk &&
-        completionReviewChallengeNonce && completionReviewReceipts && membershipFenceIntegrity &&
-        leaseRenewalReceiptIntegrity && provisionalCompletionAuthorizationIntegrity &&
-        reviewerProvenanceIntegrity,
-      schemaVersion: 28,
+        registryClaimIntentIntegrity && admissionReceiptLinkageIntegrity && admissionKeysetIntegrity && completionReviewChallengeNonce && completionReviewReceipts &&
+        membershipFenceIntegrity && leaseRenewalReceiptIntegrity &&
+        provisionalCompletionAuthorizationIntegrity && reviewerProvenanceIntegrity,
+      schemaVersion: 31,
       storage: {
         requiredTables: requiredTablesOk,
+        admissionReceiptLinkageIntegrity,
         completionReviewLeases,
         completionReviewReceipts,
         provisionalCompletionAuthorizationIntegrity,
@@ -1992,6 +2354,9 @@ export class OrchestratorLedger extends DurableObject {
         leaseRenewalReceiptIntegrity,
         completionReviewChallengeNonce,
         reconciliationIndex: reconciliationIndexOk,
+        admissionKeysetIntegrity,
+        registryClaimIntentStorage: tableNames.has("orchestrator_registry_claim_attempts"),
+        registryClaimIntentIntegrity,
       },
     };
   }
@@ -2332,7 +2697,8 @@ export class OrchestratorLedger extends DurableObject {
   }
 
   async createTask({
-    task, idempotencyKey, inputHash, now, workerId, workerAssertion, admissionGrant,
+    task, idempotencyKey, inputHash, now, workerId, workerAssertion,
+    schedulerAssertion, directoryReceipt, admissionGrant,
   } = {}) {
     if (!task || !hasTenantProjectScope(task.tenantId, task.projectId)) {
       return { created: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };
@@ -2371,12 +2737,85 @@ export class OrchestratorLedger extends DurableObject {
     try {
       const decoded = decodeTaskAdmissionGrantClaims(admissionGrant);
       admissionKeyId = decoded.keyId;
+      if (typeof schedulerAssertion !== "string" || typeof directoryReceipt !== "string") {
+        throw fail(
+          "Scheduler Assertion and TenantDirectory Policy Receipt are required at the Ledger boundary.",
+          "TASK_ADMISSION_INVALID",
+        );
+      }
+      const schedulerAssertionDigest = await taskAdmissionProofDigest(schedulerAssertion);
+      const directoryReceiptDigest = await taskAdmissionProofDigest(directoryReceipt);
+      if (schedulerAssertionDigest !== decoded.claims.schedulerAssertionDigest ||
+          directoryReceiptDigest !== decoded.claims.directoryReceiptDigest) {
+        throw fail(
+          "Presented admission proof bytes do not match the Platform Grant proof digests.",
+          "TASK_ADMISSION_INVALID",
+        );
+      }
       taskDigest = await taskAdmissionDigest(normalizedTask);
       idempotencyKeyDigest = await admissionTextDigest(idempotencyKey);
       grantDigest = await taskAdmissionGrantDigest(admissionGrant);
       preflightNowMs = Date.now();
+      const requestDigest = await taskAdmissionRequestDigest({
+        principalId: decoded.claims.sub,
+        tenantId: normalizedTask.tenantId,
+        projectId: normalizedTask.projectId,
+        taskId: normalizedTask.taskId,
+        taskDigest,
+        action: decoded.claims.action,
+        resourceDigest: decoded.claims.resourceDigest,
+        idempotencyKeyDigest,
+        inputHash,
+        admissionId: decoded.claims.admissionId,
+        ...(decoded.claims.registryLinkageDigest !== undefined
+          ? { registryLinkageDigest: decoded.claims.registryLinkageDigest }
+          : {}),
+      });
+      if (requestDigest !== decoded.claims.requestDigest) throw fail(
+        "Task Admission request digest does not match the canonical Ledger request.",
+        "TASK_ADMISSION_INVALID",
+      );
+      const admissionKeysetPolicyText = this.env?.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY;
+      if (typeof admissionKeysetPolicyText !== "string" ||
+          admissionKeysetPolicyText.length < 2 ||
+          admissionKeysetPolicyText.length > 8192) {
+        throw fail(
+          "Trusted Platform Admission keyset policy is required at the Ledger boundary.",
+          "TASK_ADMISSION_INVALID",
+        );
+      }
+      let admissionKeysetPolicy;
+      try {
+        admissionKeysetPolicy = JSON.parse(admissionKeysetPolicyText);
+      } catch {
+        throw fail(
+          "Trusted Platform Admission keyset policy is malformed.",
+          "TASK_ADMISSION_INVALID",
+        );
+      }
+      if (!admissionKeysetPolicy || typeof admissionKeysetPolicy !== "object" ||
+          Array.isArray(admissionKeysetPolicy) ||
+          Object.keys(admissionKeysetPolicy).length !== 2 ||
+          !Object.prototype.hasOwnProperty.call(admissionKeysetPolicy, "keyStatusSet") ||
+          !Object.prototype.hasOwnProperty.call(admissionKeysetPolicy, "keysetVersion") ||
+          !Number.isSafeInteger(admissionKeysetPolicy.keysetVersion) ||
+          admissionKeysetPolicy.keysetVersion < 1 ||
+          !admissionKeysetPolicy.keyStatusSet ||
+          typeof admissionKeysetPolicy.keyStatusSet !== "object" ||
+          Array.isArray(admissionKeysetPolicy.keyStatusSet)) {
+        throw fail(
+          "Trusted Platform Admission keyset policy is incomplete.",
+          "TASK_ADMISSION_INVALID",
+        );
+      }
+      const admissionPublicKeySet = this.env?.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS;
+      const admissionKeysetFingerprint = await taskAdmissionKeysetFingerprint(
+        admissionPublicKeySet,
+        admissionKeysetPolicy.keyStatusSet,
+        preflightNowMs,
+      );
       verifiedAdmission = await verifyTaskAdmissionGrant(
-        this.env?.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS,
+        admissionPublicKeySet,
         admissionGrant,
         {
           principalId: decoded.claims.sub,
@@ -2395,12 +2834,37 @@ export class OrchestratorLedger extends DurableObject {
           policyRuleResourceDigest: decoded.claims.policyRuleResourceDigest,
           policyDecisionId: decoded.claims.policyDecisionId,
           admissionId: decoded.claims.admissionId,
+          ...(decoded.claims.registryLinkageDigest !== undefined
+            ? { registryLinkageDigest: decoded.claims.registryLinkageDigest }
+            : {}),
+          requestDigest,
+          schedulerAssertionDigest,
+          directoryReceiptDigest,
+          signerKeysetVersion: decoded.claims.signerKeysetVersion,
           jti: decoded.claims.jti,
           issuedAt: decoded.claims.iat,
           expiresAt: decoded.claims.exp,
           nowMs: preflightNowMs,
         },
+        admissionKeysetPolicy,
       );
+      // Advance durable trust state only after the Grant's signature and all
+      // caller-bound claims have been verified. Invalid bearer material must
+      // never mutate the trusted keyset high-water mark.
+      const keysetObserved = this.ctx.storage.transactionSync(() =>
+        observeAdmissionKeysetHighWater(
+          this.ctx.storage.sql,
+          admissionKeysetPolicy.keysetVersion,
+          admissionKeysetFingerprint,
+          preflightNowMs,
+        ),
+      );
+      if (!keysetObserved) {
+        throw fail(
+          "Trusted Platform Admission keyset version rollback or same-version fingerprint change detected.",
+          "TASK_ADMISSION_INVALID",
+        );
+      }
     } catch {
       return { created: false, reason: "TASK_ADMISSION_INVALID" };
     }
@@ -2476,7 +2940,8 @@ export class OrchestratorLedger extends DurableObject {
             receiptRow.idempotency_key_digest !== idempotencyKeyDigest ||
             receiptRow.input_hash !== inputHash ||
             receiptRow.admission_id !== verifiedAdmission.admissionId ||
-            receiptRow.jti !== verifiedAdmission.jti) {
+            receiptRow.jti !== verifiedAdmission.jti ||
+            receiptRow.registry_linkage_digest !== (verifiedAdmission.registryLinkageDigest ?? null)) {
           return { created: false, conflict: true, reason: "TASK_ADMISSION_RECEIPT_MISMATCH" };
         }
         const outboxIdempotencyKey = tenantProjectIdempotencyKey(
@@ -2527,8 +2992,8 @@ export class OrchestratorLedger extends DurableObject {
           "admission_id, jti, task_id, tenant_id, project_id, principal_id, action, resource_digest, task_digest, " +
           "idempotency_key_digest, input_hash, membership_id, membership_version, " +
           "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
-          "issued_at, expires_at, key_id, grant_digest, created_at" +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "issued_at, expires_at, key_id, grant_digest, registry_linkage_digest, created_at" +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         verifiedAdmission.admissionId, verifiedAdmission.jti, normalizedTask.taskId,
         normalizedTask.tenantId, normalizedTask.projectId, verifiedAdmission.sub,
         verifiedAdmission.action, verifiedAdmission.resourceDigest, taskDigest,
@@ -2536,7 +3001,7 @@ export class OrchestratorLedger extends DurableObject {
         verifiedAdmission.membershipVersion, verifiedAdmission.policyScopeEpoch,
         verifiedAdmission.policyRuleVersion, verifiedAdmission.policyRuleResourceDigest,
         verifiedAdmission.policyDecisionId, verifiedAdmission.iat, verifiedAdmission.exp,
-        admissionKeyId, grantDigest, consumedNowMs,
+        admissionKeyId, grantDigest, verifiedAdmission.registryLinkageDigest ?? null, consumedNowMs,
       );
       // The task becomes claimable only after its immutable Receipt exists.
       syncClaimCandidateInTransaction(sql, normalizedTask.taskId);
@@ -2566,6 +3031,9 @@ export class OrchestratorLedger extends DurableObject {
           policyRuleVersion: verifiedAdmission.policyRuleVersion,
           policyRuleResourceDigest: verifiedAdmission.policyRuleResourceDigest,
           policyDecisionId: verifiedAdmission.policyDecisionId,
+          ...(verifiedAdmission.registryLinkageDigest !== undefined
+            ? { registryLinkageDigest: verifiedAdmission.registryLinkageDigest }
+            : {}),
           grantDigest,
         },
       });
@@ -3422,6 +3890,18 @@ export class OrchestratorLedger extends DurableObject {
       if (consumedNowMs === null) {
         return { submitted: false, reason: "AUTHENTICATED_REVIEWER_REQUIRED" };
       }
+      // A completion-review vote is not, by itself, the independent Terminal
+      // Attestation required to release a Registry-bound Task. Consume the
+      // one-time Reviewer JTI, but preserve Task, review request, and Lease
+      // until the dedicated terminalization transaction can verify that proof.
+      if (taskChanged && isTerminalTaskState(nextState) &&
+          hasRegistryTerminalizationBinding(sql, {
+            taskId: request.task_id,
+            tenantId: request.tenant_id,
+            projectId: request.project_id,
+          })) {
+        return { submitted: false, reason: "REGISTRY_TERMINALIZATION_NOT_READY" };
+      }
       normalizedOutboxInput.now = consumedNowMs;
 
       sql.exec(
@@ -3952,6 +4432,17 @@ export class OrchestratorLedger extends DurableObject {
         return { updated: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
       now = consumedNowMs;
+      // Registry-bound Tasks cannot become terminal through the ordinary
+      // worker transition path. The current Ledger receipt is reconstructed
+      // from Task/Admission/Review rows and is not an immutable, signed
+      // Terminal Receipt backed by an independent Terminal Attestation.
+      // Keep the execution Lease fenced until the dedicated terminalization
+      // transaction verifies that proof and commits its receipt/outbox atomically.
+      if (isTerminalTaskState(nextState) &&
+          hasRegistryTerminalizationBinding(sql, { taskId, tenantId, projectId })) {
+        return { updated: false, reason: "REGISTRY_TERMINALIZATION_NOT_READY" };
+      }
+
       // REVIEW_PENDING is a privileged execution-to-review handoff, not an
       // ordinary executor transition. Until the dedicated Ledger-owned
       // beginCompletionReview transaction exists, fail closed after consuming
@@ -3962,6 +4453,12 @@ export class OrchestratorLedger extends DurableObject {
       }
       if (outboxRejectionReason) {
         return { updated: false, reason: outboxRejectionReason };
+      }
+      // A worker-supplied evidence digest is not an authoritative artifact
+      // verification receipt. No Ledger-owned Artifact Verifier receipt store
+      // or verifier API is available yet, so fail closed and retain the Lease.
+      if (nextState === "VERIFYING") {
+        return { updated: false, reason: "ARTIFACT_VERIFICATION_UNAVAILABLE" };
       }
       let next;
       let nextTaskJson;
@@ -4112,6 +4609,316 @@ export class OrchestratorLedger extends DurableObject {
       );
       return { accepted: true, messageId, taskId };
     });
+  }
+
+  async prepareRegistryClaimForAdmission({ tenantId, projectId, taskId, schedulerAssertion } = {}) {
+    if (!hasTenantProjectScope(tenantId, projectId)) {
+      return { registryRequired: false, claimed: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };
+    }
+    try {
+      identifier(taskId, "taskId");
+    } catch {
+      return { registryRequired: false, claimed: false, reason: "INVALID_TASK_SCOPE" };
+    }
+    const environment = this.env?.TENANT_DIRECTORY_ENVIRONMENT;
+    if (!(environment === "staging" || environment === "production")) {
+      return { registryRequired: true, claimed: false, reason: "REGISTRY_ENVIRONMENT_NOT_CONFIGURED" };
+    }
+
+    const trustedNowMs = Date.now();
+    try {
+      await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, schedulerAssertion, {
+        subject: "orchestrator-scheduler",
+        role: "agent",
+        operation: "prepareRegistryClaimForAdmission",
+        tenantId,
+        projectId,
+        taskId,
+        nowMs: trustedNowMs,
+      });
+    } catch {
+      return { registryRequired: true, claimed: false, reason: "AUTHENTICATED_SCHEDULER_REQUIRED" };
+    }
+
+    let directoryAdapters;
+    let discovery;
+    try {
+      directoryAdapters = createTenantDirectoryAdapters(this.env?.TENANT_DIRECTORY, tenantId);
+      discovery = await directoryAdapters.registryAdmissionStore.discoverUniqueActiveOperation({
+        tenantId, projectId, taskId, environment, operationType: "execution_start",
+      });
+    } catch {
+      return { registryRequired: true, claimed: false, reason: "REGISTRY_DISCOVERY_AUTHORITY_UNAVAILABLE" };
+    }
+    if (discovery?.found !== true && discovery?.ambiguous !== true) {
+      if (discovery?.reason === "DIRECTORY_ACTIVE_OPERATION_NOT_FOUND") {
+        return { registryRequired: false, claimed: false, reason: "REGISTRY_OPERATION_NOT_REQUIRED" };
+      }
+      return { registryRequired: true, claimed: false, reason: discovery?.reason ?? "REGISTRY_DISCOVERY_INVALID" };
+    }
+    if (discovery?.found !== true || discovery?.valid !== true ||
+        discovery.tenantId !== tenantId || discovery.projectId !== projectId ||
+        discovery.taskId !== taskId || discovery.environment !== environment ||
+        discovery.operationType !== "execution_start" ||
+        typeof discovery.schedulerNamespace !== "string" || !IDENTIFIER.test(discovery.schedulerNamespace) ||
+        typeof discovery.operationId !== "string" || !IDENTIFIER.test(discovery.operationId) ||
+        typeof discovery.outboxId !== "string" || !IDENTIFIER.test(discovery.outboxId) ||
+        !Number.isSafeInteger(discovery.attemptNumber) || discovery.attemptNumber < 1 || discovery.attemptNumber > 8 ||
+        !SHA256.test(discovery.requestDigest ?? "") ||
+        typeof discovery.acceptanceId !== "string" || discovery.acceptanceId.length < 1 ||
+        !["READY", "LEASED"].includes(discovery.outboxState)) {
+      return {
+        registryRequired: true,
+        claimed: false,
+        reason: discovery?.ambiguous ? "REGISTRY_OPERATION_AMBIGUOUS" : "REGISTRY_DISCOVERY_EVIDENCE_INVALID",
+      };
+    }
+
+    const leaseMs = 30_000;
+    const claimRequestId = "rcl-" + await sha256Canonical({
+      version: 1, tenantId, projectId, taskId, environment,
+      operationType: discovery.operationType,
+      schedulerNamespace: discovery.schedulerNamespace,
+      operationId: discovery.operationId,
+      outboxId: discovery.outboxId,
+      attemptNumber: discovery.attemptNumber,
+      requestDigest: discovery.requestDigest,
+    });
+    const sql = this.ctx.storage.sql;
+    const scope = {
+      tenantId, projectId, taskId, environment,
+      operationType: discovery.operationType,
+      schedulerNamespace: discovery.schedulerNamespace,
+      operationId: discovery.operationId,
+      outboxId: discovery.outboxId,
+      attemptNumber: discovery.attemptNumber,
+      requestDigest: discovery.requestDigest,
+    };
+
+    let existing = this.ctx.storage.transactionSync(() => sql.exec(
+      "SELECT * FROM orchestrator_registry_claim_attempts WHERE tenant_id=? AND project_id=? AND task_id=? " +
+      "AND environment=? AND operation_type=? AND operation_id=? AND outbox_id=? AND attempt_number=?",
+      tenantId, projectId, taskId, environment, discovery.operationType,
+      discovery.operationId, discovery.outboxId, discovery.attemptNumber,
+    ).toArray()[0] ?? null);
+
+    if (existing && (
+      existing.claim_request_id !== claimRequestId ||
+      existing.scheduler_namespace !== discovery.schedulerNamespace ||
+      existing.request_digest !== discovery.requestDigest
+    )) {
+      return { registryRequired: true, claimed: false, reason: "REGISTRY_CLAIM_INTENT_CONFLICT" };
+    }
+
+    if (!existing) {
+      let claimAssertion;
+      let verifiedClaimAssertion;
+      const claimAssertionClaims = {
+        subject: "orchestrator-ledger",
+        operation: "claimRegistryOperationOutbox",
+        tenantId, projectId, taskId,
+        operationId: discovery.operationId,
+        outboxId: discovery.outboxId,
+        attemptNumber: discovery.attemptNumber,
+        environment,
+        claimRequestId,
+        requestDigest: discovery.requestDigest,
+        leaseMs,
+        nowMs: trustedNowMs,
+      };
+      try {
+        claimAssertion = await createAgentWorkerAssertion(
+          this.env?.LEDGER_WORKER_ASSERTION_KEYS,
+          this.env?.LEDGER_WORKER_ASSERTION_ACTIVE_KID,
+          claimAssertionClaims,
+        );
+        verifiedClaimAssertion = await verifyWorkerAssertion(
+          this.env?.LEDGER_WORKER_ASSERTION_KEYS,
+          claimAssertion,
+          { ...claimAssertionClaims, role: "agent" },
+        );
+      } catch {
+        return { registryRequired: true, claimed: false, reason: "REGISTRY_CLAIM_ASSERTION_UNAVAILABLE" };
+      }
+
+      this.ctx.storage.transactionSync(() => {
+        sql.exec(
+          "INSERT OR IGNORE INTO orchestrator_registry_claim_attempts (" +
+          "claim_request_id, tenant_id, project_id, task_id, environment, operation_type, scheduler_namespace, " +
+          "operation_id, outbox_id, attempt_number, request_digest, claim_assertion, claim_assertion_jti, " +
+          "lease_ms, status, claim_generation, claim_event_id, lease_until, terminal_reason, created_at, updated_at" +
+          ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PREPARED', NULL, NULL, NULL, NULL, ?, ?)",
+          claimRequestId, tenantId, projectId, taskId, environment, discovery.operationType,
+          discovery.schedulerNamespace, discovery.operationId, discovery.outboxId,
+          discovery.attemptNumber, discovery.requestDigest, claimAssertion,
+          verifiedClaimAssertion.jti, leaseMs, trustedNowMs, trustedNowMs,
+        );
+      });
+      existing = this.ctx.storage.transactionSync(() => sql.exec(
+        "SELECT * FROM orchestrator_registry_claim_attempts WHERE claim_request_id=?",
+        claimRequestId,
+      ).toArray()[0] ?? null);
+      if (!existing || existing.tenant_id !== tenantId || existing.project_id !== projectId ||
+          existing.task_id !== taskId || existing.environment !== environment ||
+          existing.operation_id !== discovery.operationId || existing.outbox_id !== discovery.outboxId ||
+          existing.attempt_number !== discovery.attemptNumber ||
+          existing.scheduler_namespace !== discovery.schedulerNamespace ||
+          existing.request_digest !== discovery.requestDigest) {
+        return { registryRequired: true, claimed: false, reason: "REGISTRY_CLAIM_INTENT_CONFLICT" };
+      }
+    }
+
+    if (existing.status === "CLAIMED") {
+      let replayContext;
+      try {
+        replayContext = await directoryAdapters.registryAdmissionStore.getReservationContext({
+          tenantId, environment, operationId: discovery.operationId,
+          attemptNumber: discovery.attemptNumber, outboxId: discovery.outboxId,
+          requestDigest: discovery.requestDigest,
+        });
+      } catch {
+        return { registryRequired: true, claimed: false, reason: "REGISTRY_CLAIM_AUTHORITY_UNAVAILABLE" };
+      }
+      if (replayContext?.found !== true || replayContext?.valid !== true ||
+          replayContext.claimRequestId !== existing.claim_request_id ||
+          replayContext.claimAssertionJti !== existing.claim_assertion_jti ||
+          replayContext.claimGeneration !== existing.claim_generation ||
+          replayContext.claimEventId !== existing.claim_event_id ||
+          replayContext.claimLeaseUntil !== existing.lease_until ||
+          replayContext.tenantId !== tenantId || replayContext.projectId !== projectId ||
+          replayContext.taskId !== taskId || replayContext.environment !== environment ||
+          replayContext.operationId !== discovery.operationId || replayContext.outboxId !== discovery.outboxId ||
+          replayContext.registryOperationDigest !== discovery.requestDigest) {
+        return { registryRequired: true, claimed: false, reason: "REGISTRY_CLAIM_RECONCILIATION_REQUIRED" };
+      }
+      return {
+        registryRequired: true, claimed: true, replay: true,
+        claimRequestId: existing.claim_request_id,
+        claimAssertionJti: existing.claim_assertion_jti,
+        claimGeneration: existing.claim_generation,
+        claimEventId: existing.claim_event_id,
+        leaseUntil: existing.lease_until,
+        registryOperation: scope,
+      };
+    }
+    if (existing.status !== "PREPARED") {
+      return {
+        registryRequired: true, claimed: false,
+        reason: existing.terminal_reason ?? "REGISTRY_CLAIM_RECONCILIATION_REQUIRED",
+      };
+    }
+
+    try {
+      await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, existing.claim_assertion, {
+        subject: "orchestrator-ledger",
+        role: "agent",
+        operation: "claimRegistryOperationOutbox",
+        tenantId, projectId, taskId,
+        operationId: discovery.operationId,
+        outboxId: discovery.outboxId,
+        attemptNumber: discovery.attemptNumber,
+        environment,
+        claimRequestId,
+        requestDigest: discovery.requestDigest,
+        leaseMs: existing.lease_ms,
+        nowMs: Date.now(),
+      });
+    } catch {
+      this.ctx.storage.transactionSync(() => sql.exec(
+        "UPDATE orchestrator_registry_claim_attempts SET status='RECONCILIATION_REQUIRED', terminal_reason='PERSISTED_CLAIM_ASSERTION_EXPIRED_OR_INVALID', updated_at=? " +
+        "WHERE claim_request_id=? AND status='PREPARED'",
+        Date.now(), claimRequestId,
+      ));
+      return { registryRequired: true, claimed: false, reason: "REGISTRY_CLAIM_RECONCILIATION_REQUIRED" };
+    }
+
+    let claim;
+    let context;
+    try {
+      claim = await directoryAdapters.registryAdmissionStore.claimOutbox({
+        tenantId, environment, operationId: discovery.operationId,
+        attemptNumber: discovery.attemptNumber, outboxId: discovery.outboxId,
+        claimRequestId, requestDigest: discovery.requestDigest,
+        leaseMs: existing.lease_ms, assertion: existing.claim_assertion,
+      });
+      if (claim?.claimed !== true || claim.tenantId !== tenantId ||
+          claim.environment !== environment || claim.operationId !== discovery.operationId ||
+          claim.outboxId !== discovery.outboxId || claim.claimRequestId !== claimRequestId ||
+          claim.claimPrincipal !== "orchestrator-ledger" ||
+          claim.claimAssertionJti !== existing.claim_assertion_jti ||
+          !Number.isSafeInteger(claim.claimGeneration) || claim.claimGeneration < 1 ||
+          typeof claim.claimEventId !== "string" || claim.claimEventId.length < 1 ||
+          !Number.isSafeInteger(claim.leaseUntil) || claim.leaseUntil <= Date.now() ||
+          claim.deliveryState !== "LEASED") {
+        const reason = claim?.reason ?? "REGISTRY_CLAIM_RESPONSE_INVALID";
+        this.ctx.storage.transactionSync(() => sql.exec(
+          "UPDATE orchestrator_registry_claim_attempts SET status='RECONCILIATION_REQUIRED', terminal_reason=?, updated_at=? " +
+          "WHERE claim_request_id=? AND status='PREPARED'",
+          reason, Date.now(), claimRequestId,
+        ));
+        return { registryRequired: true, claimed: false, reason };
+      }
+      context = await directoryAdapters.registryAdmissionStore.getReservationContext({
+        tenantId, environment, operationId: discovery.operationId,
+        attemptNumber: discovery.attemptNumber, outboxId: discovery.outboxId,
+        requestDigest: discovery.requestDigest,
+      });
+    } catch {
+      // The Directory may have committed the claim before its response was lost.
+      // Keep PREPARED and reuse these exact assertion bytes on the next attempt.
+      return { registryRequired: true, claimed: false, reason: "REGISTRY_CLAIM_AUTHORITY_UNAVAILABLE" };
+    }
+
+    if (context?.found !== true || context?.valid !== true ||
+        context.tenantId !== tenantId || context.environment !== environment ||
+        context.operationId !== discovery.operationId || context.projectId !== projectId ||
+        context.taskId !== taskId || context.schedulerNamespace !== discovery.schedulerNamespace ||
+        context.outboxId !== discovery.outboxId || context.attemptNumber !== discovery.attemptNumber ||
+        context.registryOperationDigest !== discovery.requestDigest ||
+        context.claimRequestId !== claimRequestId || context.claimPrincipal !== "orchestrator-ledger" ||
+        context.claimAssertionJti !== existing.claim_assertion_jti ||
+        context.claimGeneration !== claim.claimGeneration ||
+        context.claimEventId !== claim.claimEventId ||
+        context.claimLeaseUntil !== claim.leaseUntil) {
+      this.ctx.storage.transactionSync(() => sql.exec(
+        "UPDATE orchestrator_registry_claim_attempts SET status='RECONCILIATION_REQUIRED', terminal_reason='DIRECTORY_CLAIM_EVIDENCE_MISMATCH', updated_at=? " +
+        "WHERE claim_request_id=? AND status='PREPARED'",
+        Date.now(), claimRequestId,
+      ));
+      return { registryRequired: true, claimed: false, reason: "REGISTRY_CLAIM_RECONCILIATION_REQUIRED" };
+    }
+
+    const committedAt = Date.now();
+    const committed = this.ctx.storage.transactionSync(() => {
+      sql.exec(
+        "UPDATE orchestrator_registry_claim_attempts SET status='CLAIMED', claim_generation=?, claim_event_id=?, lease_until=?, updated_at=? " +
+        "WHERE claim_request_id=? AND status='PREPARED'",
+        claim.claimGeneration, claim.claimEventId, claim.leaseUntil, committedAt, claimRequestId,
+      );
+      const row = sql.exec(
+        "SELECT * FROM orchestrator_registry_claim_attempts WHERE claim_request_id=?",
+        claimRequestId,
+      ).toArray()[0] ?? null;
+      if (!row || row.status !== "CLAIMED" ||
+          row.claim_assertion_jti !== existing.claim_assertion_jti ||
+          row.claim_generation !== claim.claimGeneration ||
+          row.claim_event_id !== claim.claimEventId ||
+          row.lease_until !== claim.leaseUntil) {
+        throw fail("Registry claim intent did not commit the verified Directory receipt.", "LEDGER_SCHEMA_CORRUPT");
+      }
+      return row;
+    });
+    return {
+      registryRequired: true,
+      claimed: true,
+      replay: claim.replay === true,
+      claimRequestId: committed.claim_request_id,
+      claimAssertionJti: committed.claim_assertion_jti,
+      claimGeneration: committed.claim_generation,
+      claimEventId: committed.claim_event_id,
+      leaseUntil: committed.lease_until,
+      registryOperation: scope,
+    };
   }
 
   async claimTask({ workerId, workerAssertion, leaseMs, now, taskId, tenantId, projectId, reconciliationEvidence, claimOperationId } = {}) {

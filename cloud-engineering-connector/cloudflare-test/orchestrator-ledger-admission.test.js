@@ -1,9 +1,11 @@
 import { env } from "cloudflare:workers";
-import { runInDurableObject } from "cloudflare:test";
+import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { createAgentWorkerAssertion, createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createPlatformAdmissionProofFixture } from "./platform-admission-proof-fixture.js";
 import {
   admissionTextDigest,
+  decodeTaskAdmissionGrantClaims,
   taskAdmissionGrantDigest,
   createTaskAdmissionGrant,
   taskAdmissionDigest,
@@ -12,7 +14,8 @@ import {
 const WORKER_KEYS = JSON.stringify({ test: "f".repeat(64) });
 
 async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tenantId, projectId,
-  idempotencyKey, inputHash, admissionId, jti, action = "task.create", resourceDigest } = {}) {
+  idempotencyKey, inputHash, admissionId, jti, action = "task.create", resourceDigest,
+  registryLinkageDigest } = {}) {
   const now = Date.now();
   const issuedAt = Math.floor(now / 1000);
   const privateKeyPair = await crypto.subtle.generateKey(
@@ -60,20 +63,26 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     policyRuleResourceDigest: "*",
     policyDecisionId: "policy-decision-" + suffix,
     ...(action ? { action, resourceDigest: resourceDigest ?? taskDigest } : {}),
+    ...(registryLinkageDigest !== undefined ? { registryLinkageDigest } : {}),
     admissionId: admissionId ?? "admission-" + suffix,
+    signerKeysetVersion: 1,
     jti: jti ?? "admission-jti-" + crypto.randomUUID(),
     issuedAt,
     expiresAt: issuedAt + 60,
   };
-  const grant = await createTaskAdmissionGrant(privateKeys, "test", claims);
+  const proofs = await createPlatformAdmissionProofFixture(claims, now);
+  const grant = await createTaskAdmissionGrant(privateKeys, "test", claims, proofs);
   return {
     now,
     task,
     idempotencyKey: idempotency,
     inputHash: hash,
     publicKeys,
+    privateKeys,
+    keyPolicy: { keysetVersion: 1, keyStatusSet: { test: { status: "active" } } },
     grant,
     claims,
+    proofs,
     digest: await taskAdmissionGrantDigest(grant),
   };
 }
@@ -93,6 +102,11 @@ function ledgerFor(name) {
 
 async function createTask(instance, fixture, overrides = {}) {
   const now = overrides.now ?? Date.now();
+  if (!overrides.withoutKeyPolicy) {
+    instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(
+      overrides.keyPolicy ?? fixture.keyPolicy,
+    );
+  }
   return instance.createTask({
     task: overrides.task ?? fixture.task,
     idempotencyKey: overrides.idempotencyKey ?? fixture.idempotencyKey,
@@ -100,6 +114,8 @@ async function createTask(instance, fixture, overrides = {}) {
     now,
     workerId: "orchestrator-scheduler",
     workerAssertion: overrides.workerAssertion ?? await workerAssertion(now),
+    schedulerAssertion: overrides.schedulerAssertion ?? fixture.proofs.schedulerAssertion,
+    directoryReceipt: overrides.directoryReceipt ?? fixture.proofs.directoryReceipt,
     ...(overrides.withoutGrant ? {} : { admissionGrant: overrides.grant ?? fixture.grant }),
   });
 }
@@ -128,7 +144,322 @@ function tableCount(instance, table) {
   return Number(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM " + table).one().count);
 }
 
+async function acceptVersionTwoGrant(ledger, newer, newerGrant) {
+  return runInDurableObject(ledger, async instance => {
+    instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+    instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = newer.publicKeys;
+    const accepted = await createTask(instance, newer, {
+      grant: newerGrant,
+      keyPolicy: { keysetVersion: 2, keyStatusSet: { test: { status: "active" } } },
+    });
+    expect(accepted.created).toBe(true);
+    const highWater = instance.ctx.storage.sql.exec(
+      "SELECT keyset_version, keyset_fingerprint FROM orchestrator_admission_keyset_high_water WHERE singleton_id = 1",
+    ).one();
+    expect(highWater.keyset_version).toBe(2);
+    expect(highWater.keyset_fingerprint).toMatch(/^[a-f0-9]{64}$/);
+    return highWater;
+  });
+}
+
+async function expectWeakAdmissionKeysetTriggerRejected(triggerName, replacementSql) {
+  const ledger = ledgerFor("admission-keyset-forged-" + triggerName + "-" + crypto.randomUUID());
+  await runInDurableObject(ledger, async instance => {
+    const sql = instance.ctx.storage.sql;
+    sql.exec(
+      "INSERT INTO orchestrator_admission_keyset_high_water (singleton_id, keyset_version, keyset_fingerprint, observed_at) VALUES (1, 1, ?, 1)",
+      "a".repeat(64),
+    );
+    sql.exec("DROP TRIGGER " + triggerName);
+    sql.exec(replacementSql);
+    expect(instance.ping().ok).toBe(false);
+  });
+}
+
 describe("OrchestratorLedger atomic Task Admission boundary", () => {
+  it("accepts a Grant at the trusted Ledger keyset version before testing a future version", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-keyset-version-current-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(fixture.keyPolicy);
+      const result = await createTask(instance, fixture);
+      expect(result.created).toBe(true);
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+    });
+  });
+
+  it("binds Registry linkage digest into the immutable Ledger Admission Receipt and task.admitted event", async () => {
+    const registryLinkageDigest = "d".repeat(64);
+    const fixture = await makeAdmissionFixture({ registryLinkageDigest });
+    expect(fixture.claims.registryLinkageDigest).toBe(registryLinkageDigest);
+    expect(decodeTaskAdmissionGrantClaims(fixture.grant).claims.registryLinkageDigest).toBe(registryLinkageDigest);
+    const ledger = ledgerFor("admission-registry-linkage-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const result = await createTask(instance, fixture);
+      expect(result.created).toBe(true);
+      expect(instance.ping().ok).toBe(true);
+      expect(instance.ping().storage.admissionReceiptLinkageIntegrity).toBe(true);
+      expect(result.admissionReceipt.registryLinkageDigest).toBe(registryLinkageDigest);
+      expect(result.outbox.event.payload.registryLinkageDigest).toBe(registryLinkageDigest);
+      const row = instance.ctx.storage.sql.exec(
+        "SELECT registry_linkage_digest FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        fixture.task.taskId,
+      ).one();
+      expect(row.registry_linkage_digest).toBe(registryLinkageDigest);
+      const replay = await createTask(instance, fixture);
+      expect(replay.replay).toBe(true);
+      expect(replay.admissionReceipt.registryLinkageDigest).toBe(registryLinkageDigest);
+    });
+  });
+
+  it("rejects Registry linkage digest substitution and downgrade on Task Admission replay", async () => {
+    const registryLinkageDigest = "d".repeat(64);
+    const fixture = await makeAdmissionFixture({
+      suffix: "registry-linkage-replay-guard",
+      registryLinkageDigest,
+    });
+    const substitutedClaims = {
+      ...fixture.claims,
+      registryLinkageDigest: "e".repeat(64),
+      jti: "admission-jti-registry-substituted",
+    };
+    const substitutedProofs = await createPlatformAdmissionProofFixture(substitutedClaims, fixture.now);
+    const substitutedGrant = await createTaskAdmissionGrant(
+      fixture.privateKeys, "test", substitutedClaims, substitutedProofs,
+    );
+    const downgradedClaims = { ...fixture.claims, jti: "admission-jti-registry-downgraded" };
+    delete downgradedClaims.registryLinkageDigest;
+    const downgradedProofs = await createPlatformAdmissionProofFixture(downgradedClaims, fixture.now);
+    const downgradedGrant = await createTaskAdmissionGrant(
+      fixture.privateKeys, "test", downgradedClaims, downgradedProofs,
+    );
+    const ledger = ledgerFor("admission-registry-replay-guard-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const created = await createTask(instance, fixture);
+      expect(created.created).toBe(true);
+      const substituted = await createTask(instance, fixture, {
+        grant: substitutedGrant,
+        schedulerAssertion: substitutedProofs.schedulerAssertion,
+        directoryReceipt: substitutedProofs.directoryReceipt,
+      });
+      expect(substituted).toMatchObject({
+        created: false,
+        conflict: true,
+        reason: "TASK_ADMISSION_RECEIPT_MISMATCH",
+      });
+      const downgraded = await createTask(instance, fixture, {
+        grant: downgradedGrant,
+        schedulerAssertion: downgradedProofs.schedulerAssertion,
+        directoryReceipt: downgradedProofs.directoryReceipt,
+      });
+      expect(downgraded).toMatchObject({
+        created: false,
+        conflict: true,
+        reason: "TASK_ADMISSION_RECEIPT_MISMATCH",
+      });
+      const row = instance.ctx.storage.sql.exec(
+        "SELECT registry_linkage_digest FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        fixture.task.taskId,
+      ).one();
+      expect(row.registry_linkage_digest).toBe(registryLinkageDigest);
+    });
+  });
+
+  it("persists the admission keyset high-water mark and rejects a lower version after observing a newer keyset", async () => {
+    const newer = await makeAdmissionFixture();
+    const newerClaims = { ...newer.claims, signerKeysetVersion: 2 };
+    const newerGrant = await createTaskAdmissionGrant(
+      newer.privateKeys, "test", newerClaims, newer.proofs,
+    );
+    const older = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-keyset-high-water-rollback-" + crypto.randomUUID());
+    const acceptedHighWater = await acceptVersionTwoGrant(ledger, newer, newerGrant);
+    expect(acceptedHighWater.keyset_version).toBe(2);
+
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = older.publicKeys;
+      const rejected = await createTask(instance, older);
+      expect(rejected).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+    });
+  });
+
+  it("retains the admission keyset high-water mark across Durable Object eviction and reconstruction", async () => {
+    const newer = await makeAdmissionFixture();
+    const newerClaims = { ...newer.claims, signerKeysetVersion: 2 };
+    const newerGrant = await createTaskAdmissionGrant(
+      newer.privateKeys, "test", newerClaims, newer.proofs,
+    );
+    const older = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-keyset-high-water-eviction-" + crypto.randomUUID());
+
+    await acceptVersionTwoGrant(ledger, newer, newerGrant);
+
+    await evictDurableObject(ledger);
+
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = older.publicKeys;
+      const rejected = await createTask(instance, older, {
+        keyPolicy: { keysetVersion: 1, keyStatusSet: { test: { status: "active" } } },
+      });
+      expect(rejected).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT keyset_version FROM orchestrator_admission_keyset_high_water WHERE singleton_id = 1",
+      ).one().keyset_version).toBe(2);
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
+    });
+  });
+
+  it("rejects a changed admission keyset fingerprint at the same persisted version", async () => {
+    const first = await makeAdmissionFixture();
+    const second = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-keyset-high-water-fingerprint-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = first.publicKeys;
+      const accepted = await createTask(instance, first);
+      expect(accepted.created).toBe(true);
+
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = second.publicKeys;
+      const rejected = await createTask(instance, second, {
+        keyPolicy: { keysetVersion: 1, keyStatusSet: { test: { status: "active" } } },
+      });
+      expect(rejected).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT keyset_version FROM orchestrator_admission_keyset_high_water WHERE singleton_id = 1",
+      ).one().keyset_version).toBe(1);
+    });
+  });
+
+  it("serializes concurrent identical admissions into one Task, Receipt, Claim Candidate, and Outbox event", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-keyset-concurrent-identical-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+
+      const results = await Promise.all([
+        createTask(instance, fixture),
+        createTask(instance, fixture),
+      ]);
+
+      expect(results.filter(result => result.created === true)).toHaveLength(1);
+      expect(results.filter(result => result.replay === true)).toHaveLength(1);
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(1);
+      expect(Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE event_type = 'task.admitted'",
+      ).one().count)).toBe(1);
+      expect(tableCount(instance, "orchestrator_admission_keyset_high_water")).toBe(1);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT keyset_version FROM orchestrator_admission_keyset_high_water WHERE singleton_id = 1",
+      ).one().keyset_version).toBe(1);
+    });
+  });
+
+  it("does not advance the durable keyset high-water mark for an invalid Grant", async () => {
+    const fixture = await makeAdmissionFixture();
+    const grantParts = fixture.grant.split(".");
+    grantParts[3] = (grantParts[3][0] === "A" ? "B" : "A") + grantParts[3].slice(1);
+    const invalidGrant = grantParts.join(".");
+    const ledger = ledgerFor("admission-keyset-invalid-grant-no-advance-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const result = await createTask(instance, fixture, {
+        grant: invalidGrant,
+        keyPolicy: { keysetVersion: 2, keyStatusSet: { test: { status: "active" } } },
+      });
+      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      expect(tableCount(instance, "orchestrator_admission_keyset_high_water")).toBe(0);
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+    });
+  });
+
+  it("rejects a Grant whose signer keyset version exceeds the trusted Ledger key policy", async () => {
+    const fixture = await makeAdmissionFixture();
+    const futureClaims = { ...fixture.claims, signerKeysetVersion: 2 };
+    const futureGrant = await createTaskAdmissionGrant(
+      fixture.privateKeys, "test", futureClaims, fixture.proofs,
+    );
+    const ledger = ledgerFor("admission-keyset-version-mismatch-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify({
+        keysetVersion: 1,
+        keyStatusSet: { test: { status: "active" } },
+      });
+      const result = await createTask(instance, fixture, { grant: futureGrant });
+      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+    });
+  });
+
+  it("fails closed when the Ledger has no trusted admission keyset policy", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-keyset-policy-missing-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = undefined;
+      const result = await createTask(instance, fixture, { withoutKeyPolicy: true });
+      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+    });
+  });
+
+  it("rejects a signed Grant when its proof digests do not match the Scheduler and Directory proofs presented to Ledger", async () => {
+    const fixture = await makeAdmissionFixture();
+    const unrelatedProofs = await createPlatformAdmissionProofFixture(fixture.claims, fixture.now);
+    const mismatchedGrant = await createTaskAdmissionGrant(
+      fixture.privateKeys, "test", fixture.claims, unrelatedProofs,
+    );
+    const ledger = ledgerFor("admission-proof-digest-mismatch-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(fixture.keyPolicy);
+      const result = await createTask(instance, fixture, { grant: mismatchedGrant });
+      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+    });
+  });
+
+  it("requires both Scheduler Assertion and TenantDirectory Policy Receipt before signing the final Platform Grant", async () => {
+    const fixture = await makeAdmissionFixture();
+    const incompleteProofSets = [
+      undefined,
+      {},
+      { schedulerAssertion: "unverified-scheduler-proof" },
+      { directoryReceipt: "unverified-directory-receipt" },
+    ];
+    for (const proofs of incompleteProofSets) {
+      await expect(
+        createTaskAdmissionGrant(fixture.privateKeys, "test", fixture.claims, proofs),
+      ).rejects.toMatchObject({ code: "TASK_ADMISSION_INVALID" });
+    }
+  });
+
   it("rejects legacy scheduler Task creation without an Admission Grant before consuming the assertion or writing state", async () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-required-" + crypto.randomUUID());
@@ -744,10 +1075,438 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         taskId,
       ).one();
       expect(migrated).toEqual({ action: "", resource_digest: "" });
-      expect(instance.ping().schemaVersion).toBe(28);
+      expect(instance.ping().schemaVersion).toBe(31);
       expect(sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 16",
       ).one().count).toBe(1);
+    });
+  });
+
+
+  it("fails Ledger readiness when the named admission keyset monotonic trigger is weakened", async () => {
+    await expectWeakAdmissionKeysetTriggerRejected("orchestrator_admission_keyset_high_water_monotonic", `
+      CREATE TRIGGER orchestrator_admission_keyset_high_water_monotonic
+      BEFORE UPDATE ON orchestrator_admission_keyset_high_water
+      WHEN NEW.keyset_version < OLD.keyset_version
+      BEGIN
+        SELECT RAISE(ABORT, 'weak monotonic trigger');
+      END
+    `);
+  });
+
+  it("fails Ledger readiness when the named admission keyset no-delete trigger is weakened", async () => {
+    await expectWeakAdmissionKeysetTriggerRejected("orchestrator_admission_keyset_high_water_no_delete", `
+      CREATE TRIGGER orchestrator_admission_keyset_high_water_no_delete
+      BEFORE DELETE ON orchestrator_admission_keyset_high_water
+      WHEN OLD.singleton_id != 1
+      BEGIN
+        SELECT RAISE(ABORT, 'weak no-delete trigger');
+      END
+    `);
+  });
+
+
+  it("fails Ledger readiness when the named admission keyset no-replace trigger is weakened", async () => {
+    await expectWeakAdmissionKeysetTriggerRejected("orchestrator_admission_keyset_high_water_no_replace", `
+      CREATE TRIGGER orchestrator_admission_keyset_high_water_no_replace
+      BEFORE INSERT ON orchestrator_admission_keyset_high_water
+      WHEN NEW.singleton_id != 1
+      BEGIN
+        SELECT RAISE(ABORT, 'weak no-replace trigger');
+      END
+    `);
+  });
+
+
+  it("does not recreate a deleted admission keyset high-water table after schema v29 was committed", async () => {
+    const ledger = ledgerFor("admission-keyset-dropped-table-after-v29-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 29",
+      ).one().count).toBe(1);
+      sql.exec("DROP TRIGGER orchestrator_admission_keyset_high_water_monotonic");
+      sql.exec("DROP TRIGGER orchestrator_admission_keyset_high_water_no_delete");
+      sql.exec("DROP TRIGGER orchestrator_admission_keyset_high_water_no_replace");
+      sql.exec("DROP TABLE orchestrator_admission_keyset_high_water");
+
+      expect(() => instance.ensureSchema()).toThrow(/durable Admission keyset high-water table is missing/);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='orchestrator_admission_keyset_high_water'",
+      ).one().count).toBe(0);
+      expect(instance.ping().ok).toBe(false);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 29",
+      ).one().count).toBe(1);
+    });
+  });
+
+  it("fails Ledger readiness when the named admission keyset table loses its durable constraints", async () => {
+    const ledger = ledgerFor("admission-keyset-forged-table-schema-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER orchestrator_admission_keyset_high_water_monotonic");
+      sql.exec("DROP TRIGGER orchestrator_admission_keyset_high_water_no_delete");
+      sql.exec("DROP TRIGGER orchestrator_admission_keyset_high_water_no_replace");
+      sql.exec("DROP TABLE orchestrator_admission_keyset_high_water");
+      sql.exec(`
+        CREATE TABLE orchestrator_admission_keyset_high_water (
+          singleton_id INTEGER,
+          keyset_version INTEGER NOT NULL,
+          keyset_fingerprint TEXT NOT NULL,
+          observed_at INTEGER NOT NULL
+        )
+      `);
+      sql.exec(`
+        CREATE TRIGGER orchestrator_admission_keyset_high_water_monotonic
+        BEFORE UPDATE ON orchestrator_admission_keyset_high_water
+        WHEN NEW.singleton_id != OLD.singleton_id OR NEW.keyset_version <= OLD.keyset_version
+        BEGIN
+          SELECT RAISE(ABORT, 'admission keyset high-water version must increase');
+        END
+      `);
+      sql.exec(`
+        CREATE TRIGGER orchestrator_admission_keyset_high_water_no_delete
+        BEFORE DELETE ON orchestrator_admission_keyset_high_water
+        BEGIN
+          SELECT RAISE(ABORT, 'admission keyset high-water is immutable');
+        END
+      `);
+      sql.exec(`
+        CREATE TRIGGER orchestrator_admission_keyset_high_water_no_replace
+        BEFORE INSERT ON orchestrator_admission_keyset_high_water
+        WHEN EXISTS (
+          SELECT 1 FROM orchestrator_admission_keyset_high_water
+          WHERE singleton_id = NEW.singleton_id
+        )
+        BEGIN
+          SELECT RAISE(ABORT, 'admission keyset high-water cannot be replaced');
+        END
+      `);
+      expect(instance.ping().ok).toBe(false);
+    });
+  });
+
+  it("rejects SQLite REPLACE from overwriting the durable admission keyset high-water row", async () => {
+    const ledger = ledgerFor("admission-keyset-replace-guard-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      const originalFingerprint = "a".repeat(64);
+      sql.exec(
+        "INSERT INTO orchestrator_admission_keyset_high_water (singleton_id, keyset_version, keyset_fingerprint, observed_at) VALUES (1, 1, ?, 1)",
+        originalFingerprint,
+      );
+      expect(() => sql.exec(
+        "INSERT OR REPLACE INTO orchestrator_admission_keyset_high_water (singleton_id, keyset_version, keyset_fingerprint, observed_at) VALUES (1, 2, ?, 2)",
+        "b".repeat(64),
+      )).toThrow();
+      expect(sql.exec(
+        "SELECT keyset_version, keyset_fingerprint FROM orchestrator_admission_keyset_high_water WHERE singleton_id = 1",
+      ).one()).toEqual({ keyset_version: 1, keyset_fingerprint: originalFingerprint });
+    });
+  });
+
+
+  it("keeps the durable admission keyset high-water row immutable except for a strictly higher version", async () => {
+    const ledger = ledgerFor("admission-keyset-direct-storage-guards-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      const originalFingerprint = "a".repeat(64);
+      const nextFingerprint = "b".repeat(64);
+      sql.exec(
+        "INSERT INTO orchestrator_admission_keyset_high_water (singleton_id, keyset_version, keyset_fingerprint, observed_at) VALUES (1, 2, ?, 1)",
+        originalFingerprint,
+      );
+
+      expect(() => sql.exec(
+        "UPDATE orchestrator_admission_keyset_high_water SET keyset_version=2, keyset_fingerprint=?, observed_at=2 WHERE singleton_id=1",
+        nextFingerprint,
+      )).toThrow();
+      expect(() => sql.exec(
+        "UPDATE orchestrator_admission_keyset_high_water SET keyset_version=1, keyset_fingerprint=?, observed_at=2 WHERE singleton_id=1",
+        originalFingerprint,
+      )).toThrow();
+      expect(() => sql.exec(
+        "DELETE FROM orchestrator_admission_keyset_high_water WHERE singleton_id=1",
+      )).toThrow();
+
+      expect(sql.exec(
+        "SELECT keyset_version, keyset_fingerprint FROM orchestrator_admission_keyset_high_water WHERE singleton_id=1",
+      ).one()).toEqual({ keyset_version: 2, keyset_fingerprint: originalFingerprint });
+
+      sql.exec(
+        "UPDATE orchestrator_admission_keyset_high_water SET keyset_version=3, keyset_fingerprint=?, observed_at=3 WHERE singleton_id=1",
+        nextFingerprint,
+      );
+      expect(sql.exec(
+        "SELECT keyset_version, keyset_fingerprint FROM orchestrator_admission_keyset_high_water WHERE singleton_id=1",
+      ).one()).toEqual({ keyset_version: 3, keyset_fingerprint: nextFingerprint });
+    });
+  });
+
+
+  it("rejects SQLite REPLACE from overwriting durable Registry claim intent", async () => {
+    const ledger = ledgerFor("registry-claim-intent-replace-guard-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      const taskId = "task-" + crypto.randomUUID();
+      const originalAssertion = "signed-claim-assertion-original";
+      sql.exec(
+        "INSERT INTO orchestrator_registry_claim_attempts (" +
+        "claim_request_id, tenant_id, project_id, task_id, environment, operation_type, scheduler_namespace, " +
+        "operation_id, outbox_id, attempt_number, request_digest, claim_assertion, claim_assertion_jti, " +
+        "lease_ms, status, claim_generation, claim_event_id, lease_until, terminal_reason, created_at, updated_at" +
+        ") VALUES (?, ?, ?, ?, 'staging', 'execution_start', 'scheduler-v1', ?, ?, 1, ?, ?, ?, " +
+        "30000, 'PREPARED', NULL, NULL, NULL, NULL, 1, 1)",
+        "claim-request-" + taskId,
+        "tenant-" + crypto.randomUUID(),
+        "project-" + crypto.randomUUID(),
+        taskId,
+        "operation-" + taskId,
+        "outbox-" + taskId,
+        "d".repeat(64),
+        originalAssertion,
+        "claim-jti-" + taskId,
+      );
+      expect(() => sql.exec(
+        "INSERT OR REPLACE INTO orchestrator_registry_claim_attempts (" +
+        "claim_request_id, tenant_id, project_id, task_id, environment, operation_type, scheduler_namespace, " +
+        "operation_id, outbox_id, attempt_number, request_digest, claim_assertion, claim_assertion_jti, " +
+        "lease_ms, status, claim_generation, claim_event_id, lease_until, terminal_reason, created_at, updated_at" +
+        ") VALUES (?, ?, ?, ?, 'staging', 'execution_start', 'scheduler-v1', ?, ?, 1, ?, ?, ?, " +
+        "30000, 'PREPARED', NULL, NULL, NULL, NULL, 1, 2)",
+        "claim-request-" + taskId,
+        "tenant-" + "x".repeat(12),
+        "project-" + "y".repeat(12),
+        taskId,
+        "operation-" + taskId,
+        "outbox-" + taskId,
+        "e".repeat(64),
+        "signed-claim-assertion-replacement",
+        "claim-jti-replacement-" + taskId,
+      )).toThrow();
+      expect(sql.exec(
+        "SELECT request_digest, claim_assertion, claim_assertion_jti, updated_at " +
+        "FROM orchestrator_registry_claim_attempts WHERE claim_request_id=?",
+        "claim-request-" + taskId,
+      ).one()).toEqual({
+        request_digest: "d".repeat(64),
+        claim_assertion: originalAssertion,
+        claim_assertion_jti: "claim-jti-" + taskId,
+        updated_at: 1,
+      });
+    });
+  });
+
+
+  it("fails Ledger readiness when the Registry claim no-replace trigger is weakened", async () => {
+    const ledger = ledgerFor("registry-claim-intent-weak-no-replace-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER orchestrator_registry_claim_attempts_no_replace");
+      sql.exec(`
+        CREATE TRIGGER orchestrator_registry_claim_attempts_no_replace
+        BEFORE INSERT ON orchestrator_registry_claim_attempts
+        WHEN NEW.status <> 'PREPARED'
+        BEGIN SELECT RAISE(ABORT, 'weak Registry claim no-replace trigger'); END
+      `);
+      expect(instance.ping().ok).toBe(false);
+    });
+  });
+
+  it("fails closed on terminal transitions for Registry-bound Tasks until terminalization proof is implemented", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "registry-terminalization-gate-" + crypto.randomUUID() });
+    const ledger = ledgerFor("registry-terminalization-gate-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const created = await createTask(instance, fixture);
+      expect(created.created).toBe(true);
+
+      const sql = instance.ctx.storage.sql;
+      const workerId = fixture.task.executorId;
+      const now = Math.max(Date.now(), fixture.task.updatedAt + 1);
+      const leaseUntil = now + 60_000;
+      sql.exec(
+        "INSERT INTO orchestrator_execution_leases (task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id) " +
+        "VALUES (?, ?, 1, ?, ?, ?, ?)",
+        fixture.task.taskId, workerId, leaseUntil, now, fixture.task.tenantId, fixture.task.projectId,
+      );
+      sql.exec(
+        "INSERT INTO orchestrator_registry_claim_attempts (" +
+        "claim_request_id, tenant_id, project_id, task_id, environment, operation_type, scheduler_namespace, " +
+        "operation_id, outbox_id, attempt_number, request_digest, claim_assertion, claim_assertion_jti, " +
+        "lease_ms, status, claim_generation, claim_event_id, lease_until, terminal_reason, created_at, updated_at" +
+        ") VALUES (?, ?, ?, ?, 'staging', 'execution_start', 'scheduler-v1', ?, ?, 1, ?, ?, ?, " +
+        "30000, 'CLAIMED', 1, ?, ?, NULL, ?, ?)",
+        "claim-request-" + fixture.task.taskId,
+        fixture.task.tenantId,
+        fixture.task.projectId,
+        fixture.task.taskId,
+        "registry-operation-" + fixture.task.taskId,
+        "registry-outbox-" + fixture.task.taskId,
+        "d".repeat(64),
+        "test-signed-claim-assertion",
+        "claim-jti-" + fixture.task.taskId,
+        "claim-event-" + fixture.task.taskId,
+        leaseUntil,
+        now,
+        now,
+      );
+
+      const workerAssertion = await createAgentWorkerAssertion(WORKER_KEYS, "test", {
+        subject: workerId,
+        operation: "transitionTask",
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        taskId: fixture.task.taskId,
+        nowMs: now,
+      });
+      const result = await instance.transitionTask({
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        expectedVersion: 1,
+        expectedState: "SCHEDULED",
+        nextState: "CANCELLED",
+        actor: { id: workerId, role: "agent", authenticated: true, identityVerified: true },
+        evidence: {},
+        now,
+        workerId,
+        workerAssertion,
+        leaseGeneration: 1,
+      });
+      expect(result).toEqual({
+        updated: false,
+        reason: "REGISTRY_TERMINALIZATION_NOT_READY",
+      });
+      const task = sql.exec(
+        "SELECT state, version FROM orchestrator_tasks WHERE task_id=?",
+        fixture.task.taskId,
+      ).one();
+      const lease = sql.exec(
+        "SELECT worker_id, lease_generation, lease_until FROM orchestrator_execution_leases WHERE task_id=?",
+        fixture.task.taskId,
+      ).one();
+      expect(task).toEqual({ state: "SCHEDULED", version: 1 });
+      expect(lease).toEqual({
+        worker_id: workerId,
+        lease_generation: 1,
+        lease_until: leaseUntil,
+      });
+    });
+  });
+
+
+  it("fails closed on RUNNING to VERIFYING without a Ledger-owned Artifact Verifier receipt", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "artifact-verification-gate-" + crypto.randomUUID() });
+    const ledger = ledgerFor("artifact-verification-gate-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const created = await createTask(instance, fixture);
+      expect(created.created).toBe(true);
+
+      const sql = instance.ctx.storage.sql;
+      const workerId = fixture.task.executorId;
+      const leaseUntil = Math.max(Date.now(), fixture.task.updatedAt + 1) + 60_000;
+      let now = leaseUntil - 60_000;
+      sql.exec(
+        "INSERT INTO orchestrator_execution_leases (task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id) " +
+        "VALUES (?, ?, 1, ?, ?, ?, ?)",
+        fixture.task.taskId, workerId, leaseUntil, now, fixture.task.tenantId, fixture.task.projectId,
+      );
+      const assertion = operation => createAgentWorkerAssertion(WORKER_KEYS, "test", {
+        subject: workerId,
+        operation,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        taskId: fixture.task.taskId,
+        nowMs: now,
+      });
+      const actor = { id: workerId, role: "agent", authenticated: true, identityVerified: true };
+      const started = await instance.transitionTask({
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        expectedVersion: 1,
+        expectedState: "SCHEDULED",
+        nextState: "RUNNING",
+        actor,
+        evidence: {},
+        now,
+        workerId,
+        workerAssertion: await assertion("transitionTask"),
+        leaseGeneration: 1,
+      });
+      expect(started).toMatchObject({ updated: true, task: { state: "RUNNING", version: 2 } });
+
+      const outboxBefore = sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id=? AND tenant_id=? AND project_id=?",
+        fixture.task.taskId, fixture.task.tenantId, fixture.task.projectId,
+      ).one().count;
+      now += 1;
+      const verifyingAssertion = await assertion("transitionTask");
+      const rejected = await instance.transitionTask({
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        expectedVersion: 2,
+        expectedState: "RUNNING",
+        nextState: "VERIFYING",
+        actor,
+        evidence: { evidenceDigest: "a".repeat(64) },
+        now,
+        workerId,
+        workerAssertion: verifyingAssertion,
+        leaseGeneration: 1,
+      });
+      expect(rejected).toEqual({
+        updated: false,
+        reason: "ARTIFACT_VERIFICATION_UNAVAILABLE",
+      });
+      expect(sql.exec(
+        "SELECT state, version FROM orchestrator_tasks WHERE task_id=? AND tenant_id=? AND project_id=?",
+        fixture.task.taskId, fixture.task.tenantId, fixture.task.projectId,
+      ).one()).toEqual({ state: "RUNNING", version: 2 });
+      expect(sql.exec(
+        "SELECT worker_id, lease_generation, lease_until FROM orchestrator_execution_leases WHERE task_id=? AND tenant_id=? AND project_id=?",
+        fixture.task.taskId, fixture.task.tenantId, fixture.task.projectId,
+      ).one()).toEqual({
+        worker_id: workerId,
+        lease_generation: 1,
+        lease_until: leaseUntil,
+      });
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id=? AND tenant_id=? AND project_id=?",
+        fixture.task.taskId, fixture.task.tenantId, fixture.task.projectId,
+      ).one().count).toBe(outboxBefore);
+
+      // The failed handoff still consumes the one-time assertion; replaying it
+      // must not be able to retry a transition after the missing proof appears.
+      now += 1;
+      const replay = await instance.transitionTask({
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        expectedVersion: 2,
+        expectedState: "RUNNING",
+        nextState: "VERIFYING",
+        actor,
+        evidence: { evidenceDigest: "a".repeat(64) },
+        now,
+        workerId,
+        workerAssertion: verifyingAssertion,
+        leaseGeneration: 1,
+      });
+      expect(replay).toEqual({
+        updated: false,
+        reason: "AUTHENTICATED_WORKER_REQUIRED",
+      });
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject=? AND operation='transitionTask'",
+        workerId,
+      ).one().count).toBe(2);
     });
   });
 

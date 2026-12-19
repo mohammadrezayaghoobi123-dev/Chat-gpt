@@ -9,6 +9,10 @@ export const MESSAGE_TYPES = Object.freeze([
   "CLOSURE",
 ]);
 
+export function compareCanonicalStrings(left, right) {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 const MESSAGE_TYPE_SET = new Set(MESSAGE_TYPES);
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,159}$/;
@@ -53,7 +57,7 @@ function normalizeJson(value, seen = new Set()) {
       throw fail("INVALID_JSON_VALUE", "Canonical JSON requires plain objects.");
     }
     normalized = Object.create(null);
-    for (const key of Object.keys(value).sort()) {
+    for (const key of Object.keys(value).sort(compareCanonicalStrings)) {
       normalized[key] = normalizeJson(value[key], seen);
     }
   }

@@ -42,7 +42,7 @@ function baseEnv(overrides = {}) {
           return {
             examined: 1, finalized: 1, pending: 0, failed: 0,
             hasMore: false, nextCursor: null,
-            results: [{ transitionId: input.after?.transitionId ?? "transition-control-1", status: "FINALIZED", reason: null }],
+            results: [{ createdAt: 123, transitionId: input.after?.transitionId ?? "transition-control-1", status: "FINALIZED", reason: null }],
           };
         },
       }),
@@ -144,7 +144,7 @@ test("Tenant Directory control plane signs and executes a revoke transition befo
           return {
             examined: 1, finalized: 1, pending: 0, failed: 0,
             hasMore: false, nextCursor: null,
-            results: [{ transitionId: "transition-control-1", status: "FINALIZED", reason: null }],
+            results: [{ createdAt: 123, transitionId: "transition-control-1", status: "FINALIZED", reason: null }],
           };
         },
       }),
@@ -181,7 +181,7 @@ test("Tenant Directory control plane signs and executes a revoke transition befo
     reconciliation: {
       examined: 1, finalized: 1, pending: 0, failed: 0,
       hasMore: false, nextCursor: null,
-      results: [{ transitionId: "transition-control-1", status: "FINALIZED", reason: null }],
+      results: [{ createdAt: 123, transitionId: "transition-control-1", status: "FINALIZED", reason: null }],
     },
   });
   assert.equal(verifiedAssertion.operation, "beginMembershipRevocation");
@@ -217,8 +217,8 @@ test("Tenant Directory reconciliation reports incomplete work as accepted but no
             examined: 2, finalized: 1, pending: 1, failed: 0,
             hasMore: true, nextCursor: { createdAt: 123, transitionId: "transition-control-2" },
             results: [
-              { transitionId: "transition-control-1", status: "FINALIZED", reason: null },
-              { transitionId: "transition-control-2", status: "PENDING", reason: null },
+              { createdAt: 122, transitionId: "transition-control-1", status: "FINALIZED", reason: null },
+              { createdAt: 123, transitionId: "transition-control-2", status: "PENDING", reason: null },
             ],
           };
         },
@@ -429,7 +429,7 @@ test("Tenant Directory control plane signs revocations during a governed two-key
           return {
             examined: 1, finalized: 1, pending: 0, failed: 0,
             hasMore: false, nextCursor: null,
-            results: [{ transitionId: "transition-rotation-1", status: "FINALIZED", reason: null }],
+            results: [{ createdAt: 123, transitionId: "transition-rotation-1", status: "FINALIZED", reason: null }],
           };
         },
       }),
@@ -534,8 +534,8 @@ test("Tenant Directory control plane rejects hostile reconciliation-summary muta
         examined: 2, finalized: 2, pending: 0, failed: 0,
         hasMore: false, nextCursor: null,
         results: [
-          { transitionId: "duplicate-transition", status: "FINALIZED", reason: null },
-          { transitionId: "duplicate-transition", status: "FINALIZED", reason: null },
+          { createdAt: 123, transitionId: "duplicate-transition", status: "FINALIZED", reason: null },
+          { createdAt: 123, transitionId: "duplicate-transition", status: "FINALIZED", reason: null },
         ],
       },
     },
@@ -544,7 +544,7 @@ test("Tenant Directory control plane rejects hostile reconciliation-summary muta
       summary: {
         examined: 1, finalized: 1, pending: 0, failed: 0,
         hasMore: false, nextCursor: null,
-        results: [{ transitionId: "status-mismatch-transition", status: "PENDING", reason: null }],
+        results: [{ createdAt: 123, transitionId: "status-mismatch-transition", status: "PENDING", reason: null }],
       },
     },
     {
@@ -552,7 +552,15 @@ test("Tenant Directory control plane rejects hostile reconciliation-summary muta
       summary: {
         examined: 1, finalized: 1, pending: 0, failed: 0,
         hasMore: true, nextCursor: { createdAt: 123, transitionId: "different-transition" },
-        results: [{ transitionId: "actual-final-transition", status: "FINALIZED", reason: null }],
+        results: [{ createdAt: 123, transitionId: "actual-final-transition", status: "FINALIZED", reason: null }],
+      },
+    },
+    {
+      name: "pagination cursor timestamp differs from the final result", limit: 1,
+      summary: {
+        examined: 1, finalized: 1, pending: 0, failed: 0,
+        hasMore: true, nextCursor: { createdAt: 124, transitionId: "same-transition" },
+        results: [{ createdAt: 123, transitionId: "same-transition", status: "FINALIZED", reason: null }],
       },
     },
   ];
@@ -575,4 +583,28 @@ test("Tenant Directory control plane rejects hostile reconciliation-summary muta
       });
     });
   }
+});
+
+
+test("Tenant Directory control plane accepts a cursor bound to the final reconciliation row", async () => {
+  const summary = {
+    examined: 1, finalized: 1, pending: 0, failed: 0,
+    hasMore: true,
+    nextCursor: { createdAt: 123, transitionId: "cursor-bound-transition" },
+    results: [{
+      createdAt: 123, transitionId: "cursor-bound-transition",
+      status: "FINALIZED", reason: null,
+    }],
+  };
+  const env = baseEnv({
+    TENANT_DIRECTORY: {
+      idFromName: value => value,
+      get: () => ({
+        async reconcileMembershipRevocations() { return summary; },
+      }),
+    },
+  });
+  const response = await worker.fetch(request({ action: "reconcile", tenantId, limit: 1 }), env);
+  assert.equal(response.status, 202);
+  assert.deepEqual(await response.json(), { accepted: true, tenantId, reconciliation: summary });
 });

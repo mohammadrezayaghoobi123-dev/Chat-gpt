@@ -1,8 +1,10 @@
 import { env } from "cloudflare:workers";
-import { runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { evictDurableObject, runInDurableObject } from "cloudflare:test";
+import { describe, expect, it, vi } from "vitest";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
+import { TenantDirectory } from "../identity/tenant-directory.js";
 
 const keyId = "registryA";
 const policyRevision = 7;
@@ -278,7 +280,14 @@ describe("TenantDirectory Registry operation acceptance", () => {
       attemptNumber: 1,
       eventRevision: 1,
       sourceLedgerReceiptDigest: null,
+      projectId: prepared.operationPayload.projectId,
+      taskId: prepared.operationPayload.taskId,
+      operationType: prepared.operationPayload.operationType,
+      schedulerNamespace: prepared.operationPayload.schedulerNamespace,
+      scheduledWindow: prepared.operationPayload.scheduledWindow,
+      outboxId: expect.any(String),
     });
+    expect(receipt.outboxId).toBeTruthy();
     expect(receipt.eventId).toBeTruthy();
 
     const substituted = await stub.getRegistryOperationReceipt({
@@ -608,6 +617,8 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
     expect(replay).toMatchObject({
       claimed: true, replay: true, claimRequestId: input.claimRequestId,
       claimPrincipal: "orchestrator-ledger", claimGeneration: first.claimGeneration,
+      claimAssertionJti: first.claimAssertionJti,
+      claimEventId: first.claimEventId,
       leaseUntil: first.leaseUntil, deliveryState: "LEASED",
     });
     const row = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
@@ -624,6 +635,317 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       claim_request_id: input.claimRequestId, claim_principal: "orchestrator-ledger", lease_until: first.leaseUntil,
       claim_events: 1,
       claim_event_digest: prepared.requestDigest,
+    });
+  });
+
+  it("returns only the exact live, provenance-verified Registry claim context for admission signing", async () => {
+    const tenantId = "tenant-registry-admission-context";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    const accepted = await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+    const claimInput = await makeRegistryOutboxClaim(prepared, { outboxId: accepted.outboxId });
+    const claimed = await stub.claimRegistryOperationOutbox(claimInput);
+    expect(claimed).toMatchObject({ claimed: true, deliveryState: "LEASED", claimGeneration: 1 });
+
+    const contextInput = {
+      tenantId,
+      environment: "staging",
+      operationId: prepared.operationId,
+      outboxId: accepted.outboxId,
+      attemptNumber: prepared.attemptNumber,
+      requestDigest: prepared.requestDigest,
+    };
+    const context = await stub.getRegistryAdmissionReservationContext(contextInput);
+    expect(context).toMatchObject({
+      found: true,
+      valid: true,
+      tenantId,
+      environment: "staging",
+      operationId: prepared.operationId,
+      operationType: "execution_start",
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      outboxId: accepted.outboxId,
+      attemptNumber: prepared.attemptNumber,
+      registryOperationDigest: prepared.requestDigest,
+      claimRequestId: claimInput.claimRequestId,
+      claimPrincipal: "orchestrator-ledger",
+      claimGeneration: 1,
+      claimAssertionJti: expect.any(String),
+      claimEventId: expect.any(String),
+    });
+    expect(context.claimLeaseUntil).toBeGreaterThan(Date.now());
+
+    const mismatchedDigest = await stub.getRegistryAdmissionReservationContext({
+      ...contextInput,
+      requestDigest: "f".repeat(64),
+    });
+    expect(mismatchedDigest).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_CLAIM_CONTEXT_INVALID",
+    });
+  });
+
+  it("rejects expired, non-LEASED, and unmatched Registry claim contexts", async () => {
+    const tenantId = "tenant-registry-admission-context-negative";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    const accepted = await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+    const claimInput = await makeRegistryOutboxClaim(prepared, {
+      outboxId: accepted.outboxId,
+      leaseMs: 1_000,
+    });
+    const claimed = await stub.claimRegistryOperationOutbox(claimInput);
+    expect(claimed).toMatchObject({ claimed: true, deliveryState: "LEASED" });
+    const contextInput = {
+      tenantId,
+      environment: "staging",
+      operationId: prepared.operationId,
+      outboxId: accepted.outboxId,
+      attemptNumber: prepared.attemptNumber,
+      requestDigest: prepared.requestDigest,
+    };
+
+    const wrongAttempt = await stub.getRegistryAdmissionReservationContext({
+      ...contextInput,
+      attemptNumber: prepared.attemptNumber + 1,
+    });
+    expect(wrongAttempt).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_CLAIM_NOT_FOUND",
+    });
+
+    const wrongOutbox = await stub.getRegistryAdmissionReservationContext({
+      ...contextInput,
+      outboxId: accepted.outboxId + "-substituted",
+    });
+    expect(wrongOutbox).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_CLAIM_NOT_FOUND",
+    });
+
+    await new Promise(resolve => setTimeout(resolve, 1_100));
+    const expired = await stub.getRegistryAdmissionReservationContext(contextInput);
+    expect(expired).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_CLAIM_CONTEXT_INVALID",
+    });
+  });
+
+  it("rejects an ACKNOWLEDGED Outbox as a Registry admission claim context", async () => {
+    const tenantId = "tenant-registry-admission-context-non-leased";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    const accepted = await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+    const claimInput = await makeRegistryOutboxClaim(prepared, { outboxId: accepted.outboxId });
+    const claimed = await stub.claimRegistryOperationOutbox(claimInput);
+    expect(claimed).toMatchObject({ claimed: true, deliveryState: "LEASED" });
+
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec(
+        "UPDATE tenant_directory_registry_operation_outbox SET delivery_state='ACKNOWLEDGED' WHERE outbox_id=?",
+        accepted.outboxId,
+      );
+    });
+    const context = await stub.getRegistryAdmissionReservationContext({
+      tenantId,
+      environment: "staging",
+      operationId: prepared.operationId,
+      outboxId: accepted.outboxId,
+      attemptNumber: prepared.attemptNumber,
+      requestDigest: prepared.requestDigest,
+    });
+    expect(context).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_CLAIM_CONTEXT_INVALID",
+    });
+  });
+
+  it("preserves VERIFIED provenance for complete v15 claim events during the v16 upgrade", async () => {
+    const tenantId = "tenant-registry-v16-preserve-v15-proof";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    const accepted = await stub.acceptRegistryOperation({ permit: prepared.permit, operationPayload: prepared.operationPayload });
+    const input = await makeRegistryOutboxClaim(prepared, { outboxId: accepted.outboxId });
+    const claimed = await stub.claimRegistryOperationOutbox(input);
+    expect(claimed.claimed).toBe(true);
+
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      // Reconstruct a v15 database with a complete immutable claim event.
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_insert_guard");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_update");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_delete");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_replace");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
+      sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
+      sql.exec("DROP TRIGGER tenant_directory_registry_operation_claim_events_insert_guard");
+      sql.exec("DROP TRIGGER tenant_directory_registry_operation_claim_events_no_update");
+      sql.exec("ALTER TABLE tenant_directory_registry_operation_claim_events DROP COLUMN provenance_status");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=16");
+      instance.ensureSchema();
+    });
+
+    const event = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
+      "SELECT request_digest, claim_principal, claim_assertion_jti, provenance_status " +
+      "FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? AND claim_generation=1",
+      accepted.outboxId,
+    ).toArray()[0]);
+    expect(event).toMatchObject({
+      request_digest: prepared.requestDigest,
+      claim_principal: "orchestrator-ledger",
+      claim_assertion_jti: expect.any(String),
+      provenance_status: "VERIFIED_V16",
+    });
+  });
+
+  it("rolls back v16 provenance DDL and promotion when the v16 marker write fails", async () => {
+    const tenantId = "tenant-registry-v16-marker-rollback";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    const accepted = await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+    const claimInput = await makeRegistryOutboxClaim(prepared, { outboxId: accepted.outboxId });
+    const claimed = await stub.claimRegistryOperationOutbox(claimInput);
+    expect(claimed.claimed).toBe(true);
+
+    const v15GuardSql = await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_insert_guard");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_update");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_delete");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_replace");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
+      sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
+      const guardSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' " +
+        "AND name='tenant_directory_registry_operation_claim_events_insert_guard'",
+      ).one().sql;
+      const provenanceClause = "AND NEW.provenance_status='VERIFIED_V16' ";
+      if (typeof guardSql !== "string" || !guardSql.includes(provenanceClause)) {
+        throw new Error("Expected the canonical v16 provenance insert guard.");
+      }
+      const v15Guard = guardSql.replace(provenanceClause, "");
+      const noUpdateSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' " +
+        "AND name='tenant_directory_registry_operation_claim_events_no_update'",
+      ).one().sql;
+      sql.exec("DROP TRIGGER tenant_directory_registry_operation_claim_events_insert_guard");
+      sql.exec("DROP TRIGGER tenant_directory_registry_operation_claim_events_no_update");
+      sql.exec("ALTER TABLE tenant_directory_registry_operation_claim_events DROP COLUMN provenance_status");
+      sql.exec(v15Guard);
+      sql.exec(noUpdateSql);
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=16");
+      sql.exec(
+        "CREATE TRIGGER tenant_directory_test_block_v16_marker " +
+        "BEFORE INSERT ON tenant_directory_schema_migrations WHEN NEW.version=16 " +
+        "BEGIN SELECT RAISE(ABORT, 'TEST_FORCE_V16_MARKER_ROLLBACK'); END",
+      );
+      return v15Guard;
+    });
+
+    const readV15State = async () => runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      return {
+        version: Number(sql.exec(
+          "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations",
+        ).one().version ?? 0),
+        eventColumns: sql.exec(
+          "PRAGMA table_info(tenant_directory_registry_operation_claim_events)",
+        ).toArray().map(row => row.name),
+        event: sql.exec(
+          "SELECT request_digest, claim_principal, claim_assertion_jti, claim_generation, claim_request_id " +
+          "FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? AND claim_generation=1",
+          accepted.outboxId,
+        ).one(),
+        insertGuard: sql.exec(
+          "SELECT sql FROM sqlite_master WHERE type='trigger' " +
+          "AND name='tenant_directory_registry_operation_claim_events_insert_guard'",
+        ).one().sql,
+        noUpdateGuard: sql.exec(
+          "SELECT sql FROM sqlite_master WHERE type='trigger' " +
+          "AND name='tenant_directory_registry_operation_claim_events_no_update'",
+        ).one().sql,
+      };
+    });
+
+    const before = await readV15State();
+    expect(before.version).toBe(15);
+    expect(before.eventColumns).not.toContain("provenance_status");
+    expect(before.insertGuard).toBe(v15GuardSql);
+    expect(before.event).toMatchObject({
+      request_digest: prepared.requestDigest,
+      claim_principal: "orchestrator-ledger",
+      claim_assertion_jti: expect.any(String),
+      claim_generation: 1,
+      claim_request_id: claimInput.claimRequestId,
+    });
+
+    // Failure injection at the provenance-promotion UPDATE, before the
+    // v16 migration marker. DDL, VERIFIED_V16 backfill, and append-only trigger
+    // replacement must all roll back to the exact v15 state.
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec(
+        "CREATE TRIGGER tenant_directory_test_block_v16_provenance_promotion " +
+        "BEFORE UPDATE ON tenant_directory_registry_operation_claim_events " +
+        "WHEN NEW.provenance_status='VERIFIED_V16' " +
+        "BEGIN SELECT RAISE(ABORT, 'TEST_FORCE_V16_PROVENANCE_PROMOTION'); END",
+      );
+    });
+    await expect(
+      runInDurableObject(stub, instance => instance.ensureSchema()),
+    ).rejects.toThrow("TEST_FORCE_V16_PROVENANCE_PROMOTION");
+    expect(await readV15State()).toEqual(before);
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec("DROP TRIGGER tenant_directory_test_block_v16_provenance_promotion");
+    });
+
+    await expect(
+      runInDurableObject(stub, instance => instance.ensureSchema()),
+    ).rejects.toThrow("TEST_FORCE_V16_MARKER_ROLLBACK");
+
+    const afterRollback = await readV15State();
+    expect(afterRollback).toEqual(before);
+
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec("DROP TRIGGER tenant_directory_test_block_v16_marker");
+    });
+    await runInDurableObject(stub, instance => instance.ensureSchema());
+
+    const upgraded = await runInDurableObject(stub, instance => ({
+      version: Number(instance.ctx.storage.sql.exec(
+        "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations",
+      ).one().version ?? 0),
+      event: instance.ctx.storage.sql.exec(
+        "SELECT request_digest, claim_principal, claim_assertion_jti, provenance_status " +
+        "FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? AND claim_generation=1",
+        accepted.outboxId,
+      ).one(),
+    }));
+    expect(upgraded.version).toBe(17);
+    expect(upgraded.event).toMatchObject({
+      request_digest: prepared.requestDigest,
+      claim_principal: "orchestrator-ledger",
+      claim_assertion_jti: expect.any(String),
+      provenance_status: "VERIFIED_V16",
     });
   });
 
@@ -647,7 +969,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
     expect(row).toMatchObject({ claim_request_id: firstInput.claimRequestId, claim_generation: 1, attempt_count: 1 });
   });
 
-  it("reclaims only an expired lease and advances the generation fence exactly once", async () => {
+  it("does not reclaim an expired lease without authoritative reconciliation", async () => {
     const tenantId = "tenant-registry-outbox-reclaim";
     const { stub, keyPair } = await prepareDirectory(tenantId);
     const prepared = await makeRegistryPermit({ keyPair, tenantId });
@@ -662,56 +984,50 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       finally { Date.now = originalNow; }
     });
     expect(first).toMatchObject({ claimed: true, claimGeneration: 1 });
-    const reclaimNow = first.leaseUntil + 1;
+
+    const expiredNow = first.leaseUntil + 1;
     const secondInput = await makeRegistryOutboxClaim(prepared, {
-      outboxId: accepted.outboxId, claimRequestId: "claim-request-after-expiry", leaseMs: 5_000, nowMs: reclaimNow,
+      outboxId: accepted.outboxId, claimRequestId: "claim-request-after-expiry", leaseMs: 5_000, nowMs: expiredNow,
     });
-    const second = await runInDurableObject(stub, async instance => {
-      const originalNow = Date.now; Date.now = () => reclaimNow;
+    const blocked = await runInDurableObject(stub, async instance => {
+      const originalNow = Date.now; Date.now = () => expiredNow;
       try { return await instance.claimRegistryOperationOutbox(secondInput); }
       finally { Date.now = originalNow; }
     });
-    expect(second).toMatchObject({
-      claimed: true, replay: false, claimRequestId: secondInput.claimRequestId,
-      claimPrincipal: "orchestrator-ledger", claimGeneration: 2, deliveryState: "LEASED",
-    });
-    expect(second.leaseUntil).toBeGreaterThan(reclaimNow);
-    const row = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
-      "SELECT claim_request_id, claim_principal, claim_generation, attempt_count, lease_until FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
-      secondInput.outboxId,
-    ).toArray()[0]);
-    expect(row).toMatchObject({
-      claim_request_id: secondInput.claimRequestId, claim_principal: "orchestrator-ledger",
-      claim_generation: 2, attempt_count: 2, lease_until: second.leaseUntil,
+    expect(blocked).toMatchObject({
+      claimed: false,
+      reason: "REGISTRY_OUTBOX_RECONCILIATION_REQUIRED",
+      claimGeneration: 1,
     });
 
-    const staleNow = second.leaseUntil + 1;
-    const staleReplay = await runInDurableObject(stub, async instance => {
-      const originalNow = Date.now; Date.now = () => staleNow;
-      try { return await instance.claimRegistryOperationOutbox(firstInput); }
-      finally { Date.now = originalNow; }
-    });
-    expect(staleReplay).toMatchObject({
-      claimed: false,
-      reason: "REGISTRY_OUTBOX_CLAIM_REQUEST_REUSED",
-      claimGeneration: 2,
-    });
     const finalState = await runInDurableObject(stub, instance => ({
       row: instance.ctx.storage.sql.exec(
-        "SELECT claim_request_id, claim_generation, attempt_count FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
-        secondInput.outboxId,
+        "SELECT claim_request_id, claim_principal, claim_generation, attempt_count, claim_request_digest, claim_assertion_jti, lease_until " +
+        "FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
+        accepted.outboxId,
       ).toArray()[0],
       events: instance.ctx.storage.sql.exec(
-        "SELECT claim_generation, claim_request_id, request_digest FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? ORDER BY claim_generation",
-        secondInput.outboxId,
+        "SELECT claim_generation, claim_request_id, request_digest, claim_assertion_jti, provenance_status FROM tenant_directory_registry_operation_claim_events WHERE outbox_id=? ORDER BY claim_generation",
+        accepted.outboxId,
       ).toArray(),
     }));
     expect(finalState.row).toMatchObject({
-      claim_request_id: secondInput.claimRequestId, claim_generation: 2, attempt_count: 2,
+      claim_request_id: firstInput.claimRequestId,
+      claim_principal: "orchestrator-ledger",
+      claim_generation: 1,
+      attempt_count: 1,
+      claim_request_digest: prepared.requestDigest,
+      lease_until: first.leaseUntil,
     });
-    expect(finalState.events).toHaveLength(2);
-    expect(finalState.events.map(event => Number(event.claim_generation))).toEqual([1, 2]);
-    expect(finalState.events.every(event => event.request_digest === prepared.requestDigest)).toBe(true);
+    expect(finalState.row.claim_assertion_jti).toMatch(/^jti-/);
+    expect(finalState.events).toHaveLength(1);
+    expect(finalState.events[0]).toMatchObject({
+      claim_generation: 1,
+      claim_request_id: firstInput.claimRequestId,
+      request_digest: prepared.requestDigest,
+      claim_assertion_jti: finalState.row.claim_assertion_jti,
+      provenance_status: "VERIFIED_V16",
+    });
   });
 
   it("fails closed on tenant, digest, operation, outbox, claim-request, and assertion substitution", async () => {
@@ -775,4 +1091,351 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
     expect(state.events).toBe(1);
   });
 
+  it("discovers only the active Registry operation from its authoritative Directory scope", async () => {
+    const tenantId = "tenant-registry-discovery";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    const accepted = await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+
+    const discovered = await stub.discoverActiveRegistryOperation({
+      tenantId,
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      environment: "staging",
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+    });
+    expect(discovered).toMatchObject({
+      found: true,
+      valid: true,
+      tenantId,
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      operationId: accepted.operationId,
+      acceptanceId: accepted.acceptanceId,
+      requestDigest: accepted.requestDigest,
+      outboxId: accepted.outboxId,
+      attemptNumber: 1,
+      eventId: accepted.eventId,
+    });
+
+    const wrongTask = await stub.discoverActiveRegistryOperation({
+      tenantId,
+      projectId: prepared.projectId,
+      taskId: "task-not-this-one",
+      environment: "staging",
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+    });
+    expect(wrongTask).toMatchObject({
+      found: false,
+      valid: false,
+      reason: "DIRECTORY_ACTIVE_OPERATION_NOT_FOUND",
+    });
+
+    const wrongTenant = await runInDurableObject(stub, instance => {
+      try {
+        return instance.discoverActiveRegistryOperation({
+          tenantId: "tenant-registry-other",
+          projectId: prepared.projectId,
+          taskId: prepared.taskId,
+          environment: "staging",
+          operationType: "execution_start",
+          schedulerNamespace: "scheduler-default",
+        });
+      } catch (error) {
+        return { rejected: true, code: error?.code ?? null };
+      }
+    });
+    expect(wrongTenant).toMatchObject({ rejected: true, code: "TENANT_DIRECTORY_NAMESPACE_MISMATCH" });
+  });
+
+  it("fails closed when the matching Registry outbox is acknowledged or held", async () => {
+    for (const deliveryState of ["ACKNOWLEDGED", "OPERATOR_HOLD"]) {
+      const tenantId = `tenant-registry-discovery-${deliveryState.toLowerCase()}`;
+      const { stub, keyPair } = await prepareDirectory(tenantId);
+      const prepared = await makeRegistryPermit({ keyPair, tenantId });
+      const accepted = await stub.acceptRegistryOperation({
+        permit: prepared.permit,
+        operationPayload: prepared.operationPayload,
+      });
+      const claimInput = await makeRegistryOutboxClaim(prepared, { outboxId: accepted.outboxId });
+      const claimed = await stub.claimRegistryOperationOutbox(claimInput);
+      expect(claimed).toMatchObject({ claimed: true, deliveryState: "LEASED" });
+
+      await runInDurableObject(stub, instance => {
+        instance.ctx.storage.sql.exec(
+          "UPDATE tenant_directory_registry_operation_outbox SET delivery_state=? WHERE outbox_id=?",
+          deliveryState,
+          accepted.outboxId,
+        );
+      });
+
+      const discovered = await stub.discoverActiveRegistryOperation({
+        tenantId,
+        projectId: prepared.projectId,
+        taskId: prepared.taskId,
+        environment: "staging",
+        operationType: "execution_start",
+        schedulerNamespace: "scheduler-default",
+      });
+      expect(discovered).toMatchObject({
+        found: true,
+        valid: false,
+        operatorHold: true,
+        reason: "DIRECTORY_ACTIVE_OPERATION_RECEIPT_INVALID",
+      });
+    }
+  });
+
+  it("fails closed when acceptance audit evidence for a matching Registry operation is missing", async () => {
+    const tenantId = "tenant-registry-discovery-invalid-receipt";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    const accepted = await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER tenant_directory_audit_no_delete");
+      sql.exec(
+        "DELETE FROM tenant_directory_audit_events WHERE event_id=(" +
+        "SELECT audit_event_id FROM tenant_directory_registry_operations WHERE operation_id=?)",
+        accepted.operationId,
+      );
+    });
+
+    const discovered = await stub.discoverActiveRegistryOperation({
+      tenantId,
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      environment: "staging",
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+    });
+    expect(discovered).toMatchObject({
+      found: true,
+      valid: false,
+      operatorHold: true,
+      reason: "DIRECTORY_ACTIVE_OPERATION_RECEIPT_INVALID",
+    });
+  });
+
+});
+
+
+describe("TenantDirectory task-scoped Registry discovery", () => {
+  it("derives the scheduler namespace from the single authoritative accepted operation", async () => {
+    const tenantId = "tenant-registry-task-discovery";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({
+      keyPair, tenantId, schedulerNamespace: "scheduler-authoritative",
+    });
+    await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+
+    const discovered = await stub.discoverUniqueActiveRegistryOperation({
+      tenantId,
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      environment: "staging",
+      operationType: "execution_start",
+    });
+
+    expect(discovered).toMatchObject({
+      found: true,
+      valid: true,
+      tenantId,
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      environment: "staging",
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-authoritative",
+      operationId: prepared.operationId,
+      requestDigest: prepared.requestDigest,
+      outboxState: "READY",
+    });
+  });
+
+  it("fails closed when no operation or more than one namespace matches the Task", async () => {
+    const tenantId = "tenant-registry-task-discovery-ambiguous";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const absent = await stub.discoverUniqueActiveRegistryOperation({
+      tenantId,
+      projectId: "project-registry-001",
+      taskId: "task-registry-001",
+      environment: "staging",
+      operationType: "execution_start",
+    });
+    expect(absent).toMatchObject({
+      found: false,
+      valid: false,
+      reason: "DIRECTORY_ACTIVE_OPERATION_NOT_FOUND",
+    });
+
+    const first = await makeRegistryPermit({
+      keyPair, tenantId, schedulerNamespace: "scheduler-a", scheduledWindow: "window-a",
+      permitId: "trp-permit-a", permitJti: "trp-jti-a",
+    });
+    const second = await makeRegistryPermit({
+      keyPair, tenantId, schedulerNamespace: "scheduler-b", scheduledWindow: "window-b",
+      permitId: "trp-permit-b", permitJti: "trp-jti-b",
+    });
+    await stub.acceptRegistryOperation({ permit: first.permit, operationPayload: first.operationPayload });
+    await stub.acceptRegistryOperation({ permit: second.permit, operationPayload: second.operationPayload });
+
+    const ambiguous = await stub.discoverUniqueActiveRegistryOperation({
+      tenantId,
+      projectId: first.projectId,
+      taskId: first.taskId,
+      environment: "staging",
+      operationType: "execution_start",
+    });
+    expect(ambiguous).toMatchObject({
+      found: false,
+      valid: false,
+      ambiguous: true,
+      reason: "DIRECTORY_ACTIVE_OPERATION_AMBIGUOUS",
+    });
+  });
+});
+
+
+describe("TenantDirectory Registry adapter task-scoped discovery", () => {
+  it("exposes authoritative discovery while enforcing its selected-tenant boundary", async () => {
+    const tenantId = "tenant-registry-adapter-discovery";
+    const { keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({
+      keyPair, tenantId, schedulerNamespace: "scheduler-from-directory",
+      permitId: "trp-permit-adapter", permitJti: "trp-jti-adapter",
+    });
+    const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+    await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+    const adapter = createTenantDirectoryAdapters(env.TENANT_DIRECTORY, tenantId);
+    const result = await adapter.registryAdmissionStore.discoverUniqueActiveOperation({
+      tenantId,
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      environment: "staging",
+      operationType: "execution_start",
+    });
+    expect(result).toMatchObject({
+      found: true,
+      valid: true,
+      schedulerNamespace: "scheduler-from-directory",
+      operationId: prepared.operationId,
+    });
+    await expect(adapter.registryAdmissionStore.discoverUniqueActiveOperation({
+      tenantId: "tenant-registry-substituted",
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      environment: "staging",
+      operationType: "execution_start",
+    })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCOPE_MISMATCH" });
+  });
+});
+
+
+describe("OrchestratorLedger pre-admission Registry claim intent", () => {
+  it("reuses the exact persisted claim assertion after Directory succeeds but Ledger loses the response", async () => {
+    const tenantId = "tenant-ledger-registry-claim-replay";
+    const projectId = "project-ledger-registry-claim";
+    const taskId = "task-ledger-registry-claim";
+    const workerKeySet = JSON.stringify({ workerA: "a".repeat(64) });
+    const { stub: directory, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({
+      keyPair, tenantId, projectId, taskId,
+      schedulerNamespace: "scheduler-ledger-claim",
+      permitId: "trp-ledger-claim", permitJti: "trp-jti-ledger-claim",
+    });
+    await directory.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("ledger-" + tenantId),
+    );
+    await runInDurableObject(ledger, instance => {
+      instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeySet;
+      instance.env.LEDGER_WORKER_ASSERTION_ACTIVE_KID = "workerA";
+    });
+    const schedulerAssertion = await createAgentWorkerAssertion(workerKeySet, "workerA", {
+      subject: "orchestrator-scheduler",
+      operation: "prepareRegistryClaimForAdmission",
+      tenantId,
+      projectId,
+      taskId,
+      nowMs: Date.now(),
+    });
+
+    const originalClaim = TenantDirectory.prototype.claimRegistryOperationOutbox;
+    const intercept = vi.spyOn(TenantDirectory.prototype, "claimRegistryOperationOutbox")
+      .mockImplementation(async function (input) {
+        await originalClaim.call(this, input);
+        throw new Error("simulated lost response after Directory commit");
+      });
+    const first = await ledger.prepareRegistryClaimForAdmission({
+      tenantId, projectId, taskId, schedulerAssertion,
+    });
+    intercept.mockRestore();
+
+    expect(first).toMatchObject({
+      registryRequired: true,
+      claimed: false,
+      reason: "REGISTRY_CLAIM_AUTHORITY_UNAVAILABLE",
+    });
+    const preparedIntent = await runInDurableObject(ledger, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT status, claim_request_id, claim_assertion, claim_assertion_jti " +
+        "FROM orchestrator_registry_claim_attempts WHERE tenant_id=? AND project_id=? AND task_id=?",
+        tenantId, projectId, taskId,
+      ).toArray()[0],
+    );
+    expect(preparedIntent).toMatchObject({ status: "PREPARED" });
+    expect(preparedIntent.claim_assertion).toMatch(/^v2\./);
+    expect(preparedIntent.claim_assertion_jti).toMatch(/^jti-/);
+    const exactAssertion = preparedIntent.claim_assertion;
+    const exactJti = preparedIntent.claim_assertion_jti;
+    const exactRequestId = preparedIntent.claim_request_id;
+
+    await evictDurableObject(ledger);
+    const replay = await ledger.prepareRegistryClaimForAdmission({
+      tenantId, projectId, taskId, schedulerAssertion,
+    });
+    expect(replay).toMatchObject({
+      registryRequired: true,
+      claimed: true,
+      replay: true,
+      claimRequestId: exactRequestId,
+      claimAssertionJti: exactJti,
+      claimGeneration: 1,
+    });
+    const claimedIntent = await runInDurableObject(ledger, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT status, claim_request_id, claim_assertion, claim_assertion_jti, claim_generation, claim_event_id " +
+        "FROM orchestrator_registry_claim_attempts WHERE tenant_id=? AND project_id=? AND task_id=?",
+        tenantId, projectId, taskId,
+      ).toArray()[0],
+    );
+    expect(claimedIntent).toMatchObject({
+      status: "CLAIMED",
+      claim_request_id: exactRequestId,
+      claim_assertion: exactAssertion,
+      claim_assertion_jti: exactJti,
+      claim_generation: 1,
+    });
+    expect(claimedIntent.claim_event_id).toBeTruthy();
+  });
 });

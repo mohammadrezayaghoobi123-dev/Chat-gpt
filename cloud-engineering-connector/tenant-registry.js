@@ -1237,8 +1237,8 @@ export class TenantRegistry extends DurableObject {
     const pendingExistingResolution = existingRootForResolution
       ? loadPermitAdmissionResolution(sql, existingRootForResolution, resolutionScope)
       : null;
-    const existingResolution = pendingExistingResolution
-      ? await pendingExistingResolution
+    const existingResolution = existingRootForResolution
+      ? await loadPermitAdmissionResolution(sql, existingRootForResolution, resolutionScope)
       : null;
     if (!existingRootForResolution && existingResolutionReceipt) {
       throw Object.assign(new Error("Tenant Registry resolution receipt has no admission root."), {
@@ -1876,7 +1876,7 @@ export class TenantRegistry extends DurableObject {
     const reservationProofDigest = await sha256Canonical(persistedReservationProof);
     const eventId = "tr-resolved-" + reservationProofDigest;
     const pendingLatestResolution = loadPermitAdmissionResolution(sql, root, scope);
-    const latestResolution = pendingLatestResolution ? await pendingLatestResolution : null;
+    const latestResolution = await pendingLatestResolution;
     if (latestResolution) {
       const latestLock = sql.exec(
         "SELECT operation_id FROM tenant_registry_operation_scope_locks " +

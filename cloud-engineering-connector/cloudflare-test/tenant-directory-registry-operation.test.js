@@ -1574,6 +1574,17 @@ describe("TenantDirectory historical Registry admission reservation proof", () =
     expect(registryAcceptanceReceipt).toMatchObject({ found: true, valid: true });
     const acceptanceReceiptDigest = registryAcceptanceReceipt.acceptanceReceiptDigest;
     expect(acceptanceReceiptDigest).toMatch(/^[a-f0-9]{64}$/);
+    await evictDurableObject(registryStub);
+    const acceptanceReceiptAfterEviction = await registryStub.getPermitAdmissionAcceptanceReceipt({
+      tenantId,
+      operationId: prepared.operationId,
+      requestDigest: prepared.requestDigest,
+    });
+    expect(acceptanceReceiptAfterEviction).toMatchObject({
+      found: true,
+      valid: true,
+      acceptanceReceiptDigest,
+    });
 
     const admissionId = registryAcceptanceReceipt.admissionId;
     const linkage = {
@@ -1667,6 +1678,7 @@ describe("TenantDirectory historical Registry admission reservation proof", () =
       attemptNumber: prepared.attemptNumber,
     });
 
+    await evictDurableObject(stub);
     const proof = await stub.getRegistryAdmissionReservation({ admissionId, tenantId });
     expect(proof).toMatchObject({
       found: true,

@@ -135,11 +135,11 @@ function loadPermitAdmissionResolution(sql, root, scope) {
       !Number.isSafeInteger(result.resolvedAt) || result.resolvedAt < 1 ||
       !result.reservationProof || typeof result.reservationProof !== "object" ||
       Array.isArray(result.reservationProof) ||
-      Object.keys(result.reservationProof).sort().join(",") !==
+      Object.keys(result.reservationProof).sort((left, right) => left.localeCompare(right, "en")).join(",") !==
         ["admissionId", "attemptNumber", "environment", "operationId", "outboxId",
           "projectId", "registryAcceptanceReceiptDigest", "registryLinkageDigest",
           "registryOperationDigest", "reservationAssertionJti", "reservationDigest",
-          "reservationKeyId", "reservedAt", "taskId", "tenantId"].sort().join(",") ||
+          "reservationKeyId", "reservedAt", "taskId", "tenantId"].sort((left, right) => left.localeCompare(right, "en")).join(",") ||
       result.reservationProof.admissionId !== result.admissionId ||
       result.reservationProof.tenantId !== scope.tenantId ||
       result.reservationProof.projectId !== root.project_id ||

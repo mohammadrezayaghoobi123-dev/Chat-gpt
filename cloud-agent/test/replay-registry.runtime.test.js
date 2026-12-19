@@ -181,7 +181,7 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
       const sql = state.storage.sql;
       sql.exec("DROP TABLE IF EXISTS replay_audit_summary");
       sql.exec(`
-        CREATE TABLE replay_audit_events (
+        CREATE TABLE IF NOT EXISTS replay_audit_events (
           event_id INTEGER PRIMARY KEY AUTOINCREMENT,
           issuer TEXT NOT NULL,
           workflow_identity TEXT NOT NULL,
@@ -237,7 +237,7 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
       const sql = state.storage.sql;
       sql.exec("DROP TABLE IF EXISTS replay_audit_summary");
       sql.exec(`
-        CREATE TABLE replay_audit_events (
+        CREATE TABLE IF NOT EXISTS replay_audit_events (
           event_id INTEGER PRIMARY KEY AUTOINCREMENT,
           issuer TEXT NOT NULL,
           workflow_identity TEXT NOT NULL,

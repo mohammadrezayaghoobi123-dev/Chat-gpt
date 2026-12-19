@@ -3961,7 +3961,7 @@ export class OrchestratorLedger extends DurableObject {
     }
 
     const payload = {
-      receiptVersion: 3,
+      receiptVersion: registryAdmissionProof ? 3 : 2,
       taskId,
       tenantId,
       projectId,

@@ -212,6 +212,78 @@ function loadPermitAdmissionResolution(sql, root, scope) {
   })();
 }
 
+
+function loadCommittedPermitAdmissionResolutionSync(sql, root, scope, expected) {
+  const operationId = root?.operation_id;
+  const changeId = "pr-" + operationId.slice(3);
+  const aggregateId = scope.tenantId + ":" + operationId;
+  const receipt = sql.exec(
+    "SELECT tenant_id, request_digest, event_id, result_json FROM tenant_registry_change_receipts WHERE change_id = ?",
+    changeId,
+  ).toArray()[0] ?? null;
+  const events = sql.exec(
+    "SELECT event_id, aggregate_type, aggregate_id, aggregate_revision, tenant_id, environment, " +
+    "event_type, from_state, to_state, tenant_revision, actor_or_service_identity, assertion_jti, reason_code, request_digest " +
+    "FROM tenant_registry_events WHERE aggregate_id = ? AND event_type = 'tenant.permit.admission.resolved'",
+    aggregateId,
+  ).toArray();
+
+  if (!receipt && events.length === 0) return null;
+  let result;
+  try {
+    result = JSON.parse(receipt?.result_json ?? "");
+  } catch {
+    result = null;
+  }
+  const event = events.length === 1 ? events[0] : null;
+  if (!receipt || !event ||
+      receipt.tenant_id !== scope.tenantId ||
+      receipt.request_digest !== expected.receiptDigest ||
+      receipt.event_id !== expected.eventId ||
+      !result || typeof result !== "object" || Array.isArray(result) ||
+      result.resolved !== true ||
+      result.tenantId !== scope.tenantId ||
+      result.environment !== scope.environment ||
+      result.operationId !== operationId ||
+      result.operationType !== scope.operationType ||
+      result.schedulerNamespace !== scope.schedulerNamespace ||
+      result.scheduledWindow !== root.scheduled_window ||
+      result.taskId !== root.task_id ||
+      result.projectId !== root.project_id ||
+      result.terminalState !== "COMPLETED" ||
+      result.admissionId !== expected.admissionId ||
+      result.admissionJti !== expected.admissionJti ||
+      result.receiptDigest !== expected.receiptDigest ||
+      result.resolutionEvidenceVersion !== 2 ||
+      result.reservationProofDigest !== expected.reservationProofDigest ||
+      result.resolutionEventId !== expected.eventId ||
+      !result.reservationProof ||
+      typeof result.reservationProof !== "object" ||
+      Array.isArray(result.reservationProof) ||
+      JSON.stringify(result.reservationProof) !== JSON.stringify(expected.reservationProof) ||
+      !Number.isSafeInteger(result.resolvedAt) || result.resolvedAt < 1 ||
+      event.event_id !== expected.eventId ||
+      event.aggregate_type !== "permit_admission" ||
+      event.aggregate_id !== aggregateId ||
+      Number(event.aggregate_revision) !== 2 ||
+      event.tenant_id !== scope.tenantId ||
+      event.environment !== scope.environment ||
+      event.event_type !== "tenant.permit.admission.resolved" ||
+      event.from_state !== "RESERVED" ||
+      event.to_state !== "COMPLETED" ||
+      Number(event.tenant_revision) !== Number(root.tenant_revision) ||
+      event.actor_or_service_identity !== "orchestrator-ledger" ||
+      event.assertion_jti !== (expected.admissionJti ?? null) ||
+      event.reason_code !== "ledger_task_completed" ||
+      event.request_digest !== root.request_digest ||
+      receipt.result_json !== JSON.stringify(result)) {
+    throw Object.assign(new Error("Tenant Registry committed permit resolution is inconsistent."), {
+      code: "TENANT_REGISTRY_STATE_CORRUPT",
+    });
+  }
+  return result;
+}
+
 function loadPermitAdmissionScopeLockOwner(sql, lock, scope) {
   if (!lock) return null;
   if (lock.environment !== scope.environment ||
@@ -1931,7 +2003,29 @@ export class TenantRegistry extends DurableObject {
         });
       }
       const transactionLockOwner = loadPermitAdmissionScopeLockOwner(sql, currentLock, scope);
-      if (!currentLock || currentLock.operation_id !== operationId || !transactionLockOwner) {
+      if (!currentLock) {
+        const committedResolution = loadCommittedPermitAdmissionResolutionSync(
+          sql,
+          currentRoot,
+          scope,
+          {
+            admissionId: ledgerReceipt.admissionId,
+            admissionJti: ledgerReceipt.admissionJti,
+            receiptDigest: ledgerReceipt.receiptDigest,
+            reservationProof: persistedReservationProof,
+            reservationProofDigest,
+            eventId,
+          },
+        );
+        if (committedResolution) {
+          result = { ...committedResolution, replayed: true };
+          return;
+        }
+        throw Object.assign(new Error("Tenant Registry operation scope lock changed during resolution."), {
+          code: "TENANT_REGISTRY_STATE_CORRUPT",
+        });
+      }
+      if (currentLock.operation_id !== operationId || !transactionLockOwner) {
         throw Object.assign(new Error("Tenant Registry operation scope lock changed during resolution."), {
           code: "TENANT_REGISTRY_STATE_CORRUPT",
         });

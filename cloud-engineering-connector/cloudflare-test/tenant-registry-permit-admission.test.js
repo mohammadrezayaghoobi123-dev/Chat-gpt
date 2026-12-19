@@ -865,7 +865,13 @@ describe("TenantRegistry permit admission fence", () => {
         "BEGIN SELECT RAISE(ABORT, 'tenant registry change receipts are append-only'); END",
       );
     });
-    await expect(stub.resolvePermitAdmission(scope)).rejects.toMatchObject({
+    let corruptedResolutionError;
+    try {
+      await stub.resolvePermitAdmission(scope);
+    } catch (error) {
+      corruptedResolutionError = error;
+    }
+    expect(corruptedResolutionError).toMatchObject({
       code: "TENANT_REGISTRY_STATE_CORRUPT",
     });
   });

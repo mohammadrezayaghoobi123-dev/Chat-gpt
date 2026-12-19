@@ -6,6 +6,15 @@ import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 import { TenantDirectory } from "../identity/tenant-directory.js";
 
+function dropLeaseRenewalPermitV18(sql) {
+  sql.exec("DROP TRIGGER IF EXISTS tenant_directory_lease_renewal_permits_insert_guard");
+  sql.exec("DROP TRIGGER IF EXISTS tenant_directory_lease_renewal_permits_no_replace");
+  sql.exec("DROP TRIGGER IF EXISTS tenant_directory_lease_renewal_permits_no_delete");
+  sql.exec("DROP TRIGGER IF EXISTS tenant_directory_lease_renewal_permits_no_update");
+  sql.exec("DROP TABLE IF EXISTS tenant_directory_lease_renewal_permits");
+  sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=18");
+}
+
 const keyId = "registryA";
 const policyRevision = 7;
 
@@ -786,6 +795,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
 
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
+      dropLeaseRenewalPermitV18(sql);
       // Reconstruct a v15 database with a complete immutable claim event.
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_insert_guard");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_update");
@@ -828,6 +838,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
 
     const v15GuardSql = await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
+      dropLeaseRenewalPermitV18(sql);
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_insert_guard");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_update");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_delete");

@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import worker from "../src/worker.js";
-import { replayRegistryObjectName, TRUSTED_REPLAY_IDENTITY } from "../src/replay-registry.js";
+import { ReplayRegistry, replayRegistryObjectName, TRUSTED_REPLAY_IDENTITY } from "../src/replay-registry.js";
 
 const BASE = "https://agent-replay.test";
 const AUTH = "test-only-replay-registry-token-0123456789abcdef0123456789";
@@ -107,7 +107,7 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
     expect((await worker.fetch(new Request(BASE + "/internal/replay-registry/consume"), testEnv)).status).toBe(405);
   });
 
-  it("writes the consumption row and audit event in the same transaction", async () => {
+  it("writes one atomic audit summary alongside the consumption row", async () => {
     const value = payload();
     await consume(value);
     await consume(value);
@@ -126,12 +126,141 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
         `SELECT COUNT(*) AS count FROM replay_consumptions ${identityWhere}`,
         ...identityArgs
       ).one().count;
-      const events = state.storage.sql.exec(
-        `SELECT outcome FROM replay_audit_events ${identityWhere} ORDER BY event_id`,
+      const summaries = state.storage.sql.exec(
+        `SELECT * FROM replay_audit_summary ${identityWhere}`,
         ...identityArgs
-      ).toArray().map(row => row.outcome);
+      ).toArray();
       expect(consumptions).toBe(1);
-      expect(events).toEqual(["CONSUMED", "REPLAY", "IDENTITY_CONFLICT"]);
+      expect(summaries).toHaveLength(1);
+      expect(summaries[0].replay_count).toBe(1);
+      expect(summaries[0].conflict_count).toBe(1);
+      expect(summaries[0].last_outcome).toBe("IDENTITY_CONFLICT");
+      expect(summaries[0].consumed_at).toEqual(expect.any(String));
+      expect(summaries[0].last_event_at).toEqual(expect.any(String));
+    });
+  });
+
+  it("compacts 1000 replay and 1000 conflict attempts into one summary row", async () => {
+    const value = payload();
+    expect((await consume(value)).status).toBe(201);
+    for (let index = 0; index < 1000; index += 1) {
+      expect((await consume(value)).status).toBe(409);
+    }
+    const conflicting = { ...value, record_sha256: "d".repeat(64) };
+    for (let index = 0; index < 1000; index += 1) {
+      expect((await consume(conflicting)).status).toBe(409);
+    }
+    const stub = await registryStub(value);
+    await runInDurableObject(stub, async (_instance, state) => {
+      const identityArgs = [
+        value.issuer,
+        value.workflow_identity,
+        value.repository_id,
+        value.run_id,
+        value.run_attempt
+      ];
+      const identityWhere = "WHERE issuer = ? AND workflow_identity = ? AND repository_id = ? AND run_id = ? AND run_attempt = ?";
+      const summaries = state.storage.sql.exec(
+        `SELECT * FROM replay_audit_summary ${identityWhere}`,
+        ...identityArgs
+      ).toArray();
+      expect(summaries).toHaveLength(1);
+      expect(summaries[0].replay_count).toBe(1000);
+      expect(summaries[0].conflict_count).toBe(1000);
+      expect(summaries[0].replay_first_at).toEqual(expect.any(String));
+      expect(summaries[0].replay_last_at).toEqual(expect.any(String));
+      expect(summaries[0].conflict_first_at).toEqual(expect.any(String));
+      expect(summaries[0].conflict_last_at).toEqual(expect.any(String));
+    });
+  });
+
+  it("migrates legacy audit events atomically and preserves their aggregate", async () => {
+    const value = payload();
+    const stub = await registryStub(value);
+    await runInDurableObject(stub, async (_instance, state) => {
+      const sql = state.storage.sql;
+      sql.exec("DROP TABLE replay_audit_summary");
+      sql.exec(`
+        CREATE TABLE replay_audit_events (
+          event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          issuer TEXT NOT NULL,
+          workflow_identity TEXT NOT NULL,
+          repository_id INTEGER NOT NULL,
+          run_id INTEGER NOT NULL,
+          run_attempt INTEGER NOT NULL,
+          record_sha256 TEXT NOT NULL,
+          outcome TEXT NOT NULL CHECK (outcome IN ('CONSUMED', 'REPLAY', 'IDENTITY_CONFLICT')),
+          occurred_at TEXT NOT NULL
+        )
+      `);
+      const identityArgs = [
+        value.issuer, value.workflow_identity, value.repository_id, value.run_id, value.run_attempt
+      ];
+      const consumedAt = "2026-12-19T10:00:00.000Z";
+      sql.exec(
+        `INSERT INTO replay_consumptions
+         (issuer, workflow_identity, repository_id, run_id, run_attempt, record_sha256, consumed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        ...identityArgs, value.record_sha256, consumedAt
+      );
+      for (const [digest, outcome, occurredAt] of [
+        [value.record_sha256, "CONSUMED", consumedAt],
+        [value.record_sha256, "REPLAY", "2026-12-19T10:01:00.000Z"],
+        ["e".repeat(64), "IDENTITY_CONFLICT", "2026-12-19T10:02:00.000Z"]
+      ]) {
+        sql.exec(
+          `INSERT INTO replay_audit_events
+           (issuer, workflow_identity, repository_id, run_id, run_attempt, record_sha256, outcome, occurred_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          ...identityArgs, digest, outcome, occurredAt
+        );
+      }
+      new ReplayRegistry(state, testEnv);
+      const summary = sql.exec(
+        `SELECT * FROM replay_audit_summary
+         WHERE issuer = ? AND workflow_identity = ? AND repository_id = ? AND run_id = ? AND run_attempt = ?`,
+        ...identityArgs
+      ).one();
+      expect(summary.consumed_at).toBe(consumedAt);
+      expect(summary.replay_count).toBe(1);
+      expect(summary.conflict_count).toBe(1);
+      expect(summary.last_outcome).toBe("IDENTITY_CONFLICT");
+      expect(summary.last_event_at).toBe("2026-12-19T10:02:00.000Z");
+      expect(sql.exec("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'replay_audit_events'").one().count).toBe(0);
+    });
+  });
+
+  it("fails closed and preserves legacy data when migration finds an orphan audit event", async () => {
+    const value = payload();
+    const stub = await registryStub(value);
+    await runInDurableObject(stub, async (_instance, state) => {
+      const sql = state.storage.sql;
+      sql.exec("DROP TABLE replay_audit_summary");
+      sql.exec(`
+        CREATE TABLE replay_audit_events (
+          event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          issuer TEXT NOT NULL,
+          workflow_identity TEXT NOT NULL,
+          repository_id INTEGER NOT NULL,
+          run_id INTEGER NOT NULL,
+          run_attempt INTEGER NOT NULL,
+          record_sha256 TEXT NOT NULL,
+          outcome TEXT NOT NULL CHECK (outcome IN ('CONSUMED', 'REPLAY', 'IDENTITY_CONFLICT')),
+          occurred_at TEXT NOT NULL
+        )
+      `);
+      const identityArgs = [
+        value.issuer, value.workflow_identity, value.repository_id, value.run_id, value.run_attempt
+      ];
+      sql.exec(
+        `INSERT INTO replay_audit_events
+         (issuer, workflow_identity, repository_id, run_id, run_attempt, record_sha256, outcome, occurred_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'CONSUMED', ?)`,
+        ...identityArgs, value.record_sha256, "2026-12-19T10:00:00.000Z"
+      );
+      expect(() => new ReplayRegistry(state, testEnv)).toThrow();
+      expect(sql.exec("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'replay_audit_events'").one().count).toBe(1);
+      expect(sql.exec("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'replay_audit_summary'").one().count).toBe(0);
     });
   });
 

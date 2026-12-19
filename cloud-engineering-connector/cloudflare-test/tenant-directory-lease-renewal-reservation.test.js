@@ -230,6 +230,10 @@ describe("TenantDirectory serialized Lease-renewal reservations", () => {
     publicKeyBytes.fill(0);
     signatureBytes.fill(0);
 
+    // Cross a wall-clock second so a re-signing implementation would change
+    // iat/exp and therefore the token bytes. Replay must return the persisted
+    // original signed token, not mint a second permit for the same operation.
+    await new Promise(resolve => setTimeout(resolve, 1_100));
     const exactRetry = await makeRenewalInput({
       tenantId, projectId, taskId, principalId, membershipId,
       leaseUntil: input.leaseUntil,
@@ -253,6 +257,21 @@ describe("TenantDirectory serialized Lease-renewal reservations", () => {
 
     await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
+      const persistedPermits = sql.exec(
+        "SELECT lease_renewal_reservation_id, request_digest, permit_token, key_id, algorithm, " +
+        "issued_at, expires_at, permit_jti FROM tenant_directory_lease_renewal_permits " +
+        "WHERE lease_renewal_reservation_id=?",
+        input.leaseRenewalReservationId,
+      ).toArray();
+      expect(persistedPermits).toHaveLength(1);
+      expect(persistedPermits[0]).toMatchObject({
+        lease_renewal_reservation_id: input.leaseRenewalReservationId,
+        request_digest: input.requestDigest,
+        permit_token: first.leaseRenewalPermit,
+        key_id: first.leaseRenewalPermitKey.keyId,
+        algorithm: "Ed25519",
+        permit_jti: first.leaseRenewalPermitJti,
+      });
       const rows = sql.exec(
         "SELECT lease_renewal_reservation_id, renewal_operation_id, request_digest, lease_until, lease_generation " +
         "FROM tenant_directory_lease_renewal_reservations WHERE lease_renewal_reservation_id=?",

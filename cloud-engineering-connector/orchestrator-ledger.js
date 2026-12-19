@@ -3973,13 +3973,14 @@ export class OrchestratorLedger extends DurableObject {
       taskDigest: admissionReceipt.taskDigest,
       grantDigest: admissionReceipt.grantDigest,
       completionReview: completionReviewProof,
-      registryAdmissionProof,
+      ...(registryAdmissionProof ? { registryAdmissionProof } : {}),
     };
     return {
       found: true,
       valid: true,
       terminal: isTerminalTaskState(row.state),
       ...payload,
+      registryAdmissionProof,
       receiptDigest: await sha256Canonical(payload),
     };
   }

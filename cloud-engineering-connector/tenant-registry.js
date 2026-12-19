@@ -5,6 +5,23 @@ import { sha256Canonical } from "./orchestrator-protocol.js";
 const SCHEMA_VERSION = 5;
 const ENVIRONMENTS = new Set(["staging", "production"]);
 const ORCHESTRATOR_LEDGER_OBJECT_NAME = "platform-task-admission-global-v1";
+const RESERVATION_PROOF_KEYS = Object.freeze([
+  "admissionId",
+  "tenantId",
+  "projectId",
+  "taskId",
+  "environment",
+  "operationId",
+  "outboxId",
+  "attemptNumber",
+  "registryOperationDigest",
+  "registryAcceptanceReceiptDigest",
+  "registryLinkageDigest",
+  "reservationAssertionJti",
+  "reservationKeyId",
+  "reservationDigest",
+  "reservedAt",
+]);
 const REQUIRED_TABLES = [
   "tenant_registry_schema_migrations",
   "tenant_registry_metadata",
@@ -149,11 +166,8 @@ function loadPermitAdmissionResolution(sql, root, scope) {
       !Number.isSafeInteger(result.resolvedAt) || result.resolvedAt < 1 ||
       !result.reservationProof || typeof result.reservationProof !== "object" ||
       Array.isArray(result.reservationProof) ||
-      Object.keys(result.reservationProof).sort((left, right) => left.localeCompare(right, "en")).join(",") !==
-        ["admissionId", "attemptNumber", "environment", "operationId", "outboxId",
-          "projectId", "registryAcceptanceReceiptDigest", "registryLinkageDigest",
-          "registryOperationDigest", "reservationAssertionJti", "reservationDigest",
-          "reservationKeyId", "reservedAt", "taskId", "tenantId"].sort((left, right) => left.localeCompare(right, "en")).join(",") ||
+      Object.keys(result.reservationProof).length !== RESERVATION_PROOF_KEYS.length ||
+      RESERVATION_PROOF_KEYS.some(key => !Object.prototype.hasOwnProperty.call(result.reservationProof, key)) ||
       result.reservationProof.admissionId !== result.admissionId ||
       result.reservationProof.tenantId !== scope.tenantId ||
       result.reservationProof.projectId !== root.project_id ||
@@ -1838,23 +1852,9 @@ export class TenantRegistry extends DurableObject {
       };
     }
 
-    const persistedReservationProof = {
-      admissionId: reservationProof.admissionId,
-      tenantId: reservationProof.tenantId,
-      projectId: reservationProof.projectId,
-      taskId: reservationProof.taskId,
-      environment: reservationProof.environment,
-      operationId: reservationProof.operationId,
-      outboxId: reservationProof.outboxId,
-      attemptNumber: reservationProof.attemptNumber,
-      registryOperationDigest: reservationProof.registryOperationDigest,
-      registryAcceptanceReceiptDigest: reservationProof.registryAcceptanceReceiptDigest,
-      registryLinkageDigest: reservationProof.registryLinkageDigest,
-      reservationAssertionJti: reservationProof.reservationAssertionJti,
-      reservationKeyId: reservationProof.reservationKeyId,
-      reservationDigest: reservationProof.reservationDigest,
-      reservedAt: reservationProof.reservedAt,
-    };
+    const persistedReservationProof = Object.fromEntries(
+      RESERVATION_PROOF_KEYS.map(key => [key, reservationProof[key]]),
+    );
     const reservationProofDigest = await sha256Canonical(persistedReservationProof);
     const eventId = "tr-resolved-" + reservationProofDigest;
     const pendingLatestResolution = loadPermitAdmissionResolution(sql, root, scope);

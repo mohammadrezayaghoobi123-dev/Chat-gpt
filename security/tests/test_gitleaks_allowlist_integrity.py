@@ -254,7 +254,7 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
                 self.assertEqual(entry.get("targetRules"), ["generic-api-key"])
                 self.assertEqual(entry.get("condition"), "AND")
                 self.assertEqual(entry.get("commits"), [commit])
-                escaped_path = path.replace(".", r"\\.")
+                escaped_path = re.escape(path)
                 self.assertEqual(entry.get("paths"), [f"^{escaped_path}$"])
                 self.assertEqual(entry.get("regexTarget"), "line")
                 regexes = entry.get("regexes", [])
@@ -269,7 +269,7 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
                 ).stdout.splitlines()
                 line = source[line_number - 1]
                 self.assertTrue(pattern.fullmatch(line), description)
-                self.assertTrue(pattern.fullmatch("\\n" + line), description)
+                self.assertTrue(pattern.fullmatch("\n" + line), description)
                 self.assertIsNone(pattern.fullmatch(line + "x"), description)
 
     def test_validator_rejects_non_literal_line_pattern(self):

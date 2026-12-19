@@ -44,4 +44,6 @@ jobs:
       - name: Unit tests
         run: npm test
       - name: Wrangler configuration dry-run
-        run: npx wrangler deploy --dry-run
+        run: |
+          npx wrangler deploy --dry-run --config wrangler.toml
+          npx wrangler deploy --dry-run --config wrangler.test.toml

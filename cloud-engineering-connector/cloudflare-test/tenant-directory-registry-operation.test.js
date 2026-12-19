@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
+import { createRegistryAdmissionReservationAssertion } from "../identity/registry-admission-reservation-assertion.js";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 import { TenantDirectory } from "../identity/tenant-directory.js";
@@ -1437,5 +1438,128 @@ describe("OrchestratorLedger pre-admission Registry claim intent", () => {
       claim_generation: 1,
     });
     expect(claimedIntent.claim_event_id).toBeTruthy();
+  });
+});
+
+
+describe("TenantDirectory historical Registry admission reservation proof", () => {
+  it("persists and re-verifies the signed reservation against the real Directory Durable Object", async () => {
+    const tenantId = "tenant-registry-historical-reservation-proof";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    const accepted = await stub.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+    const claimInput = await makeRegistryOutboxClaim(prepared, { outboxId: accepted.outboxId });
+    const claim = await stub.claimRegistryOperationOutbox(claimInput);
+    expect(claim).toMatchObject({ claimed: true, deliveryState: "LEASED", claimGeneration: 1 });
+
+    const context = await stub.getRegistryAdmissionReservationContext({
+      tenantId,
+      environment: "staging",
+      operationId: prepared.operationId,
+      outboxId: accepted.outboxId,
+      attemptNumber: prepared.attemptNumber,
+      requestDigest: prepared.requestDigest,
+    });
+    expect(context).toMatchObject({ found: true, valid: true });
+
+    const reservationKeyId = "reservationA";
+    const reservationKeyPair = await crypto.subtle.generateKey(
+      { name: "Ed25519" },
+      true,
+      ["sign", "verify"],
+    );
+    const privateJwk = await crypto.subtle.exportKey("jwk", reservationKeyPair.privateKey);
+    const publicJwk = await crypto.subtle.exportKey("jwk", reservationKeyPair.publicKey);
+    await runInDurableObject(stub, instance => {
+      instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS =
+        JSON.stringify({ [reservationKeyId]: publicJwk });
+      instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS =
+        JSON.stringify({ [reservationKeyId]: { status: "active" } });
+    });
+
+    const issuedAt = Math.floor(Date.now() / 1000);
+    const admissionId = "admission-historical-proof-001";
+    const assertion = await createRegistryAdmissionReservationAssertion(
+      privateJwk,
+      reservationKeyId,
+      {
+        v: 1,
+        iss: "platform-admission-directory-signer",
+        aud: "tenant-directory",
+        sub: "service:platform-admission-directory-signer",
+        operation: "reserveRegistryAdmission",
+        admissionId,
+        tenantId,
+        projectId: context.projectId,
+        taskId: context.taskId,
+        environment: "staging",
+        operationId: prepared.operationId,
+        outboxId: accepted.outboxId,
+        attemptNumber: prepared.attemptNumber,
+        registryOperationDigest: context.registryOperationDigest,
+        registryAcceptanceReceiptDigest: context.registryAcceptanceReceiptDigest,
+        registryLinkageDigest: context.registryLinkageDigest,
+        claimRequestId: context.claimRequestId,
+        claimPrincipal: context.claimPrincipal,
+        claimGeneration: context.claimGeneration,
+        claimAssertionJti: context.claimAssertionJti,
+        claimLeaseUntil: context.claimLeaseUntil,
+        iat: issuedAt,
+        exp: issuedAt + 20,
+        jti: "reservation-jti-historical-proof-001",
+      },
+    );
+
+    const reserved = await stub.reserveRegistryAdmission({
+      admissionId,
+      tenantId,
+      operationId: prepared.operationId,
+      outboxId: accepted.outboxId,
+      attemptNumber: prepared.attemptNumber,
+      assertion,
+    });
+    expect(reserved).toMatchObject({
+      reserved: true,
+      replay: false,
+      admissionId,
+      operationId: prepared.operationId,
+      outboxId: accepted.outboxId,
+      attemptNumber: prepared.attemptNumber,
+    });
+
+    const proof = await stub.getRegistryAdmissionReservation({ admissionId, tenantId });
+    expect(proof).toMatchObject({
+      found: true,
+      valid: true,
+      admissionId,
+      tenantId,
+      projectId: context.projectId,
+      taskId: context.taskId,
+      environment: "staging",
+      operationId: prepared.operationId,
+      outboxId: accepted.outboxId,
+      attemptNumber: prepared.attemptNumber,
+      registryOperationDigest: context.registryOperationDigest,
+      registryAcceptanceReceiptDigest: context.registryAcceptanceReceiptDigest,
+      registryLinkageDigest: context.registryLinkageDigest,
+      reservationAssertionJti: "reservation-jti-historical-proof-001",
+      reservationKeyId,
+      reservedAt: expect.any(Number),
+      reservationDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
+
+    await runInDurableObject(stub, instance => {
+      instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS =
+        JSON.stringify({ [reservationKeyId]: { status: "revoked" } });
+    });
+    const revokedProof = await stub.getRegistryAdmissionReservation({ admissionId, tenantId });
+    expect(revokedProof).toMatchObject({
+      found: true,
+      valid: false,
+      reason: "DIRECTORY_REGISTRY_ADMISSION_ASSERTION_INVALID",
+    });
   });
 });

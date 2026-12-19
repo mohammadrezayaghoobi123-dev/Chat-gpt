@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
-import { createRegistryAdmissionReservationAssertion } from "../identity/registry-admission-reservation-assertion.js";
+import { createRegistryAdmissionReservationAssertion, verifyRegistryAdmissionReservationAssertion } from "../identity/registry-admission-reservation-assertion.js";
 import { createTenantRegistryAssertion } from "../identity/tenant-registry-assertion.js";
 import { taskRegistryLinkageDigest } from "../orchestrator-admission.js";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
@@ -1473,26 +1473,11 @@ describe("TenantDirectory historical Registry admission reservation proof", () =
       true,
       ["sign", "verify"],
     );
-    // Cloudflare's test WebCrypto implementation may expose non-Ed25519
-    // compatibility fields in exported JWK objects. Project only the RFC 8037
-    // Ed25519 members so the fixture exercises the same strict contract as production.
-    const exportedPrivateJwk = await crypto.subtle.exportKey("jwk", reservationKeyPair.privateKey);
-    const exportedPublicJwk = await crypto.subtle.exportKey("jwk", reservationKeyPair.publicKey);
-    const privateJwk = {
-      kty: exportedPrivateJwk.kty,
-      crv: exportedPrivateJwk.crv,
-      x: exportedPrivateJwk.x,
-      d: exportedPrivateJwk.d,
-      ext: exportedPrivateJwk.ext,
-      key_ops: exportedPrivateJwk.key_ops,
-    };
-    const publicJwk = {
-      kty: exportedPublicJwk.kty,
-      crv: exportedPublicJwk.crv,
-      x: exportedPublicJwk.x,
-      ext: exportedPublicJwk.ext,
-      key_ops: exportedPublicJwk.key_ops,
-    };
+    // Preserve the raw WebCrypto JWKs: some runtimes expose optional JWK
+    // members as own properties with undefined values. The signer/verifier must
+    // normalize those values without accepting defined unsupported key material.
+    const privateJwk = await crypto.subtle.exportKey("jwk", reservationKeyPair.privateKey);
+    const publicJwk = await crypto.subtle.exportKey("jwk", reservationKeyPair.publicKey);
     await runInDurableObject(stub, instance => {
       instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS =
         JSON.stringify({ [reservationKeyId]: publicJwk });
@@ -1619,36 +1604,51 @@ describe("TenantDirectory historical Registry admission reservation proof", () =
       {},
     )).rejects.toMatchObject({ code: "REGISTRY_ADMISSION_RESERVATION_KEY_INVALID" });
 
+    expect([undefined, "EdDSA", "Ed25519"]).toContain(privateJwk.alg);
+    const reservationClaims = {
+      v: 1,
+      iss: "platform-admission-directory-signer",
+      aud: "tenant-directory",
+      sub: "service:platform-admission-directory-signer",
+      operation: "reserveRegistryAdmission",
+      admissionId,
+      tenantId,
+      projectId: context.projectId,
+      taskId: context.taskId,
+      environment: "staging",
+      operationId: prepared.operationId,
+      outboxId: accepted.outboxId,
+      attemptNumber: prepared.attemptNumber,
+      registryOperationDigest: context.registryOperationDigest,
+      registryAcceptanceReceiptDigest: acceptanceReceiptDigest,
+      registryLinkageDigest,
+      claimRequestId: context.claimRequestId,
+      claimPrincipal: context.claimPrincipal,
+      claimGeneration: context.claimGeneration,
+      claimAssertionJti: context.claimAssertionJti,
+      claimLeaseUntil: context.claimLeaseUntil,
+      iat: issuedAt,
+      exp: issuedAt + 20,
+      jti: "reservation-jti-historical-proof-001",
+    };
     const assertion = await createRegistryAdmissionReservationAssertion(
-      { ...privateJwk, alg: "EdDSA" },
+      privateJwk,
       reservationKeyId,
-      {
-        v: 1,
-        iss: "platform-admission-directory-signer",
-        aud: "tenant-directory",
-        sub: "service:platform-admission-directory-signer",
-        operation: "reserveRegistryAdmission",
-        admissionId,
-        tenantId,
-        projectId: context.projectId,
-        taskId: context.taskId,
-        environment: "staging",
-        operationId: prepared.operationId,
-        outboxId: accepted.outboxId,
-        attemptNumber: prepared.attemptNumber,
-        registryOperationDigest: context.registryOperationDigest,
-        registryAcceptanceReceiptDigest: acceptanceReceiptDigest,
-        registryLinkageDigest,
-        claimRequestId: context.claimRequestId,
-        claimPrincipal: context.claimPrincipal,
-        claimGeneration: context.claimGeneration,
-        claimAssertionJti: context.claimAssertionJti,
-        claimLeaseUntil: context.claimLeaseUntil,
-        iat: issuedAt,
-        exp: issuedAt + 20,
-        jti: "reservation-jti-historical-proof-001",
-      },
+      reservationClaims,
     );
+    const expectedReservationScope = Object.fromEntries(
+      Object.entries(reservationClaims).filter(([key]) =>
+        !["v", "iss", "aud", "sub", "operation", "iat", "exp", "jti"].includes(key),
+      ),
+    );
+    const verifiedRawJwk = await verifyRegistryAdmissionReservationAssertion(
+      assertion,
+      { [reservationKeyId]: publicJwk },
+      { [reservationKeyId]: { status: "active" } },
+      expectedReservationScope,
+      Date.now(),
+    );
+    expect(verifiedRawJwk).toMatchObject({ ...reservationClaims, keyId: reservationKeyId });
 
     const reserved = await stub.reserveRegistryAdmission({
       admissionId,
@@ -1701,7 +1701,7 @@ describe("TenantDirectory historical Registry admission reservation proof", () =
       admissionId,
       keyId: reservationKeyId,
       statusAtReservation: "active",
-      publicJwk,
+      publicJwk: JSON.parse(JSON.stringify(publicJwk)),
     });
     expect(storedReservation.reservation_key_snapshot_digest).toBe(await sha256Canonical(keySnapshot));
 

@@ -683,7 +683,7 @@ describe("TenantRegistry permit admission fence", () => {
     // Simulate the exact immutable v1 on-disk representation produced by the
     // pre-upgrade reader: legacy event ID and no v2 reservation-proof fields.
     const legacyEventId = "tr-resolved-" + admission.operationId.slice(3);
-    await runInDurableObject(stub, instance => {
+    const legacySnapshot = await runInDurableObject(stub, instance => {
       const changeId = "pr-" + admission.operationId.slice(3);
       const stored = instance.ctx.storage.sql.exec(
         "SELECT result_json FROM tenant_registry_change_receipts WHERE change_id = ?",
@@ -716,6 +716,19 @@ describe("TenantRegistry permit admission fence", () => {
         "CREATE TRIGGER tenant_registry_change_receipts_no_update BEFORE UPDATE ON tenant_registry_change_receipts " +
         "BEGIN SELECT RAISE(ABORT, 'tenant registry change receipts are append-only'); END",
       );
+      const persistedReceipt = instance.ctx.storage.sql.exec(
+        "SELECT event_id, result_json FROM tenant_registry_change_receipts WHERE change_id = ?",
+        changeId,
+      ).one();
+      const persistedEvent = instance.ctx.storage.sql.exec(
+        "SELECT * FROM tenant_registry_events WHERE event_id = ?",
+        legacyEventId,
+      ).one();
+      return {
+        receiptEventId: persistedReceipt.event_id,
+        receiptResultJson: persistedReceipt.result_json,
+        eventJson: JSON.stringify(persistedEvent),
+      };
     });
 
     let legacyResolutionError;
@@ -727,6 +740,23 @@ describe("TenantRegistry permit admission fence", () => {
     expect(legacyResolutionError).toMatchObject({
       code: "TENANT_REGISTRY_STATE_CORRUPT",
     });
+    const persistedAfterReplay = await runInDurableObject(stub, instance => {
+      const changeId = "pr-" + admission.operationId.slice(3);
+      const persistedReceipt = instance.ctx.storage.sql.exec(
+        "SELECT event_id, result_json FROM tenant_registry_change_receipts WHERE change_id = ?",
+        changeId,
+      ).one();
+      const persistedEvent = instance.ctx.storage.sql.exec(
+        "SELECT * FROM tenant_registry_events WHERE event_id = ?",
+        legacyEventId,
+      ).one();
+      return {
+        receiptEventId: persistedReceipt.event_id,
+        receiptResultJson: persistedReceipt.result_json,
+        eventJson: JSON.stringify(persistedEvent),
+      };
+    });
+    expect(persistedAfterReplay).toEqual(legacySnapshot);
     // The historical bytes remain immutable and the already-released scope is
     // not re-opened or silently relabelled as proof-verified.
     expect(await admissionCounts(stub, tenantId)).toMatchObject({

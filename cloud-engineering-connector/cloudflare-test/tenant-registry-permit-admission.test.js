@@ -852,10 +852,17 @@ describe("TenantRegistry permit admission fence", () => {
       ).one();
       const tampered = JSON.parse(stored.result_json);
       delete tampered.reservationProof;
+      // Simulate storage corruption only inside this isolated test object. Restore
+      // the append-only guard immediately; production triggers remain unchanged.
+      instance.ctx.storage.sql.exec("DROP TRIGGER tenant_registry_change_receipts_no_update");
       instance.ctx.storage.sql.exec(
         "UPDATE tenant_registry_change_receipts SET result_json = ? WHERE change_id = ?",
         JSON.stringify(tampered),
         "pr-" + resolved.operationId.slice(3),
+      );
+      instance.ctx.storage.sql.exec(
+        "CREATE TRIGGER tenant_registry_change_receipts_no_update BEFORE UPDATE ON tenant_registry_change_receipts " +
+        "BEGIN SELECT RAISE(ABORT, 'tenant registry change receipts are append-only'); END",
       );
     });
     await expect(stub.resolvePermitAdmission(scope)).rejects.toMatchObject({

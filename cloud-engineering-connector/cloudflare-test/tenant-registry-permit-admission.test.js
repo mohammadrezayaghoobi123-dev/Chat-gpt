@@ -792,6 +792,35 @@ describe("TenantRegistry permit admission fence", () => {
     expect(corruptedResolutionError).toMatchObject({
       code: "TENANT_REGISTRY_STATE_CORRUPT",
     });
+
+    // A structurally valid but incomplete v2 receipt must fail closed as well.
+    await runInDurableObject(stub, instance => {
+      const stored = instance.ctx.storage.sql.exec(
+        "SELECT result_json FROM tenant_registry_change_receipts WHERE change_id = ?",
+        "pr-" + resolved.operationId.slice(3),
+      ).one();
+      const incomplete = JSON.parse(stored.result_json);
+      delete incomplete.reservationProof;
+      instance.ctx.storage.sql.exec("DROP TRIGGER tenant_registry_change_receipts_no_update");
+      instance.ctx.storage.sql.exec(
+        "UPDATE tenant_registry_change_receipts SET result_json = ? WHERE change_id = ?",
+        JSON.stringify(incomplete),
+        "pr-" + resolved.operationId.slice(3),
+      );
+      instance.ctx.storage.sql.exec(
+        "CREATE TRIGGER tenant_registry_change_receipts_no_update BEFORE UPDATE ON tenant_registry_change_receipts " +
+        "BEGIN SELECT RAISE(ABORT, 'tenant registry change receipts are append-only'); END",
+      );
+    });
+    let missingProofReplayError;
+    try {
+      await stub.resolvePermitAdmission(scope);
+    } catch (error) {
+      missingProofReplayError = error;
+    }
+    expect(missingProofReplayError).toMatchObject({
+      code: "TENANT_REGISTRY_STATE_CORRUPT",
+    });
   });
 
   it("holds the scope when a Directory terminal receipt is bound to a different Ledger digest", async () => {

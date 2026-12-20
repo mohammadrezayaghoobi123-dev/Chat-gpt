@@ -190,6 +190,45 @@ describe("RegistryTerminalAttestationRegistry", () => {
     });
   });
 
+
+  it("rejects committing an issuance at or after its expiry", async () => {
+    const scopedOperationId = "op-" + "5".repeat(64);
+    const stub = getStub(scopedOperationId);
+    const nowMs = Date.now();
+    const reserved = await stub.reserveIssuance({
+      operationId: scopedOperationId,
+      evidenceDigest,
+      nowMs,
+      ttlSeconds: 900,
+    });
+    const assertion = assertionFor(reserved.jti);
+    const assertionDigest = await sha256Canonical({ assertion });
+    const rejectionCode = await runInDurableObject(stub, async instance => {
+      try {
+        await instance.commitIssuance({
+          operationId: scopedOperationId,
+          evidenceDigest,
+          generation: reserved.generation,
+          jti: reserved.jti,
+          issuedAt: reserved.issuedAt,
+          expiresAt: reserved.expiresAt,
+          assertion,
+          assertionDigest,
+          nowMs: reserved.expiresAt,
+        });
+      } catch (error) {
+        return error?.code ?? null;
+      }
+      return null;
+    });
+    expect(rejectionCode).toBe("REGISTRY_TERMINAL_ATTESTOR_ISSUANCE_EXPIRED");
+    expect(await stub.getIssuance({ operationId: scopedOperationId })).toMatchObject({
+      found: true,
+      assertion: null,
+      assertionDigest: null,
+    });
+  });
+
   it("rejects deletion and replacement of append-only issuance evidence", async () => {
     const stub = getStub("op-" + "7".repeat(64));
     const scopedOperationId = "op-" + "7".repeat(64);

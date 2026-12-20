@@ -291,6 +291,9 @@ export class RegistryTerminalAttestationRegistry extends DurableObject {
         };
         return;
       }
+      if (nowMs >= Number(current.expires_at)) {
+        throw fail("REGISTRY_TERMINAL_ATTESTOR_ISSUANCE_EXPIRED");
+      }
       sql.exec(
         "UPDATE registry_terminal_attestor_issuance SET assertion=?, assertion_digest=?, updated_at=? " +
         "WHERE operation_id=? AND generation=? AND jti=? AND assertion IS NULL",

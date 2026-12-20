@@ -628,7 +628,8 @@ describe("TenantRegistry permit admission fence", () => {
     const tenantId = "tenant-real-directory-terminal-boundary";
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-real-directory-terminal-boundary"));
     await setupTenant(stub, tenantId);
-    const { stub: directory, keyPair } = await prepareDirectory(tenantId);
+    expect(env.TENANT_DIRECTORY?.get).toBeTypeOf("function");
+    const { stub: directory, keyPair } = await prepareDirectory(tenantId, env.TENANT_DIRECTORY);
     const prepared = await makeRegistryPermit({
       keyPair,
       tenantId,

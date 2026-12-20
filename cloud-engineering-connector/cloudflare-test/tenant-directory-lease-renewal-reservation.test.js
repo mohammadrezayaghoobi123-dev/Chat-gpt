@@ -431,3 +431,5 @@ describe("TenantDirectory serialized Lease-renewal reservations", () => {
       });
   });
 });
+
+// CI verification marker: deterministic retry permit fix included in this branch.

@@ -158,12 +158,12 @@ export async function validateLedgerTerminalReceiptForPermitAdmission(ledgerRece
   if (!completionReviewValid) return false;
 
   const receiptVersion = ledgerReceipt.receiptVersion;
-  const proof = ledgerReceipt.registryAdmissionProof ?? null;
-  if (receiptVersion !== 2 && receiptVersion !== 3) return false;
-  if (receiptVersion === 2 && proof !== null) return false;
-  if (receiptVersion === 3) {
-    if (!proof || typeof proof !== "object" || Array.isArray(proof) ||
-        Object.keys(proof).sort().join("|") !== REGISTRY_ADMISSION_PROOF_KEYS.join("|")) return false;
+  const proof = ledgerReceipt.registryAdmissionProof;
+  // Permit admission is a Registry-only boundary: a Task-level v2 receipt is
+  // never sufficient evidence for releasing the Registry operation lock.
+  if (receiptVersion !== 3 || !proof || typeof proof !== "object" || Array.isArray(proof) ||
+      Object.keys(proof).sort().join("|") !== REGISTRY_ADMISSION_PROOF_KEYS.join("|")) return false;
+  {
     const identifier = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
     if (proof.admissionId !== ledgerReceipt.admissionId ||
         proof.tenantId !== tenantId ||
@@ -1767,7 +1767,7 @@ export class TenantRegistry extends DurableObject {
     let ledgerReceipt;
     try {
       const ledger = ledgerNamespace.get(ledgerNamespace.idFromName(ORCHESTRATOR_LEDGER_OBJECT_NAME));
-      ledgerReceipt = await ledger.getTerminalTaskReceipt({
+      ledgerReceipt = await ledger.getHistoricalRegistryAdmissionProof({
         taskId: root.task_id,
         tenantId,
         projectId: root.project_id,

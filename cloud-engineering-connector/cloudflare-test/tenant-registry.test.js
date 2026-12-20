@@ -823,12 +823,12 @@ describe("TenantRegistry Ledger terminal receipt contract", () => {
     return { receipt, root, tenantId, proof, reservationPublicKeys: publicKeys, reservationKeyStatus };
   }
 
-  it("accepts a legacy v2 receipt whose canonical digest omits the transport null proof field", async () => {
+  it("rejects a legacy Task-level v2 receipt at the Registry permit-admission boundary", async () => {
     const fixture = await makeReceiptFixture(2);
     expect(fixture.receipt.registryAdmissionProof).toBeNull();
     expect(await validateLedgerTerminalReceiptForPermitAdmission(
       fixture.receipt, fixture.root, fixture.tenantId,
-    )).toBe(true);
+    )).toBe(false);
   });
 
   it("accepts a v3 receipt only when the historical Registry proof is bound to the permit root", async () => {

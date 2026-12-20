@@ -214,9 +214,9 @@ The following source references were inspected at the same PR branch revision:
 | Scheduler → `PLATFORM_ADMISSION_SIGNER` | Scheduler reads/calls binding at lines 1115 and 1135 | `SOURCE_REFERENCED` |
 | Connector → `ADMISSION_SIGNER` | Declared in connector Wrangler config; no reference found in the inspected 499-line main Worker | `CONFIG_ONLY_IN_INSPECTED_ENTRYPOINT` |
 
-This narrows the earlier naming contradiction: the `PLATFORM_ADMISSION_SIGNER` target has an explicit source call path from Scheduler, while the connector's separate `ADMISSION_SIGNER` binding is not referenced by the inspected main Worker. It may be legacy, used by another execution path, or stale; this bounded inspection cannot distinguish those possibilities.
+This narrows the call graph but does not invalidate the legacy service. The Connector's `ADMISSION_SIGNER` is a separately configured Worker with matching root/default and Staging names in `admission-signer/wrangler.toml`; the newer `PLATFORM_ADMISSION_SIGNER` is called by Scheduler. The inspected main Worker has no direct `ADMISSION_SIGNER` reference, so its runtime consumer path remains **UNKNOWN**, not stale or unused.
 
-**Do not delete or rename `ADMISSION_SIGNER` solely from this finding.** First establish whether any other exported handler, scheduled path, compatibility consumer, or external integration depends on it. The correct repair is to make the declared deployment graph match the complete source call graph—not to provision every declared binding blindly.
+**Do not delete or rename `ADMISSION_SIGNER`.** Source target identity is covered by the exact-head service-contract test. Remaining work is to trace all possible legacy consumers and reconcile the configured Worker against the live Staging account inventory.
 
 
 ## Exact-head signer contract correction — 2026-12-21
@@ -231,3 +231,34 @@ Exact-head verification for `07bc805d7f663ca13ecb13465b5efb3468d4741e`:
 - Post-deploy Staging smoke: **SKIPPED**; no live runtime verification is claimed.
 
 No live resources, bindings, namespaces, keys, secrets, migrations, or records were changed. No merge or deployment was performed.
+
+
+## Canonical repository topology contract — source-only baseline 2026-12-21
+
+This section consolidates the exact root/default and Staging declarations inspected from the five Wrangler configurations. It is a **repository contract**, not a deployment manifest and not authorization to provision resources.
+
+| Logical Worker | Root/default Worker name | Staging Worker name | Root/default dependencies | Staging dependencies |
+|---|---|---|---|---|
+| Main Connector | `chat-gpt111` | `chat-gpt111-staging` | DO: KnowledgeStore, OrchestratorLedger, TenantDirectory. Services: ADMISSION_SIGNER, PLATFORM_ADMISSION_SCHEDULER. | DO: KnowledgeStore, OrchestratorLedger, TenantDirectory, TenantRegistry, WriteControl. Services: ADMISSION_SIGNER, PLATFORM_ADMISSION_SCHEDULER. |
+| Legacy Admission Signer | `chat-gpt111-admission-signer` | `chat-gpt111-admission-signer-staging` | No DO/service dependency declared in its Wrangler file. | No DO/service dependency declared in its Wrangler file. |
+| Platform Admission Signer | `master-brain-platform-admission-signer` | `master-brain-platform-admission-signer-staging` | DO: AdmissionIssuanceRegistry (SQLite migration v1). | DO: AdmissionIssuanceRegistry (SQLite migration v1). |
+| Directory Policy Signer | `chat-gpt111-platform-admission-directory-signer` | `chat-gpt111-staging-platform-admission-directory-signer` | Cross-script DO: TenantDirectory → `chat-gpt111`. | Cross-script DO: TenantDirectory and TenantRegistry → `chat-gpt111-staging`. |
+| Platform Admission Scheduler | `chat-gpt111-platform-admission-scheduler` | `chat-gpt111-staging-platform-admission-scheduler` | DO: AdmissionIntentQueue (SQLite migration v1), OrchestratorLedger → `chat-gpt111`. Services: DIRECTORY_POLICY_SIGNER, PLATFORM_ADMISSION_SIGNER. | DO: AdmissionIntentQueue (SQLite migration v1), OrchestratorLedger → `chat-gpt111-staging`. Services: DIRECTORY_POLICY_SIGNER, PLATFORM_ADMISSION_SIGNER. |
+
+### Environment invariants encoded by the current repository
+
+1. `TenantRegistry` is deliberately Staging-only in the inspected Connector Wrangler config; the root/default Connector has no Registry binding/export.
+2. Directory Policy Signer has a root/default TenantDirectory cross-script binding and a Staging TenantDirectory + TenantRegistry cross-script binding. This is an environment-specific contract, not evidence that the targets exist live.
+3. The Scheduler's Ledger cross-script binding targets the matching Connector Worker name for each environment.
+4. The Scheduler's two service bindings must target the exact Worker names declared by their dedicated signer Wrangler files in both environments.
+5. The Connector's `ADMISSION_SIGNER` is a distinct legacy Worker and must not be conflated with the Scheduler's `PLATFORM_ADMISSION_SIGNER`.
+6. The platform signer and Scheduler each declare their own SQLite Durable Object class and migration. Their namespace provisioning is a separate live-account operation and remains unauthorized.
+
+### Evidence boundary and next test gate
+
+- Existing `platform-admission-service-contract.test.js` covers Scheduler → signer service targets, Scheduler → Connector Ledger targets, selected Directory bindings, and Connector → legacy Admission Signer target identity.
+- A complete table-driven contract test for every row and environment in the matrix above has **not yet been added or run**. Do not claim full graph conformance from the partial tests.
+- The live account inventory still exposes only the three previously listed Worker scripts and three namespaces. Therefore the repository contract remains **SOURCE-CONFIGURED / LIVE-MISMATCHED** for the missing services and namespaces.
+- Before any live resource change, separately establish script ownership, namespace IDs, migrations, data isolation, service-binding permissions, deployment sequence, and rollback authority.
+
+The next safe code task is to expand local contract tests from the partial assertions into a table-driven graph check using the exact Wrangler source files. This must not create resources, add live bindings, or enable root/default Registry.

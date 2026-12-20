@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { createTenantRegistryAssertion } from "../identity/tenant-registry-assertion.js";
 import { sha256Canonical } from "../orchestrator-protocol.js";
 import { createRegistryAdmissionReservationAssertion } from "../identity/registry-admission-reservation-assertion.js";
+import { makeRegistryPermit, prepareDirectory } from "./tenant-directory-registry-operation-fixtures.js";
 
 const keys = { registryA: "c".repeat(64) };
 const keyPolicy = { activeKid: "registryA", verifyOnlyUntil: {} };
@@ -617,6 +618,95 @@ describe("TenantRegistry permit admission fence", () => {
       outboxState: "READY",
     });
     expect(await admissionCounts(stub, "tenant-directory-not-terminal")).toMatchObject({
+      roots: 1,
+      locks: 1,
+      resolutionReceipts: 0,
+    });
+  });
+
+  it("keeps the Registry scope locked against a real Directory acceptance receipt when the Ledger fixture is terminal-shaped", async () => {
+    const tenantId = "tenant-real-directory-terminal-boundary";
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-real-directory-terminal-boundary"));
+    await setupTenant(stub, tenantId);
+    const { stub: directory, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({
+      keyPair,
+      tenantId,
+      projectId: "project-001",
+      taskId: "task-real-directory-terminal-boundary",
+      schedulerNamespace: "scheduler-default",
+      scheduledWindow: "window-001",
+      permitId: "trp-real-directory-terminal-boundary",
+      permitJti: "trp-jti-real-directory-terminal-boundary",
+    });
+    const admission = await reserve(stub, {
+      tenantId,
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      schedulerNamespace: "scheduler-default",
+      scheduledWindow: "window-001",
+      requestDigest: prepared.requestDigest,
+    });
+    expect(admission.operationId).toBe(prepared.operationId);
+    expect(admission.admissionId).toBeTruthy();
+
+    const accepted = await directory.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+    expect(accepted).toMatchObject({
+      accepted: true,
+      replayed: false,
+      operationId: prepared.operationId,
+      requestDigest: prepared.requestDigest,
+      state: "ACCEPTED",
+    });
+
+    // The Ledger binding is intentionally a signed-receipt fixture here. This test
+    // verifies that the real Directory DO cannot be mistaken for a terminal ACK.
+    const ledgerReceipt = await makeLedgerReceipt({
+      tenantId,
+      projectId: prepared.projectId,
+      taskId: prepared.taskId,
+      admissionId: admission.admissionId,
+      state: "COMPLETED",
+      terminal: true,
+    });
+    await installLedgerReceipt(stub, ledgerReceipt);
+    await runInDurableObject(stub, instance => {
+      instance.env.TENANT_DIRECTORY = env.TENANT_DIRECTORY;
+    });
+
+    const directoryReceipt = await directory.getRegistryOperationReceipt({
+      operationId: prepared.operationId,
+      tenantId,
+      environment: "staging",
+      requestDigest: prepared.requestDigest,
+    });
+    expect(directoryReceipt).toMatchObject({
+      found: true,
+      valid: true,
+      terminal: false,
+      operationState: "ACCEPTED",
+      outboxState: "READY",
+      eventRevision: 1,
+      sourceLedgerReceiptDigest: null,
+    });
+
+    const result = await stub.resolvePermitAdmission({
+      tenantId,
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+      scheduledWindow: "window-001",
+    });
+    expect(result).toMatchObject({
+      resolved: false,
+      replayed: false,
+      reason: "DIRECTORY_OPERATION_NOT_TERMINAL",
+      operationState: "ACCEPTED",
+      outboxState: "READY",
+    });
+    expect(await admissionCounts(stub, tenantId)).toMatchObject({
       roots: 1,
       locks: 1,
       resolutionReceipts: 0,

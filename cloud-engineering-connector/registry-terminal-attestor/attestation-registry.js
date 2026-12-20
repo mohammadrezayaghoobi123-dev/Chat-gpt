@@ -44,6 +44,9 @@ function validateIssuanceInput(input = {}) {
       !Number.isSafeInteger(input.nowMs) || input.nowMs < input.issuedAt) {
     throw fail("REGISTRY_TERMINAL_ATTESTOR_INPUT_INVALID");
   }
+  if (input.nowMs >= input.expiresAt) {
+    throw fail("REGISTRY_TERMINAL_ATTESTOR_ISSUANCE_EXPIRED");
+  }
 }
 
 function appendEvent(sql, { operationId, generation, eventType, evidenceDigest, jti, nowMs }) {
@@ -275,8 +278,11 @@ export class RegistryTerminalAttestationRegistry extends DurableObject {
           Number(current.issued_at) !== issuedAt || Number(current.expires_at) !== expiresAt) {
         throw fail("REGISTRY_TERMINAL_ATTESTOR_RESERVATION_MISMATCH");
       }
+      if (nowMs < Number(current.updated_at)) {
+        throw fail("REGISTRY_TERMINAL_ATTESTOR_CLOCK_ROLLBACK");
+      }
       if (typeof current.assertion === "string") {
-        if (current.assertion_digest !== assertionDigest) {
+        if (current.assertion !== assertion || current.assertion_digest !== assertionDigest) {
           throw fail("REGISTRY_TERMINAL_ATTESTOR_ISSUANCE_CONFLICT");
         }
         result = {
@@ -296,6 +302,21 @@ export class RegistryTerminalAttestationRegistry extends DurableObject {
         "WHERE operation_id=? AND generation=? AND jti=? AND assertion IS NULL",
         assertion, assertionDigest, nowMs, operationId, generation, jti,
       );
+      const persisted = sql.exec(
+        "SELECT operation_id, evidence_digest, generation, jti, issued_at, expires_at, assertion, assertion_digest " +
+        "FROM registry_terminal_attestor_issuance WHERE operation_id=?",
+        operationId,
+      ).toArray()[0] ?? null;
+      if (!persisted || persisted.operation_id !== operationId ||
+          persisted.evidence_digest !== evidenceDigest ||
+          Number(persisted.generation) !== generation ||
+          persisted.jti !== jti ||
+          Number(persisted.issued_at) !== issuedAt ||
+          Number(persisted.expires_at) !== expiresAt ||
+          persisted.assertion !== assertion ||
+          persisted.assertion_digest !== assertionDigest) {
+        throw fail("REGISTRY_TERMINAL_ATTESTOR_PERSISTENCE_MISMATCH");
+      }
       appendEvent(sql, {
         operationId, generation, eventType: "ISSUED", evidenceDigest, jti, nowMs,
       });

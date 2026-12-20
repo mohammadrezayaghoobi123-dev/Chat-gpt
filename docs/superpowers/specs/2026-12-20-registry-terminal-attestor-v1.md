@@ -1,0 +1,83 @@
+# Registry Terminal Attestor v1 — Architecture Specification
+
+**Status:** Approved architecture; implementation in progress  
+**Scope:** Chat-gpt connector PR #760 only  
+**Decision:** Independent Registry Terminal Attestor (Method B)
+
+## 1. Problem
+
+The current TenantDirectory Registry operation receipt is deliberately non-terminal. Its outbox remains `LEASED`, the reservation fence prevents arbitrary transitions, and TenantRegistry refuses to resolve a permit admission until it receives a terminal Directory receipt. The Task-level Ledger receipt and historical Registry reservation proof are necessary inputs, but neither is a Directory ACK nor an independent Registry terminal attestation.
+
+The current Task-level v2 receipt contract must not be expanded with Registry authorization semantics. The separate Ledger method `getHistoricalRegistryAdmissionProof` remains the Registry-specific evidence source.
+
+## 2. Required invariants
+
+1. **Independent authority:** The Attestor is a separately deployed Worker with a separately controlled Ed25519 private key and its own durable idempotency/replay registry. Ledger, Directory, and TenantRegistry must never possess the Attestor private key.
+2. **Evidence acquisition:** The Attestor accepts only a narrowly scoped request (tenantId, projectId, taskId). It fetches the authoritative Ledger Registry proof and Directory acceptance/reservation evidence itself. It never signs caller-supplied evidence fields.
+3. **Evidence validation:** Require a valid, terminal `COMPLETED` Ledger Registry proof (receiptVersion 3), a valid historical Directory reservation and reservation signature, matching tenant/project/task/operation/outbox/attempt/linkage digests, and a still-active Directory scope lock at attestation time.
+4. **No task API drift:** `getTerminalTaskReceipt` remains Task-level v2. `getHistoricalRegistryAdmissionProof` remains a separate Registry-specific evidence method. No Registry authorization field is added to Task v2.
+5. **Directory ACK:** Directory records an append-only ACK receipt and event bound to the exact Ledger receipt digest and Attestor token digest. Only that transaction may move the reserved Directory outbox from `LEASED` to `ACKNOWLEDGED`.
+6. **Registry resolution:** TenantRegistry independently verifies the Attestor signature and Directory ACK before recording its Resolution receipt and releasing its own active lock.
+7. **Directory release:** Directory releases its active lock only after reading a valid durable Resolution receipt directly from TenantRegistry. The lock acquisition/release history is append-only; an active-lock projection is separate and may be deleted from only after the release event is committed atomically.
+8. **Saga recovery:** Cross-Durable-Object steps are not represented as one distributed transaction. Each step is idempotent and recoverable. A failed downstream call leaves the unreleased lock held; a retry resumes from durable receipts.
+9. **Fail closed:** Timeout, expired evidence, missing key, stale key policy, mismatched digest, replay, unknown state, or unavailable binding never implies success or unlock.
+10. **Terminal scope:** v1 supports successful `COMPLETED` only. Other terminal states require adjudication and remain on hold.
+11. **No self-attestation:** Ledger does not sign its own Registry terminal ACK. Attestor key custody and service identity remain independent.
+12. **No live operation:** This PR changes source/config/tests only. No Cloudflare secret provisioning, deployment, production migration, merge, or main-branch write is authorized.
+
+## 3. Attestor protocol
+
+The Attestor endpoint is internal service-to-service only. The request has an exact schema with `tenantId`, `projectId`, and `taskId`; unknown fields are rejected. The Worker reads the Ledger proof through the `ORCHESTRATOR_LEDGER` binding and Directory acceptance/reservation through the `TENANT_DIRECTORY` binding.
+
+The signed assertion uses a dedicated versioned format and exact claim allowlist. It binds issuer, audience, subject, operation, JTI, issue/expiry time, key ID, environment, tenant/project/task, Registry operation/outbox/admission/attempt, terminal state, Ledger receipt digest, Directory acceptance event/digest, and Registry linkage digest. Claims use canonical JSON and Ed25519. The Attestor Durable Object stores immutable issuance records and an idempotency index; same evidence returns the same active attestation, while a different evidence digest for an already acknowledged operation is a conflict.
+
+Private key material is supplied only as a Cloudflare secret named `REGISTRY_TERMINAL_ATTESTATOR_PRIVATE_JWK` (implementation spelling must be consistent; canonical name is `REGISTRY_TERMINAL_ATTESTOR_PRIVATE_JWK`). The active key ID is `REGISTRY_TERMINAL_ATTESTOR_KEY_ID`. Consumers receive only public JWKs and an explicit key-status policy. No real secret or key is committed.
+
+## 4. Directory lifecycle data model
+
+TenantDirectory schema is currently v17. Migration v18 introduces:
+- append-only `tenant_directory_registry_operation_scope_lock_events` with monotonically increasing per-scope revision and `ACQUIRED` / `RELEASED` event types;
+- `tenant_directory_registry_active_operation_scope_locks` as the unique active projection;
+- a transactional backfill of existing v17 lock rows into acquisition events and active projections;
+- integrity checks proving every legacy lock has exactly one initial acquisition event and one active projection.
+
+The existing v17 lock table is retained as immutable legacy evidence. New operations use the event table and active projection. Historical Reservation validation uses the acquisition event, not the current active projection, so evidence remains verifiable after a later release.
+
+Migration v19 introduces append-only `tenant_directory_registry_terminal_ack_receipts`, strict insert guards, and the narrowly scoped outbox transition guard. It does not relax the reservation fence for any other update. The ACK method validates the Attestor assertion and then atomically writes the ACK receipt, revision-2 terminal event, and `LEASED -> ACKNOWLEDGED` outbox transition. The Directory active lock remains held.
+
+Migration v20 introduces the Directory release transition. The release method reads TenantRegistry's authoritative Resolution receipt through a dedicated DO binding, validates all scope and digest links, appends a `RELEASED` lock event, and removes only the active projection row in the same transaction. The historical event and legacy evidence remain.
+
+## 5. TenantRegistry behavior
+
+TenantRegistry's existing resolution path is extended to:
+- validate the Attestor assertion using an independent public-key/status configuration;
+- require a valid Directory terminal receipt with matching Ledger receipt and Attestor digests;
+- record the Resolution event and immutable change receipt with the exact source digests;
+- release only its own active lock in its own transaction;
+- expose `getPermitAdmissionResolutionReceipt` as a read-only authoritative receipt;
+- after commit, ask Directory to release its separate active lock. If Directory is unavailable, return the committed Registry resolution with `directoryLockReleased: false`; retries must reattempt Directory release.
+
+A prior Resolution is not a reason to skip Directory release recovery.
+
+## 6. Key policy and operational boundary
+
+The Attestor private key is provisioned out-of-band as a Cloudflare secret after code review. Public-key maps and key status are configuration only. Exactly one active key is required; verify-only keys are accepted only within a bounded grace policy and only for assertions issued within that policy. Revoked keys are rejected. Rotation, emergency revocation, and key custody procedures must be documented and tested. No key material is generated or provisioned by this PR.
+
+## 7. Non-goals and known gaps
+
+- This work does not establish cross-repository OIDC/SSO identity federation.
+- It does not create an Artifact Verifier. Artifact authenticity remains UNKNOWN until a separately verifiable artifact receipt exists; Attestor must not equate a bare digest with artifact authenticity.
+- It does not make the Attestor organizationally independent of the Cloudflare account owner. Separate script and key custody provide service/key separation, not independent account ownership.
+- It does not resolve quarantine reconciliation with Directory claims; that remains a separate fail-closed saga.
+- It does not authorize staging or production deployment.
+
+## 8. Acceptance criteria
+
+- Tests prove invalid, expired, wrong-scope, wrong-key, replayed, and altered-digest assertions are rejected.
+- Attestor can only sign evidence it fetches and validates from Ledger and Directory.
+- Directory ACK is append-only and the only path for the reserved Outbox to become ACKNOWLEDGED.
+- TenantRegistry cannot resolve from Task v2, Ledger proof alone, or Directory acceptance alone.
+- Registry and Directory lock release each require their own authoritative receipt and preserve immutable history.
+- Crash/retry tests prove each saga step is idempotent and no lock is released on incomplete evidence.
+- All focused tests, complete connector tests, static checks, dependency audit, Wrangler dry runs, and full-history secret scan pass on the exact final PR HEAD.
+- No merge, deploy, production mutation, or secret provisioning occurs.

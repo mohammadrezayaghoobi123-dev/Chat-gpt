@@ -74,11 +74,26 @@ const V4_SCOPE_INDEX_SQL =
 
 
 function assertTenantRegistryEnvironment(sql, environment) {
-  assertTenantRegistryEnvironment(sql, environment);
+  const storedEnvironment = sql.exec(
+    "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
+  ).toArray()[0]?.value;
+  if (storedEnvironment !== environment) {
+    throw Object.assign(new Error("Tenant Registry environment mismatch."), {
+      code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
+    });
+  }
 }
 
 function insertTenantRegistryAssertionJti(sql, verified, nowMs, tenantId, changeId, eventId, resultJson) {
-  return insertTenantRegistryAssertionJti(sql, verified, nowMs, tenantId, changeId, eventId, resultJson);
+  return sql.exec(
+    "INSERT INTO tenant_registry_assertion_jtis(" +
+    "jti, issuer, subject, operation, key_id, issued_at, expires_at, consumed_at, " +
+    "tenant_id, change_id, request_digest, event_id, result_json) " +
+    "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    verified.jti, "tenant-registry-control-plane", verified.subject,
+    verified.operation, verified.kid, verified.issuedAt, verified.expiresAt,
+    nowMs, tenantId, changeId, verified.targetDigest, eventId, resultJson,
+  );
 }
 
 function normalizeSchemaSql(value) {

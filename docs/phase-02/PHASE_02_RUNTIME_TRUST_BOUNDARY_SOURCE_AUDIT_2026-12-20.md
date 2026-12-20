@@ -115,3 +115,11 @@ The Admission Signer configuration also binds the staging TenantRegistry only in
 **Classification:** source-confirmed configuration asymmetry. This is not proof of the deployed Cloudflare account's current state, nor proof that production should enable Registry. It means the inspected Wrangler configuration does not establish a default-environment Registry namespace. Treat Registry runtime availability as staging-scoped until deployment/account evidence proves otherwise.
 
 **Safety decision:** do not add a default/Production Registry binding as part of this repair. First establish intended environment ownership, migration compatibility, namespace identity, and a staging-only rollout/rollback plan. No configuration or deployment was changed by this audit.
+
+
+## 10. Test-fixture interpretation — synthetic terminal flags are rejection fixtures
+
+The Registry test helper `prepareDirectoryTerminalResolution` installs a synthetic Directory projection with `terminal: true`, `operationState: COMPLETED`, and `outboxState: ACKNOWLEDGED` (`cloud-engineering-connector/cloudflare-test/tenant-registry-permit-admission.test.js:261-300`). The important tests then assert that the Registry still returns `DIRECTORY_TERMINAL_ACK_UNIMPLEMENTED`, creates no resolution receipt, and retains the Scope Lock (lines 739-791 and 1090-1133). The `resolved: true` value at line 678 is embedded in a deliberately seeded legacy v2 result used to test corruption/replay rejection (lines 674-737); it is not a successful live-resolution assertion.
+
+**Classification:** these fixtures demonstrate fail-closed rejection of legacy/synthetic terminal claims. They do not prove a real signed Directory ACK or a positive end-to-end resolution path. No successful terminal-release test backed by a real Directory ACK was identified in this test file.
+

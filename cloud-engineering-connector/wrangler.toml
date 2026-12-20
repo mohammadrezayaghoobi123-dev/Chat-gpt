@@ -41,6 +41,10 @@ service = "chat-gpt111-admission-signer"
 binding = "PLATFORM_ADMISSION_SCHEDULER"
 service = "chat-gpt111-platform-admission-scheduler"
 
+[[services]]
+binding = "REGISTRY_TERMINAL_ATTESTOR"
+service = "chat-gpt111-registry-terminal-attestor"
+
 [exports.KnowledgeStore]
 type = "durable-object"
 storage = "sqlite"
@@ -97,6 +101,10 @@ service = "chat-gpt111-admission-signer-staging"
 [[env.staging.services]]
 binding = "PLATFORM_ADMISSION_SCHEDULER"
 service = "chat-gpt111-staging-platform-admission-scheduler"
+
+[[env.staging.services]]
+binding = "REGISTRY_TERMINAL_ATTESTOR"
+service = "chat-gpt111-staging-registry-terminal-attestor"
 
 [[env.staging.durable_objects.bindings]]
 name = "WRITE_CONTROL"

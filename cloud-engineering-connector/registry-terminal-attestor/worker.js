@@ -10,7 +10,6 @@ export { RegistryTerminalAttestationRegistry } from "./attestation-registry.js";
 
 const MAX_BODY_BYTES = 4096;
 const ASSERTION_TTL_SECONDS = 900;
-const LEDGER_OBJECT_NAME = "platform-task-admission-global-v1";
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 
@@ -34,16 +33,6 @@ function parseRecord(value) {
   if (!value || typeof value !== "object" || Array.isArray(value) ||
       Object.getPrototypeOf(value) !== Object.prototype) return null;
   return value;
-}
-
-function constantTimeEqual(left, right) {
-  if (typeof left !== "string" || typeof right !== "string") return false;
-  const length = Math.max(left.length, right.length);
-  let difference = left.length ^ right.length;
-  for (let index = 0; index < length; index += 1) {
-    difference |= (left.charCodeAt(index) || 0) ^ (right.charCodeAt(index) || 0);
-  }
-  return difference === 0;
 }
 
 function validNamespace(namespace) {

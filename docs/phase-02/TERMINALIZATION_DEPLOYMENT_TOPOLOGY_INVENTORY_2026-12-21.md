@@ -257,8 +257,26 @@ This section consolidates the exact root/default and Staging declarations inspec
 ### Evidence boundary and next test gate
 
 - Existing `platform-admission-service-contract.test.js` covers Scheduler → signer service targets, Scheduler → Connector Ledger targets, selected Directory bindings, and Connector → legacy Admission Signer target identity.
-- A complete table-driven contract test for every row and environment in the matrix above has **not yet been added or run**. Do not claim full graph conformance from the partial tests.
+- The contract suite now includes `root and staging Durable Object graph preserves environment isolation and cross-Worker targets` in `cloud-engineering-connector/test/platform-admission-service-contract.test.js`. It asserts the Connector's local DO bindings, Staging-only Registry boundary, Scheduler's local queue and environment-matched Ledger targets, Directory Signer's environment-specific Directory/Registry targets, and the Platform Signer's issuance registry and SQLite migration declarations.
+- The focused Node test command `node --test test/platform-admission-service-contract.test.js` passed 5/5 tests on exact commit `f202225a7bc2011ef84dc49cfb157ca6915d4fe1`. Exact-head Cloud Engineering Connector CI run `50695762843` also completed successfully, including the full test suite, npm advisory audit, JavaScript syntax checks, and Wrangler configuration checks.
+- Full History Secret Scan run `50695762905` was still in progress at the time of this addendum; no final success claim is made here. Post-deploy Staging smoke was skipped.
+- These assertions establish source-configuration consistency only. They do not prove live Worker deployment, namespace provisioning, service-binding reachability, or runtime end-to-end behavior.
 - The live account inventory still exposes only the three previously listed Worker scripts and three namespaces. Therefore the repository contract remains **SOURCE-CONFIGURED / LIVE-MISMATCHED** for the missing services and namespaces.
 - Before any live resource change, separately establish script ownership, namespace IDs, migrations, data isolation, service-binding permissions, deployment sequence, and rollback authority.
 
 The next safe code task is to expand local contract tests from the partial assertions into a table-driven graph check using the exact Wrangler source files. This must not create resources, add live bindings, or enable root/default Registry.
+
+
+## Exact-head contract test verification addendum — 2026-12-21
+
+At PR #751 HEAD `f202225a7bc2011ef84dc49cfb157ca6915d4fe1`, the expanded topology contract test passed locally on the linked Windows machine using a detached, clean worktree created specifically for verification. The exact command was:
+
+```text
+node --test test/platform-admission-service-contract.test.js
+```
+
+Result: 5 tests passed, 0 failed. The worktree was confirmed clean after execution.
+
+The exact-head Cloud Engineering Connector CI run `50695762843` completed successfully: dependency installation, npm advisory audit, full test suite, JavaScript syntax, and Wrangler configuration checks all passed. Full History Secret Scan run `50695762905` was still running when this addendum was written; its final outcome must be checked separately. Staging post-deploy smoke remained skipped by design.
+
+This verification does not resolve the live Staging topology mismatch and does not authorize provisioning, migration, deployment, merge, or Production changes.

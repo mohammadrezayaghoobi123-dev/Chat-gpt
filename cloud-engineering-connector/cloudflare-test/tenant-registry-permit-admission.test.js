@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { registryTerminalReceiptPayload } from "./registry-terminal-receipt-test-helpers.js";
 import { runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createTenantRegistryAssertion } from "../identity/tenant-registry-assertion.js";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createRegistryAdmissionReservationAssertion } from "../identity/registry-admission-reservation-assertion.js";
@@ -793,27 +793,11 @@ describe("TenantRegistry permit admission fence", () => {
     let acknowledged = false;
 
     await runInDurableObject(stub, instance => {
-      instance.env.REGISTRY_TERMINAL_ATTESTOR_SERVICE_TOKEN = "test-attestor-service-token";
+      instance.env.REGISTRY_TERMINAL_ATTESTOR_URL = "https://attestor.example.com/v1/attest";
+      instance.env.REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_ID = "test-attestor-client-id";
+      instance.env.REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_SECRET = "test-attestor-client-secret";
       instance.env.REGISTRY_TERMINAL_ATTESTOR_PUBLIC_KEYS = JSON.stringify(attestation.publicKeys);
       instance.env.REGISTRY_TERMINAL_ATTESTOR_KEY_STATUS = JSON.stringify(attestation.keyStatus);
-      instance.env.REGISTRY_TERMINAL_ATTESTOR = {
-        fetch: async request => {
-          attestorCalls += 1;
-          expect(request.method).toBe("POST");
-          expect(request.headers.get("authorization")).toBe("Bearer test-attestor-service-token");
-          expect(await request.json()).toEqual({
-            tenantId: "tenant-attestor-directory-ack",
-            projectId: "project-001",
-            taskId: "task-attestor-directory-ack",
-          });
-          return new Response(JSON.stringify({
-            found: true,
-            valid: true,
-            assertion: attestation.assertion,
-            assertionDigest: attestation.digest,
-          }), { status: 200, headers: { "content-type": "application/json" } });
-        },
-      };
       instance.env.TENANT_DIRECTORY = {
         idFromName: tenantId => tenantId,
         get: () => ({
@@ -843,12 +827,36 @@ describe("TenantRegistry permit admission fence", () => {
       };
     });
 
-    const result = await stub.resolvePermitAdmission({
-      tenantId: "tenant-attestor-directory-ack",
-      operationType: "execution_start",
-      schedulerNamespace: "scheduler-default",
-      scheduledWindow: "window-001",
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const request = new Request(input, init);
+      attestorCalls += 1;
+      expect(request.url).toBe("https://attestor.example.com/v1/attest");
+      expect(request.method).toBe("POST");
+      expect(request.headers.get("cf-access-client-id")).toBe("test-attestor-client-id");
+      expect(request.headers.get("cf-access-client-secret")).toBe("test-attestor-client-secret");
+      expect(await request.json()).toEqual({
+        tenantId: "tenant-attestor-directory-ack",
+        projectId: "project-001",
+        taskId: "task-attestor-directory-ack",
+      });
+      return Response.json({
+        found: true,
+        valid: true,
+        assertion: attestation.assertion,
+        assertionDigest: attestation.digest,
+      });
     });
+    let result;
+    try {
+      result = await stub.resolvePermitAdmission({
+        tenantId: "tenant-attestor-directory-ack",
+        operationType: "execution_start",
+        schedulerNamespace: "scheduler-default",
+        scheduledWindow: "window-001",
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
 
     expect(result).toMatchObject({
       resolved: true,

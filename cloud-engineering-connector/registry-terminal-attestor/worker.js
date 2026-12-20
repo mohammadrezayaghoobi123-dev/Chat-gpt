@@ -96,23 +96,95 @@ function validHistoricalReservation(historical, proof) {
   );
 }
 
-async function readRegistryEvidence(env, scope) {
-  if (!validNamespace(env.ORCHESTRATOR_LEDGER) || !validNamespace(env.TENANT_DIRECTORY)) {
-    throw Object.assign(new Error("Evidence bindings unavailable."), { code: "BINDING_UNAVAILABLE" });
+async function readGatewayEvidenceResponse(response) {
+  if (!response || response.status !== 200 || response.redirected === true ||
+      !/^application\/json(?:\s*;|$)/i.test(response.headers?.get("content-type") ?? "")) {
+    throw Object.assign(new Error("Evidence Gateway response is unavailable."), { code: "EVIDENCE_UNAVAILABLE" });
   }
-  const ledger = env.ORCHESTRATOR_LEDGER.get(
-    env.ORCHESTRATOR_LEDGER.idFromName(LEDGER_OBJECT_NAME),
-  );
-  let ledgerReceipt;
+  const reader = response.body?.getReader();
+  if (!reader) {
+    throw Object.assign(new Error("Evidence Gateway response body is absent."), { code: "EVIDENCE_INVALID" });
+  }
+  const chunks = [];
+  let total = 0;
   try {
-    ledgerReceipt = await ledger.getHistoricalRegistryAdmissionProof({
-      taskId: scope.taskId,
-      tenantId: scope.tenantId,
-      projectId: scope.projectId,
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > 1_000_000) {
+        try { await reader.cancel(); } catch {}
+        throw Object.assign(new Error("Evidence Gateway response is too large."), { code: "EVIDENCE_INVALID" });
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  let bundle;
+  try {
+    bundle = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    throw Object.assign(new Error("Evidence Gateway response is malformed."), { code: "EVIDENCE_INVALID" });
+  }
+  if (!bundle || typeof bundle !== "object" || Array.isArray(bundle) ||
+      Object.getPrototypeOf(bundle) !== Object.prototype ||
+      Object.keys(bundle).sort().join(",") !== "directoryReceipt,historicalReservation,ledgerReceipt") {
+    throw Object.assign(new Error("Evidence Gateway response shape is invalid."), { code: "EVIDENCE_INVALID" });
+  }
+  return bundle;
+}
+
+async function readRegistryEvidence(env, scope) {
+  const gatewayUrlValue = env.REGISTRY_EVIDENCE_GATEWAY_URL;
+  const clientId = env.CLOUDFLARE_ACCESS_CLIENT_ID;
+  const clientSecret = env.CLOUDFLARE_ACCESS_CLIENT_SECRET;
+  if (typeof gatewayUrlValue !== "string" ||
+      typeof clientId !== "string" || clientId.length < 8 ||
+      typeof clientSecret !== "string" || clientSecret.length < 32) {
+    throw Object.assign(new Error("Evidence Gateway is not configured."), { code: "EVIDENCE_UNAVAILABLE" });
+  }
+  let gatewayUrl;
+  try {
+    gatewayUrl = new URL(gatewayUrlValue);
+  } catch {
+    throw Object.assign(new Error("Evidence Gateway URL is invalid."), { code: "EVIDENCE_INVALID" });
+  }
+  if (gatewayUrl.protocol !== "https:" || gatewayUrl.username || gatewayUrl.password ||
+      gatewayUrl.pathname !== "/internal/registry-terminal-evidence" ||
+      gatewayUrl.search || gatewayUrl.hash || gatewayUrl.port) {
+    throw Object.assign(new Error("Evidence Gateway URL is invalid."), { code: "EVIDENCE_INVALID" });
+  }
+
+  let response;
+  try {
+    response = await globalThis.fetch(gatewayUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "cf-access-client-id": clientId,
+        "cf-access-client-secret": clientSecret,
+      },
+      body: JSON.stringify({
+        tenantId: scope.tenantId,
+        projectId: scope.projectId,
+        taskId: scope.taskId,
+      }),
+      redirect: "manual",
+      signal: AbortSignal.timeout(10_000),
     });
   } catch {
-    throw Object.assign(new Error("Ledger evidence unavailable."), { code: "EVIDENCE_UNAVAILABLE" });
+    throw Object.assign(new Error("Evidence Gateway is unavailable."), { code: "EVIDENCE_UNAVAILABLE" });
   }
+
+  const bundle = await readGatewayEvidenceResponse(response);
+  const { ledgerReceipt, directoryReceipt, historicalReservation } = bundle;
   const proof = ledgerReceipt?.registryAdmissionProof;
   if (ledgerReceipt?.found !== true || ledgerReceipt.valid !== true ||
       ledgerReceipt.receiptVersion !== 3 || ledgerReceipt.terminal !== true ||
@@ -144,34 +216,15 @@ async function readRegistryEvidence(env, scope) {
     throw Object.assign(new Error("Ledger Registry proof invalid."), { code: "EVIDENCE_INVALID" });
   }
 
-  const directory = env.TENANT_DIRECTORY.get(
-    env.TENANT_DIRECTORY.idFromName(scope.tenantId),
-  );
-  let directoryReceipt;
-  let historical;
-  try {
-    directoryReceipt = await directory.getRegistryOperationReceipt({
-      operationId: proof.operationId,
-      tenantId: scope.tenantId,
-      environment: scope.environment,
-      requestDigest: proof.registryOperationDigest,
-    });
-    historical = await directory.getHistoricalRegistryAdmissionReservation({
-      admissionId: proof.admissionId,
-      tenantId: scope.tenantId,
-    });
-  } catch {
-    throw Object.assign(new Error("Directory evidence unavailable."), { code: "EVIDENCE_UNAVAILABLE" });
-  }
   if (!validDirectoryAcceptance(directoryReceipt, proof, scope) ||
-      !validHistoricalReservation(historical, proof)) {
+      !validHistoricalReservation(historicalReservation, proof)) {
     throw Object.assign(new Error("Directory evidence invalid."), { code: "EVIDENCE_INVALID" });
   }
 
   let verifiedReservation;
   try {
     verifiedReservation = await verifyHistoricalRegistryAdmissionReservationAssertion(
-      historical.reservationAssertion,
+      historicalReservation.reservationAssertion,
       reservationPublicKeys,
       reservationKeyStatus,
       {
@@ -192,14 +245,14 @@ async function readRegistryEvidence(env, scope) {
         claimAssertionJti: proof.claimAssertionJti,
         claimLeaseUntil: proof.claimLeaseUntil,
       },
-      historical.reservedAt,
+      historicalReservation.reservedAt,
     );
   } catch {
     throw Object.assign(new Error("Historical Reservation signature invalid."), { code: "EVIDENCE_INVALID" });
   }
-  if (verifiedReservation.jti !== historical.reservationAssertionJti ||
-      verifiedReservation.keyId !== historical.reservationKeyId ||
-      await rawSha256Hex(historical.reservationAssertion) !== historical.reservationDigest) {
+  if (verifiedReservation.jti !== historicalReservation.reservationAssertionJti ||
+      verifiedReservation.keyId !== historicalReservation.reservationKeyId ||
+      await rawSha256Hex(historicalReservation.reservationAssertion) !== historicalReservation.reservationDigest) {
     throw Object.assign(new Error("Historical Reservation signature invalid."), { code: "EVIDENCE_INVALID" });
   }
 
@@ -214,14 +267,17 @@ async function readRegistryEvidence(env, scope) {
 }
 
 async function attest(request, env) {
-  const configuredClientId = env.REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_ID;
-  const configuredClientSecret = env.REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_SECRET;
-  if (typeof configuredClientId !== "string" || configuredClientId.length < 8 ||
-      typeof configuredClientSecret !== "string" || configuredClientSecret.length < 32) {
-    return response(503, { error: "attestor_not_configured" });
+  const requestUrl = new URL(request.url);
+  const allowedHost = env.REGISTRY_TERMINAL_ATTESTOR_HOST;
+  if (requestUrl.protocol !== "https:" || typeof allowedHost !== "string" ||
+      !/^[a-z0-9.-]+$/i.test(allowedHost) || requestUrl.host !== allowedHost ||
+      requestUrl.search || requestUrl.hash) {
+    return response(403, { error: "forbidden" });
   }
-  if (!constantTimeEqual(request.headers.get("cf-access-client-id") ?? "", configuredClientId) ||
-      !constantTimeEqual(request.headers.get("cf-access-client-secret") ?? "", configuredClientSecret)) {
+  // Cloudflare Access enforces the service-token policy at the custom hostname;
+  // workers.dev is disabled for this Worker and the exact host is checked here.
+  const accessAssertion = request.headers.get("cf-access-jwt-assertion") ?? "";
+  if (!accessAssertion || accessAssertion.length > 16_384) {
     return response(401, { error: "unauthorized" });
   }
 

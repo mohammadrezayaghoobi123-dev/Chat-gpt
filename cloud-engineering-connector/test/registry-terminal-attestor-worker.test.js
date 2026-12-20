@@ -349,6 +349,75 @@ function makeEnv(evidence, attestorKey, overrides = {}) {
   };
 }
 
+test("rejects a non-JSON content type before fetching evidence", async () => {
+  const evidence = await makeEvidence();
+  const attestorKey = await makeAttestorKey();
+  const setup = makeEnv(evidence, attestorKey);
+  try {
+    const response = await worker.fetch(new Request(
+      "https://attestor.example.test/v1/attest",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "text/plain",
+          "cf-access-jwt-assertion": "verified-by-cloudflare-access",
+          "cf-access-client-id": accessClientId,
+          "cf-access-client-secret": accessClientSecret,
+        },
+        body: JSON.stringify({
+          tenantId: evidence.scope.tenantId,
+          projectId: evidence.scope.projectId,
+          taskId: evidence.scope.taskId,
+        }),
+      },
+    ), setup.env);
+    assert.equal(response.status, 415);
+    assert.equal(setup.calls.length, 0);
+  } finally {
+    setup.restore();
+  }
+});
+
+test("bounds streaming request reads and cancels an oversized body without content-length", async () => {
+  const evidence = await makeEvidence();
+  const attestorKey = await makeAttestorKey();
+  const setup = makeEnv(evidence, attestorKey);
+  let chunksDelivered = 0;
+  let cancelled = false;
+  const stream = new ReadableStream({
+    pull(controller) {
+      chunksDelivered += 1;
+      controller.enqueue(new Uint8Array(1024));
+      if (chunksDelivered === 10) controller.close();
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  try {
+    const response = await worker.fetch(new Request(
+      "https://attestor.example.test/v1/attest",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "cf-access-jwt-assertion": "verified-by-cloudflare-access",
+          "cf-access-client-id": accessClientId,
+          "cf-access-client-secret": accessClientSecret,
+        },
+        body: stream,
+        duplex: "half",
+      },
+    ), setup.env);
+    assert.equal(response.status, 413);
+    assert.ok(chunksDelivered < 10, "the worker must stop reading once the byte limit is crossed");
+    assert.equal(cancelled, true);
+    assert.equal(setup.calls.length, 0);
+  } finally {
+    setup.restore();
+  }
+});
+
 test("attests only server-fetched valid Ledger and Directory evidence and returns a verifiable independent assertion", async () => {
   const evidence = await makeEvidence();
   const attestorKey = await makeAttestorKey();

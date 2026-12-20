@@ -104,3 +104,14 @@ The inspected v13/v14 Registry schema includes operation root, attempts, outbox,
 
 **Engineering decision:** do not retrofit terminal ACK state into the existing acceptance event or mutate the immutable acceptance root. Add new versioned, separately guarded terminal-receipt/ACK records and explicit transaction boundaries only after the issuer/verifier trust model is approved. Preserve the existing acceptance history and scope-lock semantics.
 
+
+
+## 9. Deployment topology finding — Registry binding is staging-only in this config
+
+The inspected `cloud-engineering-connector/wrangler.toml` at the audit baseline defines `ORCHESTRATOR_LEDGER` and `TENANT_DIRECTORY` Durable Object bindings in the default Worker environment (lines 21-33), but the `TENANT_REGISTRY` Durable Object binding appears only under `[env.staging.durable_objects.bindings]` (lines 68-80). The same staging block exports the `TenantRegistry` SQLite Durable Object class; the default environment export list contains only KnowledgeStore, OrchestratorLedger, and TenantDirectory.
+
+The Admission Signer configuration also binds the staging TenantRegistry only in its staging environment, while its default environment is bound to the default TenantDirectory Worker.
+
+**Classification:** source-confirmed configuration asymmetry. This is not proof of the deployed Cloudflare account's current state, nor proof that production should enable Registry. It means the inspected Wrangler configuration does not establish a default-environment Registry namespace. Treat Registry runtime availability as staging-scoped until deployment/account evidence proves otherwise.
+
+**Safety decision:** do not add a default/Production Registry binding as part of this repair. First establish intended environment ownership, migration compatibility, namespace identity, and a staging-only rollout/rollback plan. No configuration or deployment was changed by this audit.

@@ -337,6 +337,8 @@ function makeEnv(evidence, attestorKey, overrides = {}) {
       REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_SECRET: accessClientSecret,
       REGISTRY_TERMINAL_ATTESTOR_KEY_ID: "terminalA",
       REGISTRY_TERMINAL_ATTESTOR_PRIVATE_JWK: JSON.stringify(attestorKey.privateJwk),
+      REGISTRY_TERMINAL_ATTESTOR_PUBLIC_KEYS: JSON.stringify(attestorKey.publicKeys),
+      REGISTRY_TERMINAL_ATTESTOR_KEY_STATUS: JSON.stringify(attestorKey.keyStatus),
       REGISTRY_TERMINAL_ATTESTATIONS: createRegistryNamespace(),
       REGISTRY_EVIDENCE_GATEWAY_URL: gatewayUrl,
       CLOUDFLARE_ACCESS_CLIENT_ID: gatewayClientId,
@@ -385,6 +387,51 @@ test("attests only server-fetched valid Ledger and Directory evidence and return
       },
     );
     assert.equal(verified.keyId, "terminalA");
+
+    const replayResponse = await worker.fetch(makeRequest({
+      tenantId: evidence.scope.tenantId,
+      projectId: evidence.scope.projectId,
+      taskId: evidence.scope.taskId,
+    }), setup.env);
+    assert.equal(replayResponse.status, 200);
+    const replay = await replayResponse.json();
+    assert.equal(replay.assertion, result.assertion);
+    assert.equal(replay.assertionDigest, result.assertionDigest);
+    assert.equal(setup.calls.length, 2);
+  } finally {
+    setup.restore();
+  }
+});
+
+test("rejects a persisted attestation whose digest is valid but whose signature is invalid", async () => {
+  const evidence = await makeEvidence();
+  const attestorKey = await makeAttestorKey();
+  const setup = makeEnv(evidence, attestorKey);
+  const invalidAssertion = "rta1.terminalA.invalid.invalid";
+  const invalidDigest = await sha256Canonical({ assertion: invalidAssertion });
+  setup.env.REGISTRY_TERMINAL_ATTESTATIONS = {
+    idFromName: value => value,
+    get: () => ({
+      reserveIssuance: async () => ({
+        found: true,
+        existing: true,
+        generation: 1,
+        jti: "rta-corrupt-record",
+        issuedAt: Date.now(),
+        expiresAt: Date.now() + 900_000,
+        assertion: invalidAssertion,
+        assertionDigest: invalidDigest,
+      }),
+    }),
+  };
+  try {
+    const response = await worker.fetch(makeRequest({
+      tenantId: evidence.scope.tenantId,
+      projectId: evidence.scope.projectId,
+      taskId: evidence.scope.taskId,
+    }), setup.env);
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: "attestor_registry_unavailable" });
   } finally {
     setup.restore();
   }

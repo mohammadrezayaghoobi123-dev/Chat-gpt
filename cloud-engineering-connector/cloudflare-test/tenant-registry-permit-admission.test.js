@@ -5,12 +5,24 @@ import { describe, expect, it } from "vitest";
 import { createTenantRegistryAssertion } from "../identity/tenant-registry-assertion.js";
 import { sha256Canonical } from "../orchestrator-protocol.js";
 import { createRegistryAdmissionReservationAssertion } from "../identity/registry-admission-reservation-assertion.js";
-import { TenantDirectory } from "../identity/tenant-directory.js";
-import { makeDirectorySigningKey, makeRegistryPermit, prepareDirectory } from "./tenant-directory-registry-operation-fixtures.js";
+import { makeRegistryPermit } from "./tenant-directory-registry-operation-fixtures.js";
 
 const keys = { registryA: "c".repeat(64) };
 const keyPolicy = { activeKid: "registryA", verifyOnlyUntil: {} };
 const requestDigest = "d".repeat(64);
+
+async function prepareDirectoryForBoundaryTest(tenantId) {
+  const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+  const privateJwk = JSON.parse(env.TENANT_DIRECTORY_TEST_PERMIT_PRIVATE_JWK);
+  const publicJwk = JSON.parse(env.TENANT_DIRECTORY_TEST_PERMIT_PUBLIC_JWK);
+  const privateKey = await crypto.subtle.importKey(
+    "jwk", privateJwk, { name: "Ed25519" }, false, ["sign"],
+  );
+  const publicKey = await crypto.subtle.importKey(
+    "jwk", publicJwk, { name: "Ed25519" }, false, ["verify"],
+  );
+  return { stub, keyPair: { privateKey, publicKey } };
+}
 
 async function configure(stub) {
   await runInDurableObject(stub, instance => {
@@ -627,10 +639,9 @@ describe("TenantRegistry permit admission fence", () => {
 
   it("keeps the Registry scope locked against a real Directory acceptance receipt when the Ledger fixture is terminal-shaped", async () => {
     const tenantId = "tenant-real-directory-terminal-boundary";
-    expect(TenantDirectory).toBeDefined();
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-real-directory-terminal-boundary"));
     await setupTenant(stub, tenantId);
-    const { stub: directory, keyPair } = await prepareDirectory(tenantId);
+    const { stub: directory, keyPair } = await prepareDirectoryForBoundaryTest(tenantId);
     const prepared = await makeRegistryPermit({
       keyPair,
       tenantId,

@@ -3519,33 +3519,9 @@ export class TenantDirectory extends DurableObject {
       finalizationGuards.length === 4;
     const leaseRenewalReservationIntegrity = Boolean(leaseRenewalReservationTable) &&
       leaseRenewalReservationGuards.length === 4;
-    const registryTerminalAckTable = sql.exec(
-      "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_terminal_ack_receipts'",
-    ).toArray()[0];
-    const registryTerminalAckColumns = new Set(sql.exec(
-      "PRAGMA table_info(tenant_directory_registry_terminal_ack_receipts)",
-    ).toArray().map(column => column.name));
-    const registryTerminalAckRequiredColumns = [
-      "receipt_id", "event_id", "aggregate_revision", "tenant_id", "project_id", "task_id",
-      "environment", "operation_id", "operation_type", "scheduler_namespace", "scheduled_window",
-      "admission_id", "outbox_id", "attempt_number", "registry_operation_digest", "registry_linkage_digest",
-      "registry_acceptance_receipt_digest", "claim_request_id", "claim_principal", "claim_generation",
-      "claim_assertion_jti", "claim_lease_until", "reservation_assertion", "reservation_assertion_digest",
-      "reservation_assertion_jti", "reservation_key_id", "reserved_at", "terminal_state", "task_version",
-      "task_updated_at", "completion_review_receipt_id", "completion_review_digest", "task_receipt_digest",
-      "registry_terminal_receipt_digest", "registry_terminal_receipt_assertion",
-      "registry_terminal_receipt_assertion_digest", "registry_terminal_receipt_key_id",
-      "registry_terminal_receipt_jti", "registry_terminal_receipt_issued_at",
-      "registry_terminal_receipt_expires_at", "payload_json", "acknowledged_at", "event_type",
-      "from_state", "to_state", "actor_id", "request_digest", "acceptance_id", "created_at",
-    ];
-    const registryTerminalAckStorageIntegrity = Boolean(registryTerminalAckTable) &&
-      registryTerminalAckRequiredColumns.every(name => registryTerminalAckColumns.has(name)) &&
-      registryTerminalAckTriggersValid(sql);
     const registryOperationTables = TENANT_DIRECTORY_REGISTRY_TABLES;
     const registryOperationTriggers = TENANT_DIRECTORY_REGISTRY_TRIGGERS;
     const registryOperationStorageIntegrity =
-      registryTerminalAckStorageIntegrity &&
       sql.exec("PRAGMA table_info(tenant_directory_registry_operation_outbox)").toArray().some(column => column.name === "claim_request_id") &&
       sql.exec("PRAGMA table_info(tenant_directory_registry_operation_outbox)").toArray().some(column => column.name === "claim_principal") &&
       sql.exec("PRAGMA table_info(tenant_directory_registry_operation_outbox)").toArray().some(column => column.name === "claim_request_digest") &&

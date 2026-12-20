@@ -98,18 +98,25 @@ export async function makeRegistryPermit({
   };
 }
 
-export async function prepareDirectory(tenantId, directoryNamespace = env.TENANT_DIRECTORY) {
-  if (!directoryNamespace?.get || !directoryNamespace?.idFromName) {
-    throw new TypeError("TenantDirectory Durable Object namespace is unavailable in this test environment.");
-  }
-  const stub = directoryNamespace.get(directoryNamespace.idFromName(tenantId));
+export async function makeDirectorySigningKey() {
   const keyPair = await crypto.subtle.generateKey(
     { name: "Ed25519" },
     true,
     ["sign", "verify"],
   );
   const publicKey = new Uint8Array(await crypto.subtle.exportKey("raw", keyPair.publicKey));
-  const publicKeySet = JSON.stringify({ [keyId]: encodeBase64Url(publicKey) });
+  return {
+    keyPair,
+    publicKeySet: JSON.stringify({ [keyId]: encodeBase64Url(publicKey) }),
+  };
+}
+
+export async function prepareDirectory(tenantId, directoryNamespace = env.TENANT_DIRECTORY) {
+  if (!directoryNamespace?.get || !directoryNamespace?.idFromName) {
+    throw new TypeError("TenantDirectory Durable Object namespace is unavailable in this test environment.");
+  }
+  const stub = directoryNamespace.get(directoryNamespace.idFromName(tenantId));
+  const { keyPair, publicKeySet } = await makeDirectorySigningKey();
   await runInDurableObject(stub, instance => {
     instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
     instance.env.LEDGER_WORKER_ASSERTION_KEYS = JSON.stringify({ workerA: "a".repeat(64) });
@@ -120,5 +127,5 @@ export async function prepareDirectory(tenantId, directoryNamespace = env.TENANT
       verifyOnlyUntil: {},
     });
   });
-  return { stub, keyPair };
+  return { stub, keyPair, publicKeySet };
 }

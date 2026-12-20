@@ -780,11 +780,21 @@ describe("TenantRegistry permit admission fence", () => {
       taskId: "task-forged-001",
       permitJti: "esp-forged-001",
     });
-    const receipt = await makeLedgerReceipt({
-      tenantId: "tenant-permit-forged",
-      taskId: "task-forged-001",
-    });
-    await installLedgerReceipt(stub, { ...receipt, receiptDigest: "0".repeat(64) });
+    const root = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
+      "SELECT * FROM tenant_registry_permit_admissions WHERE tenant_id = ? AND task_id = ?",
+      "tenant-permit-forged",
+      "task-forged-001",
+    ).toArray()[0]);
+    expect(root).toBeTruthy();
+    const fixture = await makeSignedRegistryTerminalReceiptFixture(root);
+    const substitutedDigest = "0".repeat(64);
+    fixture.receipt.receiptDigest = substitutedDigest;
+    await installLedgerReceipt(
+      stub,
+      fixture.receipt,
+      fixture.verification,
+      substitutedDigest,
+    );
 
     await expectPermitScopeHeld(stub, "tenant-permit-forged", "LEDGER_REGISTRY_TERMINAL_RECEIPT_INVALID");
   });

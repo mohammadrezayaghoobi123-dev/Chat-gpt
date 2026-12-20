@@ -279,209 +279,73 @@ function createRegistryNamespace() {
 }
 
 function makeRequest(body, {
+  accessJwt = "verified-by-cloudflare-access",
   clientId = accessClientId,
   clientSecret = accessClientSecret,
 } = {}) {
-  return new Request("https://registry-terminal-attestor.internal/v1/attest", {
+  const headers = {
+    "cf-access-client-id": clientId,
+    "cf-access-client-secret": clientSecret,
+    "content-type": "application/json",
+  };
+  if (accessJwt) headers["cf-access-jwt-assertion"] = accessJwt;
+  return new Request("https://attestor.example.test/v1/attest", {
     method: "POST",
-    headers: {
-      "cf-access-client-id": clientId,
-      "cf-access-client-secret": clientSecret,
-      "content-type": "application/json",
-    },
+    headers,
     body: JSON.stringify(body),
   });
 }
 
 function makeEnv(evidence, attestorKey, overrides = {}) {
-  const ledger = {
-    getHistoricalRegistryAdmissionProof: async request => {
-      assert.deepEqual(request, {
-        taskId: evidence.scope.taskId,
-        tenantId: evidence.scope.tenantId,
-        projectId: evidence.scope.projectId,
-      });
-      return evidence.ledgerReceipt;
-    },
-  };
-  const directory = {
-    getRegistryOperationReceipt: async request => {
-      assert.deepEqual(request, {
-        operationId: evidence.ledgerReceipt.registryAdmissionProof.operationId,
-        tenantId: evidence.scope.tenantId,
-        environment: evidence.scope.environment,
-        requestDigest: evidence.ledgerReceipt.registryAdmissionProof.registryOperationDigest,
-      });
-      return evidence.directoryReceipt;
-    },
-    getHistoricalRegistryAdmissionReservation: async request => {
-      assert.deepEqual(request, {
-        admissionId: evidence.ledgerReceipt.registryAdmissionProof.admissionId,
-        tenantId: evidence.scope.tenantId,
-      });
-      return evidence.historicalReservation;
-    },
-  };
-  return {
-    TENANT_REGISTRY_ENVIRONMENT: evidence.scope.environment,
-    REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_ID: accessClientId,
-    REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_SECRET: accessClientSecret,
-    REGISTRY_TERMINAL_ATTESTOR_KEY_ID: "terminalA",
-    REGISTRY_TERMINAL_ATTESTOR_PRIVATE_JWK: JSON.stringify(attestorKey.privateJwk),
-    TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS: JSON.stringify(evidence.reservationPublicKeys),
-    TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS: JSON.stringify(evidence.reservationKeyStatus),
-    ORCHESTRATOR_LEDGER: {
-      idFromName: name => name,
-      get: () => ledger,
-    },
-    TENANT_DIRECTORY: {
-      idFromName: name => name,
-      get: () => directory,
-    },
-    REGISTRY_TERMINAL_ATTESTATIONS: createRegistryNamespace(),
-    ...overrides,
-  };
-}
-
-test("attests only server-fetched valid Ledger and Directory evidence and returns a verifiable independent assertion", async () => {
-  const evidence = await makeEvidence();
-  const attestorKey = await makeAttestorKey();
-  const env = makeEnv(evidence, attestorKey);
-  const response = await worker.fetch(makeRequest({
-    tenantId: evidence.scope.tenantId,
-    projectId: evidence.scope.projectId,
-    taskId: evidence.scope.taskId,
-  }), env);
-  assert.equal(response.status, 200);
-  const result = await response.json();
-  assert.equal(result.found, true);
-  assert.equal(result.valid, true);
-  assert.equal(result.assertionDigest, await sha256Canonical({ assertion: result.assertion }));
-  const proof = evidence.ledgerReceipt.registryAdmissionProof;
-  const verified = await verifyRegistryTerminalAttestation(
-    result.assertion,
-    attestorKey.publicKeys,
-    attestorKey.keyStatus,
-    {
-      environment: evidence.scope.environment,
-      tenantId: evidence.scope.tenantId,
-      projectId: evidence.scope.projectId,
-      taskId: evidence.scope.taskId,
-      operationId: proof.operationId,
-      outboxId: proof.outboxId,
-      admissionId: proof.admissionId,
-      attemptNumber: proof.attemptNumber,
-      terminalState: "COMPLETED",
-      ledgerReceiptDigest: evidence.ledgerReceipt.receiptDigest,
-      directoryAcceptanceDigest: evidence.directoryAcceptanceDigest,
-      directoryAcceptanceEventId: evidence.directoryReceipt.eventId,
-      registryLinkageDigest: proof.registryLinkageDigest,
-    },
-  );
-  assert.equal(verified.keyId, "terminalA");
-});
-
-test("rejects unauthenticated and extra-field requests before reading evidence", async () => {
-  const evidence = await makeEvidence();
-  const attestorKey = await makeAttestorKey();
-  const env = makeEnv(evidence, attestorKey);
-  const unauthorized = await worker.fetch(makeRequest({
-    tenantId: evidence.scope.tenantId,
-    projectId: evidence.scope.projectId,
-    taskId: evidence.scope.taskId,
-  }, { clientId: "", clientSecret: "" }), env);
-  assert.equal(unauthorized.status, 401);
-  const extraField = await worker.fetch(makeRequest({
-    tenantId: evidence.scope.tenantId,
-    projectId: evidence.scope.projectId,
-    taskId: evidence.scope.taskId,
-    assertion: "caller-controlled",
-  }), env);
-  assert.equal(extraField.status, 400);
-});
-
-test("fails closed when Directory historical reservation evidence is unavailable", async () => {
-  const evidence = await makeEvidence();
-  const attestorKey = await makeAttestorKey();
-  const env = makeEnv(evidence, attestorKey);
-  env.TENANT_DIRECTORY.get = () => ({
-    getRegistryOperationReceipt: async () => evidence.directoryReceipt,
-    getHistoricalRegistryAdmissionReservation: async () => ({ found: false, valid: false }),
-  });
-  const response = await worker.fetch(makeRequest({
-    tenantId: evidence.scope.tenantId,
-    projectId: evidence.scope.projectId,
-    taskId: evidence.scope.taskId,
-  }), env);
-  assert.equal(response.status, 409);
-  assert.deepEqual(await response.json(), { error: "registry_terminal_evidence_invalid" });
-});
-
-test("fetches evidence only through the source-account HTTPS Gateway and signs it with the independent key", async () => {
-  const evidence = await makeEvidence();
-  const attestorKey = await makeAttestorKey();
   const gatewayUrl = "https://evidence.example.test/internal/registry-terminal-evidence";
   const gatewayClientId = "source-gateway-client-id";
   const gatewayClientSecret = "source-gateway-client-secret-0123456789";
-  const env = {
-    TENANT_REGISTRY_ENVIRONMENT: evidence.scope.environment,
-    REGISTRY_TERMINAL_ATTESTOR_HOST: "attestor.example.test",
-    REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_ID: accessClientId,
-    REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_SECRET: accessClientSecret,
-    REGISTRY_TERMINAL_ATTESTOR_KEY_ID: "terminalA",
-    REGISTRY_TERMINAL_ATTESTOR_PRIVATE_JWK: JSON.stringify(attestorKey.privateJwk),
-    REGISTRY_TERMINAL_ATTESTATIONS: createRegistryNamespace(),
-    REGISTRY_EVIDENCE_GATEWAY_URL: gatewayUrl,
-    CLOUDFLARE_ACCESS_CLIENT_ID: gatewayClientId,
-    CLOUDFLARE_ACCESS_CLIENT_SECRET: gatewayClientSecret,
-    TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS: JSON.stringify(evidence.reservationPublicKeys),
-    TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS: JSON.stringify(evidence.reservationKeyStatus),
-  };
   const originalFetch = globalThis.fetch;
-  let gatewayCalls = 0;
+  const calls = [];
   globalThis.fetch = async (input, init = {}) => {
-    gatewayCalls += 1;
+    const headers = new Headers(init.headers);
+    const body = JSON.parse(init.body);
+    calls.push({ url: String(input), method: init.method, redirect: init.redirect, body });
     assert.equal(String(input), gatewayUrl);
     assert.equal(init.method, "POST");
     assert.equal(init.redirect, "manual");
-    const headers = new Headers(init.headers);
     assert.equal(headers.get("cf-access-client-id"), gatewayClientId);
     assert.equal(headers.get("cf-access-client-secret"), gatewayClientSecret);
-    assert.deepEqual(JSON.parse(init.body), {
+    assert.deepEqual(body, {
       tenantId: evidence.scope.tenantId,
       projectId: evidence.scope.projectId,
       taskId: evidence.scope.taskId,
     });
-    return new Response(JSON.stringify({
-      ledgerReceipt: evidence.ledgerReceipt,
-      directoryReceipt: evidence.directoryReceipt,
-      historicalReservation: evidence.historicalReservation,
-    }), {
-      status: 200,
+    const bundle = {
+      ledgerReceipt: overrides.ledgerReceipt ?? evidence.ledgerReceipt,
+      directoryReceipt: overrides.directoryReceipt ?? evidence.directoryReceipt,
+      historicalReservation: overrides.historicalReservation ?? evidence.historicalReservation,
+    };
+    const gatewayResponse = overrides.gatewayResponse ?? { status: 200, body: bundle };
+    return new Response(JSON.stringify(gatewayResponse.body), {
+      status: gatewayResponse.status,
       headers: { "content-type": "application/json; charset=utf-8" },
     });
   };
+  return {
+    calls,
+    restore() { globalThis.fetch = originalFetch; },
+    env: {
+      TENANT_REGISTRY_ENVIRONMENT: evidence.scope.environment,
+      REGISTRY_TERMINAL_ATTESTOR_HOST: "attestor.example.test",
+      REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENTtest("attests only server-fetched valid Ledger and Directory evidence and returns a verifiable independent assertion", async () => {
+  const evidence = await makeEvidence();
+  const attestorKey = await makeAttestorKey();
+  const setup = makeEnv(evidence, attestorKey);
   try {
-    const response = await worker.fetch(new Request(
-      "https://attestor.example.test/v1/attest",
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "cf-access-jwt-assertion": "verified-by-cloudflare-access",
-          "cf-access-client-id": accessClientId,
-          "cf-access-client-secret": accessClientSecret,
-        },
-        body: JSON.stringify({
-          tenantId: evidence.scope.tenantId,
-          projectId: evidence.scope.projectId,
-          taskId: evidence.scope.taskId,
-        }),
-      },
-    ), env);
+    const response = await worker.fetch(makeRequest({
+      tenantId: evidence.scope.tenantId,
+      projectId: evidence.scope.projectId,
+      taskId: evidence.scope.taskId,
+    }), setup.env);
     assert.equal(response.status, 200);
     const result = await response.json();
-    assert.equal(gatewayCalls, 1);
+    assert.equal(setup.calls.length, 1);
     assert.equal(result.found, true);
     assert.equal(result.valid, true);
     assert.equal(result.assertionDigest, await sha256Canonical({ assertion: result.assertion }));
@@ -497,7 +361,7 @@ test("fetches evidence only through the source-account HTTPS Gateway and signs i
         taskId: evidence.scope.taskId,
         operationId: proof.operationId,
         outboxId: proof.outboxId,
-        admissionId: evidence.ledgerReceipt.admissionId,
+        admissionId: proof.admissionId,
         attemptNumber: proof.attemptNumber,
         terminalState: "COMPLETED",
         ledgerReceiptDigest: evidence.ledgerReceipt.receiptDigest,
@@ -508,7 +372,49 @@ test("fetches evidence only through the source-account HTTPS Gateway and signs i
     );
     assert.equal(verified.keyId, "terminalA");
   } finally {
-    globalThis.fetch = originalFetch;
+    setup.restore();
   }
 });
 
+test("rejects unauthenticated and extra-field requests before reading the evidence Gateway", async () => {
+  const evidence = await makeEvidence();
+  const attestorKey = await makeAttestorKey();
+  const setup = makeEnv(evidence, attestorKey);
+  try {
+    const unauthorized = await worker.fetch(makeRequest({
+      tenantId: evidence.scope.tenantId,
+      projectId: evidence.scope.projectId,
+      taskId: evidence.scope.taskId,
+    }, { accessJwt: "" }), setup.env);
+    assert.equal(unauthorized.status, 401);
+    const extraField = await worker.fetch(makeRequest({
+      tenantId: evidence.scope.tenantId,
+      projectId: evidence.scope.projectId,
+      taskId: evidence.scope.taskId,
+      assertion: "caller-controlled",
+    }), setup.env);
+    assert.equal(extraField.status, 400);
+    assert.equal(setup.calls.length, 0);
+  } finally {
+    setup.restore();
+  }
+});
+
+test("fails closed when Directory historical reservation evidence is unavailable", async () => {
+  const evidence = await makeEvidence();
+  const attestorKey = await makeAttestorKey();
+  const setup = makeEnv(evidence, attestorKey, {
+    historicalReservation: { found: false, valid: false },
+  });
+  try {
+    const response = await worker.fetch(makeRequest({
+      tenantId: evidence.scope.tenantId,
+      projectId: evidence.scope.projectId,
+      taskId: evidence.scope.taskId,
+    }), setup.env);
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), { error: "registry_terminal_evidence_invalid" });
+  } finally {
+    setup.restore();
+  }
+});

@@ -152,3 +152,41 @@ This confirmation is a user-provided environment assertion; it is not independen
 - Namespace ownership, staging data isolation, and rollback authority: **NOT ESTABLISHED**.
 
 Gate 0 is therefore **PARTIALLY RESOLVED, NOT PASSED**. This confirmation does not authorize creation of Workers or Durable Object namespaces, binding changes, key/secret operations, migrations, deployment, or live writes. Continue with local-only contract and test preparation only where the relevant trust-policy decisions are already explicit; otherwise preserve the blocker rather than inventing policy.
+
+
+## Wrangler-to-account reconciliation detail — 2026-12-21
+
+A second source inspection compared all four relevant Wrangler files at the inspected PR branch revision with the account inventory above. The following are **repository-declared expectations**, not evidence that these scripts or namespaces are deployed.
+
+### Expected Staging Workers and dependencies
+
+| Staging Worker name declared by Wrangler | Expected local Durable Object / service dependencies | Live account inventory |
+|---|---|---|
+| `chat-gpt111-staging` | `KnowledgeStore`, `OrchestratorLedger`, `TenantDirectory`, `TenantRegistry`, `WriteControl`; service bindings `ADMISSION_SIGNER`, `PLATFORM_ADMISSION_SCHEDULER` | Script exists, but only `WRITE_CONTROL` was returned; no Ledger/Directory/Registry/KnowledgeStore or Service binding was returned |
+| `master-brain-platform-admission-signer-staging` | `AdmissionIssuanceRegistry` Durable Object | Script and namespace not present in the returned inventory |
+| `chat-gpt111-staging-platform-admission-directory-signer` | Cross-script `TenantDirectory` and `TenantRegistry` bindings to `chat-gpt111-staging` | Script not present; target Registry binding absent on target script |
+| `chat-gpt111-staging-platform-admission-scheduler` | `AdmissionIntentQueue` Durable Object; `DIRECTORY_POLICY_SIGNER` and `PLATFORM_ADMISSION_SIGNER` service bindings; cross-script `OrchestratorLedger` binding to `chat-gpt111-staging` | Script and queue namespace not present in the returned inventory |
+
+### Additional configuration contradiction
+
+The connector's Staging Wrangler configuration declares its `ADMISSION_SIGNER` service target as `chat-gpt111-admission-signer-staging`. The dedicated platform-admission-signer Wrangler file declares its Staging Worker name as `master-brain-platform-admission-signer-staging`. The scheduler's Staging configuration targets the latter name through `PLATFORM_ADMISSION_SIGNER`.
+
+These are distinct service-binding names and targets. The inventory does not establish whether the connector's `ADMISSION_SIGNER` binding is an intentionally separate legacy service or a stale target. Do not silently rename either binding. Resolve ownership and intended call paths before changing configuration.
+
+### Exact namespace expectations
+
+From the Staging Wrangler declarations, the relevant namespace classes expected by the inspected design are:
+
+- `KnowledgeStore`
+- `OrchestratorLedger`
+- `TenantDirectory`
+- `TenantRegistry`
+- `WriteControl`
+- `AdmissionIssuanceRegistry`
+- `AdmissionIntentQueue`
+
+Only the `WriteControl` namespace was present in the returned account inventory. This is a concrete account-inventory mismatch for the intended Staging target; it is not permission to create or migrate the missing namespaces.
+
+### Revised engineering disposition
+
+The next safe work item is a **configuration contract reconciliation**: determine whether the two Admission Signer service targets represent separate services or naming drift, establish one authoritative expected Worker/namespace/service-binding manifest, and test that each Wrangler environment conforms to it. Do not provision resources or modify live bindings as part of this source-only reconciliation.

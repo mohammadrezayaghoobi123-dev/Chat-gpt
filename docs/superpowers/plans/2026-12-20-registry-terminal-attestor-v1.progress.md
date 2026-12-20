@@ -29,13 +29,21 @@ Workspace branch: `integration/registry-historical-proof-terminal-v2-20261220`
 
 ### Task 2 — Independent Attestor Worker and durable issuance registry
 
-Not started. Required next:
-- Create standalone Worker and separate SQLite Durable Object registry.
-- Bind directly to Ledger and TenantDirectory DOs and fetch evidence server-side.
-- Verify Ledger v3 Registry proof, historical Directory Reservation signature, Directory acceptance event/outbox/active lock, and exact cross-system scope.
-- Persist issuance idempotently before returning a signed assertion.
-- Add service binding from connector Worker to the isolated Attestor Worker.
-- Do not add a real private key or deploy anything.
+**Partially started; not operational.**
+
+- Added `cloud-engineering-connector/registry-terminal-attestor/attestation-registry.js`, a SQLite Durable Object with immutable issuance rows/events, generation/JTI tracking, and guarded `RESERVED` → `ISSUED` transitions.
+- Added a test contract for a stable Directory acceptance digest. The digest must be computed from immutable acceptance-event/root fields only; it must remain unchanged when mutable Outbox state advances from `LEASED` to `ACKNOWLEDGED` and the latest event revision changes.
+- The issuance registry still needs dedicated tests for reservation replay, evidence conflict, concurrent commit, expired generation, clock rollback, append-only triggers, and integrity failure. Review also identified required hardening before acceptance: recompute and verify `assertionDigest` inside `commitIssuance`, require `nowMs < expiresAt`, compare exact assertion/JTI/generation on read-back, and verify persisted state after commit.
+- No Attestor Worker or source Evidence Gateway route has been implemented yet.
+
+**Cross-account transport ruling (supersedes earlier direct-binding notes):**
+
+- The Attestor resides in a separate Cloudflare account. It must not bind directly to source-account `ORCHESTRATOR_LEDGER` or `TENANT_DIRECTORY`.
+- The source connector account must expose `POST /internal/registry-terminal-evidence`, protected by Cloudflare Access Service Auth. This gateway uses its local DO bindings to return the authoritative Ledger proof, Directory acceptance receipt, and historical reservation.
+- TenantRegistry calls the remote Attestor at `POST /v1/attest` over HTTPS with a Service Token created in the Attestor account and stored only in the source account.
+- The Attestor calls the source Evidence Gateway over HTTPS with a different Service Token created in the source account and stored only in the Attestor account.
+- No cross-account Durable Object or Service Binding RPC is permitted in either direction. Same-account TenantRegistry-to-TenantDirectory DO calls remain local.
+- The second-account creation request returned success, but the current Cloudflare connector cannot enumerate or access that account (403/9109). No Access policy, token, secret, Worker, DO binding, or deployment has been provisioned. Administrative independence also remains unverified until a distinct administrator identity is established.
 
 ## Not started
 

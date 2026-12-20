@@ -1,3 +1,4 @@
+import { sha256Canonical } from "../../orchestrator-protocol.js";
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
@@ -34,7 +35,7 @@ describe("RegistryTerminalAttestationRegistry", () => {
     });
 
     const assertion = assertionFor(reserved.jti);
-    const assertionDigest = "d".repeat(64);
+    const assertionDigest = await sha256Canonical({ assertion });
     const committed = await stub.commitIssuance({
       operationId,
       evidenceDigest,

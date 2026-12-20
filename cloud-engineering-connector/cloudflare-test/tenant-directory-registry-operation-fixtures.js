@@ -98,8 +98,11 @@ export async function makeRegistryPermit({
   };
 }
 
-export async function prepareDirectory(tenantId) {
-  const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+export async function prepareDirectory(tenantId, directoryNamespace = env.TENANT_DIRECTORY) {
+  if (!directoryNamespace?.get || !directoryNamespace?.idFromName) {
+    throw new TypeError("TenantDirectory Durable Object namespace is unavailable in this test environment.");
+  }
+  const stub = directoryNamespace.get(directoryNamespace.idFromName(tenantId));
   const keyPair = await crypto.subtle.generateKey(
     { name: "Ed25519" },
     true,

@@ -403,3 +403,48 @@ This protocol candidate is now copied onto a separate branch created directly fr
 historical documentation and is not force-pushed or silently rebased. No merge,
 deploy, secret provisioning, migration, Main change, or Production mutation is
 authorized.
+
+
+## 11.8 Read-only Cloudflare account and binding inventory (2026-12-20)
+
+The connected Cloudflare identity was checked read-only. The account-list
+endpoint returned exactly one accessible account (standard account type).
+This is the count visible to this connection, not a claim about accounts the
+user may hold outside this identity.
+
+Observed resource inventory in that account:
+- Workers: `chat-gpt111`, `chat-gpt111-staging`, `master-brain-cloud-agent` (3 total).
+- Durable Object namespaces: 3 total — `WriteControl`,
+  `AgentBudget`, and `AgentSession`.
+- Workers KV namespaces: 2 total — production/staging OAuth namespaces.
+- D1 databases: 0.
+- R2 bucket listing returned Cloudflare error 10042, instructing that R2 must
+  be enabled through the Dashboard. R2 is therefore not currently available
+  through this account/API connection.
+
+Read-only Worker settings/binding inspection:
+- `chat-gpt111`: secret-text bindings and a rate limiter only; no observed
+  Ledger, Artifact Authority, Artifact Verifier, or Terminal Attestor binding.
+- `chat-gpt111-staging`: the same class of secret-text/rate-limit bindings
+  plus the `WriteControl` Durable Object namespace; no observed Ledger,
+  Artifact Authority, Artifact Verifier, or Terminal Attestor binding.
+- `master-brain-cloud-agent`: `AI`, `AgentBudget`, `AgentSession`,
+  rate-limiter and authentication-token bindings; no observed R2, D1,
+  Artifact Authority, Artifact Verifier, or Terminal Attestor binding.
+
+Secret values were not requested or read. Only binding names and types were
+inspected. No account, Worker, namespace, bucket, database, secret, binding,
+or deployment was created or modified.
+
+**Engineering disposition:** the inspected Cloudflare account currently
+contains useful Worker/DO/KV infrastructure but does not provide an evidenced
+artifact byte store or independent attestation/verifier service. The missing
+R2/D1 capabilities cannot be silently assumed. A future storage design must
+select and qualify an immutable storage capability; a future G0 authority
+must have separate administration and key custody. Merely enabling R2 or
+creating another Durable Object in this same account would not, by itself,
+prove administrative independence or anti-rollback recovery.
+
+This inventory is a point-in-time account/API observation. It does not rule
+out external storage or separately administered services that were not
+connected to this Cloudflare identity.

@@ -127,29 +127,57 @@ test("rejects Task-like non-COMPLETED terminal states and malformed JWKs", async
   );
 });
 
-test("computes a separate canonical digest for the Directory acceptance receipt", async () => {
+test("computes an immutable Directory acceptance digest that survives terminal ACK", async () => {
   const { registryTerminalDirectoryAcceptanceDigest } = await import("../identity/registry-terminal-attestation.js");
   const { sha256Canonical } = await import("../orchestrator-protocol.js");
   assert.equal(typeof registryTerminalDirectoryAcceptanceDigest, "function");
   const receipt = {
     acceptanceId: "directory-acceptance-001",
+    acceptanceEventId: "directory-acceptance-event-001",
     attemptNumber: 1,
     environment: "staging",
     eventId: "directory-acceptance-event-001",
     eventRevision: 1,
     operationId: "op-" + "a".repeat(64),
     operationState: "ACCEPTED",
+    operationType: "execution_start",
     outboxId: "directory-outbox-001",
     outboxState: "LEASED",
     projectId: "project-001",
     requestDigest: "b".repeat(64),
+    scheduledWindow: "window-001",
+    schedulerNamespace: "scheduler-default",
     taskId: "task-001",
     tenantId: "tenant-001",
   };
-  const expected = await sha256Canonical(receipt);
+  const payload = {
+    v: 1,
+    acceptanceId: receipt.acceptanceId,
+    acceptanceEventId: receipt.acceptanceEventId,
+    environment: receipt.environment,
+    operationId: receipt.operationId,
+    operationType: receipt.operationType,
+    projectId: receipt.projectId,
+    requestDigest: receipt.requestDigest,
+    scheduledWindow: receipt.scheduledWindow,
+    schedulerNamespace: receipt.schedulerNamespace,
+    taskId: receipt.taskId,
+    tenantId: receipt.tenantId,
+  };
+  const expected = await sha256Canonical(payload);
   assert.equal(await registryTerminalDirectoryAcceptanceDigest(receipt), expected);
+  assert.equal(
+    await registryTerminalDirectoryAcceptanceDigest({
+      ...receipt,
+      eventId: "directory-terminal-event-002",
+      eventRevision: 2,
+      operationState: "COMPLETED",
+      outboxState: "ACKNOWLEDGED",
+    }),
+    expected,
+  );
   assert.notEqual(
-    await registryTerminalDirectoryAcceptanceDigest({ ...receipt, outboxState: "ACKNOWLEDGED" }),
+    await registryTerminalDirectoryAcceptanceDigest({ ...receipt, requestDigest: "c".repeat(64) }),
     expected,
   );
 });

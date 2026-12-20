@@ -16,6 +16,16 @@ function assertionFor(jti) {
   return "rta1.terminalA." + jti + "." + "c".repeat(86);
 }
 
+async function captureObjectResult(stub, operation) {
+  return runInDurableObject(stub, async instance => {
+    try {
+      return { ok: true, value: await operation(instance) };
+    } catch (error) {
+      return { ok: false, code: error?.code ?? null };
+    }
+  });
+}
+
 describe("RegistryTerminalAttestationRegistry", () => {
   it("reserves, commits, and replays one immutable assertion for identical evidence", async () => {
     const stub = getStub();
@@ -87,12 +97,13 @@ describe("RegistryTerminalAttestationRegistry", () => {
       nowMs: Date.now(),
       ttlSeconds: 900,
     });
-    await expect(stub.reserveIssuance({
+    const outcome = await captureObjectResult(stub, instance => instance.reserveIssuance({
       operationId: scopedOperationId,
       evidenceDigest: "f".repeat(64),
       nowMs: Date.now() + 1,
       ttlSeconds: 900,
-    })).rejects.toMatchObject({ code: "REGISTRY_TERMINAL_ATTESTOR_EVIDENCE_CONFLICT" });
+    }));
+    expect(outcome).toMatchObject({ ok: false, code: "REGISTRY_TERMINAL_ATTESTOR_EVIDENCE_CONFLICT" });
   });
 
   it("rotates an expired pending issuance without deleting the prior event history", async () => {
@@ -156,7 +167,7 @@ describe("RegistryTerminalAttestationRegistry", () => {
       ttlSeconds: 900,
     });
     const assertion = assertionFor(reserved.jti);
-    await expect(stub.commitIssuance({
+    const outcome = await captureObjectResult(stub, instance => instance.commitIssuance({
       operationId: scopedOperationId,
       evidenceDigest,
       generation: reserved.generation,
@@ -166,7 +177,40 @@ describe("RegistryTerminalAttestationRegistry", () => {
       assertion,
       assertionDigest: "e".repeat(64),
       nowMs: nowMs + 1,
-    })).rejects.toMatchObject({ code: "REGISTRY_TERMINAL_ATTESTOR_ASSERTION_DIGEST_MISMATCH" });
+    }));
+    expect(outcome).toMatchObject({ ok: false, code: "REGISTRY_TERMINAL_ATTESTOR_ASSERTION_DIGEST_MISMATCH" });
+    expect(await stub.getIssuance({ operationId: scopedOperationId })).toMatchObject({
+      found: true,
+      assertion: null,
+      assertionDigest: null,
+    });
+  });
+
+
+  it("rejects committing an issuance at or after its expiry", async () => {
+    const scopedOperationId = "op-" + "5".repeat(64);
+    const stub = getStub(scopedOperationId);
+    const nowMs = Date.now();
+    const reserved = await stub.reserveIssuance({
+      operationId: scopedOperationId,
+      evidenceDigest,
+      nowMs,
+      ttlSeconds: 900,
+    });
+    const assertion = assertionFor(reserved.jti);
+    const assertionDigest = await sha256Canonical({ assertion });
+    const outcome = await captureObjectResult(stub, instance => instance.commitIssuance({
+      operationId: scopedOperationId,
+      evidenceDigest,
+      generation: reserved.generation,
+      jti: reserved.jti,
+      issuedAt: reserved.issuedAt,
+      expiresAt: reserved.expiresAt,
+      assertion,
+      assertionDigest,
+      nowMs: reserved.expiresAt,
+    }));
+    expect(outcome).toMatchObject({ ok: false, code: "REGISTRY_TERMINAL_ATTESTOR_ISSUANCE_EXPIRED" });
     expect(await stub.getIssuance({ operationId: scopedOperationId })).toMatchObject({
       found: true,
       assertion: null,

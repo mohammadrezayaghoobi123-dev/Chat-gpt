@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { rewindRegistryTerminalAckV19 } from "./tenant-directory-schema-test-helpers.js";
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
-import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
+import { sha256Canonical } from "../orchestrator-protocol.js";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 import { TenantDirectory } from "../identity/tenant-directory.js";

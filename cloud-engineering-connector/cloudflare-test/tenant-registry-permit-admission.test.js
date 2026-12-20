@@ -3,6 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createTenantRegistryAssertion } from "../identity/tenant-registry-assertion.js";
 import { sha256Canonical } from "../orchestrator-protocol.js";
+import { createRegistryAdmissionReservationAssertion } from "../identity/registry-admission-reservation-assertion.js";
 
 const keys = { registryA: "c".repeat(64) };
 const keyPolicy = { activeKid: "registryA", verifyOnlyUntil: {} };
@@ -164,8 +165,122 @@ async function makeLedgerReceipt({
   };
 }
 
+let reservationSignerPromise;
+async function getReservationSigner() {
+  reservationSignerPromise ??= crypto.subtle.generateKey(
+    { name: "Ed25519" }, true, ["sign", "verify"],
+  ).then(async pair => ({
+    privateJwk: await crypto.subtle.exportKey("jwk", pair.privateKey),
+    publicJwk: await crypto.subtle.exportKey("jwk", pair.publicKey),
+  }));
+  return reservationSignerPromise;
+}
+
 async function installLedgerReceipt(stub, receipt) {
-  await runInDurableObject(stub, instance => {
+  const signer = await getReservationSigner();
+  await runInDurableObject(stub, async instance => {
+    const root = instance.ctx.storage.sql.exec(
+      "SELECT * FROM tenant_registry_permit_admissions WHERE tenant_id = ? AND task_id = ? AND project_id = ?",
+      receipt.tenantId, receipt.taskId, receipt.projectId,
+    ).toArray()[0];
+    expect(root).toBeTruthy();
+    const reservedAt = Date.now();
+    const claimLeaseUntil = reservedAt + 120_000;
+    const linkage = {
+      admissionId: receipt.admissionId,
+      attemptNumber: Number(root.attempt_number),
+      claimAssertionJti: "claim-jti-001",
+      claimGeneration: 1,
+      claimLeaseUntil,
+      claimPrincipal: "orchestrator-ledger",
+      claimRequestId: "claim-request-001",
+      environment: root.environment,
+      linkageVersion: 1,
+      operationId: root.operation_id,
+      outboxId: "outbox-001",
+      projectId: root.project_id,
+      registryAcceptanceReceiptDigest: "c".repeat(64),
+      registryOperationDigest: root.request_digest,
+      taskId: root.task_id,
+      tenantId: root.tenant_id,
+    };
+    const registryLinkageDigest = await sha256Canonical(linkage);
+    const nowSeconds = Math.floor(reservedAt / 1000);
+    const reservationAssertion = await createRegistryAdmissionReservationAssertion(
+      signer.privateJwk,
+      "reservationA",
+      {
+        admissionId: linkage.admissionId,
+        aud: "tenant-directory",
+        claimAssertionJti: linkage.claimAssertionJti,
+        claimGeneration: linkage.claimGeneration,
+        claimLeaseUntil: linkage.claimLeaseUntil,
+        claimPrincipal: linkage.claimPrincipal,
+        claimRequestId: linkage.claimRequestId,
+        exp: nowSeconds + 30,
+        iat: nowSeconds,
+        iss: "platform-admission-directory-signer",
+        jti: "reservation-jti-001",
+        operation: "reserveRegistryAdmission",
+        operationId: linkage.operationId,
+        outboxId: linkage.outboxId,
+        projectId: linkage.projectId,
+        registryAcceptanceReceiptDigest: linkage.registryAcceptanceReceiptDigest,
+        registryLinkageDigest,
+        registryOperationDigest: linkage.registryOperationDigest,
+        sub: "service:platform-admission-directory-signer",
+        taskId: linkage.taskId,
+        tenantId: linkage.tenantId,
+        attemptNumber: linkage.attemptNumber,
+        environment: linkage.environment,
+        v: 1,
+      },
+    );
+    const assertionDigestBytes = await crypto.subtle.digest(
+      "SHA-256", new TextEncoder().encode(reservationAssertion),
+    );
+    const reservationAssertionDigest = Array.from(new Uint8Array(assertionDigestBytes), byte =>
+      byte.toString(16).padStart(2, "0")).join("");
+    const registryAdmissionProof = {
+      ...linkage,
+      registryLinkageDigest,
+      reservationAssertion,
+      reservationAssertionDigest,
+      reservationAssertionJti: "reservation-jti-001",
+      reservationKeyId: "reservationA",
+      reservedAt,
+    };
+    const payload = {
+      receiptVersion: 3,
+      taskId: receipt.taskId,
+      tenantId: receipt.tenantId,
+      projectId: receipt.projectId,
+      state: receipt.state,
+      version: receipt.version,
+      updatedAt: receipt.updatedAt,
+      admissionId: receipt.admissionId,
+      admissionJti: receipt.admissionJti,
+      taskDigest: receipt.taskDigest,
+      grantDigest: receipt.grantDigest,
+      completionReview: receipt.completionReview,
+      registryAdmissionProof,
+    };
+    Object.assign(receipt, payload, {
+      registryAdmissionProof,
+      receiptDigest: await sha256Canonical(payload),
+    });
+    instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS = JSON.stringify({
+      reservationA: {
+        crv: signer.publicJwk.crv,
+        ext: true,
+        key_ops: ["verify"],
+        kty: signer.publicJwk.kty,
+        x: signer.publicJwk.x,
+      },
+    });
+    instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS = JSON.stringify({
+      reservationA: { status: "active" },
+    });
     instance.env.ORCHESTRATOR_LEDGER = {
       idFromName: name => {
         expect(name).toBe("platform-task-admission-global-v1");
@@ -173,16 +288,16 @@ async function installLedgerReceipt(stub, receipt) {
       },
       get: name => {
         expect(name).toBe("platform-task-admission-global-v1");
-        return ({
-        getHistoricalRegistryAdmissionProof: async request => {
-          expect(request).toEqual({
-            taskId: receipt.taskId,
-            tenantId: receipt.tenantId,
-            projectId: receipt.projectId,
-          });
-          return receipt;
-        },
-      });
+        return {
+          getHistoricalRegistryAdmissionProof: async request => {
+            expect(request).toEqual({
+              taskId: receipt.taskId,
+              tenantId: receipt.tenantId,
+              projectId: receipt.projectId,
+            });
+            return receipt;
+          },
+        };
       },
     };
   });
@@ -827,7 +942,7 @@ describe("TenantRegistry permit admission fence", () => {
     }
   });
 
-  it("accepts the Ledger v2 completion-review receipt contract before checking Directory terminality", async () => {
+  it("accepts the Ledger v3 Registry-proof receipt before checking Directory terminality", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-ledger-v2-contract"));
     await setupTenant(stub, "tenant-ledger-v2-contract");
     const admission = await reserve(stub, {

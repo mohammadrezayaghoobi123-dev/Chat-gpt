@@ -1,3 +1,4 @@
+import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import worker from "../worker.js";
 
@@ -168,6 +169,67 @@ describe("Registry Evidence Gateway", () => {
     const response = await worker.fetch(request({ ...scope, extra: "caller-controlled" }), env);
     expect(response.status, await response.clone().text()).toBe(400);
     expect(calls).toHaveLength(0);
+  });
+
+  it("uses the real source Ledger Durable Object and fails closed for a missing task", async () => {
+    const realScope = {
+      tenantId: "tenant-gateway-real-" + crypto.randomUUID(),
+      projectId: "project-gateway-real-" + crypto.randomUUID(),
+      taskId: "task-gateway-real-" + crypto.randomUUID(),
+    };
+    const response = await worker.fetch(request(realScope), {
+      ...env,
+      REGISTRY_EVIDENCE_GATEWAY_HOST: "evidence.example.test",
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "registry_terminal_evidence_invalid" });
+  });
+
+  it("uses the real source Directory Durable Object and fails closed for an unaccepted operation", async () => {
+    const realScope = {
+      tenantId: "tenant-directory-real-" + crypto.randomUUID(),
+      projectId: "project-directory-real-" + crypto.randomUUID(),
+      taskId: "task-directory-real-" + crypto.randomUUID(),
+    };
+    const realProof = {
+      admissionId: "admission-directory-real",
+      attemptNumber: 1,
+      environment: "staging",
+      operationId: "op-" + "9".repeat(64),
+      outboxId: "outbox-directory-real",
+      registryLinkageDigest: "b".repeat(64),
+      registryOperationDigest: "c".repeat(64),
+      reservationAssertion: "reservation-assertion",
+      reservationAssertionDigest: "e".repeat(64),
+      reservationAssertionJti: "reservation-jti-real",
+      reservationKeyId: "reservationA",
+      reservedAt: 123456,
+      tenantId: realScope.tenantId,
+      projectId: realScope.projectId,
+      taskId: realScope.taskId,
+    };
+    const fakeLedger = {
+      idFromName: name => name,
+      get: () => ({
+        getHistoricalRegistryAdmissionProof: async () => ({
+          found: true,
+          valid: true,
+          terminal: true,
+          receiptVersion: 3,
+          state: "COMPLETED",
+          ...realScope,
+          receiptDigest: "d".repeat(64),
+          registryAdmissionProof: realProof,
+        }),
+      }),
+    };
+    const response = await worker.fetch(request(realScope), {
+      ...env,
+      ORCHESTRATOR_LEDGER: fakeLedger,
+      REGISTRY_EVIDENCE_GATEWAY_HOST: "evidence.example.test",
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "registry_terminal_evidence_invalid" });
   });
 
   it("fails closed when Directory evidence is for a different operation scope", async () => {

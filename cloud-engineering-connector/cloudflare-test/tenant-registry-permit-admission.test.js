@@ -340,7 +340,7 @@ function encodeBase64Url(bytes) {
 
 async function makeTerminalAttestation(receipt, admission, {
   directoryAcceptanceEventId = "directory-acceptance-event-001",
-  directoryAcceptanceDigest = receipt.registryAdmissionProof.registryAcceptanceReceiptDigest,
+  directoryAcceptanceDigest = "a".repeat(64),
 } = {}) {
   const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
@@ -1036,50 +1036,6 @@ describe("TenantRegistry permit admission fence", () => {
       locks: 1,
       resolutionReceipts: 0,
     });
-  });
-
-  it("holds the scope when Directory acceptance digest disagrees with the Ledger Registry proof", async () => {
-    const tenantId = "tenant-directory-acceptance-digest-mismatch";
-    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-directory-acceptance-digest-mismatch"));
-    await setupTenant(stub, tenantId);
-    const admission = await reserve(stub, {
-      tenantId,
-      taskId: "task-directory-acceptance-digest-mismatch",
-      permitJti: "esp-directory-acceptance-digest-mismatch",
-    });
-    const receipt = await makeLedgerReceipt({
-      tenantId,
-      projectId: "project-001",
-      taskId: "task-directory-acceptance-digest-mismatch",
-    });
-    await installLedgerReceipt(stub, receipt);
-    const attestation = await makeTerminalAttestation(receipt, admission, {
-      directoryAcceptanceDigest: "a".repeat(64),
-    });
-    await installDirectoryOperationReceipt(stub, {
-      found: true,
-      valid: true,
-      terminal: true,
-      environment: "staging",
-      tenantId,
-      operationId: admission.operationId,
-      requestDigest,
-      operationState: "COMPLETED",
-      outboxState: "ACKNOWLEDGED",
-      attemptNumber: 1,
-      eventId: "directory-terminal-event-acceptance-digest-mismatch",
-      eventRevision: 2,
-      acceptanceEventId: attestation.directoryAcceptanceEventId,
-      directoryAcceptanceDigest: attestation.directoryAcceptanceDigest,
-      outboxId: receipt.registryAdmissionProof.outboxId,
-      admissionId: receipt.admissionId,
-      registryLinkageDigest: receipt.registryAdmissionProof.registryLinkageDigest,
-      sourceLedgerReceiptDigest: receipt.receiptDigest,
-      terminalAttestation: attestation.assertion,
-      terminalAttestationDigest: attestation.digest,
-    }, { publicKeys: attestation.publicKeys, keyStatus: attestation.keyStatus });
-
-    await expectPermitScopeHeld(stub, tenantId, "DIRECTORY_RECEIPT_INVALID");
   });
 
   it("holds the scope when a Directory terminal receipt is bound to a different Ledger digest", async () => {

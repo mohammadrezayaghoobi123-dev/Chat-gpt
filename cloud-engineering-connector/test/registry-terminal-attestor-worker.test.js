@@ -324,7 +324,7 @@ function makeEnv(evidence, attestorKey, overrides = {}) {
     const gatewayResponse = overrides.gatewayResponse ?? { status: 200, body: bundle };
     return new Response(JSON.stringify(gatewayResponse.body), {
       status: gatewayResponse.status,
-      headers: { "content-type": "application/json; charset=utf-8" },
+      headers: { "content-type": gatewayResponse.contentType ?? "application/json; charset=utf-8" },
     });
   };
   return {
@@ -413,6 +413,51 @@ test("bounds streaming request reads and cancels an oversized body without conte
     assert.ok(chunksDelivered < 10, "the worker must stop reading once the byte limit is crossed");
     assert.equal(cancelled, true);
     assert.equal(setup.calls.length, 0);
+  } finally {
+    setup.restore();
+  }
+});
+
+test("fails closed on Evidence Gateway redirects", async () => {
+  const evidence = await makeEvidence();
+  const attestorKey = await makeAttestorKey();
+  const setup = makeEnv(evidence, attestorKey, {
+    gatewayResponse: { status: 302, body: { location: "https://attacker.example.test/" } },
+  });
+  try {
+    const response = await worker.fetch(makeRequest({
+      tenantId: evidence.scope.tenantId,
+      projectId: evidence.scope.projectId,
+      taskId: evidence.scope.taskId,
+    }), setup.env);
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: "evidence_unavailable" });
+  } finally {
+    setup.restore();
+  }
+});
+
+test("rejects oversized Evidence Gateway responses before parsing or signing", async () => {
+  const evidence = await makeEvidence();
+  const attestorKey = await makeAttestorKey();
+  const setup = makeEnv(evidence, attestorKey, {
+    gatewayResponse: {
+      status: 200,
+      body: {
+        ledgerReceipt: "x".repeat(1_000_001),
+        directoryReceipt: {},
+        historicalReservation: {},
+      },
+    },
+  });
+  try {
+    const response = await worker.fetch(makeRequest({
+      tenantId: evidence.scope.tenantId,
+      projectId: evidence.scope.projectId,
+      taskId: evidence.scope.taskId,
+    }), setup.env);
+    assert.equal(response.status, 409);
+    assert.deepEqual(await response.json(), { error: "registry_terminal_evidence_invalid" });
   } finally {
     setup.restore();
   }

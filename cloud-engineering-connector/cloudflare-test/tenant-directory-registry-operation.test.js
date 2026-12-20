@@ -1457,6 +1457,23 @@ describe("TenantDirectory historical Registry admission reservation proof", () =
     const claim = await stub.claimRegistryOperationOutbox(claimInput);
     expect(claim).toMatchObject({ claimed: true, deliveryState: "LEASED", claimGeneration: 1 });
 
+    // A historical admission reservation is not terminal evidence. The real
+    // Directory operation-receipt API must remain explicitly non-terminal
+    // until a distinct, verifiable Ledger Terminal Receipt / Directory ACK
+    // protocol is implemented.
+    const operationReceiptBeforeTerminalAck = await stub.getRegistryOperationReceipt({
+      operationId: prepared.operationId,
+      tenantId,
+      environment: "staging",
+      requestDigest: prepared.requestDigest,
+    });
+    expect(operationReceiptBeforeTerminalAck).toMatchObject({
+      found: true,
+      valid: true,
+      terminal: false,
+      sourceLedgerReceiptDigest: null,
+    });
+
     const context = await stub.getRegistryAdmissionReservationContext({
       tenantId,
       environment: "staging",

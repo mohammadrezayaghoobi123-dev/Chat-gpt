@@ -350,3 +350,4 @@ describe("RegistryTerminalAttestationRegistry", () => {
     })).rejects.toThrow();
   });
 });
+// Verification branch only; no behavioral change. 

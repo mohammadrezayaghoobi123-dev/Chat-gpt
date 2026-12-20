@@ -628,19 +628,7 @@ describe("TenantRegistry permit admission fence", () => {
     const tenantId = "tenant-real-directory-terminal-boundary";
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-real-directory-terminal-boundary"));
     await setupTenant(stub, tenantId);
-    expect(env.TENANT_DIRECTORY?.get).toBeTypeOf("function");
-    const directory = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
-    const { keyPair, publicKeySet } = await makeDirectorySigningKey();
-    await runInDurableObject(directory, instance => {
-      instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = JSON.stringify({ workerA: "a".repeat(64) });
-      instance.env.TENANT_DIRECTORY_REGISTRY_PERMIT_PUBLIC_KEYS = publicKeySet;
-      instance.env.TENANT_DIRECTORY_REGISTRY_PERMIT_KEY_POLICY = JSON.stringify({
-        revision: 7,
-        activeKid: "registryA",
-        verifyOnlyUntil: {},
-      });
-    });
+    const { stub: directory, keyPair } = await prepareDirectory(tenantId);
     const prepared = await makeRegistryPermit({
       keyPair,
       tenantId,

@@ -14,6 +14,11 @@ const proof = {
   outboxId: "outbox-gateway-001",
   registryLinkageDigest: "b".repeat(64),
   registryOperationDigest: "c".repeat(64),
+  reservationAssertion: "historical-reservation-assertion",
+  reservationAssertionDigest: "e".repeat(64),
+  reservationAssertionJti: "reservation-jti-gateway-001",
+  reservationKeyId: "reservationA",
+  reservedAt: 123456,
 };
 const ledgerReceipt = {
   found: true,
@@ -52,7 +57,6 @@ const historicalReservation = {
   valid: true,
   ...scope,
   ...proof,
-  reservationAssertion: "historical-reservation-assertion",
   reservationDigest: "e".repeat(64),
 };
 

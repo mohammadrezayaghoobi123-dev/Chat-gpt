@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { verifyTenantRegistryAssertion } from "./identity/tenant-registry-assertion.js";
 import { verifyHistoricalRegistryAdmissionReservationAssertion } from "./identity/registry-admission-reservation-assertion.js";
-import { verifyRegistryTerminalAttestation } from "./identity/registry-terminal-attestation.js";
+import { registryTerminalDirectoryAcceptanceDigest, verifyRegistryTerminalAttestation } from "./identity/registry-terminal-attestation.js";
 import { sha256Canonical } from "./orchestrator-protocol.js";
 
 const SCHEMA_VERSION = 5;
@@ -1836,6 +1836,205 @@ export class TenantRegistry extends DurableObject {
         reason: "DIRECTORY_RECEIPT_INVALID",
       };
     }
+    if (directoryReceipt.terminal !== true) {
+      if (directoryReceipt.operationState !== "ACCEPTED" ||
+          directoryReceipt.outboxState !== "LEASED" ||
+          directoryReceipt.eventRevision !== 1 ||
+          directoryReceipt.acceptanceId !== directoryReceipt.eventId) {
+        return {
+          resolved: false,
+          replayed: false,
+          reason: "DIRECTORY_OPERATION_NOT_TERMINAL",
+          operationState: directoryReceipt.operationState,
+          outboxState: directoryReceipt.outboxState,
+        };
+      }
+      const attestorUrlValue = this.env?.REGISTRY_TERMINAL_ATTESTOR_URL;
+      const accessClientId = this.env?.REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_ID;
+      const accessClientSecret = this.env?.REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_SECRET;
+      if (typeof attestorUrlValue !== "string" ||
+          typeof accessClientId !== "string" || accessClientId.length < 8 ||
+          typeof accessClientSecret !== "string" || accessClientSecret.length < 32) {
+        return {
+          resolved: false,
+          replayed: false,
+          reason: "REGISTRY_TERMINAL_ATTESTOR_UNAVAILABLE",
+        };
+      }
+      let attestorUrl;
+      try {
+        attestorUrl = new URL(attestorUrlValue);
+      } catch {
+        return {
+          resolved: false,
+          replayed: false,
+          operatorHold: true,
+          reason: "REGISTRY_TERMINAL_ATTESTOR_URL_INVALID",
+        };
+      }
+      if (attestorUrl.protocol !== "https:" ||
+          attestorUrl.username || attestorUrl.password ||
+          attestorUrl.pathname !== "/v1/attest" ||
+          attestorUrl.search || attestorUrl.hash) {
+        return {
+          resolved: false,
+          replayed: false,
+          operatorHold: true,
+          reason: "REGISTRY_TERMINAL_ATTESTOR_URL_INVALID",
+        };
+      }
+
+      let directoryAcceptanceDigest;
+      try {
+        directoryAcceptanceDigest = await registryTerminalDirectoryAcceptanceDigest(directoryReceipt);
+      } catch {
+        return {
+          resolved: false,
+          replayed: false,
+          operatorHold: true,
+          reason: "DIRECTORY_ACCEPTANCE_EVIDENCE_INVALID",
+        };
+      }
+      const directoryAcceptanceEventId = directoryReceipt.acceptanceEventId ?? directoryReceipt.eventId;
+      let attestorResponse;
+      let attestorResult;
+      try {
+        attestorResponse = await globalThis.fetch(attestorUrl, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "cf-access-client-id": accessClientId,
+            "cf-access-client-secret": accessClientSecret,
+          },
+          body: JSON.stringify({
+            tenantId,
+            projectId: root.project_id,
+            taskId: root.task_id,
+          }),
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (attestorResponse.status !== 200) {
+          return {
+            resolved: false,
+            replayed: false,
+            reason: "REGISTRY_TERMINAL_ATTESTATOR_UNAVAILABLE",
+          };
+        }
+        attestorResult = await attestorResponse.json();
+      } catch {
+        return {
+          resolved: false,
+          replayed: false,
+          reason: "REGISTRY_TERMINAL_ATTESTATOR_UNAVAILABLE",
+        };
+      }
+      if (!attestorResult || attestorResult.found !== true ||
+          attestorResult.valid !== true ||
+          typeof attestorResult.assertion !== "string" ||
+          !/^[a-f0-9]{64}$/.test(attestorResult.assertionDigest ?? "") ||
+          await sha256Canonical({ assertion: attestorResult.assertion }) !== attestorResult.assertionDigest) {
+        return {
+          resolved: false,
+          replayed: false,
+          operatorHold: true,
+          reason: "REGISTRY_TERMINAL_ATTESTATOR_ASSERTION_INVALID",
+        };
+      }
+
+      const proof = ledgerReceipt.registryAdmissionProof;
+      try {
+        await verifyRegistryTerminalAttestation(
+          attestorResult.assertion,
+          this.env?.REGISTRY_TERMINAL_ATTESTOR_PUBLIC_KEYS,
+          this.env?.REGISTRY_TERMINAL_ATTESTOR_KEY_STATUS,
+          {
+            environment,
+            tenantId,
+            projectId: root.project_id,
+            taskId: root.task_id,
+            operationId: root.operation_id,
+            outboxId: proof?.outboxId,
+            admissionId: ledgerReceipt.admissionId,
+            attemptNumber: Number(root.attempt_number),
+            terminalState: "COMPLETED",
+            ledgerReceiptDigest: ledgerReceipt.receiptDigest,
+            directoryAcceptanceDigest,
+            directoryAcceptanceEventId,
+            registryLinkageDigest: proof?.registryLinkageDigest,
+          },
+          Date.now(),
+        );
+      } catch {
+        return {
+          resolved: false,
+          replayed: false,
+          operatorHold: true,
+          reason: "REGISTRY_TERMINAL_ATTESTATOR_ASSERTION_INVALID",
+        };
+      }
+
+      if (typeof directory.recordRegistryTerminalAcknowledgement !== "function") {
+        return {
+          resolved: false,
+          replayed: false,
+          reason: "DIRECTORY_ACK_UNAVAILABLE",
+        };
+      }
+      let acknowledgement;
+      try {
+        acknowledgement = await directory.recordRegistryTerminalAcknowledgement({
+          tenantId,
+          operationId: root.operation_id,
+          environment,
+          requestDigest: root.request_digest,
+          attestation: attestorResult.assertion,
+        });
+      } catch {
+        return {
+          resolved: false,
+          replayed: false,
+          reason: "DIRECTORY_ACK_UNAVAILABLE",
+        };
+      }
+      if (!acknowledgement || acknowledgement.found !== true ||
+          acknowledgement.valid !== true || acknowledgement.terminal !== true ||
+          acknowledgement.terminalAttestationDigest !== attestorResult.assertionDigest) {
+        return {
+          resolved: false,
+          replayed: false,
+          operatorHold: true,
+          reason: "DIRECTORY_ACK_INVALID",
+        };
+      }
+      try {
+        directoryReceipt = await directory.getRegistryOperationReceipt({
+          operationId: root.operation_id,
+          tenantId,
+          environment,
+          requestDigest: root.request_digest,
+        });
+      } catch {
+        return {
+          resolved: false,
+          replayed: false,
+          reason: "DIRECTORY_RECEIPT_UNAVAILABLE",
+        };
+      }
+      if (!directoryReceipt || directoryReceipt.found !== true ||
+          directoryReceipt.valid !== true || directoryReceipt.terminal !== true ||
+          directoryReceipt.terminalAttestation !== attestorResult.assertion ||
+          directoryReceipt.terminalAttestationDigest !== attestorResult.assertionDigest ||
+          directoryReceipt.acceptanceEventId !== directoryAcceptanceEventId ||
+          directoryReceipt.directoryAcceptanceDigest !== directoryAcceptanceDigest) {
+        return {
+          resolved: false,
+          replayed: false,
+          operatorHold: true,
+          reason: "DIRECTORY_ACK_RECEIPT_INVALID",
+        };
+      }
+    }
+
     let terminalAttestationDigest = null;
     let directoryAckDigest = null;
     if (directoryReceipt.terminal === true) {

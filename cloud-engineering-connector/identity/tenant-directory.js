@@ -3561,7 +3561,7 @@ export class TenantDirectory extends DurableObject {
       registryOperationTriggers.every(name =>
         sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='trigger' AND name=?", name).toArray().length === 1);
     return {
-      ok: Number(row.version) === 19 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
+      ok: Number(row.version) === 17 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
         Boolean(rotationTable) && verifyGraceColumn && Boolean(rewrapTable) &&
         Boolean(emergencyTable) && membershipRevocationIntegrity &&
         membershipRevocationFinalizationIntegrity && leaseRenewalReservationIntegrity &&

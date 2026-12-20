@@ -884,6 +884,7 @@ describe("TenantRegistry permit admission fence", () => {
       fetchSpy.mockRestore();
     }
 
+    assert.equal(result.resolved, true, JSON.stringify(result));
     expect(result).toMatchObject({
       resolved: true,
       replayed: false,

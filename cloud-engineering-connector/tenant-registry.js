@@ -124,7 +124,8 @@ const REGISTRY_ADMISSION_PROOF_KEYS = [
   "registryLinkageDigest", "registryOperationDigest", "reservationAssertion",
   "reservationAssertionDigest", "reservationAssertionJti", "reservationKeyId",
   "reservedAt", "taskId", "tenantId",
-].sort();
+];
+const REGISTRY_ADMISSION_PROOF_KEY_SET = new Set(REGISTRY_ADMISSION_PROOF_KEYS);
 
 export async function validateLedgerTerminalReceiptForPermitAdmission(ledgerReceipt, root, tenantId, reservationVerification = {}) {
   if (!ledgerReceipt || typeof ledgerReceipt !== "object" || Array.isArray(ledgerReceipt) ||
@@ -185,8 +186,10 @@ export async function validateLedgerTerminalReceiptForPermitAdmission(ledgerRece
   const proof = ledgerReceipt.registryAdmissionProof;
   // Permit admission is a Registry-only boundary: a Task-level v2 receipt is
   // never sufficient evidence for releasing the Registry operation lock.
-  if (receiptVersion !== 3 || !proof || typeof proof !== "object" || Array.isArray(proof) ||
-      Object.keys(proof).sort().join("|") !== REGISTRY_ADMISSION_PROOF_KEYS.join("|")) return false;
+  if (receiptVersion !== 3 || !proof || typeof proof !== "object" || Array.isArray(proof)) return false;
+  const proofKeys = Object.keys(proof);
+  if (proofKeys.length !== REGISTRY_ADMISSION_PROOF_KEYS.length ||
+      proofKeys.some(key => !REGISTRY_ADMISSION_PROOF_KEY_SET.has(key))) return false;
   {
     const identifier = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
     if (proof.admissionId !== ledgerReceipt.admissionId ||

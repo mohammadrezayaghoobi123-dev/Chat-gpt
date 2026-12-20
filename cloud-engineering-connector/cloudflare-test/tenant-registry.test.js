@@ -831,6 +831,32 @@ describe("TenantRegistry Ledger terminal receipt contract", () => {
     )).toBe(true);
   });
 
+  it("validates the exact proof key set without depending on property insertion order", async () => {
+    const fixture = await makeReceiptFixture(3);
+    const reorderedProof = Object.fromEntries(Object.entries(fixture.proof).reverse());
+    const reorderedReceipt = { ...fixture.receipt, registryAdmissionProof: reorderedProof };
+    await recomputeRegistryTerminalReceiptDigest(reorderedReceipt, sha256Canonical);
+    const verification = {
+      reservationPublicKeys: fixture.reservationPublicKeys,
+      reservationKeyStatus: fixture.reservationKeyStatus,
+    };
+    expect(await validateLedgerTerminalReceiptForPermitAdmission(
+      reorderedReceipt, fixture.root, fixture.tenantId, verification,
+    )).toBe(true);
+
+    const malformedProofs = [
+      { ...fixture.proof, unexpectedField: true },
+      Object.fromEntries(Object.entries(fixture.proof).filter(([key]) => key !== "taskId")),
+    ];
+    for (const proof of malformedProofs) {
+      const receipt = { ...fixture.receipt, registryAdmissionProof: proof };
+      await recomputeRegistryTerminalReceiptDigest(receipt, sha256Canonical);
+      expect(await validateLedgerTerminalReceiptForPermitAdmission(
+        receipt, fixture.root, fixture.tenantId, verification,
+      )).toBe(false);
+    }
+  });
+
   it("rejects a v3 proof whose operation identity differs from the immutable permit root", async () => {
     const fixture = await makeReceiptFixture(3);
     const substituted = { ...fixture.proof, operationId: "op-" + "0".repeat(64) };

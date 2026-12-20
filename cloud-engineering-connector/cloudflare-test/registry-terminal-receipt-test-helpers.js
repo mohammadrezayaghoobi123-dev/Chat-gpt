@@ -1,6 +1,9 @@
-export function registryTerminalReceiptPayload(receipt) {
+export function registryTerminalReceiptPayload(receipt, {
+  receiptVersion = receipt.receiptVersion ?? 3,
+  registryAdmissionProof = receipt.registryAdmissionProof,
+} = {}) {
   return {
-    receiptVersion: receipt.receiptVersion,
+    receiptVersion,
     taskId: receipt.taskId,
     tenantId: receipt.tenantId,
     projectId: receipt.projectId,
@@ -12,6 +15,6 @@ export function registryTerminalReceiptPayload(receipt) {
     taskDigest: receipt.taskDigest,
     grantDigest: receipt.grantDigest,
     completionReview: receipt.completionReview,
-    registryAdmissionProof: receipt.registryAdmissionProof,
+    registryAdmissionProof,
   };
 }

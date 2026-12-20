@@ -822,7 +822,7 @@ describe("TenantRegistry permit admission fence", () => {
     await runInDurableObject(stub, instance => {
       instance.env.REGISTRY_TERMINAL_ATTESTOR_URL = "https://attestor.example.com/v1/attest";
       instance.env.REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_ID = "test-attestor-client-id";
-      instance.env.REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_SECRET = "test-attestor-client-secret";
+      instance.env.REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_SECRET = "test-attestor-client-secret-0123456789";
       instance.env.REGISTRY_TERMINAL_ATTESTOR_PUBLIC_KEYS = JSON.stringify(attestation.publicKeys);
       instance.env.REGISTRY_TERMINAL_ATTESTOR_KEY_STATUS = JSON.stringify(attestation.keyStatus);
       instance.env.TENANT_DIRECTORY = {
@@ -860,7 +860,7 @@ describe("TenantRegistry permit admission fence", () => {
       expect(request.url).toBe("https://attestor.example.com/v1/attest");
       expect(request.method).toBe("POST");
       expect(request.headers.get("cf-access-client-id")).toBe("test-attestor-client-id");
-      expect(request.headers.get("cf-access-client-secret")).toBe("test-attestor-client-secret");
+      expect(request.headers.get("cf-access-client-secret")).toBe("test-attestor-client-secret-0123456789");
       expect(await request.json()).toEqual({
         tenantId: "tenant-attestor-directory-ack",
         projectId: "project-001",

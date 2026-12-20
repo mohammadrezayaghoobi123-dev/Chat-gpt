@@ -264,11 +264,26 @@ function tableCount(instance, table) {
   return Number(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM " + table).one().count);
 }
 
-async function createTaskWithExecutionLease(instance, fixture) {
+function expectAdmissionRejectedWithoutPersistence(instance, result, reason, additionalTables = []) {
+  expect(result).toEqual({ created: false, reason });
+  for (const table of [
+    "orchestrator_tasks",
+    "orchestrator_task_admission_receipts",
+    ...additionalTables,
+  ]) expect(tableCount(instance, table)).toBe(0);
+}
+
+async function createTaskWithAdmission(instance, fixture) {
   instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
   instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
   const created = await createTask(instance, fixture);
   expect(created.created).toBe(true);
+  return created;
+}
+
+
+async function createTaskWithExecutionLease(instance, fixture) {
+  await createTaskWithAdmission(instance, fixture);
   const sql = instance.ctx.storage.sql;
   const workerId = fixture.task.executorId;
   const now = Math.max(Date.now(), fixture.task.updatedAt + 1);
@@ -586,9 +601,9 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         grant: invalidGrant,
         keyPolicy: { keysetVersion: 2, keyStatusSet: { test: { status: "active" } } },
       });
-      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
-      expect(tableCount(instance, "orchestrator_admission_keyset_high_water")).toBe(0);
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expectAdmissionRejectedWithoutPersistence(instance, result, "TASK_ADMISSION_INVALID", [
+        "orchestrator_admission_keyset_high_water",
+      ]);
     });
   });
 
@@ -607,9 +622,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         keyStatusSet: { test: { status: "active" } },
       });
       const result = await createTask(instance, fixture, { grant: futureGrant });
-      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
-      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expectAdmissionRejectedWithoutPersistence(instance, result, "TASK_ADMISSION_INVALID");
     });
   });
 
@@ -621,10 +634,9 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = undefined;
       const result = await createTask(instance, fixture, { withoutKeyPolicy: true });
-      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
-      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
-      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+      expectAdmissionRejectedWithoutPersistence(instance, result, "TASK_ADMISSION_INVALID", [
+        "orchestrator_outbox_events",
+      ]);
     });
   });
 
@@ -640,12 +652,11 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(fixture.keyPolicy);
       const result = await createTask(instance, fixture, { grant: mismatchedGrant });
-      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
-      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
-      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
-      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
-      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+      expectAdmissionRejectedWithoutPersistence(instance, result, "TASK_ADMISSION_INVALID", [
+        "orchestrator_outbox_events",
+        "orchestrator_claim_candidates",
+        "orchestrator_consumed_assertions",
+      ]);
     });
   });
 
@@ -696,9 +707,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
       const result = await createTask(instance, fixture);
-      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
-      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expectAdmissionRejectedWithoutPersistence(instance, result, "TASK_ADMISSION_INVALID");
       expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
       expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
       expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
@@ -834,11 +843,10 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       } finally {
         clock.mockRestore();
       }
-      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_EXPIRED" });
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
-      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
-      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
-      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+      expectAdmissionRejectedWithoutPersistence(instance, result, "TASK_ADMISSION_EXPIRED", [
+        "orchestrator_outbox_events",
+        "orchestrator_consumed_assertions",
+      ]);
     });
   });
 
@@ -1748,10 +1756,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     const fixture = await makeAdmissionFixture({ registryLinkageDigest });
     const ledger = ledgerFor("terminal-registry-proof-missing-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      const created = await createTask(instance, fixture);
-      expect(created.created).toBe(true);
+      await createTaskWithAdmission(instance, fixture);
 
       const receipt = await historicalRegistryProofFor(instance, fixture);
       expectInvalidHistoricalRegistryProof(receipt, "TASK_REGISTRY_HISTORICAL_RESERVATION_MISSING");
@@ -1762,10 +1767,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("terminal-registry-legacy-claim-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      const created = await createTask(instance, fixture);
-      expect(created.created).toBe(true);
+      await createTaskWithAdmission(instance, fixture);
       const now = Date.now();
       instance.ctx.storage.sql.exec(
         "INSERT INTO orchestrator_registry_claim_attempts (" +

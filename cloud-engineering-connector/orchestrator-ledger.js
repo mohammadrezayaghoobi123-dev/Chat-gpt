@@ -7633,6 +7633,9 @@ export class OrchestratorLedger extends DurableObject {
         const conflictReason = !currentTask ? "TASK_NOT_FOUND"
           : !transitionAllowed ? "ILLEGAL_OWNER_TRANSITION"
           : command.operation === "release" && !taskHasAdmissionReceipt ? "TASK_ADMISSION_REQUIRED"
+          : command.operation === "release" && hasRegistryTerminalizationBinding(sql, {
+              taskId: command.taskId, tenantId: taskTenantId, projectId: taskProjectId,
+            }) ? "REGISTRY_REVALIDATION_REQUIRED"
           : command.operation === "cancel" && hasRegistryTerminalizationBinding(sql, {
               taskId: command.taskId, tenantId: taskTenantId, projectId: taskProjectId,
             }) ? "REGISTRY_TERMINALIZATION_NOT_READY"

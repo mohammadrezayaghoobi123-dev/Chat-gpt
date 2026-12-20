@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { env } from "cloudflare:workers";
 import { registryTerminalReceiptPayload } from "./registry-terminal-receipt-test-helpers.js";
 import { runInDurableObject } from "cloudflare:test";

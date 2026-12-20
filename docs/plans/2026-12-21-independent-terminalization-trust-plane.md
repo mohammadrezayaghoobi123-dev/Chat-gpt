@@ -193,7 +193,7 @@
 - Reuse: Task 1 contracts and Task 2 attestation lookup.
 
 **Interfaces:**
-- Consumes: `POST /internal/v1/issue-ledger-terminal-receipt` with Task ID, Tenant ID, Project ID, Operation ID, Admission ID, current Task revision, claim/request ID, reservation linkage, fencing generation, Completion Review receipt reference, and EV attestation reference/digest.
+- Consumes: `POST /internal/v1/issue-ledger-terminal-receipt` with Task ID, Tenant ID, Project ID, Operation ID, Admission ID, expected Task revision, claim/request ID, reservation linkage, expected fencing generation, Completion Review receipt reference, and EV attestation reference/digest. The LTRI must load authoritative Task, Admission, Completion Review, and fence state from the Ledger through an authenticated internal interface; caller-supplied snapshots are never authoritative.
 - Produces: immutable `LedgerTerminalReceipt` with signed canonical payload, receipt ID/digest, issuer/key ID/policy version, and Directory delivery outbox reference.
 - Ledger method proposed: `commitRegistryTerminalTransition({ expectedTaskRevision, terminalTransition, terminalReceipt, directoryOutboxEvent, expectedFenceGeneration })`.
 
@@ -209,7 +209,7 @@
 
 - [ ] **Step 3: Implement the issuer and local atomic boundary**
   
-  Verify EV attestation and all Task/Admission/Completion Review bindings before signing. Sign outside the synchronous storage transaction. Inside one Ledger transaction, re-read Task revision and fence generation, compare-and-swap expected values, then persist Task terminal transition, immutable receipt, terminal event, Directory outbox event, and fence invalidation together. On any mismatch, commit none. Delivery is asynchronous and retryable; no Directory or Registry store is written by the Ledger service.
+  Verify EV attestation and all Task/Admission/Completion Review bindings against authoritative Ledger reads before signing. Do not accept caller-supplied Task or review snapshots as proof. Sign outside the synchronous storage transaction. Inside one Ledger transaction, re-read Task revision and fence generation, compare-and-swap expected values, then persist Task terminal transition, immutable receipt, terminal event, Directory outbox event, and fence invalidation together. On any mismatch, commit none. Delivery is asynchronous and retryable; no Directory or Registry store is written by the Ledger service.
 
 - [ ] **Step 4: Verify focused pass**
   
@@ -242,7 +242,7 @@
 - Reuse: Task 1 contracts and Task 3 Ledger receipt verifier/transport contract.
 
 **Interfaces:**
-- Consumes: `POST /internal/v1/ack-ledger-terminal-receipt` with signed Ledger Terminal Receipt, current Directory operation snapshot, and exact operation/tenant/environment/request digest linkage.
+- Consumes: `POST /internal/v1/ack-ledger-terminal-receipt` with signed Ledger Terminal Receipt and exact operation/tenant/environment/request digest linkage. DTAI must load the authoritative current operation and acceptance/reservation linkage from Tenant Directory through an authenticated internal interface; caller-supplied Directory snapshots are never authoritative.
 - Produces: immutable `DirectoryTerminalAck` with ACK ID/digest, Ledger receipt ID/digest, issuer/key ID/policy version, Directory event ID/revision, inbox deduplication reference, and Registry delivery reference.
 - Directory method proposed: `commitDirectoryTerminalAck({ expectedOperationRevision, ledgerReceipt, ack, inboxKey, terminalEvent })`.
 
@@ -258,7 +258,7 @@
 
 - [ ] **Step 3: Implement issuer and Directory transaction**
   
-  Verify Ledger receipt signature and bindings before writing. Sign the Directory ACK outside the synchronous transaction. Inside one Directory transaction, revalidate expected operation revision and receipt linkage, then persist inbox dedup, immutable ACK, terminal event, revision, and delivery/observation metadata together. Do not modify the immutable acceptance root or reinterpret legacy outbox flags as terminal proof.
+  Verify Ledger receipt signature and bindings against the authoritative Directory operation and reservation state before writing. Do not accept caller-supplied Directory snapshots as proof. Sign the Directory ACK outside the synchronous transaction. Inside one Directory transaction, revalidate expected operation revision and receipt linkage, then persist inbox dedup, immutable ACK, terminal event, revision, and delivery/observation metadata together. Do not modify the immutable acceptance root or reinterpret legacy outbox flags as terminal proof.
 
 - [ ] **Step 4: Verify focused pass**
   
@@ -303,7 +303,7 @@
 
 - [ ] **Step 3: Implement the Registry consumer**
   
-  Verify both signed receipts and all cross-domain bindings before mutation. Within one Registry transaction, re-read the operation and Scope Lock, compare-and-swap Registry revision, consume ACK/JTI idempotently, persist immutable Resolution Receipt and terminal event, and release Scope Lock only in the same commit. A missing service response, timeout, invalid signature, stale revision, or storage error leaves the Scope Lock held.
+  Fetch the Ledger receipt and Directory ACK from their authenticated authoritative service interfaces; verify both signatures and all cross-domain bindings before mutation. Do not trust receipt payloads or snapshots solely because they were included in a caller request. Within one Registry transaction, re-read the operation and Scope Lock, compare-and-swap Registry revision, consume ACK/JTI idempotently, persist immutable Resolution Receipt and terminal event, and release Scope Lock only in the same commit. No network call or cryptographic operation runs inside the synchronous storage transaction. A missing service response, timeout, invalid signature, stale revision, or storage error leaves the Scope Lock held.
 
 - [ ] **Step 4: Verify focused pass**
   

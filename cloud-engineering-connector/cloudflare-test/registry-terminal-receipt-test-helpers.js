@@ -18,3 +18,8 @@ export function registryTerminalReceiptPayload(receipt, {
     registryAdmissionProof,
   };
 }
+
+export async function recomputeRegistryTerminalReceiptDigest(receipt, sha256Canonical) {
+  receipt.receiptDigest = await sha256Canonical(registryTerminalReceiptPayload(receipt));
+  return receipt;
+}

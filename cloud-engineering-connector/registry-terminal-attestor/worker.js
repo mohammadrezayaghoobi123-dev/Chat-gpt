@@ -3,6 +3,7 @@ import { verifyHistoricalRegistryAdmissionReservationAssertion } from "../identi
 import {
   createRegistryTerminalAttestation,
   registryTerminalDirectoryAcceptanceDigest,
+  verifyRegistryTerminalAttestation,
 } from "../identity/registry-terminal-attestation.js";
 import { sha256Canonical } from "../orchestrator-protocol.js";
 
@@ -255,6 +256,23 @@ async function readRegistryEvidence(env, scope) {
   };
 }
 
+async function verifyPersistedAttestation({
+  assertion, assertionDigest, publicKeys, keyStatus, expectedClaims,
+} = {}) {
+  if (typeof assertion !== "string" || assertion.length < 1 ||
+      !SHA256.test(assertionDigest ?? "") ||
+      await sha256Canonical({ assertion }) !== assertionDigest) {
+    throw Object.assign(new Error("Persisted attestation digest is invalid."), { code: "ATTESTATION_INVALID" });
+  }
+  return verifyRegistryTerminalAttestation(
+    assertion,
+    publicKeys,
+    keyStatus,
+    expectedClaims,
+    Date.now(),
+  );
+}
+
 async function attest(request, env) {
   const requestUrl = new URL(request.url);
   const allowedHost = env.REGISTRY_TERMINAL_ATTESTOR_HOST;
@@ -299,8 +317,18 @@ async function attest(request, env) {
     return response(503, { error: "attestor_registry_unavailable" });
   }
   const privateJwk = parseRecord(env.REGISTRY_TERMINAL_ATTESTOR_PRIVATE_JWK);
+  const publicKeys = parseRecord(env.REGISTRY_TERMINAL_ATTESTOR_PUBLIC_KEYS);
+  const keyStatus = parseRecord(env.REGISTRY_TERMINAL_ATTESTOR_KEY_STATUS);
   const keyId = env.REGISTRY_TERMINAL_ATTESTOR_KEY_ID;
-  if (!privateJwk || typeof keyId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(keyId)) {
+  const activePublicKey = publicKeys?.[keyId];
+  const activeKeyStatus = keyStatus?.[keyId];
+  if (!privateJwk || typeof keyId !== "string" ||
+      !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(keyId) ||
+      !publicKeys || !keyStatus ||
+      !activePublicKey || activeKeyStatus?.status !== "active" ||
+      activePublicKey.kty !== privateJwk.kty ||
+      activePublicKey.crv !== privateJwk.crv ||
+      activePublicKey.x !== privateJwk.x) {
     return response(503, { error: "attestor_key_unavailable" });
   }
 
@@ -337,6 +365,22 @@ async function attest(request, env) {
     directoryAcceptanceEventId,
   });
 
+  const expectedAttestationClaims = {
+    environment,
+    tenantId: scope.tenantId,
+    projectId: scope.projectId,
+    taskId: scope.taskId,
+    operationId: proof.operationId,
+    outboxId: proof.outboxId,
+    admissionId: proof.admissionId,
+    attemptNumber: proof.attemptNumber,
+    terminalState: "COMPLETED",
+    ledgerReceiptDigest: ledgerReceipt.receiptDigest,
+    directoryAcceptanceDigest,
+    directoryAcceptanceEventId,
+    registryLinkageDigest: proof.registryLinkageDigest,
+  };
+
   let registry;
   try {
     registry = env.REGISTRY_TERMINAL_ATTESTATIONS.get(
@@ -360,6 +404,17 @@ async function attest(request, env) {
   }
   if (reservation?.existing === true && typeof reservation.assertion === "string" &&
       SHA256.test(reservation.assertionDigest ?? "")) {
+    try {
+      await verifyPersistedAttestation({
+        assertion: reservation.assertion,
+        assertionDigest: reservation.assertionDigest,
+        publicKeys,
+        keyStatus,
+        expectedClaims: expectedAttestationClaims,
+      });
+    } catch {
+      return response(503, { error: "attestor_registry_unavailable" });
+    }
     return response(200, {
       found: true,
       valid: true,
@@ -424,6 +479,17 @@ async function attest(request, env) {
   }
   if (committed?.found !== true || typeof committed.assertion !== "string" ||
       !SHA256.test(committed.assertionDigest ?? "")) {
+    return response(503, { error: "attestor_registry_unavailable" });
+  }
+  try {
+    await verifyPersistedAttestation({
+      assertion: committed.assertion,
+      assertionDigest: committed.assertionDigest,
+      publicKeys,
+      keyStatus,
+      expectedClaims: expectedAttestationClaims,
+    });
+  } catch {
     return response(503, { error: "attestor_registry_unavailable" });
   }
   return response(200, {

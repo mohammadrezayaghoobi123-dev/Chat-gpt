@@ -9,7 +9,8 @@ import {
 import { registryTerminalReceiptPayload } from "../cloudflare-test/registry-terminal-receipt-test-helpers.js";
 import { sha256Canonical } from "../orchestrator-protocol.js";
 
-const serviceToken = "test-registry-terminal-attestor-service-token-0123456789";
+const accessClientId = "test-attestor-client-id-0123456789";
+const accessClientSecret = "test-attestor-client-secret-0123456789";
 
 function encodeBase64Url(bytes) {
   let binary = "";
@@ -277,11 +278,15 @@ function createRegistryNamespace() {
   };
 }
 
-function makeRequest(body, token = serviceToken) {
+function makeRequest(body, {
+  clientId = accessClientId,
+  clientSecret = accessClientSecret,
+} = {}) {
   return new Request("https://registry-terminal-attestor.internal/v1/attest", {
     method: "POST",
     headers: {
-      authorization: token ? "Bearer " + token : "",
+      "cf-access-client-id": clientId,
+      "cf-access-client-secret": clientSecret,
       "content-type": "application/json",
     },
     body: JSON.stringify(body),
@@ -319,7 +324,8 @@ function makeEnv(evidence, attestorKey, overrides = {}) {
   };
   return {
     TENANT_REGISTRY_ENVIRONMENT: evidence.scope.environment,
-    REGISTRY_TERMINAL_ATTESTOR_SERVICE_TOKEN: serviceToken,
+    REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_ID: accessClientId,
+    REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_SECRET: accessClientSecret,
     REGISTRY_TERMINAL_ATTESTOR_KEY_ID: "terminalA",
     REGISTRY_TERMINAL_ATTESTOR_PRIVATE_JWK: JSON.stringify(attestorKey.privateJwk),
     TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS: JSON.stringify(evidence.reservationPublicKeys),
@@ -383,7 +389,7 @@ test("rejects unauthenticated and extra-field requests before reading evidence",
     tenantId: evidence.scope.tenantId,
     projectId: evidence.scope.projectId,
     taskId: evidence.scope.taskId,
-  }, ""), env);
+  }, { clientId: "", clientSecret: "" }), env);
   assert.equal(unauthorized.status, 401);
   const extraField = await worker.fetch(makeRequest({
     tenantId: evidence.scope.tenantId,

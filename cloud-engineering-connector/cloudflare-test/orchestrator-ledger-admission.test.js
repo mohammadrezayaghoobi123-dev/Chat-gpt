@@ -1858,30 +1858,30 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     const registryLinkageDigest = "d".repeat(64);
     const fixture = await makeAdmissionFixture({ registryLinkageDigest });
     const historical = await makeHistoricalReservationFixture(fixture);
-    const expectedProof = {
-      admissionId: historical.admissionId,
-      linkageVersion: historical.linkageVersion,
-      attemptNumber: historical.attemptNumber,
-      claimAssertionJti: historical.claimAssertionJti,
-      claimGeneration: historical.claimGeneration,
-      claimLeaseUntil: historical.claimLeaseUntil,
-      claimPrincipal: historical.claimPrincipal,
-      claimRequestId: historical.claimRequestId,
-      environment: historical.environment,
-      operationId: historical.operationId,
-      outboxId: historical.outboxId,
-      projectId: historical.projectId,
-      registryAcceptanceReceiptDigest: historical.registryAcceptanceReceiptDigest,
-      registryLinkageDigest: historical.registryLinkageDigest,
-      registryOperationDigest: historical.registryOperationDigest,
-      reservationAssertion: historical.reservationAssertion,
-      reservationAssertionDigest: historical.reservationDigest,
-      reservationAssertionJti: historical.reservationAssertionJti,
-      reservationKeyId: historical.reservationKeyId,
-      reservedAt: historical.reservedAt,
-      taskId: historical.taskId,
-      tenantId: historical.tenantId,
-    };
+    const expectedProof = Object.fromEntries([
+      "admissionId",
+      "linkageVersion",
+      "attemptNumber",
+      "claimAssertionJti",
+      "claimGeneration",
+      "claimLeaseUntil",
+      "claimPrincipal",
+      "claimRequestId",
+      "environment",
+      "operationId",
+      "outboxId",
+      "projectId",
+      "registryAcceptanceReceiptDigest",
+      "registryLinkageDigest",
+      "registryOperationDigest",
+      "reservationAssertion",
+      "reservationAssertionJti",
+      "reservationKeyId",
+      "reservedAt",
+      "taskId",
+      "tenantId",
+    ].map(key => [key, historical[key]]));
+    expectedProof.reservationAssertionDigest = historical.reservationDigest;
     const ledger = ledgerFor("terminal-registry-proof-valid-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;

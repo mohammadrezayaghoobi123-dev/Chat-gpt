@@ -228,6 +228,83 @@ describe("RegistryTerminalAttestationRegistry", () => {
     });
   });
 
+  it("converges concurrent commits of the same assertion to one durable receipt", async () => {
+    const stub = getStub("op-" + "4".repeat(64));
+    const scopedOperationId = "op-" + "4".repeat(64);
+    const nowMs = Date.now();
+    const reserved = await stub.reserveIssuance({
+      operationId: scopedOperationId,
+      evidenceDigest,
+      nowMs,
+      ttlSeconds: 900,
+    });
+    const assertion = assertionFor(reserved.jti);
+    const assertionDigest = await sha256Canonical({ assertion });
+    const input = {
+      operationId: scopedOperationId,
+      evidenceDigest,
+      generation: reserved.generation,
+      jti: reserved.jti,
+      issuedAt: reserved.issuedAt,
+      expiresAt: reserved.expiresAt,
+      assertion,
+      assertionDigest,
+      nowMs: nowMs + 1,
+    };
+    const [left, right] = await Promise.all([
+      stub.commitIssuance(input),
+      stub.commitIssuance(input),
+    ]);
+    expect(left).toMatchObject({
+      found: true,
+      assertion,
+      assertionDigest,
+      generation: reserved.generation,
+      jti: reserved.jti,
+    });
+    expect(right).toMatchObject({
+      found: true,
+      assertion,
+      assertionDigest,
+      generation: reserved.generation,
+      jti: reserved.jti,
+    });
+    expect([left.existing, right.existing].sort()).toEqual([false, true]);
+    expect(await stub.getIssuance({ operationId: scopedOperationId })).toMatchObject({
+      found: true,
+      assertion,
+      assertionDigest,
+      generation: reserved.generation,
+      jti: reserved.jti,
+    });
+  });
+
+  it("rejects reservation when the clock moves behind the durable issuance timestamp", async () => {
+    const stub = getStub("op-" + "3".repeat(64));
+    const scopedOperationId = "op-" + "3".repeat(64);
+    const nowMs = Date.now();
+    await stub.reserveIssuance({
+      operationId: scopedOperationId,
+      evidenceDigest,
+      nowMs,
+      ttlSeconds: 900,
+    });
+    const rejectionCode = await runInDurableObject(stub, instance => {
+      try {
+        instance.reserveIssuance({
+          operationId: scopedOperationId,
+          evidenceDigest,
+          nowMs: nowMs - 1,
+          ttlSeconds: 900,
+        });
+      } catch (error) {
+        return error?.code ?? null;
+      }
+      return null;
+    });
+    expect(rejectionCode).toBe("REGISTRY_TERMINAL_ATTESTOR_CLOCK_ROLLBACK");
+  });
+
   it("rejects deletion and replacement of append-only issuance evidence", async () => {
     const stub = getStub("op-" + "7".repeat(64));
     const scopedOperationId = "op-" + "7".repeat(64);

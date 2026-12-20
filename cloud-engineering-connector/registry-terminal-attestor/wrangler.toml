@@ -11,16 +11,6 @@ TENANT_REGISTRY_ENVIRONMENT = "production"
 name = "REGISTRY_TERMINAL_ATTESTATIONS"
 class_name = "RegistryTerminalAttestationRegistry"
 
-[[durable_objects.bindings]]
-name = "ORCHESTRATOR_LEDGER"
-class_name = "OrchestratorLedger"
-script_name = "chat-gpt111"
-
-[[durable_objects.bindings]]
-name = "TENANT_DIRECTORY"
-class_name = "TenantDirectory"
-script_name = "chat-gpt111"
-
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["RegistryTerminalAttestationRegistry"]
@@ -36,16 +26,6 @@ TENANT_REGISTRY_ENVIRONMENT = "staging"
 [[env.staging.durable_objects.bindings]]
 name = "REGISTRY_TERMINAL_ATTESTATIONS"
 class_name = "RegistryTerminalAttestationRegistry"
-
-[[env.staging.durable_objects.bindings]]
-name = "ORCHESTRATOR_LEDGER"
-class_name = "OrchestratorLedger"
-script_name = "chat-gpt111-staging"
-
-[[env.staging.durable_objects.bindings]]
-name = "TENANT_DIRECTORY"
-class_name = "TenantDirectory"
-script_name = "chat-gpt111-staging"
 
 [[env.staging.migrations]]
 tag = "v1"

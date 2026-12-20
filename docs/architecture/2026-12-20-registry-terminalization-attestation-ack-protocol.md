@@ -262,8 +262,7 @@ candidate remains untouched as historical evidence; it is not the base for
 this revision.
 
 Git ancestry comparison:
-- Current PR #760 HEAD is six commits ahead of the common ancestor
-  the intervening six commits are included in the new base. The exact merge-base SHA is available in the GitHub compare metadata.
+- The current PR #760 HEAD includes six commits beyond the previously inspected protocol baseline. The exact merge-base SHA is available in GitHub compare metadata.
 - The previous protocol branch was one commit ahead and six commits behind
   the current PR #760 HEAD. This new branch removes that divergence by
   starting from the exact current HEAD, not by merging or cherry-picking the

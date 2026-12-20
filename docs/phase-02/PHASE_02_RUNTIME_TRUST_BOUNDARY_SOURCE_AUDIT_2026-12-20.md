@@ -66,3 +66,41 @@ Each slice remains fail-closed until its predecessor's exact signed contract and
 - PR #751 remains Draft/open/unmerged.
 - No rebase, force-push, merge, deploy, staging mutation, Production/Main mutation, live migration, secret/key change, or Actor Write was performed.
 - CI status must be refreshed against the new documentation commit before reporting it as verified.
+
+
+## 8. Atomicity inventory — exact local transaction boundaries
+
+A second source pass examined the actual SQL schema and write transaction, not only the API responses.
+
+### 8.1 TenantDirectory acceptance is an implemented atomic local transaction
+
+- Schema v13 creates separate durable rows for operation root, permit attempt, delivery outbox, append-only event, consumed permit JTI, and active Scope Lock: `cloud-engineering-connector/identity/tenant-directory.js:1896-1998`.
+- `acceptRegistryOperation` verifies the permit and named Durable Object tenant before entering `storage.transactionSync`: lines 2121-2139.
+- Inside that single transaction, it validates idempotent replay state, refuses a conflicting active scope, then writes the audit event, operation root, attempt, consumed JTI, outbox row, revision-1 accepted event, and Scope Lock: lines 2287-2419.
+- The method subsequently reads back persisted rows before returning: lines 2421 onward.
+- This is strong evidence for **atomic Directory acceptance**, not terminalization. The schema comments explicitly state that acceptance does not run outbox delivery or Ledger side effects and that scope remains held pending a later authenticated terminal receipt protocol.
+
+### 8.2 TenantDirectory has no terminal receipt storage in the inspected schema
+
+The inspected v13/v14 Registry schema includes operation root, attempts, outbox, events, permit JTI replay protection, scope lock, and later claim identity/event records. It does not define a distinct immutable `ledger_terminal_receipts`, `directory_terminal_acks`, or Terminal ACK inbox table in the inspected source. The existing operation event append-only/sequence guards protect the acceptance/event history; they do not establish an independently signed terminal ACK.
+
+### 8.3 Ledger has durable review and generic outbox primitives, not the terminal receipt transaction
+
+- `orchestrator_outbox_events` and `orchestrator_outbox_receipts` are generic event-delivery tables: `cloud-engineering-connector/orchestrator-ledger.js:694-733`. They are not a dedicated terminal-receipt store.
+- `orchestrator_completion_review_receipts` is a distinct immutable table with update/delete/replace guards and uniqueness over review request + lease generation: lines 1612-1665. Its schema binds reviewer JTI, reviewer key ID, report digest, commit SHA, evidence digest, policy version, and task state transition.
+- The completion-review transaction writes its receipt/outbox only after the Registry-terminalization fail-closed check: lines 3893-3904 and 3907 onward. Thus the review receipt is not a terminal Task receipt.
+- `getTerminalTaskReceipt` constructs a projection/digest from current Task/Admission/Completion Review state (lines 3058-3314); no dedicated terminal receipt table, terminal receipt signature, or atomic terminal Task + receipt + terminal event + Directory outbox transaction was found in the inspected Ledger source.
+
+### 8.4 Atomicity conclusion
+
+| Boundary | Local atomic persistence | Cross-service proof | Release effect |
+|---|---|---|---|
+| Directory acceptance | **Implemented** — operation + attempt + JTI + outbox + event + scope lock + audit in one DO transaction | Not a terminal proof | Scope lock acquired |
+| Ledger completion review | **Implemented** — review receipt and related review state/outbox in Ledger transaction; Registry-bound terminal transition is refused | Does not establish independent terminal attestation | No Registry release |
+| Ledger terminal receipt | **Not implemented** as a dedicated immutable signed receipt transaction | Not available | No release |
+| Directory terminal ACK | **Not implemented** as a separate signed ACK + inbox/outbox transaction | Not available | No release |
+| Registry terminal resolution | Fail-closed guard exists; successful resolution transaction is unreachable/unimplemented | Not available | Scope lock retained |
+| Ledger confirmation of Registry resolution | Not established by inspected source | Not available | No terminal confirmation |
+
+**Engineering decision:** do not retrofit terminal ACK state into the existing acceptance event or mutate the immutable acceptance root. Add new versioned, separately guarded terminal-receipt/ACK records and explicit transaction boundaries only after the issuer/verifier trust model is approved. Preserve the existing acceptance history and scope-lock semantics.
+

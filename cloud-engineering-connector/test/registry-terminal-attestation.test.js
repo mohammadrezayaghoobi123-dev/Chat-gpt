@@ -182,3 +182,17 @@ test("computes an immutable Directory acceptance digest that survives terminal A
   );
 });
 
+
+test("allows a reserved issuance to be signed after a worker retry while it remains unexpired", async () => {
+  const value = await fixture();
+  const now = Math.floor(Date.now() / 1000);
+  const claims = { ...value.claims, iat: now - 120, exp: now + 780 };
+  const expected = Object.fromEntries(Object.entries(claims).filter(([key]) => !metadata.has(key)));
+  const assertion = await createRegistryTerminalAttestation(value.privateJwk, "terminalA", claims);
+  const verified = await verifyRegistryTerminalAttestation(
+    assertion, value.publicKeys, value.keyStatus, expected,
+  );
+  assert.equal(verified.iat, now - 120);
+  assert.equal(verified.exp, now + 780);
+});
+

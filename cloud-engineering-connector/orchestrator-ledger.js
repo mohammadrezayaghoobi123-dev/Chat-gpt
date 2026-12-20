@@ -7,10 +7,6 @@ import { verifyReviewerAssertion } from "./orchestrator-reviewer-identity.js";
 import { verifyMembershipRevocationTransition } from "./orchestrator-authorization-transition.js";
 import { verifyTenantMembershipAssertion } from "./orchestrator-membership-identity.js";
 import { createTenantDirectoryAdapters } from "./identity/tenant-directory-adapter.js";
-import {
-  createOrchestratorRegistryTerminalReceiptAssertion,
-  verifyOrchestratorRegistryTerminalReceiptAssertion,
-} from "./identity/orchestrator-registry-terminal-receipt.js";
 import { verifyExecutionStartPermit, verifyLeaseRenewalPermit } from "./orchestrator-execution-permit.js";
 import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } from "./orchestrator-reconciliation-evidence.js";
 import { isReconciliationBlocked } from "./orchestrator-reconciliation-probe.js";
@@ -345,134 +341,6 @@ function hasExpectedValidationRequestIdempotencyStorage(sql) {
   );
   const index = sql.exec(
     "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_validation_request_idempotency_by_task'",
-  ).toArray()[0];
-  return normalizeDdl(index?.sql) === expectedIndex;
-}
-
-function hasExpectedRegistryTerminalReceiptStorage(sql) {
-  const normalizeDdl = value => typeof value === "string"
-    ? value.replace(/\s+/g, " ").trim()
-    : "";
-  const expectedTable = normalizeDdl(`
-    CREATE TABLE orchestrator_registry_terminal_receipts (
-      receipt_id TEXT PRIMARY KEY CHECK(length(receipt_id) = 68 AND substr(receipt_id, 1, 4) = 'ort-' AND receipt_id NOT GLOB '*[^A-Za-z0-9._:-]*'),
-      tenant_id TEXT NOT NULL CHECK(length(trim(tenant_id)) BETWEEN 1 AND 160),
-      project_id TEXT NOT NULL CHECK(length(trim(project_id)) BETWEEN 1 AND 160),
-      task_id TEXT NOT NULL CHECK(length(trim(task_id)) BETWEEN 1 AND 160),
-      environment TEXT NOT NULL CHECK(environment IN ('staging','production')),
-      admission_id TEXT NOT NULL CHECK(length(trim(admission_id)) BETWEEN 1 AND 160),
-      operation_id TEXT NOT NULL CHECK(length(trim(operation_id)) BETWEEN 1 AND 160),
-      outbox_id TEXT NOT NULL CHECK(length(trim(outbox_id)) BETWEEN 1 AND 160),
-      attempt_number INTEGER NOT NULL CHECK(attempt_number BETWEEN 1 AND 8),
-      registry_operation_digest TEXT NOT NULL CHECK(length(registry_operation_digest) = 64 AND registry_operation_digest NOT GLOB '*[^0-9a-f]*'),
-      registry_linkage_digest TEXT NOT NULL CHECK(length(registry_linkage_digest) = 64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*'),
-      registry_acceptance_receipt_digest TEXT NOT NULL CHECK(length(registry_acceptance_receipt_digest) = 64 AND registry_acceptance_receipt_digest NOT GLOB '*[^0-9a-f]*'),
-      claim_request_id TEXT NOT NULL CHECK(length(trim(claim_request_id)) BETWEEN 1 AND 160),
-      claim_principal TEXT NOT NULL CHECK(claim_principal = 'orchestrator-ledger'),
-      claim_generation INTEGER NOT NULL CHECK(claim_generation > 0),
-      claim_assertion_jti TEXT NOT NULL CHECK(length(trim(claim_assertion_jti)) BETWEEN 1 AND 160),
-      claim_lease_until INTEGER NOT NULL CHECK(claim_lease_until > 0),
-      terminal_state TEXT NOT NULL CHECK(terminal_state IN ('COMPLETED','FAILED','CANCELLED')),
-      task_version INTEGER NOT NULL CHECK(task_version > 0),
-      task_updated_at INTEGER NOT NULL CHECK(task_updated_at > 0),
-      task_receipt_digest TEXT NOT NULL CHECK(length(task_receipt_digest) = 64 AND task_receipt_digest NOT GLOB '*[^0-9a-f]*'),
-      completion_review_receipt_id TEXT CHECK(completion_review_receipt_id IS NULL OR length(trim(completion_review_receipt_id)) BETWEEN 1 AND 160),
-      completion_review_digest TEXT CHECK(completion_review_digest IS NULL OR (length(completion_review_digest) = 64 AND completion_review_digest NOT GLOB '*[^0-9a-f]*')),
-      reservation_assertion_digest TEXT NOT NULL CHECK(length(reservation_assertion_digest) = 64 AND reservation_assertion_digest NOT GLOB '*[^0-9a-f]*'),
-      receipt_digest TEXT NOT NULL CHECK(length(receipt_digest) = 64 AND receipt_digest NOT GLOB '*[^0-9a-f]*'),
-      payload_json TEXT NOT NULL CHECK(length(trim(payload_json)) > 0 AND length(CAST(payload_json AS BLOB)) <= 32768 AND json_valid(payload_json)),
-      assertion TEXT NOT NULL CHECK(length(trim(assertion)) > 0 AND length(CAST(assertion AS BLOB)) <= 8192),
-      assertion_digest TEXT NOT NULL CHECK(length(assertion_digest) = 64 AND assertion_digest NOT GLOB '*[^0-9a-f]*'),
-      key_id TEXT NOT NULL CHECK(length(key_id) BETWEEN 1 AND 64 AND key_id NOT GLOB '*[^A-Za-z0-9._-]*'),
-      jti TEXT NOT NULL UNIQUE CHECK(length(trim(jti)) BETWEEN 1 AND 160),
-      issued_at INTEGER NOT NULL CHECK(issued_at > 0),
-      expires_at INTEGER NOT NULL CHECK(expires_at > issued_at AND expires_at <= issued_at + 120),
-      recorded_at INTEGER NOT NULL CHECK(recorded_at > 0),
-      CHECK(terminal_state != 'COMPLETED' OR (completion_review_receipt_id IS NOT NULL AND completion_review_digest IS NOT NULL)),
-      UNIQUE(tenant_id, environment, operation_id, outbox_id, attempt_number),
-      UNIQUE(tenant_id, project_id, task_id)
-    )
-  `);
-  const table = sql.exec(
-    "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_registry_terminal_receipts'",
-  ).toArray()[0];
-  if (normalizeDdl(table?.sql) !== expectedTable) return false;
-
-  const expectedTriggers = new Map([
-    ["orchestrator_registry_terminal_receipts_insert_guard", normalizeDdl(`
-      CREATE TRIGGER orchestrator_registry_terminal_receipts_insert_guard
-      BEFORE INSERT ON orchestrator_registry_terminal_receipts
-      WHEN NOT EXISTS (
-        SELECT 1 FROM orchestrator_tasks AS task
-        JOIN orchestrator_task_admission_receipts AS admission
-          ON admission.task_id = task.task_id
-          AND admission.tenant_id = task.tenant_id
-          AND admission.project_id = task.project_id
-        WHERE task.task_id = NEW.task_id
-          AND task.tenant_id = NEW.tenant_id
-          AND task.project_id = NEW.project_id
-          AND task.state = NEW.terminal_state
-          AND task.version = NEW.task_version
-          AND task.updated_at = NEW.task_updated_at
-          AND admission.admission_id = NEW.admission_id
-          AND admission.registry_linkage_digest = NEW.registry_linkage_digest
-          AND (
-            NEW.terminal_state != 'COMPLETED' OR EXISTS (
-              SELECT 1 FROM orchestrator_completion_review_receipts AS review
-              WHERE review.receipt_id = NEW.completion_review_receipt_id
-                AND review.task_id = NEW.task_id
-                AND review.tenant_id = NEW.tenant_id
-                AND review.project_id = NEW.project_id
-                AND review.task_state_after = 'COMPLETED'
-                AND review.review_report_digest = NEW.completion_review_digest
-            )
-          )
-      )
-      BEGIN SELECT RAISE(ABORT, 'Registry terminal receipt does not match terminal Task and Admission evidence'); END
-    `)],
-    ["orchestrator_registry_terminal_receipts_no_update", normalizeDdl(`
-      CREATE TRIGGER orchestrator_registry_terminal_receipts_no_update
-      BEFORE UPDATE ON orchestrator_registry_terminal_receipts
-      BEGIN SELECT RAISE(ABORT, 'Registry terminal receipts are immutable'); END
-    `)],
-    ["orchestrator_registry_terminal_receipts_no_delete", normalizeDdl(`
-      CREATE TRIGGER orchestrator_registry_terminal_receipts_no_delete
-      BEFORE DELETE ON orchestrator_registry_terminal_receipts
-      BEGIN SELECT RAISE(ABORT, 'Registry terminal receipts are immutable'); END
-    `)],
-    ["orchestrator_registry_terminal_receipts_no_replace", normalizeDdl(`
-      CREATE TRIGGER orchestrator_registry_terminal_receipts_no_replace
-      BEFORE INSERT ON orchestrator_registry_terminal_receipts
-      WHEN EXISTS (
-        SELECT 1 FROM orchestrator_registry_terminal_receipts AS existing
-        WHERE existing.receipt_id = NEW.receipt_id
-          OR existing.jti = NEW.jti
-          OR (existing.tenant_id = NEW.tenant_id
-            AND existing.environment = NEW.environment
-            AND existing.operation_id = NEW.operation_id
-            AND existing.outbox_id = NEW.outbox_id
-            AND existing.attempt_number = NEW.attempt_number)
-      )
-      BEGIN SELECT RAISE(ABORT, 'Registry terminal receipt identity cannot be replaced'); END
-    `)],
-  ]);
-  const triggers = sql.exec(
-    "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" +
-      "'orchestrator_registry_terminal_receipts_insert_guard'," +
-      "'orchestrator_registry_terminal_receipts_no_update'," +
-      "'orchestrator_registry_terminal_receipts_no_delete'," +
-      "'orchestrator_registry_terminal_receipts_no_replace')",
-  ).toArray();
-  if (triggers.length !== expectedTriggers.size) return false;
-  for (const trigger of triggers) {
-    if (normalizeDdl(trigger.sql) !== expectedTriggers.get(trigger.name)) return false;
-  }
-  const expectedIndex = normalizeDdl(
-    "CREATE INDEX orchestrator_registry_terminal_receipts_by_task " +
-    "ON orchestrator_registry_terminal_receipts(tenant_id, project_id, task_id, recorded_at)",
-  );
-  const index = sql.exec(
-    "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_registry_terminal_receipts_by_task'",
   ).toArray()[0];
   return normalizeDdl(index?.sql) === expectedIndex;
 }
@@ -2917,142 +2785,6 @@ export class OrchestratorLedger extends DurableObject {
       throw fail("Schema version 33 requires durable immutable validation request idempotency storage.", "LEDGER_SCHEMA_CORRUPT");
     }
 
-    // Schema v34: durable, signed Registry-specific terminal receipts. This
-    // remains distinct from the Task-level v2 receipt; Directory ACK is later.
-    this.ctx.storage.transactionSync(() => {
-      const applied = sql.exec(
-        "SELECT 1 FROM orchestrator_schema_migrations WHERE version = 34",
-      ).toArray().length > 0;
-      const existing = sql.exec(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_registry_terminal_receipts'",
-      ).toArray();
-      if (applied && (existing.length !== 1 || !hasExpectedRegistryTerminalReceiptStorage(sql))) {
-        throw fail(
-          "Ledger schema version 34 is recorded but Registry terminal receipt storage is missing or damaged.",
-          "LEDGER_SCHEMA_CORRUPT",
-        );
-      }
-      sql.exec(`
-        CREATE TABLE IF NOT EXISTS orchestrator_registry_terminal_receipts (
-          receipt_id TEXT PRIMARY KEY CHECK(length(receipt_id) = 68 AND substr(receipt_id, 1, 4) = 'ort-' AND receipt_id NOT GLOB '*[^A-Za-z0-9._:-]*'),
-          tenant_id TEXT NOT NULL CHECK(length(trim(tenant_id)) BETWEEN 1 AND 160),
-          project_id TEXT NOT NULL CHECK(length(trim(project_id)) BETWEEN 1 AND 160),
-          task_id TEXT NOT NULL CHECK(length(trim(task_id)) BETWEEN 1 AND 160),
-          environment TEXT NOT NULL CHECK(environment IN ('staging','production')),
-          admission_id TEXT NOT NULL CHECK(length(trim(admission_id)) BETWEEN 1 AND 160),
-          operation_id TEXT NOT NULL CHECK(length(trim(operation_id)) BETWEEN 1 AND 160),
-          outbox_id TEXT NOT NULL CHECK(length(trim(outbox_id)) BETWEEN 1 AND 160),
-          attempt_number INTEGER NOT NULL CHECK(attempt_number BETWEEN 1 AND 8),
-          registry_operation_digest TEXT NOT NULL CHECK(length(registry_operation_digest) = 64 AND registry_operation_digest NOT GLOB '*[^0-9a-f]*'),
-          registry_linkage_digest TEXT NOT NULL CHECK(length(registry_linkage_digest) = 64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*'),
-          registry_acceptance_receipt_digest TEXT NOT NULL CHECK(length(registry_acceptance_receipt_digest) = 64 AND registry_acceptance_receipt_digest NOT GLOB '*[^0-9a-f]*'),
-          claim_request_id TEXT NOT NULL CHECK(length(trim(claim_request_id)) BETWEEN 1 AND 160),
-          claim_principal TEXT NOT NULL CHECK(claim_principal = 'orchestrator-ledger'),
-          claim_generation INTEGER NOT NULL CHECK(claim_generation > 0),
-          claim_assertion_jti TEXT NOT NULL CHECK(length(trim(claim_assertion_jti)) BETWEEN 1 AND 160),
-          claim_lease_until INTEGER NOT NULL CHECK(claim_lease_until > 0),
-          terminal_state TEXT NOT NULL CHECK(terminal_state IN ('COMPLETED','FAILED','CANCELLED')),
-          task_version INTEGER NOT NULL CHECK(task_version > 0),
-          task_updated_at INTEGER NOT NULL CHECK(task_updated_at > 0),
-          task_receipt_digest TEXT NOT NULL CHECK(length(task_receipt_digest) = 64 AND task_receipt_digest NOT GLOB '*[^0-9a-f]*'),
-          completion_review_receipt_id TEXT CHECK(completion_review_receipt_id IS NULL OR length(trim(completion_review_receipt_id)) BETWEEN 1 AND 160),
-          completion_review_digest TEXT CHECK(completion_review_digest IS NULL OR (length(completion_review_digest) = 64 AND completion_review_digest NOT GLOB '*[^0-9a-f]*')),
-          reservation_assertion_digest TEXT NOT NULL CHECK(length(reservation_assertion_digest) = 64 AND reservation_assertion_digest NOT GLOB '*[^0-9a-f]*'),
-          receipt_digest TEXT NOT NULL CHECK(length(receipt_digest) = 64 AND receipt_digest NOT GLOB '*[^0-9a-f]*'),
-          payload_json TEXT NOT NULL CHECK(length(trim(payload_json)) > 0 AND length(CAST(payload_json AS BLOB)) <= 32768 AND json_valid(payload_json)),
-          assertion TEXT NOT NULL CHECK(length(trim(assertion)) > 0 AND length(CAST(assertion AS BLOB)) <= 8192),
-          assertion_digest TEXT NOT NULL CHECK(length(assertion_digest) = 64 AND assertion_digest NOT GLOB '*[^0-9a-f]*'),
-          key_id TEXT NOT NULL CHECK(length(key_id) BETWEEN 1 AND 64 AND key_id NOT GLOB '*[^A-Za-z0-9._-]*'),
-          jti TEXT NOT NULL UNIQUE CHECK(length(trim(jti)) BETWEEN 1 AND 160),
-          issued_at INTEGER NOT NULL CHECK(issued_at > 0),
-          expires_at INTEGER NOT NULL CHECK(expires_at > issued_at AND expires_at <= issued_at + 120),
-          recorded_at INTEGER NOT NULL CHECK(recorded_at > 0),
-          CHECK(terminal_state != 'COMPLETED' OR (completion_review_receipt_id IS NOT NULL AND completion_review_digest IS NOT NULL)),
-          UNIQUE(tenant_id, environment, operation_id, outbox_id, attempt_number),
-      UNIQUE(tenant_id, project_id, task_id)
-        )
-      `);
-      sql.exec(`
-        CREATE TRIGGER IF NOT EXISTS orchestrator_registry_terminal_receipts_insert_guard
-        BEFORE INSERT ON orchestrator_registry_terminal_receipts
-        WHEN NOT EXISTS (
-          SELECT 1 FROM orchestrator_tasks AS task
-          JOIN orchestrator_task_admission_receipts AS admission
-            ON admission.task_id = task.task_id
-            AND admission.tenant_id = task.tenant_id
-            AND admission.project_id = task.project_id
-          WHERE task.task_id = NEW.task_id
-            AND task.tenant_id = NEW.tenant_id
-            AND task.project_id = NEW.project_id
-            AND task.state = NEW.terminal_state
-            AND task.version = NEW.task_version
-            AND task.updated_at = NEW.task_updated_at
-            AND admission.admission_id = NEW.admission_id
-            AND admission.registry_linkage_digest = NEW.registry_linkage_digest
-            AND (
-              NEW.terminal_state != 'COMPLETED' OR EXISTS (
-                SELECT 1 FROM orchestrator_completion_review_receipts AS review
-                WHERE review.receipt_id = NEW.completion_review_receipt_id
-                  AND review.task_id = NEW.task_id
-                  AND review.tenant_id = NEW.tenant_id
-                  AND review.project_id = NEW.project_id
-                  AND review.task_state_after = 'COMPLETED'
-                  AND review.review_report_digest = NEW.completion_review_digest
-              )
-            )
-        )
-        BEGIN SELECT RAISE(ABORT, 'Registry terminal receipt does not match terminal Task and Admission evidence'); END
-      `);
-      sql.exec(`
-        CREATE TRIGGER IF NOT EXISTS orchestrator_registry_terminal_receipts_no_update
-        BEFORE UPDATE ON orchestrator_registry_terminal_receipts
-        BEGIN SELECT RAISE(ABORT, 'Registry terminal receipts are immutable'); END
-      `);
-      sql.exec(`
-        CREATE TRIGGER IF NOT EXISTS orchestrator_registry_terminal_receipts_no_delete
-        BEFORE DELETE ON orchestrator_registry_terminal_receipts
-        BEGIN SELECT RAISE(ABORT, 'Registry terminal receipts are immutable'); END
-      `);
-      sql.exec(`
-        CREATE TRIGGER IF NOT EXISTS orchestrator_registry_terminal_receipts_no_replace
-        BEFORE INSERT ON orchestrator_registry_terminal_receipts
-        WHEN EXISTS (
-          SELECT 1 FROM orchestrator_registry_terminal_receipts AS existing
-          WHERE existing.receipt_id = NEW.receipt_id
-            OR existing.jti = NEW.jti
-            OR (existing.tenant_id = NEW.tenant_id
-              AND existing.environment = NEW.environment
-              AND existing.operation_id = NEW.operation_id
-              AND existing.outbox_id = NEW.outbox_id
-              AND existing.attempt_number = NEW.attempt_number)
-        )
-        BEGIN SELECT RAISE(ABORT, 'Registry terminal receipt identity cannot be replaced'); END
-      `);
-      sql.exec(
-        "CREATE INDEX IF NOT EXISTS orchestrator_registry_terminal_receipts_by_task " +
-        "ON orchestrator_registry_terminal_receipts(tenant_id, project_id, task_id, recorded_at)",
-      );
-      if (!hasExpectedRegistryTerminalReceiptStorage(sql)) {
-        throw fail(
-          "Schema version 34 requires durable immutable Registry terminal receipt storage.",
-          "LEDGER_SCHEMA_CORRUPT",
-        );
-      }
-      if (!applied) {
-        sql.exec(
-          "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (34, ?, ?)",
-          Date.now(),
-          "Persist immutable signed Registry terminal receipts bound to Task, Admission, completion review, and historical Directory reservation",
-        );
-      }
-    });
-    if (!hasExpectedRegistryTerminalReceiptStorage(sql)) {
-      throw fail(
-        "Schema version 34 requires durable immutable Registry terminal receipt storage.",
-        "LEDGER_SCHEMA_CORRUPT",
-      );
-    }
-
   }
 
   ping() {
@@ -3084,7 +2816,6 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_validation_receipts",
       "orchestrator_validation_receipt_consumptions",
       "orchestrator_validation_request_idempotency",
-      "orchestrator_registry_terminal_receipts",
     ].every(name => tableNames.has(name));
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
     const registryClaimTriggers = sql.exec(
@@ -3120,7 +2851,6 @@ export class OrchestratorLedger extends DurableObject {
     ).toArray();
     const validationReceiptIntegrity = hasExpectedValidationReceiptStorage(sql);
     const validationRequestIdempotencyIntegrity = hasExpectedValidationRequestIdempotencyStorage(sql);
-    const registryTerminalReceiptIntegrity = hasExpectedRegistryTerminalReceiptStorage(sql);
     const membershipFenceTriggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
         "'orchestrator_membership_authorization_fences_no_delete'," +
@@ -3164,9 +2894,8 @@ export class OrchestratorLedger extends DurableObject {
         registryClaimIntentIntegrity && admissionReceiptLinkageIntegrity && admissionKeysetIntegrity && completionReviewChallengeNonce && completionReviewReceipts &&
         membershipFenceIntegrity && leaseRenewalReceiptIntegrity &&
         provisionalCompletionAuthorizationIntegrity && reviewerProvenanceIntegrity &&
-        validationReceiptIntegrity && validationRequestIdempotencyIntegrity &&
-        registryTerminalReceiptIntegrity,
-      schemaVersion: 34,
+        validationReceiptIntegrity && validationRequestIdempotencyIntegrity,
+      schemaVersion: 33,
       storage: {
         requiredTables: requiredTablesOk,
         admissionReceiptLinkageIntegrity,
@@ -3184,7 +2913,6 @@ export class OrchestratorLedger extends DurableObject {
         admissionKeysetIntegrity,
         validationReceiptIntegrity,
         validationRequestIdempotencyIntegrity,
-        registryTerminalReceiptIntegrity,
         registryClaimIntentStorage: tableNames.has("orchestrator_registry_claim_attempts"),
         registryClaimIntentIntegrity,
       },
@@ -3891,329 +3619,6 @@ export class OrchestratorLedger extends DurableObject {
 
   getHistoricalRegistryAdmissionProof(input = {}) {
     return this._getTerminalTaskReceipt(input, true);
-  }
-
-  async getRegistryTerminalReceipt({ taskId, tenantId, projectId } = {}) {
-    try {
-      identifier(taskId, "taskId");
-      identifier(tenantId, "tenantId");
-      identifier(projectId, "projectId");
-    } catch {
-      return { found: false, valid: false, terminal: false, reason: "INVALID_TASK_SCOPE" };
-    }
-    const row = this.ctx.storage.sql.exec(
-      "SELECT * FROM orchestrator_registry_terminal_receipts WHERE task_id=? AND tenant_id=? AND project_id=?",
-      taskId, tenantId, projectId,
-    ).toArray()[0];
-    if (!row) {
-      return {
-        found: false,
-        valid: false,
-        terminal: false,
-        reason: "TASK_REGISTRY_TERMINAL_RECEIPT_NOT_FOUND",
-      };
-    }
-    try {
-      const payload = JSON.parse(row.payload_json);
-      const payloadDigest = await sha256Canonical(payload);
-      const assertionDigest = await sha256Canonical({ assertion: row.assertion });
-      const integrityValid =
-        canonicalJson(payload) === row.payload_json &&
-        payloadDigest === row.receipt_digest &&
-        assertionDigest === row.assertion_digest &&
-        row.receipt_id === "ort-" + row.receipt_digest &&
-        row.jti === "ort-jti-" + row.receipt_digest.slice(0, 40) &&
-        row.assertion.startsWith("ort1." + row.key_id + ".") &&
-        payload.receiptVersion === 1 &&
-        payload.taskReceiptVersion === 2 &&
-        payload.taskId === taskId &&
-        payload.tenantId === tenantId &&
-        payload.projectId === projectId &&
-        payload.taskReceipt?.receiptVersion === 2 &&
-        payload.taskReceipt?.receiptDigest === row.task_receipt_digest &&
-        payload.taskReceiptDigest === row.task_receipt_digest &&
-        payload.registryAdmissionProof?.registryLinkageDigest === row.registry_linkage_digest &&
-        payload.registryAdmissionProof?.reservationAssertionDigest === row.reservation_assertion_digest &&
-        payload.terminalState === row.terminal_state &&
-        payload.taskVersion === row.task_version &&
-        payload.taskUpdatedAt === row.task_updated_at &&
-        payload.admissionId === row.admission_id &&
-        payload.environment === row.environment &&
-        payload.operationId === row.operation_id &&
-        payload.outboxId === row.outbox_id &&
-        payload.attemptNumber === row.attempt_number &&
-        payload.completionReviewReceiptId === row.completion_review_receipt_id &&
-        payload.completionReviewDigest === row.completion_review_digest;
-      if (!integrityValid) {
-        return {
-          found: true,
-          valid: false,
-          terminal: false,
-          reason: "TASK_REGISTRY_TERMINAL_RECEIPT_INCONSISTENT",
-        };
-      }
-      return {
-        found: true,
-        valid: true,
-        integrityValid: true,
-        signatureVerified: false,
-        terminal: true,
-        receiptVersion: 1,
-        receiptId: row.receipt_id,
-        receiptDigest: row.receipt_digest,
-        assertion: row.assertion,
-        assertionDigest: row.assertion_digest,
-        keyId: row.key_id,
-        jti: row.jti,
-        issuedAt: row.issued_at,
-        expiresAt: row.expires_at,
-        recordedAt: row.recorded_at,
-        taskReceiptDigest: row.task_receipt_digest,
-        ...payload,
-      };
-    } catch {
-      return {
-        found: true,
-        valid: false,
-        terminal: false,
-        reason: "TASK_REGISTRY_TERMINAL_RECEIPT_INCONSISTENT",
-      };
-    }
-  }
-
-  async issueRegistryTerminalReceipt(input = {}) {
-    const { taskId, tenantId, projectId } = input ?? {};
-    const taskReceipt = await this._getTerminalTaskReceipt({ taskId, tenantId, projectId }, false);
-    if (taskReceipt?.valid !== true || taskReceipt.receiptVersion !== 2) {
-      return {
-        issued: false,
-        replay: false,
-        reason: taskReceipt?.reason ?? "TASK_RECEIPT_INVALID",
-      };
-    }
-    if (taskReceipt.terminal !== true) {
-      return {
-        issued: false,
-        replay: false,
-        reason: "TASK_NOT_TERMINAL",
-        state: taskReceipt.state,
-      };
-    }
-    if (taskReceipt.state !== "COMPLETED") {
-      return {
-        issued: false,
-        replay: false,
-        reason: "TERMINAL_TASK_REQUIRES_ADJUDICATION",
-        state: taskReceipt.state,
-      };
-    }
-    const registryTaskReceipt = await this.getHistoricalRegistryAdmissionProof(
-      { taskId, tenantId, projectId },
-    );
-    if (registryTaskReceipt?.valid !== true || registryTaskReceipt?.terminal !== true ||
-        registryTaskReceipt.receiptVersion !== 3 ||
-        !registryTaskReceipt.registryAdmissionProof) {
-      return {
-        issued: false,
-        replay: false,
-        reason: registryTaskReceipt?.reason ?? "TASK_REGISTRY_HISTORICAL_RESERVATION_INVALID",
-      };
-    }
-    const proof = registryTaskReceipt.registryAdmissionProof;
-    const sameTaskReceipt =
-      taskReceipt.taskId === registryTaskReceipt.taskId &&
-      taskReceipt.tenantId === registryTaskReceipt.tenantId &&
-      taskReceipt.projectId === registryTaskReceipt.projectId &&
-      taskReceipt.state === registryTaskReceipt.state &&
-      taskReceipt.version === registryTaskReceipt.version &&
-      taskReceipt.updatedAt === registryTaskReceipt.updatedAt &&
-      taskReceipt.admissionId === registryTaskReceipt.admissionId &&
-      taskReceipt.admissionJti === registryTaskReceipt.admissionJti &&
-      taskReceipt.taskDigest === registryTaskReceipt.taskDigest &&
-      taskReceipt.grantDigest === registryTaskReceipt.grantDigest &&
-      canonicalJson(taskReceipt.completionReview) === canonicalJson(registryTaskReceipt.completionReview);
-    if (!sameTaskReceipt || !SHA256.test(proof.registryLinkageDigest ?? "") ||
-        !SHA256.test(proof.reservationAssertionDigest ?? "") ||
-        !SHA256.test(proof.registryOperationDigest ?? "") ||
-        !SHA256.test(proof.registryAcceptanceReceiptDigest ?? "")) {
-      return { issued: false, replay: false, reason: "TASK_REGISTRY_TERMINAL_RECEIPT_SCOPE_MISMATCH" };
-    }
-    const completionReview = taskReceipt.completionReview;
-    const completionReviewDigest = completionReview?.reviewReportDigest ?? null;
-    const completionReviewReceiptId = completionReview?.completionReviewReceiptId ?? null;
-    if (!SHA256.test(completionReviewDigest ?? "") ||
-        typeof completionReviewReceiptId !== "string" ||
-        !IDENTIFIER.test(completionReviewReceiptId)) {
-      return { issued: false, replay: false, reason: "TASK_COMPLETION_REVIEW_RECEIPT_MISSING" };
-    }
-
-    const payload = {
-      receiptVersion: 1,
-      taskReceiptVersion: 2,
-      taskReceiptDigest: taskReceipt.receiptDigest,
-      taskReceipt,
-      registryAdmissionProof: proof,
-      taskId,
-      tenantId,
-      projectId,
-      environment: proof.environment,
-      admissionId: proof.admissionId,
-      operationId: proof.operationId,
-      outboxId: proof.outboxId,
-      attemptNumber: proof.attemptNumber,
-      registryOperationDigest: proof.registryOperationDigest,
-      registryLinkageDigest: proof.registryLinkageDigest,
-      registryAcceptanceReceiptDigest: proof.registryAcceptanceReceiptDigest,
-      claimRequestId: proof.claimRequestId,
-      claimPrincipal: proof.claimPrincipal,
-      claimGeneration: proof.claimGeneration,
-      claimAssertionJti: proof.claimAssertionJti,
-      claimLeaseUntil: proof.claimLeaseUntil,
-      terminalState: taskReceipt.state,
-      taskVersion: taskReceipt.version,
-      taskUpdatedAt: taskReceipt.updatedAt,
-      completionReviewReceiptId,
-      completionReviewDigest,
-      reservationAssertionDigest: proof.reservationAssertionDigest,
-    };
-    const receiptDigest = await sha256Canonical(payload);
-    const payloadJson = canonicalJson(payload);
-    const receiptId = "ort-" + receiptDigest;
-    const jti = "ort-jti-" + receiptDigest.slice(0, 40);
-    const sql = this.ctx.storage.sql;
-    const existing = sql.exec(
-      "SELECT * FROM orchestrator_registry_terminal_receipts WHERE tenant_id=? AND project_id=? AND task_id=?",
-      tenantId, projectId, taskId,
-    ).toArray()[0];
-    if (existing) {
-      if (existing.receipt_digest !== receiptDigest || existing.payload_json !== payloadJson) {
-        return { issued: false, replay: false, reason: "REGISTRY_TERMINAL_RECEIPT_CONFLICT" };
-      }
-      const stored = await this.getRegistryTerminalReceipt({ taskId, tenantId, projectId });
-      return stored.valid === true
-        ? { issued: true, replay: true, ...stored }
-        : { issued: false, replay: false, reason: "REGISTRY_TERMINAL_RECEIPT_STORAGE_CORRUPT" };
-    }
-
-    const privateJwkJson = this.env?.ORCHESTRATOR_LEDGER_REGISTRY_TERMINAL_PRIVATE_JWK;
-    const keyId = this.env?.ORCHESTRATOR_LEDGER_REGISTRY_TERMINAL_KEY_ID;
-    if (typeof privateJwkJson !== "string" || privateJwkJson.length < 2 ||
-        privateJwkJson.length > 4096 || typeof keyId !== "string" ||
-        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(keyId)) {
-      return { issued: false, replay: false, reason: "REGISTRY_TERMINAL_RECEIPT_SIGNING_NOT_CONFIGURED" };
-    }
-    let privateJwk;
-    try {
-      privateJwk = JSON.parse(privateJwkJson);
-    } catch {
-      return { issued: false, replay: false, reason: "REGISTRY_TERMINAL_RECEIPT_SIGNING_NOT_CONFIGURED" };
-    }
-    const issuedAt = Math.floor(Date.now() / 1000);
-    const expiresAt = issuedAt + 120;
-    const claims = {
-      v: 1,
-      iss: "orchestrator-ledger",
-      aud: "tenant-directory",
-      sub: "service:orchestrator-ledger",
-      operation: "registryTerminalReceipt",
-      receiptDigest,
-      taskReceiptDigest: taskReceipt.receiptDigest,
-      tenantId,
-      projectId,
-      taskId,
-      environment: proof.environment,
-      admissionId: proof.admissionId,
-      operationId: proof.operationId,
-      outboxId: proof.outboxId,
-      attemptNumber: proof.attemptNumber,
-      registryOperationDigest: proof.registryOperationDigest,
-      registryLinkageDigest: proof.registryLinkageDigest,
-      registryAcceptanceReceiptDigest: proof.registryAcceptanceReceiptDigest,
-      claimRequestId: proof.claimRequestId,
-      claimPrincipal: proof.claimPrincipal,
-      claimGeneration: proof.claimGeneration,
-      claimAssertionJti: proof.claimAssertionJti,
-      claimLeaseUntil: proof.claimLeaseUntil,
-      terminalState: taskReceipt.state,
-      taskVersion: taskReceipt.version,
-      taskUpdatedAt: taskReceipt.updatedAt,
-      completionReviewDigest,
-      reservationAssertionDigest: proof.reservationAssertionDigest,
-      jti,
-      iat: issuedAt,
-      exp: expiresAt,
-    };
-    let assertion;
-    let assertionDigest;
-    try {
-      assertion = await createOrchestratorRegistryTerminalReceiptAssertion(privateJwk, keyId, claims);
-      assertionDigest = await sha256Canonical({ assertion });
-      const publicJwk = {
-        kty: "OKP",
-        crv: "Ed25519",
-        x: privateJwk.x,
-        ext: true,
-        key_ops: ["verify"],
-      };
-      const expected = Object.fromEntries(Object.entries(claims).filter(([key]) =>
-        !["v", "iss", "aud", "sub", "operation", "iat", "exp", "jti"].includes(key)));
-      const verified = await verifyOrchestratorRegistryTerminalReceiptAssertion(
-        assertion,
-        { [keyId]: publicJwk },
-        { [keyId]: { status: "active" } },
-        expected,
-        Date.now(),
-      );
-      if (verified.keyId !== keyId || verified.receiptDigest !== receiptDigest) {
-        throw new Error("Generated Registry terminal assertion did not verify.");
-      }
-    } catch {
-      return { issued: false, replay: false, reason: "REGISTRY_TERMINAL_RECEIPT_SIGNING_FAILED" };
-    }
-
-    const recordedAt = Date.now();
-    let inserted = false;
-    let raceConflict = false;
-    try {
-      this.ctx.storage.transactionSync(() => {
-        const raced = sql.exec(
-          "SELECT * FROM orchestrator_registry_terminal_receipts WHERE tenant_id=? AND project_id=? AND task_id=?",
-          tenantId, projectId, taskId,
-        ).toArray()[0];
-        if (raced) {
-          raceConflict = raced.receipt_digest !== receiptDigest || raced.payload_json !== payloadJson;
-          return;
-        }
-        sql.exec(
-          "INSERT INTO orchestrator_registry_terminal_receipts (" +
-          "receipt_id, tenant_id, project_id, task_id, environment, admission_id, operation_id, outbox_id, " +
-          "attempt_number, registry_operation_digest, registry_linkage_digest, registry_acceptance_receipt_digest, " +
-          "claim_request_id, claim_principal, claim_generation, claim_assertion_jti, claim_lease_until, " +
-          "terminal_state, task_version, task_updated_at, task_receipt_digest, completion_review_receipt_id, " +
-          "completion_review_digest, reservation_assertion_digest, receipt_digest, payload_json, assertion, " +
-          "assertion_digest, key_id, jti, issued_at, expires_at, recorded_at" +
-          ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-          receiptId, tenantId, projectId, taskId, proof.environment, proof.admissionId, proof.operationId,
-          proof.outboxId, proof.attemptNumber, proof.registryOperationDigest, proof.registryLinkageDigest,
-          proof.registryAcceptanceReceiptDigest, proof.claimRequestId, proof.claimPrincipal,
-          proof.claimGeneration, proof.claimAssertionJti, proof.claimLeaseUntil, taskReceipt.state,
-          taskReceipt.version, taskReceipt.updatedAt, taskReceipt.receiptDigest, completionReviewReceiptId,
-          completionReviewDigest, proof.reservationAssertionDigest, receiptDigest, payloadJson, assertion,
-          assertionDigest, keyId, jti, issuedAt, expiresAt, recordedAt,
-        );
-        inserted = true;
-      });
-    } catch {
-      return { issued: false, replay: false, reason: "REGISTRY_TERMINAL_RECEIPT_PERSISTENCE_FAILED" };
-    }
-    if (raceConflict) {
-      return { issued: false, replay: false, reason: "REGISTRY_TERMINAL_RECEIPT_CONFLICT" };
-    }
-    const stored = await this.getRegistryTerminalReceipt({ taskId, tenantId, projectId });
-    if (stored.valid !== true) {
-      return { issued: false, replay: false, reason: "REGISTRY_TERMINAL_RECEIPT_STORAGE_CORRUPT" };
-    }
-    return { issued: true, replay: !inserted, ...stored };
   }
 
   async _getTerminalTaskReceipt({ taskId, tenantId, projectId } = {}, includeRegistryProof = false) {
@@ -5168,10 +4573,18 @@ export class OrchestratorLedger extends DurableObject {
       if (consumedNowMs === null) {
         return { submitted: false, reason: "AUTHENTICATED_REVIEWER_REQUIRED" };
       }
-      // Completion Review is the authoritative Task terminal transition.
-      // Registry authorization remains separate: the Task-level v2 receipt
-      // never releases the Registry Scope Lock; the signed Registry receipt
-      // and Directory ACK are verified by the later Registry saga.
+      // A completion-review vote is not, by itself, the independent Terminal
+      // Attestation required to release a Registry-bound Task. Consume the
+      // one-time Reviewer JTI, but preserve Task, review request, and Lease
+      // until the dedicated terminalization transaction can verify that proof.
+      if (taskChanged && isTerminalTaskState(nextState) &&
+          hasRegistryTerminalizationBinding(sql, {
+            taskId: request.task_id,
+            tenantId: request.tenant_id,
+            projectId: request.project_id,
+          })) {
+        return { submitted: false, reason: "REGISTRY_TERMINALIZATION_NOT_READY" };
+      }
       normalizedOutboxInput.now = consumedNowMs;
 
       sql.exec(

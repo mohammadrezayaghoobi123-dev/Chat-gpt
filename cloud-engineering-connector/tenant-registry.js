@@ -1,7 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { verifyTenantRegistryAssertion } from "./identity/tenant-registry-assertion.js";
 import { verifyHistoricalRegistryAdmissionReservationAssertion } from "./identity/registry-admission-reservation-assertion.js";
-import { verifyOrchestratorRegistryTerminalReceiptAssertion } from "./identity/orchestrator-registry-terminal-receipt.js";
 import { sha256Canonical } from "./orchestrator-protocol.js";
 
 const SCHEMA_VERSION = 5;
@@ -103,73 +102,34 @@ const REGISTRY_ADMISSION_PROOF_KEYS = [
   "reservedAt", "taskId", "tenantId",
 ].sort();
 
-export async function validateLedgerTerminalReceiptForPermitAdmission(ledgerReceipt, root, tenantId, verification = {}) {
-  const identifier = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+export async function validateLedgerTerminalReceiptForPermitAdmission(ledgerReceipt, root, tenantId, reservationVerification = {}) {
   if (!ledgerReceipt || typeof ledgerReceipt !== "object" || Array.isArray(ledgerReceipt) ||
       !root || typeof root !== "object" || Array.isArray(root) ||
       typeof tenantId !== "string" ||
       ledgerReceipt.found !== true || ledgerReceipt.valid !== true ||
-      ledgerReceipt.integrityValid !== true || ledgerReceipt.terminal !== true ||
-      ledgerReceipt.receiptVersion !== 1 || ledgerReceipt.taskReceiptVersion !== 2 ||
       ledgerReceipt.taskId !== root.task_id ||
       ledgerReceipt.tenantId !== tenantId ||
       ledgerReceipt.projectId !== root.project_id ||
-      ledgerReceipt.environment !== root.environment ||
-      ledgerReceipt.operationId !== root.operation_id ||
-      ledgerReceipt.attemptNumber !== Number(root.attempt_number) ||
-      ledgerReceipt.registryOperationDigest !== root.request_digest ||
-      !/^[a-f0-9]{64}$/.test(ledgerReceipt.receiptDigest ?? "") ||
-      ledgerReceipt.receiptId !== "ort-" + ledgerReceipt.receiptDigest ||
-      !/^[a-f0-9]{64}$/.test(ledgerReceipt.assertionDigest ?? "") ||
-      typeof ledgerReceipt.assertion !== "string" ||
-      ledgerReceipt.assertion.length < 1 || ledgerReceipt.assertion.length > 8192 ||
-      typeof ledgerReceipt.keyId !== "string" || !identifier.test(ledgerReceipt.keyId) ||
-      typeof ledgerReceipt.jti !== "string" || !identifier.test(ledgerReceipt.jti) ||
-      ledgerReceipt.jti !== "ort-jti-" + ledgerReceipt.receiptDigest.slice(0, 40) ||
-      !Number.isSafeInteger(ledgerReceipt.issuedAt) || ledgerReceipt.issuedAt < 1 ||
-      !Number.isSafeInteger(ledgerReceipt.expiresAt) ||
-      ledgerReceipt.expiresAt <= ledgerReceipt.issuedAt ||
-      ledgerReceipt.expiresAt > ledgerReceipt.issuedAt + 120 ||
-      ledgerReceipt.issuedAt > Math.floor(Date.now() / 1000) + 5 ||
-      !Number.isSafeInteger(ledgerReceipt.recordedAt) || ledgerReceipt.recordedAt < 1 ||
-      !/^[a-f0-9]{64}$/.test(ledgerReceipt.taskReceiptDigest ?? "")) {
+      typeof ledgerReceipt.admissionId !== "string" || ledgerReceipt.admissionId.length < 1 ||
+      typeof ledgerReceipt.admissionJti !== "string" || ledgerReceipt.admissionJti.length < 1 ||
+      !/^[a-f0-9]{64}$/.test(ledgerReceipt.taskDigest ?? "") ||
+      !/^[a-f0-9]{64}$/.test(ledgerReceipt.grantDigest ?? "") ||
+      !Number.isSafeInteger(ledgerReceipt.version) || ledgerReceipt.version < 1 ||
+      !Number.isSafeInteger(ledgerReceipt.updatedAt) || ledgerReceipt.updatedAt < 1) {
     return false;
   }
 
-  const taskReceipt = ledgerReceipt.taskReceipt;
-  if (!taskReceipt || typeof taskReceipt !== "object" || Array.isArray(taskReceipt) ||
-      taskReceipt.found !== true || taskReceipt.valid !== true || taskReceipt.terminal !== true ||
-      taskReceipt.receiptVersion !== 2 ||
-      Object.prototype.hasOwnProperty.call(taskReceipt, "registryAdmissionProof") ||
-      taskReceipt.taskId !== root.task_id ||
-      taskReceipt.tenantId !== tenantId ||
-      taskReceipt.projectId !== root.project_id ||
-      taskReceipt.state !== "COMPLETED" ||
-      !Number.isSafeInteger(taskReceipt.version) || taskReceipt.version < 1 ||
-      !Number.isSafeInteger(taskReceipt.updatedAt) || taskReceipt.updatedAt < 1 ||
-      typeof taskReceipt.admissionId !== "string" || !identifier.test(taskReceipt.admissionId) ||
-      typeof taskReceipt.admissionJti !== "string" || !identifier.test(taskReceipt.admissionJti) ||
-      !/^[a-f0-9]{64}$/.test(taskReceipt.taskDigest ?? "") ||
-      !/^[a-f0-9]{64}$/.test(taskReceipt.grantDigest ?? "") ||
-      taskReceipt.receiptDigest !== ledgerReceipt.taskReceiptDigest ||
-      ledgerReceipt.taskReceiptDigest !== taskReceipt.receiptDigest ||
-      ledgerReceipt.terminalState !== taskReceipt.state ||
-      ledgerReceipt.taskVersion !== taskReceipt.version ||
-      ledgerReceipt.taskUpdatedAt !== taskReceipt.updatedAt ||
-      ledgerReceipt.admissionId !== taskReceipt.admissionId) {
-    return false;
-  }
-
-  const completionReview = taskReceipt.completionReview;
-  const completionReviewValid = completionReview && typeof completionReview === "object" &&
+  const completionReview = ledgerReceipt.completionReview;
+  const completionReviewValid = ledgerReceipt.state !== "COMPLETED" || (
+    completionReview && typeof completionReview === "object" &&
     !Array.isArray(completionReview) &&
-    typeof completionReview.reviewRequestId === "string" && identifier.test(completionReview.reviewRequestId) &&
-    typeof completionReview.completionReviewReceiptId === "string" && identifier.test(completionReview.completionReviewReceiptId) &&
+    typeof completionReview.reviewRequestId === "string" && completionReview.reviewRequestId.length > 0 &&
+    typeof completionReview.completionReviewReceiptId === "string" && completionReview.completionReviewReceiptId.length > 0 &&
     ["SUPPORTED", "PROVISIONALLY_SUPPORTED"].includes(completionReview.reviewOutcome) &&
     typeof completionReview.reviewReportDigest === "string" && /^[a-f0-9]{64}$/.test(completionReview.reviewReportDigest) &&
-    typeof completionReview.reviewerId === "string" && identifier.test(completionReview.reviewerId) &&
-    typeof completionReview.reviewerJti === "string" && identifier.test(completionReview.reviewerJti) &&
-    typeof completionReview.reviewerKeyId === "string" && identifier.test(completionReview.reviewerKeyId) &&
+    typeof completionReview.reviewerId === "string" && completionReview.reviewerId.length > 0 &&
+    typeof completionReview.reviewerJti === "string" && completionReview.reviewerJti.length > 0 &&
+    typeof completionReview.reviewerKeyId === "string" && completionReview.reviewerKeyId.length > 0 &&
     completionReview.reviewerRole === "reviewer" &&
     completionReview.reviewerOperation === "submitCompletionReview" &&
     Number.isSafeInteger(completionReview.reviewerIssuedAt) &&
@@ -193,237 +153,135 @@ export async function validateLedgerTerminalReceiptForPermitAdmission(ledgerRece
     completionReview.taskVersionBefore > 0 &&
     completionReview.taskVersionAfter === completionReview.taskVersionBefore + 1 &&
     Number.isSafeInteger(completionReview.reviewReceiptCreatedAt) &&
-    completionReview.reviewReceiptCreatedAt > 0;
-  if (!completionReviewValid ||
-      ledgerReceipt.completionReviewReceiptId !== completionReview.completionReviewReceiptId ||
-      ledgerReceipt.completionReviewDigest !== completionReview.reviewReportDigest) {
-    return false;
+    completionReview.reviewReceiptCreatedAt > 0
+  );
+  if (!completionReviewValid) return false;
+
+  const receiptVersion = ledgerReceipt.receiptVersion;
+  const proof = ledgerReceipt.registryAdmissionProof;
+  // Permit admission is a Registry-only boundary: a Task-level v2 receipt is
+  // never sufficient evidence for releasing the Registry operation lock.
+  if (receiptVersion !== 3 || !proof || typeof proof !== "object" || Array.isArray(proof) ||
+      Object.keys(proof).sort().join("|") !== REGISTRY_ADMISSION_PROOF_KEYS.join("|")) return false;
+  {
+    const identifier = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+    if (proof.admissionId !== ledgerReceipt.admissionId ||
+        proof.tenantId !== tenantId ||
+        proof.projectId !== root.project_id ||
+        proof.taskId !== root.task_id ||
+        proof.environment !== root.environment ||
+        proof.linkageVersion !== 1 ||
+        proof.operationId !== root.operation_id ||
+        proof.attemptNumber !== Number(root.attempt_number) ||
+        proof.registryOperationDigest !== root.request_digest ||
+        !/^[a-f0-9]{64}$/.test(proof.registryOperationDigest ?? "") ||
+        !/^[a-f0-9]{64}$/.test(proof.registryAcceptanceReceiptDigest ?? "") ||
+        !/^[a-f0-9]{64}$/.test(proof.registryLinkageDigest ?? "") ||
+        proof.claimPrincipal !== "orchestrator-ledger" ||
+        typeof proof.claimRequestId !== "string" || !identifier.test(proof.claimRequestId) ||
+        !Number.isSafeInteger(proof.claimGeneration) || proof.claimGeneration < 1 ||
+        typeof proof.claimAssertionJti !== "string" || !identifier.test(proof.claimAssertionJti) ||
+        !Number.isSafeInteger(proof.claimLeaseUntil) || proof.claimLeaseUntil < 1 ||
+        typeof proof.outboxId !== "string" || !identifier.test(proof.outboxId) ||
+        typeof proof.operationId !== "string" || !/^op-[a-f0-9]{64}$/.test(proof.operationId) ||
+        !Number.isSafeInteger(proof.attemptNumber) || proof.attemptNumber < 1 || proof.attemptNumber > 8 ||
+        typeof proof.reservationAssertion !== "string" ||
+        proof.reservationAssertion.length < 1 || proof.reservationAssertion.length > 8192 ||
+        !/^[a-f0-9]{64}$/.test(proof.reservationAssertionDigest ?? "") ||
+        typeof proof.reservationAssertionJti !== "string" || !identifier.test(proof.reservationAssertionJti) ||
+        typeof proof.reservationKeyId !== "string" || !identifier.test(proof.reservationKeyId) ||
+        !Number.isSafeInteger(proof.reservedAt) || proof.reservedAt < 1 ||
+        proof.reservedAt > proof.claimLeaseUntil) return false;
+    let assertionDigest;
+    try {
+      const digestBytes = await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(proof.reservationAssertion),
+      );
+      assertionDigest = Array.from(new Uint8Array(digestBytes), byte =>
+        byte.toString(16).padStart(2, "0")).join("");
+    } catch {
+      return false;
+    }
+    if (assertionDigest !== proof.reservationAssertionDigest) return false;
+
+    const linkage = {
+      admissionId: proof.admissionId,
+      attemptNumber: proof.attemptNumber,
+      claimAssertionJti: proof.claimAssertionJti,
+      claimGeneration: proof.claimGeneration,
+      claimLeaseUntil: proof.claimLeaseUntil,
+      claimPrincipal: proof.claimPrincipal,
+      claimRequestId: proof.claimRequestId,
+      environment: proof.environment,
+      linkageVersion: proof.linkageVersion,
+      operationId: proof.operationId,
+      outboxId: proof.outboxId,
+      projectId: proof.projectId,
+      registryAcceptanceReceiptDigest: proof.registryAcceptanceReceiptDigest,
+      registryOperationDigest: proof.registryOperationDigest,
+      taskId: proof.taskId,
+      tenantId: proof.tenantId,
+    };
+    if (await sha256Canonical(linkage) !== proof.registryLinkageDigest) return false;
+
+    const publicKeys = parseRegistryReservationConfig(reservationVerification?.reservationPublicKeys);
+    const keyStatus = parseRegistryReservationConfig(reservationVerification?.reservationKeyStatus);
+    if (!publicKeys || !keyStatus) return false;
+    const expectedClaims = {
+      admissionId: proof.admissionId,
+      attemptNumber: proof.attemptNumber,
+      claimAssertionJti: proof.claimAssertionJti,
+      claimGeneration: proof.claimGeneration,
+      claimLeaseUntil: proof.claimLeaseUntil,
+      claimPrincipal: proof.claimPrincipal,
+      claimRequestId: proof.claimRequestId,
+      environment: proof.environment,
+      operationId: proof.operationId,
+      outboxId: proof.outboxId,
+      projectId: proof.projectId,
+      registryAcceptanceReceiptDigest: proof.registryAcceptanceReceiptDigest,
+      registryLinkageDigest: proof.registryLinkageDigest,
+      registryOperationDigest: proof.registryOperationDigest,
+      taskId: proof.taskId,
+      tenantId: proof.tenantId,
+    };
+    let verifiedReservation;
+    try {
+      verifiedReservation = await verifyHistoricalRegistryAdmissionReservationAssertion(
+        proof.reservationAssertion,
+        publicKeys,
+        keyStatus,
+        expectedClaims,
+        proof.reservedAt,
+      );
+    } catch {
+      return false;
+    }
+    if (verifiedReservation.keyId !== proof.reservationKeyId ||
+        verifiedReservation.jti !== proof.reservationAssertionJti) return false;
   }
 
-  const taskReceiptPayload = {
-    receiptVersion: 2,
-    taskId: taskReceipt.taskId,
-    tenantId: taskReceipt.tenantId,
-    projectId: taskReceipt.projectId,
-    state: taskReceipt.state,
-    version: taskReceipt.version,
-    updatedAt: taskReceipt.updatedAt,
-    admissionId: taskReceipt.admissionId,
-    admissionJti: taskReceipt.admissionJti,
-    taskDigest: taskReceipt.taskDigest,
-    grantDigest: taskReceipt.grantDigest,
+  const receiptPayload = {
+    receiptVersion,
+    taskId: ledgerReceipt.taskId,
+    tenantId: ledgerReceipt.tenantId,
+    projectId: ledgerReceipt.projectId,
+    state: ledgerReceipt.state,
+    version: ledgerReceipt.version,
+    updatedAt: ledgerReceipt.updatedAt,
+    admissionId: ledgerReceipt.admissionId,
+    admissionJti: ledgerReceipt.admissionJti,
+    taskDigest: ledgerReceipt.taskDigest,
+    grantDigest: ledgerReceipt.grantDigest,
     completionReview,
   };
+  if (receiptVersion === 3) receiptPayload.registryAdmissionProof = proof;
   try {
-    if (await sha256Canonical(taskReceiptPayload) !== taskReceipt.receiptDigest) return false;
+    return ledgerReceipt.receiptDigest === await sha256Canonical(receiptPayload);
   } catch {
     return false;
   }
-
-  const proof = ledgerReceipt.registryAdmissionProof;
-  if (!proof || typeof proof !== "object" || Array.isArray(proof) ||
-      Object.keys(proof).sort().join("|") !== REGISTRY_ADMISSION_PROOF_KEYS.join("|")) return false;
-  if (proof.admissionId !== taskReceipt.admissionId ||
-      proof.tenantId !== tenantId ||
-      proof.projectId !== root.project_id ||
-      proof.taskId !== root.task_id ||
-      proof.environment !== root.environment ||
-      proof.linkageVersion !== 1 ||
-      proof.operationId !== root.operation_id ||
-      proof.attemptNumber !== Number(root.attempt_number) ||
-      proof.registryOperationDigest !== root.request_digest ||
-      !/^[a-f0-9]{64}$/.test(proof.registryOperationDigest ?? "") ||
-      !/^[a-f0-9]{64}$/.test(proof.registryAcceptanceReceiptDigest ?? "") ||
-      !/^[a-f0-9]{64}$/.test(proof.registryLinkageDigest ?? "") ||
-      proof.claimPrincipal !== "orchestrator-ledger" ||
-      typeof proof.claimRequestId !== "string" || !identifier.test(proof.claimRequestId) ||
-      !Number.isSafeInteger(proof.claimGeneration) || proof.claimGeneration < 1 ||
-      typeof proof.claimAssertionJti !== "string" || !identifier.test(proof.claimAssertionJti) ||
-      !Number.isSafeInteger(proof.claimLeaseUntil) || proof.claimLeaseUntil < 1 ||
-      typeof proof.outboxId !== "string" || !identifier.test(proof.outboxId) ||
-      typeof proof.operationId !== "string" || !/^op-[a-f0-9]{64}$/.test(proof.operationId) ||
-      !Number.isSafeInteger(proof.attemptNumber) || proof.attemptNumber < 1 || proof.attemptNumber > 8 ||
-      typeof proof.reservationAssertion !== "string" ||
-      proof.reservationAssertion.length < 1 || proof.reservationAssertion.length > 8192 ||
-      !/^[a-f0-9]{64}$/.test(proof.reservationAssertionDigest ?? "") ||
-      typeof proof.reservationAssertionJti !== "string" || !identifier.test(proof.reservationAssertionJti) ||
-      typeof proof.reservationKeyId !== "string" || !identifier.test(proof.reservationKeyId) ||
-      !Number.isSafeInteger(proof.reservedAt) || proof.reservedAt < 1 ||
-      proof.reservedAt > proof.claimLeaseUntil) return false;
-
-  if (ledgerReceipt.admissionId !== proof.admissionId ||
-      ledgerReceipt.environment !== proof.environment ||
-      ledgerReceipt.operationId !== proof.operationId ||
-      ledgerReceipt.outboxId !== proof.outboxId ||
-      ledgerReceipt.attemptNumber !== proof.attemptNumber ||
-      ledgerReceipt.registryOperationDigest !== proof.registryOperationDigest ||
-      ledgerReceipt.registryLinkageDigest !== proof.registryLinkageDigest ||
-      ledgerReceipt.registryAcceptanceReceiptDigest !== proof.registryAcceptanceReceiptDigest ||
-      ledgerReceipt.claimRequestId !== proof.claimRequestId ||
-      ledgerReceipt.claimPrincipal !== proof.claimPrincipal ||
-      ledgerReceipt.claimGeneration !== proof.claimGeneration ||
-      ledgerReceipt.claimAssertionJti !== proof.claimAssertionJti ||
-      ledgerReceipt.claimLeaseUntil !== proof.claimLeaseUntil ||
-      ledgerReceipt.reservationAssertionDigest !== proof.reservationAssertionDigest) return false;
-
-  let reservationAssertionDigest;
-  try {
-    const digestBytes = await crypto.subtle.digest(
-      "SHA-256",
-      new TextEncoder().encode(proof.reservationAssertion),
-    );
-    reservationAssertionDigest = Array.from(new Uint8Array(digestBytes), byte =>
-      byte.toString(16).padStart(2, "0")).join("");
-  } catch {
-    return false;
-  }
-  if (reservationAssertionDigest !== proof.reservationAssertionDigest) return false;
-
-  const linkage = {
-    admissionId: proof.admissionId,
-    attemptNumber: proof.attemptNumber,
-    claimAssertionJti: proof.claimAssertionJti,
-    claimGeneration: proof.claimGeneration,
-    claimLeaseUntil: proof.claimLeaseUntil,
-    claimPrincipal: proof.claimPrincipal,
-    claimRequestId: proof.claimRequestId,
-    environment: proof.environment,
-    linkageVersion: proof.linkageVersion,
-    operationId: proof.operationId,
-    outboxId: proof.outboxId,
-    projectId: proof.projectId,
-    registryAcceptanceReceiptDigest: proof.registryAcceptanceReceiptDigest,
-    registryOperationDigest: proof.registryOperationDigest,
-    taskId: proof.taskId,
-    tenantId: proof.tenantId,
-  };
-  try {
-    if (await sha256Canonical(linkage) !== proof.registryLinkageDigest) return false;
-  } catch {
-    return false;
-  }
-
-  const reservationPublicKeys = parseRegistryReservationConfig(verification?.reservationPublicKeys);
-  const reservationKeyStatus = parseRegistryReservationConfig(verification?.reservationKeyStatus);
-  const ledgerPublicKeys = parseRegistryReservationConfig(verification?.ledgerTerminalPublicKeys);
-  const ledgerKeyStatus = parseRegistryReservationConfig(verification?.ledgerTerminalKeyStatus);
-  if (!reservationPublicKeys || !reservationKeyStatus || !ledgerPublicKeys || !ledgerKeyStatus) return false;
-
-  const expectedReservationClaims = {
-    admissionId: proof.admissionId,
-    attemptNumber: proof.attemptNumber,
-    claimAssertionJti: proof.claimAssertionJti,
-    claimGeneration: proof.claimGeneration,
-    claimLeaseUntil: proof.claimLeaseUntil,
-    claimPrincipal: proof.claimPrincipal,
-    claimRequestId: proof.claimRequestId,
-    environment: proof.environment,
-    operationId: proof.operationId,
-    outboxId: proof.outboxId,
-    projectId: proof.projectId,
-    registryAcceptanceReceiptDigest: proof.registryAcceptanceReceiptDigest,
-    registryLinkageDigest: proof.registryLinkageDigest,
-    registryOperationDigest: proof.registryOperationDigest,
-    taskId: proof.taskId,
-    tenantId: proof.tenantId,
-  };
-  let verifiedReservation;
-  try {
-    verifiedReservation = await verifyHistoricalRegistryAdmissionReservationAssertion(
-      proof.reservationAssertion,
-      reservationPublicKeys,
-      reservationKeyStatus,
-      expectedReservationClaims,
-      proof.reservedAt,
-    );
-  } catch {
-    return false;
-  }
-  if (verifiedReservation.keyId !== proof.reservationKeyId ||
-      verifiedReservation.jti !== proof.reservationAssertionJti) return false;
-
-  const registryReceiptPayload = {
-    receiptVersion: 1,
-    taskReceiptVersion: 2,
-    taskReceiptDigest: taskReceipt.receiptDigest,
-    taskReceipt,
-    registryAdmissionProof: proof,
-    taskId: taskReceipt.taskId,
-    tenantId: taskReceipt.tenantId,
-    projectId: taskReceipt.projectId,
-    environment: proof.environment,
-    admissionId: proof.admissionId,
-    operationId: proof.operationId,
-    outboxId: proof.outboxId,
-    attemptNumber: proof.attemptNumber,
-    registryOperationDigest: proof.registryOperationDigest,
-    registryLinkageDigest: proof.registryLinkageDigest,
-    registryAcceptanceReceiptDigest: proof.registryAcceptanceReceiptDigest,
-    claimRequestId: proof.claimRequestId,
-    claimPrincipal: proof.claimPrincipal,
-    claimGeneration: proof.claimGeneration,
-    claimAssertionJti: proof.claimAssertionJti,
-    claimLeaseUntil: proof.claimLeaseUntil,
-    terminalState: taskReceipt.state,
-    taskVersion: taskReceipt.version,
-    taskUpdatedAt: taskReceipt.updatedAt,
-    completionReviewReceiptId: completionReview.completionReviewReceiptId,
-    completionReviewDigest: completionReview.reviewReportDigest,
-    reservationAssertionDigest: proof.reservationAssertionDigest,
-  };
-  let registryReceiptDigest;
-  let assertionDigest;
-  try {
-    registryReceiptDigest = await sha256Canonical(registryReceiptPayload);
-    assertionDigest = await sha256Canonical({ assertion: ledgerReceipt.assertion });
-  } catch {
-    return false;
-  }
-  if (registryReceiptDigest !== ledgerReceipt.receiptDigest ||
-      assertionDigest !== ledgerReceipt.assertionDigest ||
-      !ledgerReceipt.assertion.startsWith("ort1." + ledgerReceipt.keyId + ".")) return false;
-
-  const expectedLedgerClaims = {
-    admissionId: proof.admissionId,
-    attemptNumber: proof.attemptNumber,
-    claimAssertionJti: proof.claimAssertionJti,
-    claimGeneration: proof.claimGeneration,
-    claimLeaseUntil: proof.claimLeaseUntil,
-    claimPrincipal: proof.claimPrincipal,
-    claimRequestId: proof.claimRequestId,
-    completionReviewDigest: completionReview.reviewReportDigest,
-    environment: proof.environment,
-    operationId: proof.operationId,
-    outboxId: proof.outboxId,
-    projectId: proof.projectId,
-    receiptDigest: ledgerReceipt.receiptDigest,
-    registryAcceptanceReceiptDigest: proof.registryAcceptanceReceiptDigest,
-    registryLinkageDigest: proof.registryLinkageDigest,
-    registryOperationDigest: proof.registryOperationDigest,
-    reservationAssertionDigest: proof.reservationAssertionDigest,
-    taskId: taskReceipt.taskId,
-    taskReceiptDigest: taskReceipt.receiptDigest,
-    taskUpdatedAt: taskReceipt.updatedAt,
-    taskVersion: taskReceipt.version,
-    tenantId: taskReceipt.tenantId,
-    terminalState: taskReceipt.state,
-  };
-  let verifiedLedger;
-  try {
-    verifiedLedger = await verifyOrchestratorRegistryTerminalReceiptAssertion(
-      ledgerReceipt.assertion,
-      ledgerPublicKeys,
-      ledgerKeyStatus,
-      expectedLedgerClaims,
-      ledgerReceipt.issuedAt * 1000,
-    );
-  } catch {
-    return false;
-  }
-  return verifiedLedger.keyId === ledgerReceipt.keyId &&
-    verifiedLedger.jti === ledgerReceipt.jti &&
-    verifiedLedger.receiptDigest === ledgerReceipt.receiptDigest &&
-    verifiedLedger.taskReceiptDigest === taskReceipt.receiptDigest;
 }
 
 function loadPermitAdmissionResolution(sql, root, scope) {
@@ -1907,65 +1765,40 @@ export class TenantRegistry extends DurableObject {
       return { resolved: false, replayed: false, reason: "LEDGER_BINDING_UNAVAILABLE" };
     }
     let ledgerReceipt;
-    let issuance;
     try {
       const ledger = ledgerNamespace.get(ledgerNamespace.idFromName(ORCHESTRATOR_LEDGER_OBJECT_NAME));
-      const ledgerScope = {
+      ledgerReceipt = await ledger.getHistoricalRegistryAdmissionProof({
         taskId: root.task_id,
         tenantId,
         projectId: root.project_id,
-      };
-      issuance = await ledger.issueRegistryTerminalReceipt(ledgerScope);
-      if (issuance?.issued !== true) {
-        const reason = typeof issuance?.reason === "string"
-          ? issuance.reason
-          : "LEDGER_REGISTRY_TERMINAL_RECEIPT_UNAVAILABLE";
-        return {
-          resolved: false,
-          replayed: false,
-          operatorHold: !["TASK_NOT_FOUND", "TASK_NOT_TERMINAL"].includes(reason),
-          reason,
-          ...(typeof issuance?.state === "string" ? { state: issuance.state } : {}),
-        };
-      }
-      ledgerReceipt = await ledger.getRegistryTerminalReceipt(ledgerScope);
+      });
     } catch {
-      return { resolved: false, replayed: false, reason: "LEDGER_REGISTRY_RECEIPT_UNAVAILABLE" };
+      return { resolved: false, replayed: false, reason: "LEDGER_RECEIPT_UNAVAILABLE" };
     }
     if (!ledgerReceipt || ledgerReceipt.found !== true) {
-      return { resolved: false, replayed: false, reason: "TASK_REGISTRY_TERMINAL_RECEIPT_NOT_FOUND" };
-    }
-    if (issuance.receiptDigest !== ledgerReceipt.receiptDigest) {
-      return {
-        resolved: false,
-        replayed: false,
-        operatorHold: true,
-        reason: "LEDGER_REGISTRY_TERMINAL_RECEIPT_ISSUANCE_MISMATCH",
-      };
+      return { resolved: false, replayed: false, reason: "TASK_NOT_FOUND" };
     }
     if (!await validateLedgerTerminalReceiptForPermitAdmission(ledgerReceipt, root, tenantId, {
       reservationPublicKeys: this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS,
       reservationKeyStatus: this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS,
-      ledgerTerminalPublicKeys: this.env?.TENANT_REGISTRY_ORCHESTRATOR_LEDGER_TERMINAL_PUBLIC_KEYS,
-      ledgerTerminalKeyStatus: this.env?.TENANT_REGISTRY_ORCHESTRATOR_LEDGER_TERMINAL_KEY_STATUS,
     })) {
       return {
         resolved: false,
         replayed: false,
         operatorHold: true,
-        reason: "LEDGER_REGISTRY_TERMINAL_RECEIPT_INVALID",
+        reason: "LEDGER_RECEIPT_INVALID",
       };
     }
     if (ledgerReceipt.terminal !== true) {
-      return { resolved: false, replayed: false, reason: "TASK_NOT_TERMINAL", state: ledgerReceipt.terminalState };
+      return { resolved: false, replayed: false, reason: "TASK_NOT_TERMINAL", state: ledgerReceipt.state };
     }
-    if (ledgerReceipt.terminalState !== "COMPLETED") {
+    if (ledgerReceipt.state !== "COMPLETED") {
       return {
         resolved: false,
         replayed: false,
         operatorHold: true,
         reason: "TERMINAL_TASK_REQUIRES_ADJUDICATION",
-        state: ledgerReceipt.terminalState,
+        state: ledgerReceipt.state,
       };
     }
 

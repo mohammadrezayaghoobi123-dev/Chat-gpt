@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 const workflow = readFileSync(
   new URL("../../.github/workflows/connector-staging-release.yml", import.meta.url),
   "utf8",
-).replace(/\r\n/g, "\n");
+);
 const wrangler = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
 const worker = readFileSync(new URL("../worker.js", import.meta.url), "utf8");
 const contract = readFileSync(new URL("../staging-release-contract.js", import.meta.url), "utf8");

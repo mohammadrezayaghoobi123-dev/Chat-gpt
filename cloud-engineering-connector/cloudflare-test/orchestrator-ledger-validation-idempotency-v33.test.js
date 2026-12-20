@@ -104,7 +104,7 @@ describe("OrchestratorLedger validation request idempotency schema v33", () => {
       );
       expect(instance.ping()).toMatchObject({
         ok: true,
-        schemaVersion: 34,
+        schemaVersion: 33,
         storage: { validationRequestIdempotencyIntegrity: true },
       });
       for (const column of [

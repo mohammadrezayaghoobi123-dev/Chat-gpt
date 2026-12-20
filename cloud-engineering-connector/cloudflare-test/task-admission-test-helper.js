@@ -157,8 +157,6 @@ export async function createTaskAdmissionProofs(instance, {
   principalId,
   membershipId,
   provisionExecutionStart = false,
-  admissionId,
-  registryLinkageDigest,
 } = {}) {
   if (typeof workerKeySet !== "string" || workerKeySet.length === 0) {
     throw new TypeError("A Worker assertion key set is required for this test fixture.");
@@ -221,8 +219,7 @@ export async function createTaskAdmissionProofs(instance, {
     policyRuleVersion: authorization.policyRuleVersion,
     policyRuleResourceDigest: authorization.policyRuleResourceDigest,
     policyDecisionId: authorization.policyDecisionId,
-    admissionId: admissionId ?? "admission-" + crypto.randomUUID(),
-    ...(registryLinkageDigest !== undefined ? { registryLinkageDigest } : {}),
+    admissionId: "admission-" + crypto.randomUUID(),
     signerKeysetVersion: 1,
     jti: "admission-jti-" + crypto.randomUUID(),
     issuedAt,
@@ -255,8 +252,6 @@ export async function createTaskWithAdmission(instance, options = {}) {
     schedulerAssertion: suppliedSchedulerAssertion,
     directoryReceipt: suppliedDirectoryReceipt,
     provisionExecutionStart = false,
-    admissionId,
-    registryLinkageDigest,
   } = options;
 
   const originalDateNow = Date.now;
@@ -278,8 +273,6 @@ export async function createTaskWithAdmission(instance, options = {}) {
           principalId: effectivePrincipalId,
           membershipId: effectiveMembershipId,
           provisionExecutionStart,
-          admissionId,
-          registryLinkageDigest,
         });
     const schedulerAssertion = suppliedSchedulerAssertion ?? generated?.proofs.schedulerAssertion;
     const directoryReceipt = suppliedDirectoryReceipt ?? generated?.proofs.directoryReceipt;

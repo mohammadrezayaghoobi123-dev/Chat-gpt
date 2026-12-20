@@ -3,7 +3,6 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
-import { verifyOrchestratorRegistryTerminalReceiptAssertion } from "../identity/orchestrator-registry-terminal-receipt.js";
 import { createTaskWithAdmission, seedVerifyingTaskForReviewTest } from "./task-admission-test-helper.js";
 
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
@@ -60,32 +59,11 @@ async function workerAssertion(operation, taskId, now, extra = {}) {
   });
 }
 
-async function createReviewContext(instance, suffix, { registryBound = false } = {}) {
+async function createReviewContext(instance, suffix) {
   instance.env.COMPLETION_REVIEW_POLICY_VERSION = "completion-policy-v1";
   const now = Date.now();
   const taskId = `review-submit-task-${suffix}`;
   const reviewRequestId = `review-submit-request-${suffix}`;
-  const registryLinkage = registryBound ? {
-    admissionId: `review-registry-admission-${suffix}`,
-    attemptNumber: 1,
-    claimAssertionJti: `review-registry-claim-jti-${suffix}`,
-    claimGeneration: 1,
-    claimLeaseUntil: now + 120_000,
-    claimPrincipal: "orchestrator-ledger",
-    claimRequestId: `review-registry-claim-${suffix}`,
-    environment: "staging",
-    linkageVersion: 1,
-    operationId: `review-registry-operation-${suffix}`,
-    outboxId: `review-registry-outbox-${suffix}`,
-    projectId: PROJECT_ID,
-    registryAcceptanceReceiptDigest: "a".repeat(64),
-    registryOperationDigest: "b".repeat(64),
-    taskId,
-    tenantId: TENANT_ID,
-  } : null;
-  const registryLinkageDigest = registryLinkage
-    ? await sha256Canonical(registryLinkage)
-    : undefined;
   const task = {
     taskId,
     tenantId: TENANT_ID,
@@ -105,10 +83,6 @@ async function createReviewContext(instance, suffix, { registryBound = false } =
     now,
     workerKeySet: KEY_SET,
     provisionExecutionStart: true,
-    ...(registryLinkage ? {
-      admissionId: registryLinkage.admissionId,
-      registryLinkageDigest,
-    } : {}),
   });
   expect(created.created).toBe(true);
 
@@ -241,7 +215,7 @@ async function createReviewContext(instance, suffix, { registryBound = false } =
     taskId,
     leaseGeneration: 1,
   });
-  return { keyPair, membershipAssertion, request, taskId, reviewRequestId, claimAssertion, now, registryLinkage, registryLinkageDigest };
+  return { keyPair, membershipAssertion, request, taskId, reviewRequestId, claimAssertion, now };
 }
 
 const supportedReport = {
@@ -369,7 +343,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
   });
 
 
-  it("allows Registry-bound Task completion while leaving Registry ACK as a separate gate", async () => {
+  it("blocks Registry-bound completion through ordinary review submission without terminal attestation", async () => {
     const ledger = env.ORCHESTRATOR_LEDGER.get(
       env.ORCHESTRATOR_LEDGER.idFromName("completion-review-registry-terminalization-required"),
     );
@@ -411,16 +385,9 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         reviewReport: supportedReport,
         now,
       });
-      expect(result).toMatchObject({
-        submitted: true,
-        replay: false,
-        outcome: "SUPPORTED",
-        task: { taskId: context.taskId, state: "COMPLETED" },
-        reviewReceipt: {
-          reviewRequestId: context.reviewRequestId,
-          reviewerId: REVIEWER_ID,
-          outcome: "SUPPORTED",
-        },
+      expect(result).toEqual({
+        submitted: false,
+        reason: "REGISTRY_TERMINALIZATION_NOT_READY",
       });
       expect(instance.getTask({
         taskId: context.taskId,
@@ -428,229 +395,28 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         projectId: context.request.project_id,
       })).toMatchObject({
         taskId: context.taskId,
-        state: "COMPLETED",
-        version: context.request.task_version + 1,
+        state: "REVIEW_PENDING",
+        version: context.request.task_version,
       });
       expect(sql.exec(
         "SELECT status FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
         context.reviewRequestId,
-      ).one().status).toBe("ACCEPTED");
+      ).one().status).toBe("IN_PROGRESS");
       expect(sql.exec(
         "SELECT reviewer_id, lease_generation, lease_until FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
         context.reviewRequestId,
-      ).one()).toEqual({ reviewer_id: null, lease_generation: 2, lease_until: 0 });
+      ).one()).toMatchObject({
+        reviewer_id: REVIEWER_ID,
+        lease_generation: 1,
+      });
       expect(sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id = ?",
         context.reviewRequestId,
-      ).one().count).toBe(1);
+      ).one().count).toBe(0);
       expect(sql.exec(
         "SELECT operation FROM orchestrator_consumed_assertions WHERE jti = ? AND subject = ?",
         jti, REVIEWER_ID,
       ).one().operation).toBe("submitCompletionReview");
-    });
-  });
-
-  it("issues an immutable signed Registry terminal receipt after Task-level v2 completion", async () => {
-    const suffix = "registry-terminal-receipt";
-    const ledger = env.ORCHESTRATOR_LEDGER.get(
-      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-registry-terminal-receipt-" + suffix),
-    );
-    await runInDurableObject(ledger, async instance => {
-      const context = await createReviewContext(instance, suffix, { registryBound: true });
-      const completion = await instance.submitCompletionReview({
-        reviewRequestId: context.reviewRequestId,
-        reviewerId: REVIEWER_ID,
-        reviewerAssertion: await submissionAssertion(
-          context, supportedReport, "review-submit-registry-terminal-receipt-0123456789",
-        ),
-        membershipAssertion: context.membershipAssertion,
-        reviewReport: supportedReport,
-        now: Date.now(),
-      });
-      expect(completion).toMatchObject({
-        submitted: true,
-        task: { taskId: context.taskId, state: "COMPLETED" },
-        reviewReceipt: { outcome: "SUPPORTED" },
-      });
-
-      const reservationAssertion = "tdra1.registryA.registry-terminal-receipt.signature";
-      const assertionBytes = new TextEncoder().encode(reservationAssertion);
-      const reservationDigestBytes = await crypto.subtle.digest("SHA-256", assertionBytes);
-      const reservationDigest = Array.from(new Uint8Array(reservationDigestBytes), byte =>
-        byte.toString(16).padStart(2, "0")).join("");
-      const historical = {
-        found: true,
-        valid: true,
-        ...context.registryLinkage,
-        registryLinkageDigest: context.registryLinkageDigest,
-        reservationAssertion,
-        reservationDigest,
-        reservationAssertionJti: "reservation-jti-registry-terminal-receipt",
-        reservationKeyId: "registryA",
-        reservedAt: context.now + 5,
-      };
-      const originalTenantDirectory = instance.env.TENANT_DIRECTORY;
-      try {
-        let currentHistorical = historical;
-      instance.env.TENANT_DIRECTORY = {
-        idFromName: name => name,
-        get: name => ({
-          getHistoricalRegistryAdmissionReservation: async input => {
-            expect(name).toBe(TENANT_ID);
-            expect(input).toEqual({
-              admissionId: context.registryLinkage.admissionId,
-              tenantId: TENANT_ID,
-            });
-            return currentHistorical;
-          },
-        }),
-      };
-
-      const pair = await crypto.subtle.generateKey(
-        { name: "Ed25519" }, true, ["sign", "verify"],
-      );
-      const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
-      const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
-      expect(privateJwk.alg).toBe("EdDSA");
-      expect(publicJwk.alg).toBe("EdDSA");
-      instance.env.ORCHESTRATOR_LEDGER_REGISTRY_TERMINAL_PRIVATE_JWK = JSON.stringify(privateJwk);
-      instance.env.ORCHESTRATOR_LEDGER_REGISTRY_TERMINAL_KEY_ID = "ledger-terminal-key-01";
-
-      const scope = {
-        taskId: context.taskId,
-        tenantId: TENANT_ID,
-        projectId: PROJECT_ID,
-      };
-      expect(await instance.getRegistryTerminalReceipt(scope)).toMatchObject({
-        found: false,
-        valid: false,
-        terminal: false,
-        reason: "TASK_REGISTRY_TERMINAL_RECEIPT_NOT_FOUND",
-      });
-
-      const taskReceipt = await instance.getTerminalTaskReceipt(scope);
-      expect(taskReceipt).toMatchObject({
-        found: true,
-        valid: true,
-        terminal: true,
-        receiptVersion: 2,
-      });
-      expect(taskReceipt).not.toHaveProperty("registryAdmissionProof");
-
-      const issuanceResults = await Promise.all([
-        instance.issueRegistryTerminalReceipt(scope),
-        instance.issueRegistryTerminalReceipt(scope),
-      ]);
-      const issued = issuanceResults.find(result => result.issued === true && result.replay === false);
-      const concurrentReplay = issuanceResults.find(result => result.issued === true && result.replay === true);
-      expect(issuanceResults).toHaveLength(2);
-      expect(concurrentReplay).toMatchObject({
-        issued: true,
-        replay: true,
-        receiptDigest: issued?.receiptDigest,
-        assertion: issued?.assertion,
-      });
-
-      expect(issued).toMatchObject({
-        issued: true,
-        replay: false,
-        valid: true,
-        terminal: true,
-        receiptVersion: 1,
-        taskReceiptDigest: taskReceipt.receiptDigest,
-        registryLinkageDigest: context.registryLinkageDigest,
-        terminalState: "COMPLETED",
-      });
-      expect(issued.assertion).toMatch(/^ort1\.ledger-terminal-key-01\./);
-
-      const expectedClaims = {
-        admissionId: context.registryLinkage.admissionId,
-        attemptNumber: context.registryLinkage.attemptNumber,
-        claimAssertionJti: context.registryLinkage.claimAssertionJti,
-        claimGeneration: context.registryLinkage.claimGeneration,
-        claimLeaseUntil: context.registryLinkage.claimLeaseUntil,
-        claimPrincipal: context.registryLinkage.claimPrincipal,
-        claimRequestId: context.registryLinkage.claimRequestId,
-        completionReviewDigest: completion.reviewReceipt.reviewReportDigest,
-        environment: context.registryLinkage.environment,
-        operationId: context.registryLinkage.operationId,
-        outboxId: context.registryLinkage.outboxId,
-        projectId: PROJECT_ID,
-        receiptDigest: issued.receiptDigest,
-        registryAcceptanceReceiptDigest: context.registryLinkage.registryAcceptanceReceiptDigest,
-        registryLinkageDigest: context.registryLinkageDigest,
-        registryOperationDigest: context.registryLinkage.registryOperationDigest,
-        reservationAssertionDigest: reservationDigest,
-        taskId: context.taskId,
-        taskReceiptDigest: taskReceipt.receiptDigest,
-        taskUpdatedAt: completion.task.updatedAt,
-        taskVersion: completion.task.version,
-        tenantId: TENANT_ID,
-        terminalState: "COMPLETED",
-      };
-      const verified = await verifyOrchestratorRegistryTerminalReceiptAssertion(
-        issued.assertion,
-        { "ledger-terminal-key-01": publicJwk },
-        { "ledger-terminal-key-01": { status: "active" } },
-        expectedClaims,
-      );
-      expect(verified).toMatchObject({
-        keyId: "ledger-terminal-key-01",
-        receiptDigest: issued.receiptDigest,
-        taskReceiptDigest: taskReceipt.receiptDigest,
-        registryLinkageDigest: context.registryLinkageDigest,
-      });
-
-      const retrieved = await instance.getRegistryTerminalReceipt(scope);
-      expect(retrieved).toMatchObject({
-        found: true,
-        valid: true,
-        terminal: true,
-        receiptVersion: 1,
-        receiptDigest: issued.receiptDigest,
-        assertion: issued.assertion,
-        assertionDigest: issued.assertionDigest,
-      });
-      expect(retrieved.taskReceipt.receiptVersion).toBe(2);
-      expect(retrieved.registryAdmissionProof.registryLinkageDigest).toBe(context.registryLinkageDigest);
-
-      const replay = await instance.issueRegistryTerminalReceipt(scope);
-      expect(replay).toMatchObject({
-        issued: true,
-        replay: true,
-        receiptDigest: issued.receiptDigest,
-        assertion: issued.assertion,
-        assertionDigest: issued.assertionDigest,
-      });
-      const sql = instance.ctx.storage.sql;
-      expect(sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_registry_terminal_receipts WHERE task_id=?",
-        context.taskId,
-      ).one().count).toBe(1);
-      expect(() => sql.exec(
-        "UPDATE orchestrator_registry_terminal_receipts SET terminal_state='FAILED' WHERE receipt_id=?",
-        issued.receiptId,
-      )).toThrow();
-      expect(() => sql.exec(
-        "DELETE FROM orchestrator_registry_terminal_receipts WHERE receipt_id=?",
-        issued.receiptId,
-      )).toThrow();
-      expect(() => sql.exec(
-        "INSERT OR REPLACE INTO orchestrator_registry_terminal_receipts SELECT * FROM orchestrator_registry_terminal_receipts WHERE receipt_id=?",
-        issued.receiptId,
-      )).toThrow();
-
-      currentHistorical = { ...historical, claimGeneration: historical.claimGeneration + 1 };
-      const conflict = await instance.issueRegistryTerminalReceipt(scope);
-      expect(conflict).toEqual({
-        issued: false,
-        replay: false,
-        reason: "REGISTRY_TERMINAL_RECEIPT_CONFLICT",
-      });
-      expect((await instance.getRegistryTerminalReceipt(scope)).assertion).toBe(issued.assertion);
-      } finally {
-        instance.env.TENANT_DIRECTORY = originalTenantDirectory;
-      }
     });
   });
 

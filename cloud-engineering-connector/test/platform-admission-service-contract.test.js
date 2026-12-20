@@ -147,3 +147,12 @@ test("Scheduler and signer Durable Object bindings have their required migration
   assertDurableObjectBinding(root, "[[durable_objects.bindings]]",
     "TENANT_DIRECTORY", "TenantDirectory", undefined);
 });
+
+
+test("Connector ADMISSION_SIGNER binding resolves to the dedicated legacy signer Worker in root and staging", () => {
+  const root = read("wrangler.toml");
+  const signer = read("admission-signer/wrangler.toml");
+  assertWorkerExists("admission-signer");
+  assertServiceTarget(root, "ADMISSION_SIGNER", serviceName(signer));
+  assertServiceTarget(root, "ADMISSION_SIGNER", serviceName(signer, true), true);
+});

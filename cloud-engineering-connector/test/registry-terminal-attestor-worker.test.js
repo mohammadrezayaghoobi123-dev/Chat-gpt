@@ -416,3 +416,99 @@ test("fails closed when Directory historical reservation evidence is unavailable
   assert.equal(response.status, 409);
   assert.deepEqual(await response.json(), { error: "registry_terminal_evidence_invalid" });
 });
+
+test("fetches evidence only through the source-account HTTPS Gateway and signs it with the independent key", async () => {
+  const evidence = await makeEvidence();
+  const attestorKey = await makeAttestorKey();
+  const gatewayUrl = "https://evidence.example.test/internal/registry-terminal-evidence";
+  const gatewayClientId = "source-gateway-client-id";
+  const gatewayClientSecret = "source-gateway-client-secret-0123456789";
+  const env = {
+    TENANT_REGISTRY_ENVIRONMENT: evidence.scope.environment,
+    REGISTRY_TERMINAL_ATTESTOR_HOST: "attestor.example.test",
+    REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_ID: accessClientId,
+    REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_SECRET: accessClientSecret,
+    REGISTRY_TERMINAL_ATTESTOR_KEY_ID: "terminalA",
+    REGISTRY_TERMINAL_ATTESTOR_PRIVATE_JWK: JSON.stringify(attestorKey.privateJwk),
+    REGISTRY_TERMINAL_ATTESTATIONS: createRegistryNamespace(),
+    REGISTRY_EVIDENCE_GATEWAY_URL: gatewayUrl,
+    CLOUDFLARE_ACCESS_CLIENT_ID: gatewayClientId,
+    CLOUDFLARE_ACCESS_CLIENT_SECRET: gatewayClientSecret,
+    TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS: JSON.stringify(evidence.reservationPublicKeys),
+    TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS: JSON.stringify(evidence.reservationKeyStatus),
+  };
+  const originalFetch = globalThis.fetch;
+  let gatewayCalls = 0;
+  globalThis.fetch = async (input, init = {}) => {
+    gatewayCalls += 1;
+    assert.equal(String(input), gatewayUrl);
+    assert.equal(init.method, "POST");
+    assert.equal(init.redirect, "manual");
+    const headers = new Headers(init.headers);
+    assert.equal(headers.get("cf-access-client-id"), gatewayClientId);
+    assert.equal(headers.get("cf-access-client-secret"), gatewayClientSecret);
+    assert.deepEqual(JSON.parse(init.body), {
+      tenantId: evidence.scope.tenantId,
+      projectId: evidence.scope.projectId,
+      taskId: evidence.scope.taskId,
+    });
+    return new Response(JSON.stringify({
+      ledgerReceipt: evidence.ledgerReceipt,
+      directoryReceipt: evidence.directoryReceipt,
+      historicalReservation: evidence.historicalReservation,
+    }), {
+      status: 200,
+      headers: { "content-type": "application/json; charset=utf-8" },
+    });
+  };
+  try {
+    const response = await worker.fetch(new Request(
+      "https://attestor.example.test/v1/attest",
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "cf-access-jwt-assertion": "verified-by-cloudflare-access",
+          "cf-access-client-id": accessClientId,
+          "cf-access-client-secret": accessClientSecret,
+        },
+        body: JSON.stringify({
+          tenantId: evidence.scope.tenantId,
+          projectId: evidence.scope.projectId,
+          taskId: evidence.scope.taskId,
+        }),
+      },
+    ), env);
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(gatewayCalls, 1);
+    assert.equal(result.found, true);
+    assert.equal(result.valid, true);
+    assert.equal(result.assertionDigest, await sha256Canonical({ assertion: result.assertion }));
+    const proof = evidence.ledgerReceipt.registryAdmissionProof;
+    const verified = await verifyRegistryTerminalAttestation(
+      result.assertion,
+      attestorKey.publicKeys,
+      attestorKey.keyStatus,
+      {
+        environment: evidence.scope.environment,
+        tenantId: evidence.scope.tenantId,
+        projectId: evidence.scope.projectId,
+        taskId: evidence.scope.taskId,
+        operationId: proof.operationId,
+        outboxId: proof.outboxId,
+        admissionId: evidence.ledgerReceipt.admissionId,
+        attemptNumber: proof.attemptNumber,
+        terminalState: "COMPLETED",
+        ledgerReceiptDigest: evidence.ledgerReceipt.receiptDigest,
+        directoryAcceptanceDigest: evidence.directoryAcceptanceDigest,
+        directoryAcceptanceEventId: evidence.directoryReceipt.eventId,
+        registryLinkageDigest: proof.registryLinkageDigest,
+      },
+    );
+    assert.equal(verified.keyId, "terminalA");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+

@@ -10,6 +10,14 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-20-registry-terminal-attestor-v1.md`
 
+## Execution Rulings
+
+- The first RED test was placed at the real TenantRegistry trust boundary: a fabricated Directory terminal receipt without an independent Attestor signature was accepted and released the Registry lock. Exact observed RED: PR test run on `01da92ad138c2806d2f0c3ec43d80c8b30375498`, 510 passing / 2 failing, both failures were the expected unsafe acceptance.
+- The canonical assertion module already had a test contract in `test/registry-terminal-attestation.test.js`; the first run exposed the missing module import. The module was implemented to satisfy those tests, then TenantRegistry's temporary inline verifier was refactored to use the shared module.
+- Task 1 is complete: shared Ed25519 create/verify primitives, strict claim/JWK/key-status checks, TenantRegistry enforcement, missing/tampered-attestation regression coverage. Push CI and PR CI succeeded on exact HEAD `d2e638810a7efac5a8e4b61e8fa7d9d8978c5971`; Full History Secret Scan was still running at ledger update.
+- No native local Git worktree/terminal is exposed in this session. The existing PR branch is being used as the isolated remote workspace; no other branch or base branch was modified.
+- No Cloudflare secret, deployment, production migration, merge, or main-branch change has been made.
+
 ## Global Constraints
 
 - Work only on `integration/registry-historical-proof-terminal-v2-20261220` / PR #760.
@@ -50,30 +58,30 @@
 - v1 terminalState is exactly `COMPLETED`; assertion lifetime is at most 900 seconds; key IDs and all identifiers/digests are strictly validated.
 - Historical verification validates key status at assertion issuance time and bounded verify-only grace; revoked keys always fail.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `creates and verifies a canonical Ed25519 assertion for the exact expected scope`.
   - `rejects unknown/missing claims, noncanonical JSON, wrong audience/issuer/subject/operation, and non-COMPLETED state`.
   - `rejects altered signature, wrong public key, expired assertion, excessive lifetime, revoked key, and expired verify-only key`.
   - `rejects expected-scope mismatch and malformed JWK key operations`.
 
-- [ ] **Step 2: Verify RED**
+- [x] **Step 2: Verify RED**
   Run: `cd cloud-engineering-connector && node --test test/registry-terminal-attestation.test.js`
   Expected: test runner reports missing module/export or missing verifier behavior; no syntax/setup error.
 
-- [ ] **Step 3: Implement the minimum assertion contract**
+- [x] **Step 3: Implement the minimum assertion contract**
   - Follow the canonical JSON, Ed25519, strict JWK, base64url, and historical key-status patterns in `identity/registry-admission-reservation-assertion.js`.
   - Do not reuse the reservation issuer, audience, subject, operation, prefix, key ID, or key ring.
   - Do not add a generic arbitrary-claims signing API.
 
-- [ ] **Step 4: Verify GREEN**
+- [x] **Step 4: Verify GREEN**
   Run: `cd cloud-engineering-connector && node --test test/registry-terminal-attestation.test.js`
   Expected: all focused tests pass with no warnings.
 
-- [ ] **Step 5: Run affected checks**
+- [x] **Step 5: Run affected checks**
   Run: `cd cloud-engineering-connector && node --check identity/registry-terminal-attestation.js`
   Expected: exit 0.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
   `feat: define independent registry terminal attestation contract`
 
 ### Task 2: Independent Attestor Worker and durable issuance registry

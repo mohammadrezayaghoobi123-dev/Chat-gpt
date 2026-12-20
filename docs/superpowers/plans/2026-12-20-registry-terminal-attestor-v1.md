@@ -4,7 +4,7 @@
 
 **Goal:** Add an independently keyed Registry Terminal Attestor and complete the fail-closed Directory ACK, TenantRegistry Resolution, and Directory lock-release saga without changing Task-level v2.
 
-**Architecture:** The Attestor fetches and validates Registry-specific evidence from the Ledger and TenantDirectory, then signs a canonical Ed25519 assertion under its own key and persists issuance idempotently. TenantDirectory consumes that assertion to append a terminal ACK; TenantRegistry verifies the ACK and assertion before resolving and releasing its own lock; Directory releases its lock only after reading TenantRegistry's durable Resolution receipt. Cross-DO transitions are separate idempotent steps, not a fictional distributed transaction.
+**Architecture:** The Attestor runs in a separate Cloudflare account and fetches evidence over HTTPS from a narrowly scoped, Access-Service-Auth-protected Evidence Gateway in the existing connector account. The gateway alone holds the source-account Ledger and TenantDirectory DO bindings. The Attestor validates the evidence, signs a canonical Ed25519 assertion under its own key, and persists issuance idempotently. TenantDirectory consumes that assertion to append a terminal ACK; TenantRegistry verifies the ACK and assertion before resolving and releasing its own lock; Directory releases its lock only after reading TenantRegistry's durable Resolution receipt. Cross-DO transitions are separate idempotent steps, not a fictional distributed transaction.
 
 **Tech Stack:** JavaScript ES modules, Cloudflare Workers, SQLite-backed Durable Objects, WebCrypto Ed25519, Wrangler, Vitest, GitHub Actions.
 
@@ -25,6 +25,8 @@
 - Preserve Task-level `getTerminalTaskReceipt` v2 exactly.
 - Keep Registry-specific evidence in `getHistoricalRegistryAdmissionProof` and the new Attestor protocol.
 - The Attestor private key must never be available to Ledger, Directory, TenantRegistry, tests outside generated fixtures, or logs.
+- The Attestor Worker must not declare direct cross-account DO or Service RPC bindings. Source-account evidence is fetched only through the authenticated HTTPS Evidence Gateway.
+- A separate Cloudflare account under the same profile is account-level isolation only; distinct administrator identity and key custody are required for administrative independence.
 - Do not accept caller-supplied evidence claims; the Attestor fetches evidence itself.
 - Only `COMPLETED` is eligible in v1; other terminal states remain held for adjudication.
 - Directory and TenantRegistry locks are distinct. Each release requires its own authoritative receipt.
@@ -87,6 +89,8 @@
 ### Task 2: Independent Attestor Worker and durable issuance registry
 
 **Files:**
+- Modify: `cloud-engineering-connector/index.js` to add the source-account Registry Evidence Gateway route.
+- Test: `cloud-engineering-connector/cloudflare-test/registry-evidence-gateway.test.js`.
 - Create: `cloud-engineering-connector/registry-terminal-attestor/worker.js`
 - Create: `cloud-engineering-connector/registry-terminal-attestor/attestation-registry.js`
 - Create: `cloud-engineering-connector/registry-terminal-attestor/wrangler.toml`
@@ -96,12 +100,13 @@
 - Modify: `cloud-engineering-connector/package.json`, `cloud-engineering-connector/wrangler.toml`, and `.github/workflows/connector-ci.yml`.
 
 **Interfaces:**
-- HTTP: `POST /v1/attest`; exact body keys `tenantId, projectId, taskId`; unknown keys rejected; internal service authentication required.
-- Reads `ORCHESTRATOR_LEDGER.getHistoricalRegistryAdmissionProof({taskId, tenantId, projectId})`.
-- Reads `TENANT_DIRECTORY.getRegistryOperationReceipt({operationId, tenantId, environment, requestDigest})` and `getHistoricalRegistryAdmissionReservation({admissionId, tenantId})`.
+- Attestor HTTP: `POST /v1/attest`; exact body keys `tenantId, projectId, taskId`; unknown keys rejected; internal service authentication required.
+- Attestor config: `REGISTRY_EVIDENCE_GATEWAY_URL`; transport secrets `CLOUDFLARE_ACCESS_CLIENT_ID` and `CLOUDFLARE_ACCESS_CLIENT_SECRET`; signing secret `REGISTRY_TERMINAL_ATTESTOR_PRIVATE_JWK`; non-secret `REGISTRY_TERMINAL_ATTESTOR_KEY_ID`.
+- Source-account Evidence Gateway: `POST /internal/registry-terminal-evidence`, protected by Cloudflare Access **Service Auth**. It accepts only the exact tenant/project/task scope, reads the source account's `ORCHESTRATOR_LEDGER` and `TENANT_DIRECTORY` bindings, and returns a canonical evidence bundle. It rejects unauthenticated, malformed, oversized, and extra-field requests.
+- The Attestor calls the Gateway over HTTPS with the Access service-token headers. It does **not** bind directly to source-account DO namespaces.
+- Gateway tests exercise the real source-account DO bindings in the connector test runtime; Attestor tests exercise the authenticated HTTPS boundary and mock only that external Gateway response.
 - Reuses exported `validateLedgerTerminalReceiptForPermitAdmission(ledgerReceipt, root, tenantId, reservationVerification)` from `tenant-registry.js`, with root fields derived from the Ledger proof and cross-checked against Directory receipt.
-- Uses `REGISTRY_TERMINAL_ATTESTOR_PRIVATE_JWK` as a Cloudflare secret and `REGISTRY_TERMINAL_ATTESTOR_KEY_ID` as non-secret configuration.
-- Durable Object stores immutable issuance records and an idempotency index keyed by the canonical evidence digest; it never stores private key material.
+- The Attestor Durable Object stores immutable issuance records and an idempotency index keyed by the canonical evidence digest; it never stores private key material.
 
 - [ ] **Step 1: Write failing tests**
   - `rejects unauthenticated, malformed, oversized, and extra-field requests`.
@@ -117,7 +122,9 @@
 
 - [ ] **Step 3: Implement Worker and registry**
   - Use the existing Worker input-size and security-header conventions.
-  - Fetch evidence from the configured DO namespaces; do not accept proof objects from the request body.
+  - Fetch evidence only from `REGISTRY_EVIDENCE_GATEWAY_URL` over HTTPS with Cloudflare Access Service Auth; do not declare source-account DO bindings in the Attestor Worker and do not accept proof objects from the request body.
+  - The source-account Gateway uses its local DO bindings to read Ledger and Directory evidence and returns only the exact evidence contract required by the Attestor.
+  - Fail closed if Access identity is absent, the request scope is not exact, or any Gateway response field/digest is missing or inconsistent.
   - Require Directory receipt state `ACCEPTED`, outbox state `LEASED`, event revision 1, and matching active scope.
   - Verify the Ledger v3 Registry proof and historical Reservation signature before signing.
   - Persist issuance before returning the token; same evidence retries replay the durable record.
@@ -332,7 +339,9 @@
   Expected: new end-to-end cases fail for missing behavior; baseline failures are separately recorded, not attributed to this feature.
 
 - [ ] **Step 3: Implement CI and operations docs**
-  - Include the Attestor test suite in `npm test` and `npm run check`.
+  - Include the Attestor test suite and Evidence Gateway tests in `npm test` and `npm run check`.
+  - Configure the Access Service Auth policy out-of-band in the source account; store the service-token secret only in the Attestor account. Never place either credential in Git.
+  - Do not claim administrative independence until the new account is accessible through the connector and a separate administrator identity is verified.
   - Add Wrangler dry-run validation for the Attestor Worker config only.
   - Document out-of-band secret provisioning and public-key rollout; no secret values.
   - Keep staging post-deploy smoke skipped unless a separately authorized deployment exists.

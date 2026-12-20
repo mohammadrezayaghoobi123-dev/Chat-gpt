@@ -10,6 +10,23 @@ import { TenantDirectory } from "../identity/tenant-directory.js";
 const keyId = "registryA";
 const policyRevision = 7;
 
+const ONE_REGISTRY_OPERATION = Object.freeze({
+  roots: 1,
+  attempts: 1,
+  outbox: 1,
+  events: 1,
+  jtis: 1,
+  locks: 1,
+});
+const EMPTY_REGISTRY_OPERATION = Object.freeze({
+  roots: 0,
+  attempts: 0,
+  outbox: 0,
+  events: 0,
+  jtis: 0,
+  locks: 0,
+});
+
 function encodeBase64Url(bytes) {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -125,6 +142,31 @@ async function prepareDirectory(tenantId) {
   return { stub, keyPair };
 }
 
+async function captureRegistryOperationFailure(stub, prepared) {
+  return runInDurableObject(stub, async instance => {
+    try {
+      await instance.acceptRegistryOperation({
+        permit: prepared.permit,
+        operationPayload: prepared.operationPayload,
+      });
+      return { rejected: false, code: null };
+    } catch (error) {
+      return { rejected: true, code: error?.code ?? null };
+    }
+  });
+}
+
+function activeRegistryOperationRequest(prepared, tenantId = prepared.tenantId) {
+  return {
+    tenantId,
+    projectId: prepared.projectId,
+    taskId: prepared.taskId,
+    environment: "staging",
+    operationType: "execution_start",
+    schedulerNamespace: "scheduler-default",
+  };
+}
+
 async function registryOperationCounts(stub, tenantId) {
   return runInDurableObject(stub, instance => {
     const row = instance.ctx.storage.sql.exec(
@@ -182,14 +224,7 @@ describe("TenantDirectory Registry operation acceptance", () => {
       permitJti: prepared.permitJti,
       requestDigest: prepared.requestDigest,
     });
-    expect(await registryOperationCounts(stub, tenantId)).toEqual({
-      roots: 1,
-      attempts: 1,
-      outbox: 1,
-      events: 1,
-      jtis: 1,
-      locks: 1,
-    });
+    expect(await registryOperationCounts(stub, tenantId)).toEqual(ONE_REGISTRY_OPERATION);
     const durableRows = await runInDurableObject(stub, instance => ({
       root: instance.ctx.storage.sql.exec(
         "SELECT operation_id, tenant_id, environment, operation_type, scheduler_namespace, " +
@@ -335,14 +370,7 @@ describe("TenantDirectory Registry operation acceptance", () => {
       acceptanceId: first.acceptanceId,
       permitJti: prepared.permitJti,
     });
-    expect(await registryOperationCounts(stub, tenantId)).toEqual({
-      roots: 1,
-      attempts: 1,
-      outbox: 1,
-      events: 1,
-      jtis: 1,
-      locks: 1,
-    });
+    expect(await registryOperationCounts(stub, tenantId)).toEqual(ONE_REGISTRY_OPERATION);
   });
 
   it("rejects a consumed JTI substituted onto different operation content", async () => {
@@ -363,29 +391,12 @@ describe("TenantDirectory Registry operation acceptance", () => {
     });
     expect(substituted.operationId).toBe(first.operationId);
     expect(substituted.requestDigest).not.toBe(first.requestDigest);
-    const substitutedOutcome = await runInDurableObject(stub, async instance => {
-      try {
-        await instance.acceptRegistryOperation({
-          permit: substituted.permit,
-          operationPayload: substituted.operationPayload,
-        });
-        return { rejected: false };
-      } catch (error) {
-        return { rejected: true, code: error?.code ?? null };
-      }
-    });
+    const substitutedOutcome = await captureRegistryOperationFailure(stub, substituted);
     expect(substitutedOutcome).toEqual({
       rejected: true,
       code: "TENANT_DIRECTORY_REGISTRY_PERMIT_REPLAY_CONFLICT",
     });
-    expect(await registryOperationCounts(stub, tenantId)).toEqual({
-      roots: 1,
-      attempts: 1,
-      outbox: 1,
-      events: 1,
-      jtis: 1,
-      locks: 1,
-    });
+    expect(await registryOperationCounts(stub, tenantId)).toEqual(ONE_REGISTRY_OPERATION);
   });
 
   it("blocks a later scheduled window while the prior tenant operation scope is unresolved", async () => {
@@ -405,29 +416,12 @@ describe("TenantDirectory Registry operation acceptance", () => {
       permitJti: "trp-jti-window-002",
     });
     expect(laterWindow.operationId).not.toBe(first.operationId);
-    const laterWindowOutcome = await runInDurableObject(stub, async instance => {
-      try {
-        await instance.acceptRegistryOperation({
-          permit: laterWindow.permit,
-          operationPayload: laterWindow.operationPayload,
-        });
-        return { rejected: false };
-      } catch (error) {
-        return { rejected: true, code: error?.code ?? null };
-      }
-    });
+    const laterWindowOutcome = await captureRegistryOperationFailure(stub, laterWindow);
     expect(laterWindowOutcome).toEqual({
       rejected: true,
       code: "TENANT_DIRECTORY_REGISTRY_OPERATION_SCOPE_BUSY",
     });
-    expect(await registryOperationCounts(stub, tenantId)).toEqual({
-      roots: 1,
-      attempts: 1,
-      outbox: 1,
-      events: 1,
-      jtis: 1,
-      locks: 1,
-    });
+    expect(await registryOperationCounts(stub, tenantId)).toEqual(ONE_REGISTRY_OPERATION);
   });
 
   it("rolls back every acceptance record when the append-only event insert fails", async () => {
@@ -452,14 +446,7 @@ describe("TenantDirectory Registry operation acceptance", () => {
     });
     expect(rollbackOutcome.rejected).toBe(true);
 
-    expect(await registryOperationCounts(stub, tenantId)).toEqual({
-      roots: 0,
-      attempts: 0,
-      outbox: 0,
-      events: 0,
-      jtis: 0,
-      locks: 0,
-    });
+    expect(await registryOperationCounts(stub, tenantId)).toEqual(EMPTY_REGISTRY_OPERATION);
     const auditCount = await runInDurableObject(stub, instance => Number(
       instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM tenant_directory_audit_events " +
@@ -485,30 +472,13 @@ describe("TenantDirectory Registry operation acceptance", () => {
     );
     expect(actualNamespaceName).toBe(namespaceTenantId);
 
-    const outcome = await runInDurableObject(stub, async instance => {
-      try {
-        await instance.acceptRegistryOperation({
-          permit: prepared.permit,
-          operationPayload: prepared.operationPayload,
-        });
-        return { rejected: false, code: null };
-      } catch (error) {
-        return { rejected: true, code: error?.code ?? null };
-      }
-    });
+    const outcome = await captureRegistryOperationFailure(stub, prepared);
 
     expect(outcome).toEqual({
       rejected: true,
       code: "TENANT_DIRECTORY_NAMESPACE_MISMATCH",
     });
-    expect(await registryOperationCounts(stub, permitTenantId)).toEqual({
-      roots: 0,
-      attempts: 0,
-      outbox: 0,
-      events: 0,
-      jtis: 0,
-      locks: 0,
-    });
+    expect(await registryOperationCounts(stub, permitTenantId)).toEqual(EMPTY_REGISTRY_OPERATION);
   });
 
 
@@ -532,29 +502,12 @@ describe("TenantDirectory Registry operation acceptance", () => {
       );
     });
 
-    const replayOutcome = await runInDurableObject(stub, async instance => {
-      try {
-        await instance.acceptRegistryOperation({
-          permit: prepared.permit,
-          operationPayload: prepared.operationPayload,
-        });
-        return { rejected: false, code: null };
-      } catch (error) {
-        return { rejected: true, code: error?.code ?? null };
-      }
-    });
+    const replayOutcome = await captureRegistryOperationFailure(stub, prepared);
     expect(replayOutcome).toEqual({
       rejected: true,
       code: "TENANT_DIRECTORY_REGISTRY_STATE_CORRUPT",
     });
-    expect(await registryOperationCounts(stub, tenantId)).toEqual({
-      roots: 1,
-      attempts: 1,
-      outbox: 1,
-      events: 1,
-      jtis: 1,
-      locks: 1,
-    });
+    expect(await registryOperationCounts(stub, tenantId)).toEqual(ONE_REGISTRY_OPERATION);
   });
 
 });
@@ -1103,14 +1056,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       operationPayload: prepared.operationPayload,
     });
 
-    const discovered = await stub.discoverActiveRegistryOperation({
-      tenantId,
-      projectId: prepared.projectId,
-      taskId: prepared.taskId,
-      environment: "staging",
-      operationType: "execution_start",
-      schedulerNamespace: "scheduler-default",
-    });
+    const discovered = await stub.discoverActiveRegistryOperation(activeRegistryOperationRequest(prepared, tenantId));
     expect(discovered).toMatchObject({
       found: true,
       valid: true,
@@ -1177,14 +1123,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
         );
       });
 
-      const discovered = await stub.discoverActiveRegistryOperation({
-        tenantId,
-        projectId: prepared.projectId,
-        taskId: prepared.taskId,
-        environment: "staging",
-        operationType: "execution_start",
-        schedulerNamespace: "scheduler-default",
-      });
+      const discovered = await stub.discoverActiveRegistryOperation(activeRegistryOperationRequest(prepared, tenantId));
       expect(discovered).toMatchObject({
         found: true,
         valid: false,
@@ -1213,14 +1152,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       );
     });
 
-    const discovered = await stub.discoverActiveRegistryOperation({
-      tenantId,
-      projectId: prepared.projectId,
-      taskId: prepared.taskId,
-      environment: "staging",
-      operationType: "execution_start",
-      schedulerNamespace: "scheduler-default",
-    });
+    const discovered = await stub.discoverActiveRegistryOperation(activeRegistryOperationRequest(prepared, tenantId));
     expect(discovered).toMatchObject({
       found: true,
       valid: false,

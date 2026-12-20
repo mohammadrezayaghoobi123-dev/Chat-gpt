@@ -59,3 +59,10 @@ Workspace branch: `integration/registry-historical-proof-terminal-v2-20261220`
 - Cross-repository OIDC/SSO identity federation remains NOT ESTABLISHED.
 - Quarantine reconciliation with an already-CLAIMED Directory Registry outbox remains a separate fail-closed saga.
 - Cloudflare account-level separation is not established by separate Worker script/key alone.
+
+## Task 2 — Cross-account Evidence Gateway correction
+
+- Ruling: The earlier Attestor Worker implementation declared direct `ORCHESTRATOR_LEDGER` and `TENANT_DIRECTORY` Durable Object bindings and fetched source evidence locally. This contradicts the spec's separate-account boundary. Replace it with HTTPS from the Attestor to the source-account Evidence Gateway; keep source DO bindings exclusively in the source connector account. Cost if this ruling is wrong: the Attestor cannot safely retrieve authoritative evidence across accounts and the deployment boundary is invalid.
+- RED observed: commit `a7e4ddb25ea275c240bd057134a6d20a6cda7bf5`, CI run `50692563022`, focused `test:registry-evidence-gateway`: 5/5 failed with the expected missing-route behavior (404 instead of 200/401/403/400/409). No setup or syntax error.
+- Gateway implementation started on the same PR branch. Exact-head GREEN is pending; do not mark Task 2 complete until the focused and full checks pass.
+

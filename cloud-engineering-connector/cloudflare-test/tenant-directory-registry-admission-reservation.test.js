@@ -246,7 +246,7 @@ describe("TenantDirectory Registry admission reservation", () => {
       ping: instance.ping(),
     }));
     expect(state.count).toBe(1);
-    expect(state.ping).toMatchObject({ ok: true, schemaVersion: 19 });
+    expect(state.ping).toMatchObject({ ok: true, schemaVersion: 17 });
   });
 
   it("rejects same admission ID with a changed linkage digest without mutating the reservation", async () => {

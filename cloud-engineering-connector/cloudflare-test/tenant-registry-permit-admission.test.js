@@ -174,7 +174,7 @@ async function installLedgerReceipt(stub, receipt) {
       get: name => {
         expect(name).toBe("platform-task-admission-global-v1");
         return ({
-        getTerminalTaskReceipt: async request => {
+        getHistoricalRegistryAdmissionProof: async request => {
           expect(request).toEqual({
             taskId: receipt.taskId,
             tenantId: receipt.tenantId,

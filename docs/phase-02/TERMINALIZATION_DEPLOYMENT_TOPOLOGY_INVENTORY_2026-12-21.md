@@ -1,0 +1,132 @@
+# Terminalization Deployment Topology Inventory — 2026-12-21
+
+## Scope and method
+
+This is a read-only snapshot of repository configuration and Cloudflare Worker settings visible to the connected Cloudflare account on 2026-12-21. The inventory records binding names and non-secret resource identifiers only. Secret values, tokens, private keys, and credential material were not requested or read.
+
+This document is not proof of account ownership, complete organization-wide infrastructure, deployed source-code equivalence, or runtime reachability. It describes only the resources visible through the connected account and the exact API responses inspected at the time of collection.
+
+## Repository configuration at inspected PR #751 HEAD
+
+Repository: `mohammadrezayaghoobi123-dev/Chat-gpt`
+
+Inspected source revision before this inventory commit: `49e328bc1798a1fc3f3ae456be1b86ad776b0e0e`
+
+### Root/default connector configuration
+
+File: `cloud-engineering-connector/wrangler.toml`
+
+Observed declarations:
+- Durable Object bindings: `KnowledgeStore`, `OrchestratorLedger`, `TenantDirectory`.
+- Service bindings: `ADMISSION_SIGNER`, `PLATFORM_ADMISSION_SCHEDULER`.
+- Default exports include `KnowledgeStore`, `OrchestratorLedger`, and `TenantDirectory`.
+- The inspected root/default configuration does not declare `TenantRegistry`.
+
+### Staging connector configuration
+
+File: `cloud-engineering-connector/wrangler.toml`
+
+Observed declarations:
+- Durable Object bindings: `KnowledgeStore`, `OrchestratorLedger`, `TenantDirectory`, `TenantRegistry`, and `WriteControl`.
+- Service bindings: `ADMISSION_SIGNER`, `PLATFORM_ADMISSION_SCHEDULER`.
+- Staging exports include `TenantRegistry` and `WriteControl`.
+
+### Independent signer and scheduler configurations
+
+Files:
+- `cloud-engineering-connector/platform-admission-signer/wrangler.toml`
+- `cloud-engineering-connector/platform-admission-directory-signer/wrangler.toml`
+- `cloud-engineering-connector/platform-admission-scheduler/wrangler.toml`
+
+The signer configuration declares an `AdmissionIssuanceRegistry` Durable Object in default and staging environments. These repository declarations do not establish that corresponding deployed scripts, namespaces, or service bindings exist in the inspected Cloudflare account.
+
+## Cloudflare resources visible at collection time
+
+### Worker scripts
+
+The account API returned exactly three Worker scripts:
+
+| Worker script | Created (UTC) | Last modified (UTC) |
+|---|---|---|
+| `chat-gpt111` | 2026-10-23T18:17:43Z | 2026-11-03T14:29:40Z |
+| `chat-gpt111-staging` | 2026-10-28T21:24:29Z | 2026-11-02T19:15:04Z |
+| `master-brain-cloud-agent` | 2026-11-02T00:43:08Z | 2026-11-03T14:17:53Z |
+
+### Durable Object namespaces
+
+The account API returned exactly three Durable Object namespaces:
+
+| Namespace name | Namespace ID | Class | Bound script |
+|---|---|---|---|
+| `master-brain-cloud-agent_AgentBudget` | `0abb663bc2f54886a228975a7636f12f` | `AgentBudget` | `master-brain-cloud-agent` |
+| `master-brain-cloud-agent_AgentSession` | `500eaf99522443499c6dc303ec737581` | `AgentSession` | `master-brain-cloud-agent` |
+| `chat-gpt111-staging_WriteControl` | `1d0f4257b609483eba4fc5fdb39ed781` | `WriteControl` | `chat-gpt111-staging` |
+
+No namespace for `OrchestratorLedger`, `TenantDirectory`, `TenantRegistry`, `KnowledgeStore`, or `AdmissionIssuanceRegistry` appeared in the returned namespace inventory.
+
+### Live Worker binding settings
+
+The settings API returned these non-secret bindings:
+
+#### `chat-gpt111`
+
+- Secret binding names were present but their values were not accessed or recorded.
+- Rate-limit binding: `MCP_RATE_LIMITER`.
+- No Durable Object namespace binding was returned.
+- No Service binding was returned.
+
+#### `chat-gpt111-staging`
+
+- Secret binding names were present but their values were not accessed or recorded.
+- Rate-limit binding: `MCP_RATE_LIMITER`.
+- Durable Object binding: `WRITE_CONTROL` → namespace `1d0f4257b609483eba4fc5fdb39ed781`, class `WriteControl`.
+- No Ledger, Directory, Registry, or Signer/Scheduler Service binding was returned.
+
+#### `master-brain-cloud-agent`
+
+- Secret binding name `AGENT_AUTH_TOKEN` was present; its value was not accessed or recorded.
+- Durable Object bindings: `AGENT_BUDGET` and `AGENT_SESSIONS`.
+- Rate-limit binding: `AGENT_RATE_LIMITER`.
+- AI binding: `AI`.
+- These resources are specific to the Cloud Agent Worker and do not establish the Registry terminalization trust chain.
+
+## Reconciliation matrix
+
+| Logical component | Repository declaration | Live evidence | Classification |
+|---|---|---|---|
+| Orchestrator Ledger | Root/default and staging Durable Object binding/export | No matching namespace or binding visible | `MISMATCHED` |
+| Tenant Directory | Root/default and staging Durable Object binding/export | No matching namespace or binding visible | `MISMATCHED` |
+| Tenant Registry | Staging-only Durable Object binding/export | No matching namespace or binding visible | `MISMATCHED` |
+| Knowledge Store | Root/default and staging Durable Object binding/export | No matching namespace or binding visible | `MISMATCHED` |
+| Admission Signer service | Root/default and staging service binding; separate Worker config | No corresponding service binding or namespace visible in inspected scripts | `MISMATCHED` |
+| Directory Signer service | Separate Worker config exists | No corresponding Worker script visible | `UNKNOWN` |
+| Admission Scheduler service | Root/default and staging service binding; separate Worker config | No corresponding service binding or Worker script visible | `MISMATCHED` |
+| Write Control | Staging-only Durable Object binding/export | Matching staging Worker binding and namespace visible | `MATCHED` |
+| Cloud Agent AgentBudget | Not part of terminalization chain | Matching Worker binding and namespace visible | `MATCHED` |
+| Cloud Agent AgentSession | Not part of terminalization chain | Matching Worker binding and namespace visible | `MATCHED` |
+
+## Engineering conclusions
+
+1. The inspected live Cloudflare resources do not demonstrate a deployed Ledger → Directory → Registry chain.
+2. The presence of repository bindings and Wrangler dry-run success is not evidence that the corresponding live namespaces or service bindings exist.
+3. The inspected staging Worker does not currently expose the Ledger, Directory, Registry, Signer, or Scheduler bindings declared in the repository's staging configuration.
+4. The live inventory is not sufficient to conclude that these resources do not exist in another Cloudflare account, another zone, or another organization. The connected account may not be the account that owns the intended staging environment.
+5. The root/default configuration and staging configuration differ in their Registry binding; this is a repository-level environment distinction that must remain explicit.
+6. No binding, Worker, namespace, migration, key, secret, or live record was changed during this inventory.
+
+## Gate 0 blockers
+
+The following must be evidenced before service implementation can be connected to a live environment:
+
+- Confirm which Cloudflare account and organization own the intended Master Brain staging environment.
+- Confirm the authoritative Worker scripts and Durable Object namespaces for Ledger, Directory, Registry, Knowledge Store, Admission Signer, Directory Signer, and Scheduler.
+- Confirm whether the inspected account is intentionally a partial or non-authoritative account.
+- Confirm the approved Artifact Store and external-effect witness source.
+- Identify the service-authentication mechanism and key-custody decision owner.
+- Produce a namespace-to-environment mapping and rollback owner for staging.
+
+Until these items are resolved, Gate 0 remains blocked for deployment-dependent work. Pure local contract tests may be developed after trust-policy decisions are recorded, but no live binding or deployment action is authorized.
+
+## Safety statement
+
+This inventory is documentation-only. It does not authorize or perform Worker deployment, namespace creation, binding changes, schema migration, key generation or rotation, Secret mutation, live data writes, Actor Writes, PR merge, or Production changes.

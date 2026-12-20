@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { createTenantRegistryAssertion } from "../identity/tenant-registry-assertion.js";
 import { sha256Canonical } from "../orchestrator-protocol.js";
 import { createRegistryAdmissionReservationAssertion } from "../identity/registry-admission-reservation-assertion.js";
+import { TenantDirectory } from "../identity/tenant-directory.js";
 import { makeDirectorySigningKey, makeRegistryPermit, prepareDirectory } from "./tenant-directory-registry-operation-fixtures.js";
 
 const keys = { registryA: "c".repeat(64) };
@@ -626,6 +627,7 @@ describe("TenantRegistry permit admission fence", () => {
 
   it("keeps the Registry scope locked against a real Directory acceptance receipt when the Ledger fixture is terminal-shaped", async () => {
     const tenantId = "tenant-real-directory-terminal-boundary";
+    expect(TenantDirectory).toBeDefined();
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-real-directory-terminal-boundary"));
     await setupTenant(stub, tenantId);
     const { stub: directory, keyPair } = await prepareDirectory(tenantId);

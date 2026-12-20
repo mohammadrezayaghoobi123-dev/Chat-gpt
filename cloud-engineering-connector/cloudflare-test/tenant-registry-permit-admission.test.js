@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { registryTerminalReceiptPayload } from "./registry-terminal-receipt-test-helpers.js";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createTenantRegistryAssertion } from "../identity/tenant-registry-assertion.js";
@@ -267,21 +268,7 @@ async function installLedgerReceipt(stub, receipt) {
       reservationKeyId: "reservationA",
       reservedAt,
     };
-    const payload = {
-      receiptVersion: 3,
-      taskId: receipt.taskId,
-      tenantId: receipt.tenantId,
-      projectId: receipt.projectId,
-      state: receipt.state,
-      version: receipt.version,
-      updatedAt: receipt.updatedAt,
-      admissionId: receipt.admissionId,
-      admissionJti: receipt.admissionJti,
-      taskDigest: receipt.taskDigest,
-      grantDigest: receipt.grantDigest,
-      completionReview: receipt.completionReview,
-      registryAdmissionProof,
-    };
+    const payload = registryTerminalReceiptPayload(receipt, { receiptVersion: 3, registryAdmissionProof });
     Object.assign(receipt, payload, {
       registryAdmissionProof,
       receiptDigest: await sha256Canonical(payload),

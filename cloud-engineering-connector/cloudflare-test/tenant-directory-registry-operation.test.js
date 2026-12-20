@@ -212,6 +212,17 @@ describe("TenantDirectory Registry operation acceptance", () => {
     expect(receipt.outboxId).toBeTruthy();
     expect(receipt.eventId).toBeTruthy();
 
+    // A real Directory acceptance must remain nonterminal after DO eviction.
+    await evictDurableObject(stub);
+    const recovered = await stub.getRegistryOperationReceipt({
+      operationId: prepared.operationId,
+      tenantId,
+      environment: "staging",
+      requestDigest: prepared.requestDigest,
+    });
+    expect(recovered).toEqual(receipt);
+    expect(await registryOperationCounts(stub, tenantId)).toEqual(ONE_REGISTRY_OPERATION);
+
     const substituted = await stub.getRegistryOperationReceipt({
       operationId: prepared.operationId,
       tenantId,

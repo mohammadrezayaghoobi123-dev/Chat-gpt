@@ -98,7 +98,7 @@ The settings API returned these non-secret bindings:
 | Tenant Directory | Root/default and staging Durable Object binding/export | No matching namespace or binding visible | `MISMATCHED` |
 | Tenant Registry | Staging-only Durable Object binding/export | No matching namespace or binding visible | `MISMATCHED` |
 | Knowledge Store | Root/default and staging Durable Object binding/export | No matching namespace or binding visible | `MISMATCHED` |
-| Admission Signer service | Root/default and staging service binding; separate Worker config | No corresponding service binding or namespace visible in inspected scripts | `MISMATCHED` |
+| Legacy Admission Signer service | Root/default and staging `ADMISSION_SIGNER` binding; matching `admission-signer/wrangler.toml` Worker names | No corresponding live Worker/service binding visible in inspected account inventory | `MISMATCHED` |
 | Directory Signer service | Separate Worker config exists | No corresponding Worker script visible | `UNKNOWN` |
 | Admission Scheduler service | Root/default and staging service binding; separate Worker config | No corresponding service binding or Worker script visible | `MISMATCHED` |
 | Write Control | Staging-only Durable Object binding/export | Matching staging Worker binding and namespace visible | `MATCHED` |
@@ -167,11 +167,15 @@ A second source inspection compared all four relevant Wrangler files at the insp
 | `chat-gpt111-staging-platform-admission-directory-signer` | Cross-script `TenantDirectory` and `TenantRegistry` bindings to `chat-gpt111-staging` | Script not present; target Registry binding absent on target script |
 | `chat-gpt111-staging-platform-admission-scheduler` | `AdmissionIntentQueue` Durable Object; `DIRECTORY_POLICY_SIGNER` and `PLATFORM_ADMISSION_SIGNER` service bindings; cross-script `OrchestratorLedger` binding to `chat-gpt111-staging` | Script and queue namespace not present in the returned inventory |
 
-### Additional configuration contradiction
+### Signer service identity reconciliation
 
-The connector's Staging Wrangler configuration declares its `ADMISSION_SIGNER` service target as `chat-gpt111-admission-signer-staging`. The dedicated platform-admission-signer Wrangler file declares its Staging Worker name as `master-brain-platform-admission-signer-staging`. The scheduler's Staging configuration targets the latter name through `PLATFORM_ADMISSION_SIGNER`.
+The earlier apparent naming contradiction is resolved by inspecting the exact target revision's complete local Worker configuration set and the new service-contract test:
 
-These are distinct service-binding names and targets. The inventory does not establish whether the connector's `ADMISSION_SIGNER` binding is an intentionally separate legacy service or a stale target. Do not silently rename either binding. Resolve ownership and intended call paths before changing configuration.
+- Connector `ADMISSION_SIGNER` targets `chat-gpt111-admission-signer` in root/default and `chat-gpt111-admission-signer-staging` in Staging. Both names are declared by `admission-signer/wrangler.toml`, which defines a separate legacy signer Worker.
+- Scheduler `PLATFORM_ADMISSION_SIGNER` targets `master-brain-platform-admission-signer` in root/default and `master-brain-platform-admission-signer-staging` in Staging. Both names are declared by `platform-admission-signer/wrangler.toml`.
+- Scheduler `DIRECTORY_POLICY_SIGNER` targets the corresponding root/default and Staging Worker names declared by `platform-admission-directory-signer/wrangler.toml`.
+
+These are separate services, not a naming collision. The connector's `ADMISSION_SIGNER` binding must not be deleted or renamed on the basis of the earlier mismatch hypothesis. The account inventory still showed no matching live signer Worker/service binding, so repository-level target validity does not resolve the live Staging topology gap.
 
 ### Exact namespace expectations
 
@@ -213,3 +217,17 @@ The following source references were inspected at the same PR branch revision:
 This narrows the earlier naming contradiction: the `PLATFORM_ADMISSION_SIGNER` target has an explicit source call path from Scheduler, while the connector's separate `ADMISSION_SIGNER` binding is not referenced by the inspected main Worker. It may be legacy, used by another execution path, or stale; this bounded inspection cannot distinguish those possibilities.
 
 **Do not delete or rename `ADMISSION_SIGNER` solely from this finding.** First establish whether any other exported handler, scheduled path, compatibility consumer, or external integration depends on it. The correct repair is to make the declared deployment graph match the complete source call graph—not to provision every declared binding blindly.
+
+
+## Exact-head signer contract correction — 2026-12-21
+
+At PR #751 HEAD `07bc805d7f663ca13ecb13465b5efb3468d4741e`, the source-level contract test `cloud-engineering-connector/test/platform-admission-service-contract.test.js` was extended to assert the legacy Connector `ADMISSION_SIGNER` binding against the Worker names declared in `admission-signer/wrangler.toml`, for both root/default and Staging. The same test suite asserts the Scheduler's `PLATFORM_ADMISSION_SIGNER` and `DIRECTORY_POLICY_SIGNER` targets against their respective Worker Wrangler configurations.
+
+This establishes **repository configuration consistency only**. It does not prove that the Workers are deployed, that Service bindings exist in the authoritative Staging account, or that the legacy signer is invoked by every relevant runtime path. The earlier description of the `ADMISSION_SIGNER` target as a possible naming collision/stale target is superseded by this correction.
+
+Exact-head verification for `07bc805d7f663ca13ecb13465b5efb3468d4741e`:
+- Cloud Engineering Connector CI: **SUCCESS** — test suite, npm advisory audit, JavaScript syntax and Wrangler configuration checks all passed.
+- Full History Secret Scan: **SUCCESS** — PR diff, fetched refs, merge-resolution diffs, and reachable Git history scan completed.
+- Post-deploy Staging smoke: **SKIPPED**; no live runtime verification is claimed.
+
+No live resources, bindings, namespaces, keys, secrets, migrations, or records were changed. No merge or deployment was performed.

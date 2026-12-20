@@ -214,13 +214,14 @@ async function readRegistryEvidence(env, scope) {
 }
 
 async function attest(request, env) {
-  const configuredToken = env.REGISTRY_TERMINAL_ATTESTOR_SERVICE_TOKEN;
-  if (typeof configuredToken !== "string" || configuredToken.length < 32) {
+  const configuredClientId = env.REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_ID;
+  const configuredClientSecret = env.REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_SECRET;
+  if (typeof configuredClientId !== "string" || configuredClientId.length < 8 ||
+      typeof configuredClientSecret !== "string" || configuredClientSecret.length < 32) {
     return response(503, { error: "attestor_not_configured" });
   }
-  const authorization = request.headers.get("authorization") ?? "";
-  const suppliedToken = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
-  if (!constantTimeEqual(suppliedToken, configuredToken)) {
+  if (!constantTimeEqual(request.headers.get("cf-access-client-id") ?? "", configuredClientId) ||
+      !constantTimeEqual(request.headers.get("cf-access-client-secret") ?? "", configuredClientSecret)) {
     return response(401, { error: "unauthorized" });
   }
 

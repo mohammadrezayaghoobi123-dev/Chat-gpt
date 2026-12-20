@@ -623,6 +623,56 @@ describe("TenantRegistry permit admission fence", () => {
     });
   });
 
+  it("rejects a Directory terminal receipt that lacks an independent Attestor signature", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-terminal-attestor-required"));
+    await setupTenant(stub, "tenant-terminal-attestor-required");
+    const admission = await reserve(stub, {
+      tenantId: "tenant-terminal-attestor-required",
+      taskId: "task-terminal-attestor-required",
+      permitJti: "esp-terminal-attestor-required",
+    });
+    const receipt = await makeLedgerReceipt({
+      tenantId: "tenant-terminal-attestor-required",
+      projectId: "project-001",
+      taskId: "task-terminal-attestor-required",
+    });
+    await installLedgerReceipt(stub, receipt);
+    await installDirectoryOperationReceipt(stub, {
+      found: true,
+      valid: true,
+      terminal: true,
+      environment: "staging",
+      tenantId: "tenant-terminal-attestor-required",
+      operationId: admission.operationId,
+      requestDigest,
+      operationState: "COMPLETED",
+      outboxState: "ACKNOWLEDGED",
+      attemptNumber: 1,
+      eventId: "directory-terminal-event-without-attestor",
+      eventRevision: 2,
+      sourceLedgerReceiptDigest: receipt.receiptDigest,
+    });
+
+    const result = await stub.resolvePermitAdmission({
+      tenantId: "tenant-terminal-attestor-required",
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+      scheduledWindow: "window-001",
+    });
+
+    expect(result).toMatchObject({
+      resolved: false,
+      replayed: false,
+      operatorHold: true,
+      reason: "DIRECTORY_TERMINAL_ATTESTATION_MISSING",
+    });
+    expect(await admissionCounts(stub, "tenant-terminal-attestor-required")).toMatchObject({
+      roots: 1,
+      locks: 1,
+      resolutionReceipts: 0,
+    });
+  });
+
   it("releases the operation scope only after a Directory terminal receipt bound to the Ledger completion", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-scope-release"));
     await setupTenant(stub, "tenant-permit-release");

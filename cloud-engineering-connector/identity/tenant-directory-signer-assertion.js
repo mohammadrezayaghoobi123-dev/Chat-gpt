@@ -109,6 +109,7 @@ function validateExpected(expected) {
     "signExecutionPermit",
     "signLeaseRenewalPermit",
     "rewrapExecutionKey",
+    "issueTaskAdmissionGrant",
   ];
   if (!expected || !operations.includes(expected.operation) ||
       !IDENTIFIER.test(expected.tenantId ?? "") || !KEY_ID.test(expected.keyId ?? "") ||
@@ -126,6 +127,10 @@ function validateExpected(expected) {
   } else if (expected.operation === "signLeaseRenewalPermit") {
     if (!IDENTIFIER.test(expected.projectId ?? "") || !IDENTIFIER.test(expected.taskId ?? "") ||
         expected.startReservationId !== null || !IDENTIFIER.test(leaseRenewalReservationId ?? "") ||
+        !DIGEST.test(expected.requestDigest ?? "") || !DIGEST.test(expected.messageDigest ?? "")) throw reject();
+  } else if (expected.operation === "issueTaskAdmissionGrant") {
+    if (!IDENTIFIER.test(expected.projectId ?? "") || !IDENTIFIER.test(expected.taskId ?? "") ||
+        expected.startReservationId !== null || leaseRenewalReservationId !== null ||
         !DIGEST.test(expected.requestDigest ?? "") || !DIGEST.test(expected.messageDigest ?? "")) throw reject();
   } else {
     if (expected.projectId !== null || expected.taskId !== null ||

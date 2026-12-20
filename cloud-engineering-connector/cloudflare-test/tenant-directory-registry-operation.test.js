@@ -102,6 +102,19 @@ async function makeRegistryPermit({
   };
 }
 
+function rewindRegistryTerminalAckV19(sql) {
+  for (const name of [
+    "tenant_directory_registry_terminal_ack_receipts_no_update",
+    "tenant_directory_registry_terminal_ack_receipts_no_delete",
+    "tenant_directory_registry_terminal_ack_receipts_no_replace",
+    "tenant_directory_registry_terminal_ack_receipts_insert_guard",
+    "tenant_directory_registry_operation_scope_locks_no_delete",
+    "tenant_directory_registry_admission_reservations_outbox_fence",
+  ]) sql.exec("DROP TRIGGER IF EXISTS " + name);
+  sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_terminal_ack_receipts");
+  sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=19");
+}
+
 async function prepareDirectory(tenantId) {
   const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
   const keyPair = await crypto.subtle.generateKey(
@@ -793,6 +806,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_replace");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
       sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
+      rewindRegistryTerminalAckV19(sql);
       sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
       sql.exec("DROP TRIGGER tenant_directory_registry_operation_claim_events_insert_guard");
       sql.exec("DROP TRIGGER tenant_directory_registry_operation_claim_events_no_update");
@@ -834,6 +848,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_replace");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
       sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
+      rewindRegistryTerminalAckV19(sql);
       sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
       const guardSql = sql.exec(
         "SELECT sql FROM sqlite_master WHERE type='trigger' " +
@@ -940,7 +955,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
         accepted.outboxId,
       ).one(),
     }));
-    expect(upgraded.version).toBe(17);
+    expect(upgraded.version).toBe(19);
     expect(upgraded.event).toMatchObject({
       request_digest: prepared.requestDigest,
       claim_principal: "orchestrator-ledger",

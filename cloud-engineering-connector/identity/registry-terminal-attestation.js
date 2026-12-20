@@ -120,35 +120,37 @@ function validateStatus(status, nowMs) {
 }
 
 export async function registryTerminalDirectoryAcceptanceDigest(receipt) {
+  const acceptanceEventId = receipt?.acceptanceEventId ?? receipt?.eventId;
   if (!receipt || typeof receipt !== "object" || Array.isArray(receipt) ||
       Object.getPrototypeOf(receipt) !== Object.prototype ||
       !IDENTIFIER.test(receipt.tenantId ?? "") ||
       !IDENTIFIER.test(receipt.projectId ?? "") ||
       !IDENTIFIER.test(receipt.taskId ?? "") ||
       !/^op-[a-f0-9]{64}$/.test(receipt.operationId ?? "") ||
-      !IDENTIFIER.test(receipt.outboxId ?? "") ||
-      !IDENTIFIER.test(receipt.eventId ?? "") ||
-      receipt.acceptanceId !== receipt.eventId ||
+      !IDENTIFIER.test(receipt.acceptanceId ?? "") ||
+      !IDENTIFIER.test(acceptanceEventId ?? "") ||
+      receipt.acceptanceId !== acceptanceEventId ||
       !(receipt.environment === "staging" || receipt.environment === "production") ||
       !SHA256.test(receipt.requestDigest ?? "") ||
-      !Number.isSafeInteger(receipt.attemptNumber) || receipt.attemptNumber < 1 || receipt.attemptNumber > 8 ||
-      receipt.eventRevision !== 1 ||
-      receipt.operationState !== "ACCEPTED" ||
-      receipt.outboxState !== "LEASED") {
+      !IDENTIFIER.test(receipt.operationType ?? "") ||
+      !IDENTIFIER.test(receipt.schedulerNamespace ?? "") ||
+      !IDENTIFIER.test(receipt.scheduledWindow ?? "")) {
     throw reject();
   }
+  // Hash only immutable acceptance-root/event fields. Outbox state, attempt,
+  // and latest event revision change during the terminal ACK saga and must not
+  // mutate the acceptance digest that the Attestor signed before ACK.
   return sha256Canonical({
+    v: 1,
     acceptanceId: receipt.acceptanceId,
-    attemptNumber: receipt.attemptNumber,
+    acceptanceEventId,
     environment: receipt.environment,
-    eventId: receipt.eventId,
-    eventRevision: receipt.eventRevision,
     operationId: receipt.operationId,
-    operationState: receipt.operationState,
-    outboxId: receipt.outboxId,
-    outboxState: receipt.outboxState,
+    operationType: receipt.operationType,
     projectId: receipt.projectId,
     requestDigest: receipt.requestDigest,
+    scheduledWindow: receipt.scheduledWindow,
+    schedulerNamespace: receipt.schedulerNamespace,
     taskId: receipt.taskId,
     tenantId: receipt.tenantId,
   });

@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { registryTerminalReceiptPayload } from "./registry-terminal-receipt-test-helpers.js";
+import { recomputeRegistryTerminalReceiptDigest, registryTerminalReceiptPayload } from "./registry-terminal-receipt-test-helpers.js";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import * as entrypoint from "../index.js";
@@ -805,21 +805,10 @@ describe("TenantRegistry Ledger terminal receipt contract", () => {
       completionReview: null,
       registryAdmissionProof: receiptVersion === 3 ? proof : null,
     };
-    const payload = {
+    const payload = registryTerminalReceiptPayload(receipt, {
       receiptVersion,
-      taskId: receipt.taskId,
-      tenantId: receipt.tenantId,
-      projectId: receipt.projectId,
-      state: receipt.state,
-      version: receipt.version,
-      updatedAt: receipt.updatedAt,
-      admissionId: receipt.admissionId,
-      admissionJti: receipt.admissionJti,
-      taskDigest: receipt.taskDigest,
-      grantDigest: receipt.grantDigest,
-      completionReview: receipt.completionReview,
-    };
-    if (receiptVersion === 3) payload.registryAdmissionProof = proof;
+      registryAdmissionProof: proof,
+    });
     receipt.receiptDigest = await sha256Canonical(payload);
     return { receipt, root, tenantId, proof, reservationPublicKeys: publicKeys, reservationKeyStatus };
   }
@@ -846,8 +835,7 @@ describe("TenantRegistry Ledger terminal receipt contract", () => {
     const fixture = await makeReceiptFixture(3);
     const substituted = { ...fixture.proof, operationId: "op-" + "0".repeat(64) };
     const receipt = { ...fixture.receipt, registryAdmissionProof: substituted };
-    const payload = registryTerminalReceiptPayload(receipt);
-    receipt.receiptDigest = await sha256Canonical(payload);
+    await recomputeRegistryTerminalReceiptDigest(receipt, sha256Canonical);
     expect(await validateLedgerTerminalReceiptForPermitAdmission(
       receipt, fixture.root, fixture.tenantId, {
         reservationPublicKeys: fixture.reservationPublicKeys,
@@ -863,8 +851,7 @@ describe("TenantRegistry Ledger terminal receipt contract", () => {
       reservationAssertionDigest: "9".repeat(64),
     };
     const receipt = { ...fixture.receipt, registryAdmissionProof: substituted };
-    const payload = registryTerminalReceiptPayload(receipt);
-    receipt.receiptDigest = await sha256Canonical(payload);
+    await recomputeRegistryTerminalReceiptDigest(receipt, sha256Canonical);
     expect(await validateLedgerTerminalReceiptForPermitAdmission(
       receipt, fixture.root, fixture.tenantId, {
         reservationPublicKeys: fixture.reservationPublicKeys,
@@ -898,8 +885,7 @@ describe("TenantRegistry Ledger terminal receipt contract", () => {
     };
     substituted.reservationAssertionDigest = await sha256Text(substituted.reservationAssertion);
     const receipt = { ...fixture.receipt, registryAdmissionProof: substituted };
-    const payload = registryTerminalReceiptPayload(receipt);
-    receipt.receiptDigest = await sha256Canonical(payload);
+    await recomputeRegistryTerminalReceiptDigest(receipt, sha256Canonical);
     expect(await validateLedgerTerminalReceiptForPermitAdmission(
       receipt, fixture.root, fixture.tenantId, {
         reservationPublicKeys: fixture.reservationPublicKeys,

@@ -130,3 +130,25 @@ Until these items are resolved, Gate 0 remains blocked for deployment-dependent 
 ## Safety statement
 
 This inventory is documentation-only. It does not authorize or perform Worker deployment, namespace creation, binding changes, schema migration, key generation or rotation, Secret mutation, live data writes, Actor Writes, PR merge, or Production changes.
+
+
+---
+
+## User confirmation addendum — 2026-12-21
+
+The user explicitly confirmed that the Cloudflare account connected during this inventory is the intended authoritative account for Master Brain Staging.
+
+This resolves the earlier uncertainty about whether the connected account was merely an unrelated or non-authoritative account. For the intended Staging target, the previously observed absence of Ledger, Directory, Registry, Knowledge Store, Admission Signer, Directory Signer, and Scheduler resources/bindings must therefore be treated as a **target-account topology gap**, not dismissed as an account-selection mismatch.
+
+This confirmation is a user-provided environment assertion; it is not independent proof of Cloudflare account ownership, organization membership, or the absence of resources outside the APIs and inventory scope queried. The exact expected Worker names, namespace IDs, environment mapping, and provisioning/deployment owner still require an explicit reconciliation record.
+
+### Revised Gate 0 status
+
+- Intended Staging account selection: **CONFIRMED BY USER**.
+- Repository-to-live topology parity: **MISMATCHED** for the components listed in the reconciliation matrix.
+- Live Ledger → Directory → Registry transport: **NOT ESTABLISHED**.
+- Artifact Store and external-effect witness authority: **UNKNOWN**.
+- Service authentication and key custody policy: **UNDECIDED**.
+- Namespace ownership, staging data isolation, and rollback authority: **NOT ESTABLISHED**.
+
+Gate 0 is therefore **PARTIALLY RESOLVED, NOT PASSED**. This confirmation does not authorize creation of Workers or Durable Object namespaces, binding changes, key/secret operations, migrations, deployment, or live writes. Continue with local-only contract and test preparation only where the relevant trust-policy decisions are already explicit; otherwise preserve the blocker rather than inventing policy.

@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { verifyTenantRegistryAssertion } from "./identity/tenant-registry-assertion.js";
 import { verifyHistoricalRegistryAdmissionReservationAssertion } from "./identity/registry-admission-reservation-assertion.js";
-import { sha256Canonical } from "./orchestrator-protocol.js";
+import { canonicalJson, sha256Canonical } from "./orchestrator-protocol.js";
 
 const SCHEMA_VERSION = 5;
 const ENVIRONMENTS = new Set(["staging", "production"]);
@@ -126,6 +126,171 @@ const REGISTRY_ADMISSION_PROOF_KEYS = [
   "reservedAt", "taskId", "tenantId",
 ];
 const REGISTRY_ADMISSION_PROOF_KEY_SET = new Set(REGISTRY_ADMISSION_PROOF_KEYS);
+
+
+const REGISTRY_TERMINAL_ASSERTION_ISSUER = "master-brain-registry-terminal-attestor";
+const REGISTRY_TERMINAL_ASSERTION_AUDIENCE = "tenant-directory-and-registry";
+const REGISTRY_TERMINAL_ASSERTION_SUBJECT = "service:registry-terminal-attestor";
+const REGISTRY_TERMINAL_ASSERTION_OPERATION = "attestRegistryTerminalization";
+const REGISTRY_TERMINAL_ASSERTION_KEYS = [
+  "admissionId", "attemptNumber", "aud", "directoryAcceptanceDigest",
+  "directoryAcceptanceEventId", "environment", "exp", "iat", "iss", "jti",
+  "ledgerReceiptDigest", "operation", "operationId", "outboxId", "projectId",
+  "registryLinkageDigest", "terminalState", "sub", "taskId", "tenantId", "v",
+].sort();
+const REGISTRY_TERMINAL_KEY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const REGISTRY_TERMINAL_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const REGISTRY_TERMINAL_MAX_LIFETIME_SECONDS = 900;
+const REGISTRY_TERMINAL_MAX_VERIFY_ONLY_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
+
+function encodeRegistryTerminalBase64Url(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+}
+
+function decodeRegistryTerminalBase64Url(value, expectedLength = null) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value) || value.length % 4 === 1) {
+    throw new TypeError("Registry terminal assertion encoding is invalid.");
+  }
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+  const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+  if (encodeRegistryTerminalBase64Url(bytes) !== value ||
+      (expectedLength !== null && bytes.byteLength !== expectedLength)) {
+    bytes.fill(0);
+    throw new TypeError("Registry terminal assertion encoding is invalid.");
+  }
+  return bytes;
+}
+
+function validateRegistryTerminalPublicJwk(jwk) {
+  const keys = ["crv", "ext", "key_ops", "kty", "x"];
+  return Boolean(
+    jwk && typeof jwk === "object" && !Array.isArray(jwk) &&
+    Object.getPrototypeOf(jwk) === Object.prototype &&
+    Object.keys(jwk).sort().join("\n") === keys.join("\n") &&
+    jwk.kty === "OKP" && jwk.crv === "Ed25519" && jwk.ext === true &&
+    Array.isArray(jwk.key_ops) && jwk.key_ops.length === 1 && jwk.key_ops[0] === "verify" &&
+    typeof jwk.x === "string" && /^[A-Za-z0-9_-]{43}$/.test(jwk.x)
+  );
+}
+
+function validateRegistryTerminalKeyStatus(status, nowMs) {
+  if (!status || typeof status !== "object" || Array.isArray(status) ||
+      Object.getPrototypeOf(status) !== Object.prototype ||
+      typeof status.status !== "string") return false;
+  const keys = Object.keys(status).sort().join(",");
+  if (status.status === "active") return keys === "status";
+  if (status.status === "verify_only") {
+    return keys === "status,verifyOnlyUntil" &&
+      Number.isSafeInteger(status.verifyOnlyUntil) &&
+      status.verifyOnlyUntil > 0 &&
+      status.verifyOnlyUntil <= nowMs + REGISTRY_TERMINAL_MAX_VERIFY_ONLY_GRACE_MS;
+  }
+  if (status.status === "revoked") {
+    return keys === "revokedAt,status" &&
+      Number.isSafeInteger(status.revokedAt) && status.revokedAt > 0;
+  }
+  return false;
+}
+
+async function verifyRegistryTerminalAttestation(
+  assertion, publicKeysValue, keyStatusValue, expected, nowMs = Date.now(),
+) {
+  try {
+    const publicKeys = parseRegistryReservationConfig(publicKeysValue);
+    const keyStatus = parseRegistryReservationConfig(keyStatusValue);
+    if (typeof assertion !== "string" || assertion.length < 1 || assertion.length > 8192 ||
+        !publicKeys || !keyStatus ||
+        !expected || typeof expected !== "object" || Array.isArray(expected) ||
+        Object.getPrototypeOf(expected) !== Object.prototype ||
+        Object.keys(expected).length !== 12 ||
+        !Number.isSafeInteger(nowMs) || nowMs < 1) return null;
+
+    const keyIds = Object.keys(publicKeys).sort();
+    const statusIds = Object.keys(keyStatus).sort();
+    if (keyIds.length < 1 || keyIds.length > 4 ||
+        keyIds.length !== statusIds.length ||
+        keyIds.some((keyId, index) => keyId !== statusIds[index]) ||
+        keyIds.some(keyId => !REGISTRY_TERMINAL_KEY_ID.test(keyId))) return null;
+
+    let activeCount = 0;
+    for (const keyId of keyIds) {
+      if (!validateRegistryTerminalPublicJwk(publicKeys[keyId]) ||
+          !validateRegistryTerminalKeyStatus(keyStatus[keyId], nowMs)) return null;
+      if (keyStatus[keyId].status === "active") activeCount += 1;
+    }
+    if (activeCount !== 1) return null;
+
+    const parts = assertion.split(".");
+    if (parts.length !== 4 || parts[0] !== "rta1" ||
+        !REGISTRY_TERMINAL_KEY_ID.test(parts[1])) return null;
+    const [, kid, payload, signature] = parts;
+    const jwk = publicKeys[kid];
+    const status = keyStatus[kid];
+    if (!jwk || !status || status.status === "revoked") return null;
+
+    const payloadBytes = decodeRegistryTerminalBase64Url(payload);
+    const claimsText = new TextDecoder("utf-8", { fatal: true }).decode(payloadBytes);
+    const claims = JSON.parse(claimsText);
+    if (!claims || typeof claims !== "object" || Array.isArray(claims) ||
+        Object.getPrototypeOf(claims) !== Object.prototype ||
+        Object.keys(claims).sort().join("\n") !== REGISTRY_TERMINAL_ASSERTION_KEYS.join("\n") ||
+        canonicalJson(claims) !== claimsText) return null;
+
+    const nowSeconds = Math.floor(nowMs / 1000);
+    if (claims.v !== 1 ||
+        claims.iss !== REGISTRY_TERMINAL_ASSERTION_ISSUER ||
+        claims.aud !== REGISTRY_TERMINAL_ASSERTION_AUDIENCE ||
+        claims.sub !== REGISTRY_TERMINAL_ASSERTION_SUBJECT ||
+        claims.operation !== REGISTRY_TERMINAL_ASSERTION_OPERATION ||
+        !REGISTRY_TERMINAL_IDENTIFIER.test(claims.jti ?? "") ||
+        !REGISTRY_TERMINAL_IDENTIFIER.test(claims.tenantId ?? "") ||
+        !REGISTRY_TERMINAL_IDENTIFIER.test(claims.projectId ?? "") ||
+        !REGISTRY_TERMINAL_IDENTIFIER.test(claims.taskId ?? "") ||
+        !/^op-[a-f0-9]{64}$/.test(claims.operationId ?? "") ||
+        !REGISTRY_TERMINAL_IDENTIFIER.test(claims.outboxId ?? "") ||
+        !REGISTRY_TERMINAL_IDENTIFIER.test(claims.admissionId ?? "") ||
+        !REGISTRY_TERMINAL_IDENTIFIER.test(claims.directoryAcceptanceEventId ?? "") ||
+        !(claims.environment === "staging" || claims.environment === "production") ||
+        !Number.isSafeInteger(claims.attemptNumber) || claims.attemptNumber < 1 || claims.attemptNumber > 8 ||
+        claims.terminalState !== "COMPLETED" ||
+        !/^[a-f0-9]{64}$/.test(claims.ledgerReceiptDigest ?? "") ||
+        !/^[a-f0-9]{64}$/.test(claims.directoryAcceptanceDigest ?? "") ||
+        !/^[a-f0-9]{64}$/.test(claims.registryLinkageDigest ?? "") ||
+        !Number.isSafeInteger(claims.iat) || !Number.isSafeInteger(claims.exp) ||
+        claims.iat > nowSeconds + 5 ||
+        claims.exp <= nowSeconds - 5 ||
+        claims.exp <= claims.iat ||
+        claims.exp - claims.iat > REGISTRY_TERMINAL_MAX_LIFETIME_SECONDS) return null;
+
+    if (status.status === "verify_only" &&
+        (status.verifyOnlyUntil <= nowMs ||
+         status.verifyOnlyUntil > nowMs + REGISTRY_TERMINAL_MAX_VERIFY_ONLY_GRACE_MS ||
+         claims.iat * 1000 > status.verifyOnlyUntil)) return null;
+
+    const expectedKeys = Object.keys(expected);
+    if (expectedKeys.some(key =>
+      !REGISTRY_TERMINAL_ASSERTION_KEYS.includes(key) ||
+      ["v", "iss", "aud", "sub", "operation", "jti", "iat", "exp"].includes(key) ||
+      expected[key] !== claims[key])) return null;
+
+    const key = await crypto.subtle.importKey(
+      "jwk", jwk, { name: "Ed25519" }, false, ["verify"],
+    );
+    const verified = await crypto.subtle.verify(
+      { name: "Ed25519" },
+      key,
+      decodeRegistryTerminalBase64Url(signature, 64),
+      new TextEncoder().encode(parts.slice(0, 3).join(".")),
+    );
+    if (!verified) return null;
+    return Object.freeze({ ...claims, keyId: kid });
+  } catch {
+    return null;
+  }
+}
 
 export async function validateLedgerTerminalReceiptForPermitAdmission(ledgerReceipt, root, tenantId, reservationVerification = {}) {
   if (!ledgerReceipt || typeof ledgerReceipt !== "object" || Array.isArray(ledgerReceipt) ||
@@ -1834,6 +1999,74 @@ export class TenantRegistry extends DurableObject {
         reason: "DIRECTORY_RECEIPT_INVALID",
       };
     }
+    let terminalAttestationDigest = null;
+    let directoryAckDigest = null;
+    if (directoryReceipt.terminal === true) {
+      if (typeof directoryReceipt.terminalAttestation !== "string" ||
+          !/^[a-f0-9]{64}$/.test(directoryReceipt.terminalAttestationDigest ?? "")) {
+        return {
+          resolved: false,
+          replayed: false,
+          operatorHold: true,
+          reason: "DIRECTORY_TERMINAL_ATTESTATION_MISSING",
+        };
+      }
+      const proof = ledgerReceipt.registryAdmissionProof;
+      const verifiedAttestation = await verifyRegistryTerminalAttestation(
+        directoryReceipt.terminalAttestation,
+        this.env?.REGISTRY_TERMINAL_ATTESTOR_PUBLIC_KEYS,
+        this.env?.REGISTRY_TERMINAL_ATTESTOR_KEY_STATUS,
+        {
+          environment,
+          tenantId,
+          projectId: root.project_id,
+          taskId: root.task_id,
+          operationId: root.operation_id,
+          outboxId: proof?.outboxId,
+          admissionId: ledgerReceipt.admissionId,
+          attemptNumber: Number(root.attempt_number),
+          terminalState: "COMPLETED",
+          ledgerReceiptDigest: ledgerReceipt.receiptDigest,
+          directoryAcceptanceDigest: directoryReceipt.directoryAcceptanceDigest,
+          directoryAcceptanceEventId: directoryReceipt.acceptanceEventId,
+          registryLinkageDigest: proof?.registryLinkageDigest,
+        },
+        Date.now(),
+      );
+      if (!verifiedAttestation) {
+        return {
+          resolved: false,
+          replayed: false,
+          operatorHold: true,
+          reason: "DIRECTORY_TERMINAL_ATTESTATION_INVALID",
+        };
+      }
+      terminalAttestationDigest = await sha256Canonical({
+        assertion: directoryReceipt.terminalAttestation,
+      });
+      if (terminalAttestationDigest !== directoryReceipt.terminalAttestationDigest ||
+          directoryReceipt.outboxId !== proof?.outboxId ||
+          directoryReceipt.admissionId !== ledgerReceipt.admissionId ||
+          directoryReceipt.registryLinkageDigest !== proof?.registryLinkageDigest ||
+          directoryReceipt.sourceLedgerReceiptDigest !== ledgerReceipt.receiptDigest) {
+        return {
+          resolved: false,
+          replayed: false,
+          operatorHold: true,
+          reason: "DIRECTORY_RECEIPT_INVALID",
+        };
+      }
+      directoryAckDigest = await sha256Canonical({
+        eventId: directoryReceipt.eventId,
+        eventRevision: directoryReceipt.eventRevision,
+        operationId: directoryReceipt.operationId,
+        outboxId: directoryReceipt.outboxId,
+        tenantId: directoryReceipt.tenantId,
+        sourceLedgerReceiptDigest: directoryReceipt.sourceLedgerReceiptDigest,
+        terminalAttestationDigest,
+        directoryAcceptanceDigest: directoryReceipt.directoryAcceptanceDigest,
+      });
+    }
     if (directoryReceipt.terminal === true &&
         directoryReceipt.sourceLedgerReceiptDigest !== ledgerReceipt.receiptDigest) {
       return {
@@ -1929,6 +2162,10 @@ export class TenantRegistry extends DurableObject {
         admissionId: ledgerReceipt.admissionId,
         admissionJti: ledgerReceipt.admissionJti,
         receiptDigest: ledgerReceipt.receiptDigest,
+        terminalAttestationDigest,
+        directoryAcceptanceDigest: directoryReceipt.directoryAcceptanceDigest ?? null,
+        directoryAcceptanceEventId: directoryReceipt.acceptanceEventId ?? null,
+        directoryAckDigest,
         resolutionEventId: eventId,
         resolvedAt: nowMs,
       };

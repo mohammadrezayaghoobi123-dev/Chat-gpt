@@ -2,7 +2,7 @@ export function registryTerminalReceiptPayload(receipt, {
   receiptVersion = receipt.receiptVersion ?? 3,
   registryAdmissionProof = receipt.registryAdmissionProof,
 } = {}) {
-  return {
+  const payload = {
     receiptVersion,
     taskId: receipt.taskId,
     tenantId: receipt.tenantId,
@@ -15,8 +15,9 @@ export function registryTerminalReceiptPayload(receipt, {
     taskDigest: receipt.taskDigest,
     grantDigest: receipt.grantDigest,
     completionReview: receipt.completionReview,
-    registryAdmissionProof,
   };
+  if (receiptVersion === 3) payload.registryAdmissionProof = registryAdmissionProof;
+  return payload;
 }
 
 export async function recomputeRegistryTerminalReceiptDigest(receipt, sha256Canonical) {

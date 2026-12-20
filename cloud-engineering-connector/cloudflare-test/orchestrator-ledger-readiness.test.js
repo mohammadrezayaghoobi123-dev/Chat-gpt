@@ -310,3 +310,27 @@ describe("OrchestratorLedger terminal task receipts", () => {
     })).resolves.toMatchObject({ found: false, valid: false, terminal: false });
   });
 });
+
+
+it("fails closed when v21-v24 migration IDs belong to the incompatible Executor lineage", async () => {
+  const ledger = ledgerFor("readiness-incompatible-executor-migration-lineage");
+  await runInDurableObject(ledger, async instance => {
+    const sql = instance.ctx.storage.sql;
+    const incompatibleDescriptions = new Map([
+      [21, "Persist monotonic Platform Admission key trust state and immutable signer keyset version in every new Admission Receipt"],
+      [22, "Bind Task immutable fields to the original admitted Task snapshot; legacy receipts without snapshots fail closed"],
+      [23, "Persist the bounded Task agentRound independently and fail closed on Task/index divergence"],
+      [24, "Purge stale Claim Candidates outside state, assignment, and Lease eligibility"],
+    ]);
+
+    for (const [version, description] of incompatibleDescriptions) {
+      sql.exec(
+        "UPDATE orchestrator_schema_migrations SET description = ? WHERE version = ?",
+        description,
+        version,
+      );
+    }
+
+    expect(() => instance.ensureSchema()).toThrow(/ORCHESTRATOR_SCHEMA_LINEAGE_MISMATCH/);
+  });
+});

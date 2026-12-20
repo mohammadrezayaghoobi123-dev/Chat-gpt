@@ -861,6 +861,28 @@ export class OrchestratorLedger extends DurableObject {
           description TEXT NOT NULL
         )
       `);
+      // Migration version numbers are local to a schema lineage. Reject known
+      // PR #603 Executor-lineage descriptions before any later migration can
+      // treat the shared v21-v24 numbers as already applied.
+      const expectedMigrationLineage = new Map([
+        [21, "Add partial tenant/project/expiry index for bounded expired-Lease reconciliation"],
+        [22, "Persist immutable Task/commit/evidence-bound completion review requests"],
+        [23, "Add isolated completion Reviewer Lease state"],
+        [24, "Persist immutable signed completion review receipts"],
+      ]);
+      const existingLineageRows = sql.exec(
+        "SELECT version, description FROM orchestrator_schema_migrations WHERE version IN (21, 22, 23, 24)",
+      ).toArray();
+      for (const row of existingLineageRows) {
+        const expectedDescription = expectedMigrationLineage.get(row.version);
+        if (expectedDescription !== undefined && row.description !== expectedDescription) {
+          throw fail(
+            "ORCHESTRATOR_SCHEMA_LINEAGE_MISMATCH: incompatible migration description at version " + row.version,
+            "ORCHESTRATOR_SCHEMA_LINEAGE_MISMATCH",
+          );
+        }
+      }
+
       const applied = sql.exec(
         "SELECT version FROM orchestrator_schema_migrations WHERE version = 8",
       ).toArray()[0];

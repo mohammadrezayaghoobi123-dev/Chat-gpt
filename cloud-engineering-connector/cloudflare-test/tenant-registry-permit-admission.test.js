@@ -169,10 +169,27 @@ let reservationSignerPromise;
 async function getReservationSigner() {
   reservationSignerPromise ??= crypto.subtle.generateKey(
     { name: "Ed25519" }, true, ["sign", "verify"],
-  ).then(async pair => ({
-    privateJwk: await crypto.subtle.exportKey("jwk", pair.privateKey),
-    publicJwk: await crypto.subtle.exportKey("jwk", pair.publicKey),
-  }));
+  ).then(async pair => {
+    const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+    const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+    return {
+      privateJwk: {
+        crv: privateJwk.crv,
+        d: privateJwk.d,
+        ext: true,
+        key_ops: ["sign"],
+        kty: privateJwk.kty,
+        x: privateJwk.x,
+      },
+      publicJwk: {
+        crv: publicJwk.crv,
+        ext: true,
+        key_ops: ["verify"],
+        kty: publicJwk.kty,
+        x: publicJwk.x,
+      },
+    };
+  });
   return reservationSignerPromise;
 }
 

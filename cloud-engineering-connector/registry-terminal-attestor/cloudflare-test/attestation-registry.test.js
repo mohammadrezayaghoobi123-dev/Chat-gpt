@@ -319,6 +319,11 @@ describe("RegistryTerminalAttestationRegistry", () => {
       assertion: null,
       assertionDigest: null,
     });
+    const events = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
+      "SELECT event_type FROM registry_terminal_attestor_events WHERE operation_id=? ORDER BY event_type",
+      scopedOperationId,
+    ).toArray());
+    expect(events.map(event => event.event_type)).toEqual(["RESERVED"]);
   });
 
   it("rejects deletion and replacement of append-only issuance evidence", async () => {

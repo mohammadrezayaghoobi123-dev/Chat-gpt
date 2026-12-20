@@ -243,6 +243,46 @@ describe("RegistryTerminalAttestationRegistry", () => {
   });
 
 
+  it("accepts committing an issuance immediately before its expiry", async () => {
+    const scopedOperationId = "op-" + "4".repeat(64);
+    const stub = getStub(scopedOperationId);
+    const nowMs = Date.now();
+    const reserved = await stub.reserveIssuance({
+      operationId: scopedOperationId,
+      evidenceDigest,
+      nowMs,
+      ttlSeconds: 900,
+    });
+    const assertion = assertionFor(reserved.jti);
+    const assertionDigest = await sha256Canonical({ assertion });
+    const committed = await stub.commitIssuance({
+      operationId: scopedOperationId,
+      evidenceDigest,
+      generation: reserved.generation,
+      jti: reserved.jti,
+      issuedAt: reserved.issuedAt,
+      expiresAt: reserved.expiresAt,
+      assertion,
+      assertionDigest,
+      nowMs: reserved.expiresAt - 1,
+    });
+    expect(committed).toMatchObject({
+      found: true,
+      existing: false,
+      assertion,
+      assertionDigest,
+      generation: reserved.generation,
+      jti: reserved.jti,
+    });
+    expect(await stub.getIssuance({ operationId: scopedOperationId })).toMatchObject({
+      found: true,
+      assertion,
+      assertionDigest,
+      generation: reserved.generation,
+      jti: reserved.jti,
+    });
+  });
+
   it("rejects committing an issuance at or after its expiry", async () => {
     const scopedOperationId = "op-" + "5".repeat(64);
     const stub = getStub(scopedOperationId);

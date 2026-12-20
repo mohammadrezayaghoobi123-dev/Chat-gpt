@@ -205,7 +205,7 @@ async function verifyRegistryTerminalAttestation(
         !publicKeys || !keyStatus ||
         !expected || typeof expected !== "object" || Array.isArray(expected) ||
         Object.getPrototypeOf(expected) !== Object.prototype ||
-        Object.keys(expected).length !== 12 ||
+        Object.keys(expected).length !== 13 ||
         !Number.isSafeInteger(nowMs) || nowMs < 1) return null;
 
     const keyIds = Object.keys(publicKeys).sort();

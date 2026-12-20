@@ -66,3 +66,11 @@ Workspace branch: `integration/registry-historical-proof-terminal-v2-20261220`
 - RED observed: commit `a7e4ddb25ea275c240bd057134a6d20a6cda7bf5`, CI run `50692563022`, focused `test:registry-evidence-gateway`: 5/5 failed with the expected missing-route behavior (404 instead of 200/401/403/400/409). No setup or syntax error.
 - Gateway implementation started on the same PR branch. Exact-head GREEN is pending; do not mark Task 2 complete until the focused and full checks pass.
 
+### Task 2 — Evidence Gateway and Attestor HTTPS boundary
+
+- Gateway focused GREEN: commit `da32b195a44cd2ba1546b583294c4e45b5774b80`, CI run `50692923251`; `cloudflare-test/registry-evidence-gateway.test.js` reported 5/5 passing. The overall run was subsequently cancelled while the final Attestor registry suite was running because a newer commit superseded it; this is focused-test evidence only, not full CI success.
+- Attestor Gateway RED: commit `c58253d71db1329d9a1c70355b49ab6a84454836`, CI run `50693029003`; the new no-source-DO test failed as expected with 503 instead of 200 because the Worker still required local Ledger/Directory bindings.
+- Reworked the Attestor to fetch the exact HTTPS Evidence Gateway URL using the source-account Access Service Token, manual redirect handling, a 10-second timeout, bounded 1 MB JSON parsing, strict response keys, and independent validation of Ledger v3 proof, Directory acceptance, and historical Reservation.
+- Removed source-account Ledger and Directory Durable Object bindings from the separate Attestor Worker Wrangler config. Only the Attestor's own issuance registry remains bound.
+- Exact-head verification after the rework is pending on current PR HEAD; Task 2 remains incomplete until focused Worker tests, the issuance-registry tests without unhandled errors, full connector tests, syntax/Wrangler checks, and exact-head CI pass.
+

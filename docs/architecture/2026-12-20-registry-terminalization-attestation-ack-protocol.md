@@ -325,3 +325,34 @@ for the current PR #760 HEAD. The PR #760 exact-HEAD CI and secret-scan status
 must be fetched again before this protocol revision is treated as validated.
 G0/G1 remain unestablished; no G2-G5 implementation is authorized by this
 documentation update.
+
+
+## 11.6 Direct repository-tree evidence for the independent security plane (2026-12-20)
+
+A fresh read of `master-brain-security-engine/main` was performed after the
+PR #766 protocol reconciliation:
+
+- Recursive Git tree SHA: `1a4efaf72683c1b3309030e663d79cf22d50a1e8`.
+- The complete tree response reported `truncated: false`.
+- The tree contains exactly one path: `README.md`.
+- README blob SHA: `09e0a249a780ed7d53c47b128063734b048523ff`.
+- The README states **Repository bootstrap only** and explicitly says scanner
+  code, workflow dispatch, Sigstore signing, and target-object intake are not
+  implemented.
+
+This is positive evidence about the exact inspected default-branch tree; it
+does not prove that no external service or unlinked authority exists. No such
+external authority was supplied or independently pinned in this audit.
+
+**Engineering disposition:** the repository currently cannot serve as an
+operational independent Terminal Attestor, Artifact Verifier, or signed
+evidence issuer. Do not treat its name, README security-boundary statements,
+or repository isolation as runtime proof. Do not add a private signing key or
+pretend a local Ledger signature is independent. G0/G1 remain
+**UNKNOWN / NOT ESTABLISHED** until an actual separately administered
+authority, immutable issuer identity, key custody and recovery, policy and
+revocation path, verifier runtime, and independently checkable signed
+receipts are evidenced.
+
+This audit changes documentation only. It adds no runtime code, workflow,
+secret, key, storage resource, binding, migration, or deployment setting.

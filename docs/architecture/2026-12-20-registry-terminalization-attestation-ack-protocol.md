@@ -1,0 +1,203 @@
+# Registry-bound Task Terminalization, Directory ACK, and Scope Release Protocol
+
+**Status:** design contract only; not implemented  
+**Baseline:** Chat-gpt PR #760 head `afbeb0f05aa9331dbe5128318ace85ce8b358561`  
+**Scope:** OrchestratorLedger, TenantDirectory, TenantRegistry  
+**Safety:** no merge, deploy, production mutation, or main-branch change is authorized by this document.
+
+## 0. Cross-repository authority inventory (2026-12-20)
+
+This inventory is deliberately bounded to the inspected default-branch artifacts. It does not claim that uninspected private services or external key-management systems do not exist; absent evidence is recorded as **UNKNOWN / NOT ESTABLISHED**, not as proof of non-existence.
+
+| Candidate repository / evidence | Observed state | Terminalization implication |
+|---|---|---|
+| `mohammadrezayaghoobi123-dev/master-brain-security-engine`, current `main` tree and README | The repository tree contains only `README.md`. README describes bootstrap-only status; scanner code, workflow dispatch, Sigstore signing, and target-object intake are not implemented. README points to `Master_Brain/docs/specs/2026-12-09-trusted-security-gate-a-b-design.md` as the approved design, but that exact path is absent from the inspected `Master_Brain/main` tree. | It is not currently an operational Terminal Attestor or Artifact Verifier, and the referenced governing design document is not available at the stated path. |
+| `mohammadrezayaghoobi123-dev/gitleaks-controller-lab`, `docs/evidence/2026-12-08-workflow-dispatch-proof.md` | Demonstrates a narrow lab workflow-dispatch/reconciliation experiment. The evidence explicitly excludes App Check creation, publisher authenticity, and end-to-end security-gate readiness. | It is lab evidence only; it does not supply independent signing, terminal attestation, or artifact verification. |
+| `mohammadrezayaghoobi123-dev/Master_Brain`, `docs/PRODUCTION_READINESS_EVIDENCE_AUDIT.md` | Historical audit dated 2026-12-01, audited revision `68d59c046c8fb5e6084fdc415ebc52de413d7581`, decision NOT APPROVED. It records production readiness as incomplete and distinguishes UNKNOWN from PASS. | Useful historical evidence discipline, but not a live Terminal Attestor or Artifact Verifier implementation. |
+
+**Result:** On the inspected repository evidence, neither an independently operated Terminal Attestor nor an operational Artifact Verifier has been established. This is a blocking prerequisite for G0/G1. Do not synthesize either authority inside OrchestratorLedger, TenantDirectory, TenantRegistry, or the existing lab controller.
+
+The evidence inventory must be refreshed when either service is implemented or an external authority is formally connected. A later implementation must provide immutable issuer identity, independently controlled key custody, verifiable policy/rotation/revocation evidence, signed artifact receipts, and hostile cross-repository conformance tests before the relevant gate can move from UNKNOWN to PASS.
+
+### 0.1 Rejected Ledger-owned terminal-receipt experiment (2026-12-20)
+
+A later branch experiment was found in the former PR #760 head `b1c25131d5c1c7ad0ef3917a07943a93cd19cd86` and its merged history. It introduced `identity/orchestrator-registry-terminal-receipt.js` with `iss = orchestrator-ledger`, a Ledger-owned private signing-key binding `ORCHESTRATOR_LEDGER_REGISTRY_TERMINAL_PRIVATE_JWK`, a Ledger issuance API, a TenantRegistry verifier, and a TenantDirectory schema-v19 terminal-ACK receipt path. This makes Ledger the signer of its own terminal conclusion; it is **not** an independent Terminal Attestor and is rejected by the trust boundary in this protocol.
+
+The same experimental head failed Cloud Engineering Connector CI run `50606567916`: 470/513 tests passed and 43 failed. The log included migration/integrity failures such as a trigger referencing `tenant_directory_registry_admission_reservations` before the table existed and a trigger referencing a missing `NEW.request_digest` column. The failure is historical evidence for that now-reverted tree, not a result for the current baseline.
+
+The active PR #760 branch tree was restored by rollback commit `afbeb0f05aa9331dbe5128318ace85ce8b358561` to the historical-proof-only line (`8599ecdc4cfcf903b4284cccbf10eee99298d1a4`) with one additional test-fixture correction. The rollback is non-destructive: the experimental commits remain reachable in Git history, but the active tree no longer contains the Ledger terminal signer, its implementation plan, or the Directory terminal-ACK implementation. CI for the rollback head is queued and remains **UNKNOWN** until it completes.
+
+---
+
+## 0.2 Related MBREG1 architecture evidence and Decision Register gap
+
+The missing 2026-12-09 A/B security-gate design was not found in `Master_Brain/main` or the inspected security branches. The following related artifacts exist, but all remain draft/unmerged and must not be treated as approved Production authority:
+
+- Master_Brain PR #42, head `da28ce05ee2982017edb9775b917d2cca2c7537f`: Trust Bundle authority-isolation ADR. It conditionally prefers a separately administered Trust Bundle Authority and Trust Bundle Version-Floor Witness; it explicitly selects no provider and proves no operational independence.
+- PR #31, head `2b4775ef14530eabce39664913717f1672be5344`: provider-neutral MBREG1 witness transaction/recovery state machine; provider, account, topology, recovery authority, key custody and operational SLO remain non-decisions.
+- PR #41, head `6241741f91c2f1e4f8c223023acab7e245295e0c`: Trust Bundle R1 schema/contract and 36 declarative vectors, marked SPECIFIED_NOT_EXECUTED.
+- PR #43, head `fd0d4519e71c19f04a25be52700db9ae94a8acf5`: TBFW contract and 20 declarative vectors, also SPECIFIED_NOT_EXECUTED.
+- PR #47, head `951123befdead6634189c47417965adf88344a6d`: TLA+ model. Exact-head TLC run `49545009012` passed five bounded safety configurations, three conditional-liveness properties and a root-activation reachability probe. Exact-head Runtime Build and Contract CI `49562183014` passed PostgreSQL integration, dependency audit, Compose validation, container build and smoke; Root CI `49562183060` passed the repository checks. This is bounded model/CI evidence, not proof of provider durability or real-world trust independence.
+- PR #53, head `5061ff8be3cab647da24af261e0aabfb616d5f28`: a follow-on recovery-invariant correction, still Draft/unmerged.
+
+The current `Master_Brain/main` `docs/DECISIONS.md` blob `bf1771fb23aa62eb61159ec79dad22d8aa7f064b` contains only DEC-001 (documentation monorepo) and DEC-002 (no secrets in repo). It contains no accepted MBREG1 decision approving TBA/TBFW authority separation, provider/administrative independence, witness operations, key custody, recovery authority, or production activation. Decision templates exist, but no matching accepted decision record was found in the inspected tree.
+
+**Disposition:** these PRs are design candidates and evidence artifacts, not the missing approved A/B design or an authoritative security Decision Register. Do not infer approval from a successful TLC run or green documentation CI. A canonical decision owner, accepted ADR/decision record, and exact cross-repository source pins are still required before implementation gates can be authorized.
+
+## 1. Problem statement
+
+PR #760 establishes historical Registry-admission proof transport: TenantDirectory verifies the immutable reservation and Ledger exposes the verified historical proof through `getHistoricalRegistryAdmissionProof`. The Task-level `getTerminalTaskReceipt` remains v2 and does not embed Registry authorization proof. This does not complete the Registry operation.
+
+The current code deliberately blocks Registry-bound Tasks from becoming terminal through ordinary worker transitions and ordinary completion-review submission with `REGISTRY_TERMINALIZATION_NOT_READY`. The current Ledger receipt is reconstructed from mutable Task/Admission/Review rows; it is not an immutable, independently attested terminal receipt.
+
+TenantDirectory's Registry schema also deliberately fences a reserved Outbox from all updates. Its schema comment says that a later signed Registry terminal receipt / Directory ACK migration must define the only exit. The current `getRegistryOperationReceipt` reports the acceptance state and returns `terminal: false`; it does not persist a terminal ACK. TenantRegistry's resolution path already requires a valid Ledger terminal receipt, a terminal Directory receipt whose `sourceLedgerReceiptDigest` matches, and Outbox state `ACKNOWLEDGED` before it writes its resolution receipt and releases its own Scope Lock.
+
+Therefore, the remaining work is a three-DO protocol, not a local status-field update.
+
+## 2. Trust boundaries (non-negotiable)
+
+1. **Independent Terminal Attestor:** a separately operated authority must validate the completion evidence and issue a signed, short-lived, one-use Terminal Attestation. It must not be the OrchestratorLedger code path signing its own conclusion.
+2. **Distinct keys and policies:** Terminal Attestor signing keys, Registry reservation signing keys, Directory permit keys, and worker assertion keys are separate trust domains. Do not reuse `LEDGER_WORKER_ASSERTION_KEYS`, `TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_*`, OAuth metadata, or caller-supplied key sets as the Terminal Attestor trust anchor.
+3. **Key custody is a prerequisite:** issuer identity, asymmetric key custody, active/verify-only policy, monotonic policy revision, rotation, revocation, recovery, and audit ownership must be specified and operationally provisioned before positive-path code can be enabled. If these are absent, terminalization remains unavailable.
+4. **Review is evidence, not the attestation:** a completion-review receipt and reviewer assertion are inputs to the Attestor's decision. A review vote alone must not release a Registry reservation or Scope Lock.
+5. **Artifact verification is separate:** a worker-provided digest is not an Artifact Verifier receipt. The Attestor must require a verifiable artifact/evidence result from the designated verifier authority; if that authority is absent, fail closed.
+6. **No caller authority:** tenant, project, operation, admission, attempt, outbox, claim generation, or key identity must never be trusted solely because a caller supplied it.
+
+## 3. Canonical Terminal Attestation contract
+
+The signed assertion must have a versioned canonical payload with exact-key validation and Ed25519 verification. At minimum it binds:
+
+- issuer, audience, subject, purpose, version, key ID, JTI, issued-at, expiry;
+- environment and stable tenant/project/task identifiers;
+- Task terminal state and exact Task version before/after;
+- Registry operation ID, operation digest, admission ID/JTI, outbox ID, attempt number;
+- claim request ID, claim principal, claim generation, claim assertion JTI, claim lease boundary;
+- Registry linkage digest and reservation assertion digest/JTI/key ID;
+- completion-review receipt ID and digest, review outcome, reviewer identity/JTI/key ID;
+- Artifact Verifier receipt ID and digest plus execution evidence digest;
+- policy version and evidence-set digest.
+
+Requirements:
+- Maximum lifetime is **120 seconds** (`exp - iat <= 120`); the verifier permits at most **5 seconds** of clock skew for `iat` and `exp`. Ledger must consume the JTI no earlier than `iat - 5` and no later than `exp + 5`. These values are protocol constants, not caller inputs; changing them requires a versioned policy revision and conformance tests.
+- After Ledger consumes the attestation within that window, downstream Directory/Registry phases treat it as durable evidence, not as a live bearer token: they verify its signature and immutable historical key-policy status at `iat`, and require the Ledger receipt to bind the same JTI, digest, and `consumedAt`. They must not reject a valid saga retry solely because wall-clock time has passed `exp`.
+- JTI is globally unique within the attestor issuer and consumed once.
+- Signature verification uses a configured trusted key set and monotonic key policy; missing, stale, revoked, ambiguous, or caller-controlled policy fails closed.
+- The verifier rejects unknown/missing fields, duplicate or non-canonical JSON encodings, wrong issuer/audience/purpose, cross-environment replay, mismatched Registry linkage, stale Task version, and any evidence substitution.
+- The assertion contains no bearer secrets or private key material.
+
+## 4. Required state machine
+
+### Phase A — Prepare and attest
+
+1. Ledger constructs a read-only terminalization candidate from the current Task, execution Lease, admission receipt, completion-review receipt, artifact verification receipt, and PR #760 historical Registry proof.
+2. The independent Attestor independently validates those evidence references and their bindings. It returns a signed one-use Terminal Attestation or a typed rejection. It does not mutate Ledger, Directory, or Registry.
+3. Missing evidence, unsupported/unknown review outcome, provisional completion without explicit policy authorization, invalid artifact proof, stale Lease, or any mismatch yields no attestation.
+
+### Phase B — Ledger terminal commit
+
+1. A dedicated Ledger terminalization method verifies the Attestor signature against Ledger-configured trust anchors and checks every claim against the current durable rows.
+2. In one Ledger SQLite transaction it rechecks the Task version, Lease owner/generation/expiry, Registry claim attempt, immutable linkage digest, completion-review receipt, artifact receipt, and unconsumed attestation JTI.
+3. The same transaction consumes the attestation JTI, writes immutable Terminal Receipt v4 (including the Registry proof, attestation digest, and `consumedAt`), appends the terminalization event/outbox item, transitions the Task **only from `REVIEW_PENDING` to `COMPLETED`** (the exact transition in `orchestrator-core.js` `LEGAL_TRANSITIONS`, guarded by the attested independent-review outcome), and invalidates the execution Lease. `FAILED` and `CANCELLED` are terminal enum values but are not successful Registry completion and must never authorize this ACK/resolution path; they require a separate, explicitly designed failure/cancellation recovery protocol.
+4. Any failed precondition rolls back all Ledger mutations. No partial Task-terminal / Lease-live or receipt-without-outbox state is allowed.
+5. The terminal receipt is idempotent by a stable terminalization request ID and exact canonical digest. Replays return the original receipt only when all identity and digest bindings match.
+
+### Phase C — TenantDirectory ACK
+
+1. The Directory ACK method is tenant-namespace bound and accepts the Ledger Terminal Receipt plus its signed Terminal Attestation; it does not accept a caller assertion that the Task is complete.
+2. It independently verifies the attestation, the Ledger receipt digest, the historical Registry reservation, the exact claim/attempt/outbox tuple, and the still-held Registry reservation.
+3. In one Directory SQLite transaction it inserts the immutable ACK receipt and aggregate event revision 2, transitions only the reserved Outbox from `LEASED` to `ACKNOWLEDGED`, then appends one immutable Scope Lock release marker. The existing Scope Lock row is never updated or deleted. The marker is accepted only when a same-transaction ACK receipt, matching terminal event revision 2, and `ACKNOWLEDGED` Outbox row all bind the exact lock/tenant/project/operation/admission/attempt/outbox tuple and `sourceLedgerReceiptDigest`.
+4. The ACK receipt records `sourceLedgerReceiptDigest`, attestation JTI/digest, reservation digest, operation/attempt/outbox identity, event ID/revision, and timestamp.
+5. The ACK is idempotent for the same exact receipt digest. A different receipt, attempt, attestation, or digest is a conflict and must not mutate state.
+6. The current blanket `tenant_directory_registry_admission_reservations_outbox_fence` must be replaced only by a narrowly constrained guard that permits this one attested ACK transition. All other updates remain rejected.
+7. The current no-update/no-delete Scope Lock triggers remain intact. The release marker is the sole logical release signal; its `BEFORE INSERT` guard must require the existing lock row, the same-transaction immutable ACK receipt, the matching aggregate terminal event at revision 2, and the reserved Outbox already transitioned to `ACKNOWLEDGED`, with exact tuple and digest equality. Add no-update, no-delete, and no-replace triggers to the marker table. APIs report the lock as released only when this marker exists and validates; the original lock row remains as immutable history.
+
+### Phase D — TenantRegistry resolution
+
+1. TenantRegistry reads the immutable Ledger Terminal Receipt and the Directory ACK receipt.
+2. It validates that the Directory ACK's `sourceLedgerReceiptDigest` equals the Ledger receipt digest, and that both bind the same tenant/project/task/operation/admission/attempt/outbox/linkage digest and attestation.
+3. In one TenantRegistry SQLite transaction it rechecks the permit root and Scope Lock owner, appends the authoritative `tenant.permit.admission.resolved` event and resolution receipt, then releases only the matching TenantRegistry Scope Lock.
+4. Duplicate resolution is a read-only replay of the exact prior resolution. A conflicting receipt or unlocked scope without an authoritative resolution is corruption/operator-hold, never an invitation to accept a new operation.
+
+## 5. Cross-DO consistency model
+
+Cloudflare Durable Objects do not provide one ACID transaction spanning Ledger, Directory, and Registry. The protocol is therefore a durable, idempotent saga with strict local transactions and monotonic evidence:
+
+- Ledger terminal commit is the first durable boundary.
+- Directory ACK is the second durable boundary.
+- TenantRegistry resolution is the third durable boundary.
+- Each boundary stores immutable evidence before the next boundary can advance.
+- Retries may advance an incomplete saga but may not roll back or rewrite an earlier receipt.
+- A crash between phases leaves the Scope Lock held and the system in a recoverable pending state.
+- Reconciliation reads all three authoritative stores and either resumes the exact same digest-bound transition or places the operation in operator hold.
+- Timeouts and missing DO bindings are UNKNOWN/pending, not success and not permission to release a lock.
+
+## 6. Required migration and database invariants
+
+### TenantDirectory
+- Add append-only terminal ACK receipt storage and aggregate event revision 2.
+- Replace the blanket reserved-Outbox update fence with a guard allowing only the exact attested `LEASED -> ACKNOWLEDGED` transition after matching ACK evidence exists in the same transaction.
+- Preserve the immutable reservation and claim history.
+- Add an append-only `tenant_directory_registry_scope_lock_release_markers` table. Each marker binds one existing lock ID, ACK receipt ID/digest, terminal event ID/revision 2, Ledger receipt digest, attestation JTI/digest, and the full tenant/project/operation/admission/attempt/outbox tuple. Enforce one marker per lock and immutable no-update/no-delete/no-replace triggers. A `BEFORE INSERT` guard must prove the matching ACK receipt, revision-2 terminal event, `ACKNOWLEDGED` Outbox, and existing lock row are all present in the same SQLite transaction. Preserve the existing Scope Lock table's no-update/no-delete guards; never physically delete the lock row.
+- Upgrade `getRegistryOperationReceipt` (or add a distinct terminal receipt API) to validate both acceptance revision 1 and terminal ACK revision 2, including actor, request digest, source Ledger receipt digest, reservation, outbox and lock-release evidence.
+- Existing reserved rows without sufficient historical evidence remain held; never auto-ACK or auto-release them.
+
+### OrchestratorLedger
+- Add a dedicated terminalization transaction; do not reopen generic worker or reviewer transition paths.
+- Add immutable attestation consumption and terminal receipt/outbox storage with unique JTI and request constraints.
+- Ensure all Task, Lease, receipt, outbox and JTI mutations are one local transaction.
+- Preserve v2 non-Registry receipts and v3 historical Registry receipts; version the new independently attested terminal receipt explicitly.
+- Keep Registry-bound terminal transitions blocked until all trust anchors and receipt validators are operational.
+
+### TenantRegistry
+- Retain the existing independent Ledger receipt and Directory ACK checks.
+- Bind the new attestation digest/JTI and Directory ACK receipt identity into the final resolution record.
+- Release only the matching Registry Scope Lock after both upstream receipts validate.
+- Maintain its existing release guard requiring the authoritative completion receipt.
+
+## 7. Hostile test matrix (required before positive enablement)
+
+1. Valid end-to-end attestation → Ledger terminal commit → Directory ACK → TenantRegistry resolution.
+2. Cross-tenant, cross-project, cross-task, cross-environment, operation, attempt, outbox, admission and claim-generation substitutions.
+3. Missing, expired, future-issued, malformed, non-canonical, wrong-audience, wrong-issuer and wrong-purpose attestation.
+4. Unknown, revoked, verify-only-expired, rotated, stale-policy and substituted signing keys.
+5. Duplicate JTI, duplicate terminalization request, duplicate ACK and duplicate Registry resolution.
+6. Concurrent terminalization attempts with the same and different attestations.
+7. Task version race, Lease expiry/race, Lease-generation mismatch, membership revocation and stale claim.
+8. Reviewer receipt absent, unsupported, disputed, unknown, or provisional without explicit policy authorization.
+9. Artifact Verifier absent, invalid, stale, substituted or unavailable.
+10. Directory Outbox mutation to UNKNOWN/OPERATOR_HOLD/READY after reservation; all must fail except the one authorized ACK.
+11. Directory Scope Lock release-marker insertion before ACK, with a mismatched ACK/tuple/digest, or without the matching revision-2 event and `ACKNOWLEDGED` Outbox must fail. Only one exact marker after the valid ACK transaction may succeed; the original lock row must remain unchanged and undeleted.
+12. TenantRegistry Scope Lock release without both receipts, with mismatched source Ledger digest, or after a concurrent lock-owner change.
+13. Crash injection after each durable phase; retries must converge to the same receipt digests without duplicate events or early release.
+14. No mutation on every rejection: compare Task/version, Lease, attestation JTI, receipt, outbox, Directory events, ACK receipt and both Scope Locks.
+15. Legacy reserved rows and legacy non-Registry receipts retain their prior safe behavior.
+
+## 8. Acceptance gates
+
+- **G0 — Authority exists:** independently operated Terminal Attestor, documented issuer, key custody, key policy and recovery.
+- **G1 — Evidence exists:** independently verifiable Artifact Verifier receipts and completion-review provenance.
+- **G2 — Ledger atomicity:** exact-SHA tests prove receipt/JTI/outbox/Task/Lease transaction rollback and replay safety.
+- **G3 — Directory ACK:** exact-SHA tests prove reserved Outbox transition, append-only ACK, and guarded lock release.
+- **G4 — Registry resolution:** exact-SHA tests prove two-receipt validation and atomic Registry lock release.
+- **G5 — Cross-DO saga:** real Miniflare DO integration plus crash/concurrency/replay tests prove convergence.
+- **G6 — Operational readiness:** staging post-deploy smoke, key custody/rotation/revocation drills, backup/recovery and observability evidence.
+
+Until G0–G5 pass, Registry-bound Task terminalization remains blocked. Until G6 passes, no Production readiness claim is allowed.
+
+## 9. Explicit non-goals
+
+- No shared secret across services.
+- No caller-controlled public keys, policy revisions, tenant identity or evidence digests.
+- No direct SQL state mutation that bypasses DO methods and guards.
+- No automatic release on lease expiry, timeout, missing evidence or unavailable service.
+- No implicit success from a green unit-test suite.
+- No merge, deploy, production migration, or main-branch mutation in this phase.
+
+## 10. Current baseline facts
+
+- PR #760 adds historical Registry reservation verification and binds it into Ledger receipt v3.
+- Registry-bound Task terminal transitions remain explicitly blocked with `REGISTRY_TERMINALIZATION_NOT_READY`.
+- TenantDirectory's reserved Outbox is fenced from updates; its schema comment reserves the only exit for a later signed terminal receipt / ACK migration.
+- TenantDirectory's Registry scope-lock table currently has no-update and no-delete guards.
+- TenantRegistry already refuses resolution until it sees a valid terminal Ledger receipt and a matching terminal Directory receipt with `outboxState === "ACKNOWLEDGED"`.
+- These facts are the reason the next implementation must be a dedicated, separately gated protocol rather than an extension of a generic worker transition.

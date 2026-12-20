@@ -131,6 +131,15 @@ function loadPermitAdmissionResolution(sql, root, scope) {
     result = null;
   }
 
+  // A v2 resolution receipt proves historical reservation provenance only.
+  // It predates an independently verifiable Directory Terminal ACK and therefore
+  // must never authorize replay or scope-release.
+  if (result?.resolutionEvidenceVersion === 2) {
+    throw Object.assign(new Error("Tenant Registry v2 permit resolution lacks an independent Directory Terminal ACK."), {
+      code: "TENANT_REGISTRY_STATE_CORRUPT",
+    });
+  }
+
   // A v1 resolution receipt has no durable Directory reservation proof.
   // It cannot authorize replay or scope-release under the v2 evidence contract.
   // Fail closed without rewriting the immutable historical receipt or event.
@@ -250,6 +259,11 @@ function loadCommittedPermitAdmissionResolutionSync(sql, root, scope, expected) 
     result = JSON.parse(receipt?.result_json ?? "");
   } catch {
     result = null;
+  }
+  if (result?.resolutionEvidenceVersion === 2) {
+    throw Object.assign(new Error("Tenant Registry v2 committed resolution lacks an independent Directory Terminal ACK."), {
+      code: "TENANT_REGISTRY_STATE_CORRUPT",
+    });
   }
   const event = events.length === 1 ? events[0] : null;
   if (!receipt || !event ||
@@ -1905,6 +1919,18 @@ export class TenantRegistry extends DurableObject {
         outboxState: directoryReceipt.outboxState,
       };
     }
+
+    // Legacy terminal/outbox flags are not a distinct, verifiable Directory Terminal ACK.
+    // The ACK issuer, durable receipt, and verifier contract are not implemented yet.
+    // Keep the exact Scope Lock until that proof boundary exists.
+    return {
+      resolved: false,
+      replayed: false,
+      operatorHold: true,
+      reason: "DIRECTORY_TERMINAL_ACK_UNIMPLEMENTED",
+      operationState: directoryReceipt.operationState,
+      outboxState: directoryReceipt.outboxState,
+    };
 
     // Historical reservation proof is admission provenance, not terminal evidence.
     // Require it as an additional immutable linkage check without weakening the

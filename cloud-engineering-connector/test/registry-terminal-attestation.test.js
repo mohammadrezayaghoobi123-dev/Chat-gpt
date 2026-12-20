@@ -126,3 +126,31 @@ test("rejects Task-like non-COMPLETED terminal states and malformed JWKs", async
     error => error.code === "REGISTRY_TERMINAL_ATTESTATION_KEY_INVALID",
   );
 });
+
+test("computes a separate canonical digest for the Directory acceptance receipt", async () => {
+  const { registryTerminalDirectoryAcceptanceDigest } = await import("../identity/registry-terminal-attestation.js");
+  const { sha256Canonical } = await import("../orchestrator-protocol.js");
+  assert.equal(typeof registryTerminalDirectoryAcceptanceDigest, "function");
+  const receipt = {
+    acceptanceId: "directory-acceptance-001",
+    attemptNumber: 1,
+    environment: "staging",
+    eventId: "directory-acceptance-event-001",
+    eventRevision: 1,
+    operationId: "op-" + "a".repeat(64),
+    operationState: "ACCEPTED",
+    outboxId: "directory-outbox-001",
+    outboxState: "LEASED",
+    projectId: "project-001",
+    requestDigest: "b".repeat(64),
+    taskId: "task-001",
+    tenantId: "tenant-001",
+  };
+  const expected = await sha256Canonical(receipt);
+  assert.equal(await registryTerminalDirectoryAcceptanceDigest(receipt), expected);
+  assert.notEqual(
+    await registryTerminalDirectoryAcceptanceDigest({ ...receipt, outboxState: "ACKNOWLEDGED" }),
+    expected,
+  );
+});
+

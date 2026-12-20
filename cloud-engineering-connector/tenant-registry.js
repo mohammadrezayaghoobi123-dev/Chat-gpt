@@ -1920,18 +1920,6 @@ export class TenantRegistry extends DurableObject {
       };
     }
 
-    // Legacy terminal/outbox flags are not a distinct, verifiable Directory Terminal ACK.
-    // The ACK issuer, durable receipt, and verifier contract are not implemented yet.
-    // Keep the exact Scope Lock until that proof boundary exists.
-    return {
-      resolved: false,
-      replayed: false,
-      operatorHold: true,
-      reason: "DIRECTORY_TERMINAL_ACK_UNIMPLEMENTED",
-      operationState: directoryReceipt.operationState,
-      outboxState: directoryReceipt.outboxState,
-    };
-
     // Historical reservation proof is admission provenance, not terminal evidence.
     // Require it as an additional immutable linkage check without weakening the
     // independent Ledger receipt and Directory terminal-ACK predicates above.
@@ -1985,6 +1973,18 @@ export class TenantRegistry extends DurableObject {
         reason: "DIRECTORY_RESERVATION_PROOF_INVALID",
       };
     }
+
+    // Legacy terminal/outbox flags are not a distinct, verifiable Directory Terminal ACK.
+    // The ACK issuer, durable receipt, and verifier contract are not implemented yet.
+    // Keep the exact Scope Lock until that proof boundary exists.
+    return {
+      resolved: false,
+      replayed: false,
+      operatorHold: true,
+      reason: "DIRECTORY_TERMINAL_ACK_UNIMPLEMENTED",
+      operationState: directoryReceipt.operationState,
+      outboxState: directoryReceipt.outboxState,
+    };
 
     const persistedReservationProof = Object.fromEntries(
       RESERVATION_PROOF_KEYS.map(key => [key, reservationProof[key]]),

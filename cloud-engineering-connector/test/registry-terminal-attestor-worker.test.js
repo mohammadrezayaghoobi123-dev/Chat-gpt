@@ -333,7 +333,21 @@ function makeEnv(evidence, attestorKey, overrides = {}) {
     env: {
       TENANT_REGISTRY_ENVIRONMENT: evidence.scope.environment,
       REGISTRY_TERMINAL_ATTESTOR_HOST: "attestor.example.test",
-      REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENTtest("attests only server-fetched valid Ledger and Directory evidence and returns a verifiable independent assertion", async () => {
+      REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_ID: accessClientId,
+      REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_SECRET: accessClientSecret,
+      REGISTRY_TERMINAL_ATTESTOR_KEY_ID: "terminalA",
+      REGISTRY_TERMINAL_ATTESTOR_PRIVATE_JWK: JSON.stringify(attestorKey.privateJwk),
+      REGISTRY_TERMINAL_ATTESTATIONS: createRegistryNamespace(),
+      REGISTRY_EVIDENCE_GATEWAY_URL: gatewayUrl,
+      CLOUDFLARE_ACCESS_CLIENT_ID: gatewayClientId,
+      CLOUDFLARE_ACCESS_CLIENT_SECRET: gatewayClientSecret,
+      TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS: JSON.stringify(evidence.reservationPublicKeys),
+      TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS: JSON.stringify(evidence.reservationKeyStatus),
+    },
+  };
+}
+
+test("attests only server-fetched valid Ledger and Directory evidence and returns a verifiable independent assertion", async () => {
   const evidence = await makeEvidence();
   const attestorKey = await makeAttestorKey();
   const setup = makeEnv(evidence, attestorKey);

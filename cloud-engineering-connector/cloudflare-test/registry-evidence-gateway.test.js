@@ -165,7 +165,7 @@ describe("Registry Evidence Gateway", () => {
 
   it("rejects extra request fields before reading any evidence", async () => {
     const { env, calls } = makeEnv();
-    const response = await worker.fetch(request({ ...scope, extra: "caller-controlled" }));
+    const response = await worker.fetch(request({ ...scope, extra: "caller-controlled" }), env);
     expect(response.status, await response.clone().text()).toBe(400);
     expect(calls).toHaveLength(0);
   });

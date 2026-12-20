@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { registryTerminalReceiptPayload } from "./registry-terminal-receipt-test-helpers.js";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import * as entrypoint from "../index.js";
@@ -845,21 +846,7 @@ describe("TenantRegistry Ledger terminal receipt contract", () => {
     const fixture = await makeReceiptFixture(3);
     const substituted = { ...fixture.proof, operationId: "op-" + "0".repeat(64) };
     const receipt = { ...fixture.receipt, registryAdmissionProof: substituted };
-    const payload = {
-      receiptVersion: 3,
-      taskId: receipt.taskId,
-      tenantId: receipt.tenantId,
-      projectId: receipt.projectId,
-      state: receipt.state,
-      version: receipt.version,
-      updatedAt: receipt.updatedAt,
-      admissionId: receipt.admissionId,
-      admissionJti: receipt.admissionJti,
-      taskDigest: receipt.taskDigest,
-      grantDigest: receipt.grantDigest,
-      completionReview: receipt.completionReview,
-      registryAdmissionProof: substituted,
-    };
+    const payload = registryTerminalReceiptPayload(receipt);
     receipt.receiptDigest = await sha256Canonical(payload);
     expect(await validateLedgerTerminalReceiptForPermitAdmission(
       receipt, fixture.root, fixture.tenantId, {
@@ -876,21 +863,7 @@ describe("TenantRegistry Ledger terminal receipt contract", () => {
       reservationAssertionDigest: "9".repeat(64),
     };
     const receipt = { ...fixture.receipt, registryAdmissionProof: substituted };
-    const payload = {
-      receiptVersion: 3,
-      taskId: receipt.taskId,
-      tenantId: receipt.tenantId,
-      projectId: receipt.projectId,
-      state: receipt.state,
-      version: receipt.version,
-      updatedAt: receipt.updatedAt,
-      admissionId: receipt.admissionId,
-      admissionJti: receipt.admissionJti,
-      taskDigest: receipt.taskDigest,
-      grantDigest: receipt.grantDigest,
-      completionReview: receipt.completionReview,
-      registryAdmissionProof: substituted,
-    };
+    const payload = registryTerminalReceiptPayload(receipt);
     receipt.receiptDigest = await sha256Canonical(payload);
     expect(await validateLedgerTerminalReceiptForPermitAdmission(
       receipt, fixture.root, fixture.tenantId, {
@@ -925,21 +898,7 @@ describe("TenantRegistry Ledger terminal receipt contract", () => {
     };
     substituted.reservationAssertionDigest = await sha256Text(substituted.reservationAssertion);
     const receipt = { ...fixture.receipt, registryAdmissionProof: substituted };
-    const payload = {
-      receiptVersion: 3,
-      taskId: receipt.taskId,
-      tenantId: receipt.tenantId,
-      projectId: receipt.projectId,
-      state: receipt.state,
-      version: receipt.version,
-      updatedAt: receipt.updatedAt,
-      admissionId: receipt.admissionId,
-      admissionJti: receipt.admissionJti,
-      taskDigest: receipt.taskDigest,
-      grantDigest: receipt.grantDigest,
-      completionReview: receipt.completionReview,
-      registryAdmissionProof: substituted,
-    };
+    const payload = registryTerminalReceiptPayload(receipt);
     receipt.receiptDigest = await sha256Canonical(payload);
     expect(await validateLedgerTerminalReceiptForPermitAdmission(
       receipt, fixture.root, fixture.tenantId, {

@@ -792,6 +792,8 @@ describe("TenantRegistry permit admission fence", () => {
       attemptNumber: 1,
       outboxId: receipt.registryAdmissionProof.outboxId,
       acceptanceId: attestation.directoryAcceptanceEventId,
+      acceptanceEventId: attestation.directoryAcceptanceEventId,
+      directoryAcceptanceDigest: attestation.directoryAcceptanceDigest,
       eventId: attestation.directoryAcceptanceEventId,
       eventRevision: 1,
       sourceLedgerReceiptDigest: null,

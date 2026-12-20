@@ -2,6 +2,21 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
+function rewindRegistryTerminalAckV19(sql) {
+  for (const name of [
+    "tenant_directory_registry_terminal_ack_receipts_no_update",
+    "tenant_directory_registry_terminal_ack_receipts_no_delete",
+    "tenant_directory_registry_terminal_ack_receipts_no_replace",
+    "tenant_directory_registry_terminal_ack_receipts_insert_guard",
+    "tenant_directory_registry_operation_scope_locks_no_delete",
+    "tenant_directory_registry_admission_reservations_outbox_fence",
+  ]) {
+    sql.exec("DROP TRIGGER IF EXISTS " + name);
+  }
+  sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_terminal_ack_receipts");
+  sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=19");
+}
+
 async function directoryFor(tenantId) {
   return env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
 }
@@ -84,6 +99,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_replace");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
       sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
+      rewindRegistryTerminalAckV19(sql);
       sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
       sql.exec(
         "INSERT INTO tenant_directory_registry_operations(" +
@@ -159,7 +175,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     await runInDurableObject(stub, instance => instance.ensureSchema());
 
     const after = await schemaState(stub);
-    expect(after.version).toBe(17);
+    expect(after.version).toBe(19);
     const migrated = await runInDurableObject(stub, instance => ({
       row: instance.ctx.storage.sql.exec(
         "SELECT delivery_state, claim_generation, attempt_count, lease_until, last_error_code " +
@@ -219,6 +235,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_replace");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
       sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
+      rewindRegistryTerminalAckV19(sql);
       sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_outbox_update_guard");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_insert_guard");
@@ -230,6 +247,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_request_digest");
       sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_assertion_jti");
       sql.exec("ALTER TABLE tenant_directory_registry_operation_claim_events DROP COLUMN claim_assertion_jti");
+      rewindRegistryTerminalAckV19(sql);
       sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (15, 16, 17)");
 
       // Seed one historical PR #618 claim event. Its principal and digest are
@@ -345,7 +363,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
 
     await runInDurableObject(stub, instance => instance.ensureSchema());
     const afterFirstBoot = await schemaState(stub);
-    expect(afterFirstBoot.version).toBe(17);
+    expect(afterFirstBoot.version).toBe(19);
     expect(afterFirstBoot.outboxColumns).toEqual(expect.arrayContaining([
       "claim_request_id",
       "claim_request_digest",
@@ -465,6 +483,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_replace");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
       sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
+      rewindRegistryTerminalAckV19(sql);
       sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
       // This hybrid combines PR #618's persisted principal with PR #631's
       // outbox digest/JTI, but has no append-only event table. It matches
@@ -474,6 +493,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_claim_migration_quarantine_no_replace");
       sql.exec("DROP TABLE tenant_directory_registry_claim_migration_quarantine");
       sql.exec("DROP TABLE tenant_directory_registry_operation_claim_events");
+      rewindRegistryTerminalAckV19(sql);
       sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (15, 16, 17)");
     });
 
@@ -509,6 +529,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_replace");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
       sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
+      rewindRegistryTerminalAckV19(sql);
       sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
       // Reconstruct the materially different PR #631 v14 schema contract:
       // request digest and assertion JTI exist on the outbox, while the
@@ -526,6 +547,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("DROP INDEX IF EXISTS tenant_directory_registry_outbox_claim_jti_unique");
       sql.exec("DROP TABLE tenant_directory_registry_operation_claim_events");
       sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_principal");
+      rewindRegistryTerminalAckV19(sql);
       sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (15, 16, 17)");
       sql.exec(
         "CREATE UNIQUE INDEX tenant_directory_registry_outbox_claim_request_unique " +
@@ -713,7 +735,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
     });
     await runInDurableObject(stub, instance => instance.ensureSchema());
     const normalized = await schemaState(stub);
-    expect(normalized.version).toBe(17);
+    expect(normalized.version).toBe(19);
     expect(normalized.outboxColumns).toEqual(expect.arrayContaining([
       "claim_request_id",
       "claim_request_digest",

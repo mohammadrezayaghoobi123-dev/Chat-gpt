@@ -282,3 +282,12 @@ This section supersedes §11 as the active implementation baseline. §11 is reta
 - PR #764 is superseded as an implementation candidate because its baseline branch is 20 commits behind/diverged from this head. Do not merge or implement from PR #764; this refreshed branch is the replacement documentation candidate. The old PR remains untouched for historical traceability.
 
 This refresh changes documentation only. No Main/Production mutation, secret provisioning, resource creation, migration, merge, or deployment was performed.
+
+
+### 12.4 Failed fixture refactor — correction to the validation record
+
+- The fixture refactor in commit `262c2a8f02c62b784d707a6a692cec483f28b69c` did **not** resolve the failure. Exact-head Connector CI run `50627965016` completed **FAILURE** with 48/49 files and 510/511 tests passing; the same test remains the sole failure.
+- The stack now points into the shared `prepareDirectory` helper at `tenant-directory-registry-operation-fixtures.js:126`, where `runInDurableObject` again rejects the value returned from the `TENANT_DIRECTORY` binding as not being a `DurableObjectStub`.
+- This rules out the hypothesis that only the direct inline setup block was malformed. The underlying namespace/stub identity or test-runtime binding mismatch is **UNRESOLVED**. Do not mark the fixture repair complete, do not skip the test, and do not weaken the assertion that a real Directory acceptance receipt cannot authorize terminalization.
+- Exact-head Full History Secret Scan run `50627965008` ended **CANCELLED**; it is not a PASS. Post-deploy Staging smoke remained **SKIPPED**.
+- The next diagnostic must compare the `TENANT_DIRECTORY` binding object/type and the stub accepted by `runInDurableObject` in a known-passing Directory test versus this failing Registry test, then repair the test harness/configuration without replacing the real Directory DO with a mock.

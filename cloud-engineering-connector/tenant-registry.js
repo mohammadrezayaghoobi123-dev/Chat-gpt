@@ -72,6 +72,15 @@ const V4_SCOPE_INDEX_SQL =
   "CREATE UNIQUE INDEX tenant_registry_permit_admissions_by_scope " +
   "ON tenant_registry_permit_admissions(tenant_id, operation_type, scheduler_namespace)";
 
+
+function assertTenantRegistryEnvironment(sql, environment) {
+  assertTenantRegistryEnvironment(sql, environment);
+}
+
+function insertTenantRegistryAssertionJti(sql, verified, nowMs, tenantId, changeId, eventId, resultJson) {
+  return insertTenantRegistryAssertionJti(sql, verified, nowMs, tenantId, changeId, eventId, resultJson);
+}
+
 function normalizeSchemaSql(value) {
   return String(value ?? "").replace(/\s+/g, " ").trim().replace(/;$/, "").toLowerCase();
 }
@@ -792,14 +801,7 @@ export class TenantRegistry extends DurableObject {
           code: "TENANT_REGISTRY_SCHEMA_CORRUPT",
         });
       }
-      const storedEnvironment = sql.exec(
-        "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
-      ).toArray()[0]?.value;
-      if (storedEnvironment !== environment) {
-        throw Object.assign(new Error("Tenant Registry environment mismatch."), {
-          code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
-        });
-      }
+      assertTenantRegistryEnvironment(sql, environment);
 
       const existingJti = sql.exec(
         "SELECT tenant_id, change_id, request_digest, event_id, result_json " +
@@ -1045,15 +1047,9 @@ export class TenantRegistry extends DurableObject {
     }, keyPolicy);
 
     const sql = this.ctx.storage.sql;
-    const consumeJti = (eventId, resultJson) => sql.exec(
-      "INSERT INTO tenant_registry_assertion_jtis(" +
-      "jti, issuer, subject, operation, key_id, issued_at, expires_at, consumed_at, " +
-      "tenant_id, change_id, request_digest, event_id, result_json) " +
-      "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      verified.jti, "tenant-registry-control-plane", verified.subject,
-      verified.operation, verified.kid, verified.issuedAt, verified.expiresAt,
-      nowMs, tenantId, changeId, verified.targetDigest, eventId, resultJson,
-    );
+    const consumeJti = (eventId, resultJson) => insertTenantRegistryAssertionJti(
+        sql, verified, nowMs, tenantId, changeId, eventId, resultJson,
+      );
     let result;
     this.ctx.storage.transactionSync(() => {
       if (!this.inspectIntegritySync().ready) {
@@ -1061,14 +1057,7 @@ export class TenantRegistry extends DurableObject {
           code: "TENANT_REGISTRY_SCHEMA_CORRUPT",
         });
       }
-      const storedEnvironment = sql.exec(
-        "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
-      ).toArray()[0]?.value;
-      if (storedEnvironment !== environment) {
-        throw Object.assign(new Error("Tenant Registry environment mismatch."), {
-          code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
-        });
-      }
+      assertTenantRegistryEnvironment(sql, environment);
 
       const existingJti = sql.exec(
         "SELECT tenant_id, change_id, request_digest, event_id, result_json " +
@@ -1376,14 +1365,7 @@ export class TenantRegistry extends DurableObject {
           code: "TENANT_REGISTRY_SCHEMA_CORRUPT",
         });
       }
-      const storedEnvironment = sql.exec(
-        "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
-      ).toArray()[0]?.value;
-      if (storedEnvironment !== environment) {
-        throw Object.assign(new Error("Tenant Registry environment mismatch."), {
-          code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
-        });
-      }
+      assertTenantRegistryEnvironment(sql, environment);
 
       const existingJti = sql.exec(
         "SELECT tenant_id, change_id, request_digest, event_id, result_json, operation " +
@@ -1486,14 +1468,8 @@ export class TenantRegistry extends DurableObject {
         }
         return false;
       };
-      const consumeJti = (eventId, resultJson) => sql.exec(
-        "INSERT INTO tenant_registry_assertion_jtis(" +
-        "jti, issuer, subject, operation, key_id, issued_at, expires_at, consumed_at, " +
-        "tenant_id, change_id, request_digest, event_id, result_json) " +
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        verified.jti, "tenant-registry-control-plane", verified.subject,
-        verified.operation, verified.kid, verified.issuedAt, verified.expiresAt,
-        nowMs, tenantId, changeId, verified.targetDigest, eventId, resultJson,
+      const consumeJti = (eventId, resultJson) => insertTenantRegistryAssertionJti(
+        sql, verified, nowMs, tenantId, changeId, eventId, resultJson,
       );
 
       if (existingJti) {
@@ -1876,14 +1852,7 @@ export class TenantRegistry extends DurableObject {
           code: "TENANT_REGISTRY_SCHEMA_CORRUPT",
         });
       }
-      const storedEnvironment = sql.exec(
-        "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
-      ).toArray()[0]?.value;
-      if (storedEnvironment !== environment) {
-        throw Object.assign(new Error("Tenant Registry environment mismatch."), {
-          code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
-        });
-      }
+      assertTenantRegistryEnvironment(sql, environment);
       const currentRoot = sql.exec(
         "SELECT * FROM tenant_registry_permit_admissions WHERE tenant_id = ? AND operation_id = ?",
         tenantId, operationId,
@@ -2001,14 +1970,7 @@ export class TenantRegistry extends DurableObject {
       });
     }
     const sql = this.ctx.storage.sql;
-    const storedEnvironment = sql.exec(
-      "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
-    ).toArray()[0]?.value;
-    if (storedEnvironment !== environment) {
-      throw Object.assign(new Error("Tenant Registry environment mismatch."), {
-        code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
-      });
-    }
+    assertTenantRegistryEnvironment(sql, environment);
 
     const root = sql.exec(
       "SELECT * FROM tenant_registry_permit_admissions WHERE tenant_id=? AND operation_id=?",

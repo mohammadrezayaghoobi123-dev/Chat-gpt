@@ -186,6 +186,7 @@
 **Files:**
 - Create: `cloud-engineering-connector/platform-ledger-terminal-receipt-issuer/worker.js` (proposed)
 - Create: `cloud-engineering-connector/platform-ledger-terminal-receipt-issuer/wrangler.toml` (proposed)
+- Create: `cloud-engineering-connector/platform-ledger-terminal-receipt-issuer/vitest.config.js` (proposed)
 - Create: `cloud-engineering-connector/platform-ledger-terminal-receipt-issuer/cloudflare-test/ledger-terminal-receipt-issuer.test.js` (proposed)
 - Modify: `cloud-engineering-connector/orchestrator-ledger.js`
 - Modify: `cloud-engineering-connector/wrangler.toml` only for local/test configuration; no live binding change.
@@ -202,7 +203,7 @@
 
 - [ ] **Step 2: Verify relevant failures**
   
-  Run the focused Ledger terminal receipt Vitest file.
+  Run: `npx vitest run --config platform-ledger-terminal-receipt-issuer/vitest.config.js platform-ledger-terminal-receipt-issuer/cloudflare-test/ledger-terminal-receipt-issuer.test.js` from `cloud-engineering-connector`.
   
   Expected: missing issuer, receipt store, and atomic commit behavior cause the new tests to fail; existing fail-closed tests remain passing.
 
@@ -212,7 +213,7 @@
 
 - [ ] **Step 4: Verify focused pass**
   
-  Run the focused Ledger terminal receipt Vitest file.
+  Run: `npx vitest run --config platform-ledger-terminal-receipt-issuer/vitest.config.js platform-ledger-terminal-receipt-issuer/cloudflare-test/ledger-terminal-receipt-issuer.test.js` from `cloud-engineering-connector`.
   
   Expected: all atomicity, CAS, replay, conflict, immutability, and crash-boundary tests pass; no path bypasses the existing Registry terminalization guard without a valid receipt commit.
 
@@ -234,6 +235,7 @@
 **Files:**
 - Create: `cloud-engineering-connector/platform-directory-terminal-ack-issuer/worker.js` (proposed)
 - Create: `cloud-engineering-connector/platform-directory-terminal-ack-issuer/wrangler.toml` (proposed)
+- Create: `cloud-engineering-connector/platform-directory-terminal-ack-issuer/vitest.config.js` (proposed)
 - Create: `cloud-engineering-connector/platform-directory-terminal-ack-issuer/cloudflare-test/directory-terminal-ack-issuer.test.js` (proposed)
 - Modify: `cloud-engineering-connector/identity/tenant-directory.js`
 - Modify: `cloud-engineering-connector/wrangler.toml` only for local/test configuration; no live binding change.
@@ -250,7 +252,7 @@
 
 - [ ] **Step 2: Verify relevant failures**
   
-  Run the focused Directory ACK Vitest file.
+  Run: `npx vitest run --config platform-directory-terminal-ack-issuer/vitest.config.js platform-directory-terminal-ack-issuer/cloudflare-test/directory-terminal-ack-issuer.test.js` from `cloud-engineering-connector`.
   
   Expected: tests fail because there is no dedicated terminal ACK issuer, durable ACK table, or inbox dedup boundary.
 
@@ -260,7 +262,7 @@
 
 - [ ] **Step 4: Verify focused pass**
   
-  Run the focused Directory ACK Vitest file.
+  Run: `npx vitest run --config platform-directory-terminal-ack-issuer/vitest.config.js platform-directory-terminal-ack-issuer/cloudflare-test/directory-terminal-ack-issuer.test.js` from `cloud-engineering-connector`.
   
   Expected: exact retry returns the same ACK; conflicting digest, stale revision, wrong issuer, or invalid receipt is rejected; no partial records remain after failure.
 

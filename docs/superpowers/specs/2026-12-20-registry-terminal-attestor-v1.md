@@ -27,7 +27,9 @@ The current Task-level v2 receipt contract must not be expanded with Registry au
 
 ## 3. Attestor protocol
 
-The Attestor endpoint is internal service-to-service only. The request has an exact schema with `tenantId`, `projectId`, and `taskId`; unknown fields are rejected. Because the Attestor is hosted in a separate Cloudflare account, it must **not** declare direct `ORCHESTRATOR_LEDGER` or `TENANT_DIRECTORY` Durable Object bindings. Cloudflare Service Binding RPC is documented for Workers on the same account, not as a cross-account DO transport. The existing connector account therefore exposes a narrow read-only HTTPS Registry Evidence Gateway at `POST /internal/registry-terminal-evidence`. This gateway retains the source-account DO bindings and returns the Ledger Registry proof, Directory acceptance receipt, and historical reservation. The gateway is protected by a Cloudflare Access **Service Auth** policy; the Attestor calls it with `CLOUDFLARE_ACCESS_CLIENT_ID` and `CLOUDFLARE_ACCESS_CLIENT_SECRET`, stored only as secrets in the Attestor account. The Attestor independently validates every returned field and digest before signing. Missing Access, missing bindings, malformed evidence, or upstream errors fail closed.
+The Attestor Worker is hosted in a separate Cloudflare account and exposes `POST /v1/attest`, protected by a Cloudflare Access **Service Auth** policy. TenantRegistry calls this endpoint over HTTPS using `REGISTRY_TERMINAL_ATTESTOR_URL`, `REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_ID`, and `REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_SECRET`; the Access service token is created in the Attestor account and stored only as secrets in the source connector account. TenantRegistry must not declare a direct Service Binding to the Attestor.
+
+The Attestor accepts an exact request schema with `tenantId`, `projectId`, and `taskId`; unknown fields are rejected. Because the Attestor is hosted in a separate Cloudflare account, it must **not** declare direct `ORCHESTRATOR_LEDGER` or `TENANT_DIRECTORY` Durable Object bindings. Cloudflare Service Binding RPC is documented for Workers on the same account, not as a cross-account DO transport. The existing connector account therefore exposes a narrow read-only HTTPS Registry Evidence Gateway at `POST /internal/registry-terminal-evidence`. This gateway retains the source-account DO bindings and returns the Ledger Registry proof, Directory acceptance receipt, and historical reservation. The gateway is protected by a separate Cloudflare Access **Service Auth** policy; the Attestor calls it with `CLOUDFLARE_ACCESS_CLIENT_ID` and `CLOUDFLARE_ACCESS_CLIENT_SECRET`, stored only as secrets in the Attestor account. This gateway token is created in the source connector account and is distinct from the token used by TenantRegistry to call the Attestor. The Attestor independently validates every returned field and digest before signing. Missing Access, missing bindings, malformed evidence, or upstream errors fail closed.
 
 The signed assertion uses a dedicated versioned format and exact claim allowlist. It binds issuer, audience, subject, operation, JTI, issue/expiry time, key ID, environment, tenant/project/task, Registry operation/outbox/admission/attempt, terminal state, Ledger receipt digest, Directory acceptance event/digest, and Registry linkage digest. Claims use canonical JSON and Ed25519. The Attestor Durable Object stores immutable issuance records and an idempotency index; same evidence returns the same active attestation, while a different evidence digest for an already acknowledged operation is a conflict.
 
@@ -50,7 +52,7 @@ Migration v20 introduces the Directory release transition. The release method re
 ## 5. TenantRegistry behavior
 
 TenantRegistry's existing resolution path is extended to:
-- validate the Attestor assertion using an independent public-key/status configuration;
+- call the remote Attestor endpoint over HTTPS with the Attestor-account Access service token, receive the signed assertion, and validate it using an independent public-key/status configuration;
 - require a valid Directory terminal receipt with matching Ledger receipt and Attestor digests;
 - record the Resolution event and immutable change receipt with the exact source digests;
 - release only its own active lock in its own transaction;
@@ -68,7 +70,7 @@ The Attestor private key is provisioned out-of-band as a Cloudflare secret after
 - This work does not establish cross-repository OIDC/SSO identity federation.
 - It does not create an Artifact Verifier. Artifact authenticity remains UNKNOWN until a separately verifiable artifact receipt exists; Attestor must not equate a bare digest with artifact authenticity.
 - A second account created under the same authenticated Cloudflare profile does not by itself establish independent administration. A distinct account administrator/owner identity and independent key custody are required before G0/G1 can be considered administratively independent.
-- It does not support direct cross-account Durable Object or Service Binding RPC access; all source-account evidence must cross the account boundary through the authenticated HTTPS Evidence Gateway.
+- It does not support direct cross-account Durable Object or Service Binding RPC access in either direction. Attestor-to-source evidence and TenantRegistry-to-Attestor calls both cross the account boundary through distinct authenticated HTTPS endpoints and distinct Access Service Tokens.
 - It does not resolve quarantine reconciliation with Directory claims; that remains a separate fail-closed saga.
 - It does not authorize staging or production deployment.
 

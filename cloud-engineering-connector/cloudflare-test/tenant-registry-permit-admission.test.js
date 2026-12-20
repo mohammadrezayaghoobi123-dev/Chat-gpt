@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { createTenantRegistryAssertion } from "../identity/tenant-registry-assertion.js";
 import { sha256Canonical } from "../orchestrator-protocol.js";
 import { createRegistryAdmissionReservationAssertion } from "../identity/registry-admission-reservation-assertion.js";
-import { makeRegistryPermit, prepareDirectory } from "./tenant-directory-registry-operation-fixtures.js";
+import { makeDirectorySigningKey, makeRegistryPermit, prepareDirectory } from "./tenant-directory-registry-operation-fixtures.js";
 
 const keys = { registryA: "c".repeat(64) };
 const keyPolicy = { activeKid: "registryA", verifyOnlyUntil: {} };
@@ -629,7 +629,18 @@ describe("TenantRegistry permit admission fence", () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-real-directory-terminal-boundary"));
     await setupTenant(stub, tenantId);
     expect(env.TENANT_DIRECTORY?.get).toBeTypeOf("function");
-    const { stub: directory, keyPair } = await prepareDirectory(tenantId, env.TENANT_DIRECTORY);
+    const directory = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+    const { keyPair, publicKeySet } = await makeDirectorySigningKey();
+    await runInDurableObject(directory, instance => {
+      instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = JSON.stringify({ workerA: "a".repeat(64) });
+      instance.env.TENANT_DIRECTORY_REGISTRY_PERMIT_PUBLIC_KEYS = publicKeySet;
+      instance.env.TENANT_DIRECTORY_REGISTRY_PERMIT_KEY_POLICY = JSON.stringify({
+        revision: 7,
+        activeKid: "registryA",
+        verifyOnlyUntil: {},
+      });
+    });
     const prepared = await makeRegistryPermit({
       keyPair,
       tenantId,

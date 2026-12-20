@@ -129,7 +129,6 @@ export async function registryTerminalDirectoryAcceptanceDigest(receipt) {
       !/^op-[a-f0-9]{64}$/.test(receipt.operationId ?? "") ||
       !IDENTIFIER.test(receipt.acceptanceId ?? "") ||
       !IDENTIFIER.test(acceptanceEventId ?? "") ||
-      receipt.acceptanceId !== acceptanceEventId ||
       !(receipt.environment === "staging" || receipt.environment === "production") ||
       !SHA256.test(receipt.requestDigest ?? "") ||
       !IDENTIFIER.test(receipt.operationType ?? "") ||
@@ -161,7 +160,7 @@ export async function createRegistryTerminalAttestation(privateJwk, kid, claims)
   validateJwk(privateJwk, true);
   const nowSeconds = Math.floor(Date.now() / 1000);
   validateClaims(claims, nowSeconds);
-  if (claims.exp <= nowSeconds || claims.iat < nowSeconds - 5) throw reject();
+  if (claims.exp <= nowSeconds || claims.iat > nowSeconds + 5) throw reject();
 
   const key = await crypto.subtle.importKey(
     "jwk", privateJwk, { name: "Ed25519" }, false, ["sign"],

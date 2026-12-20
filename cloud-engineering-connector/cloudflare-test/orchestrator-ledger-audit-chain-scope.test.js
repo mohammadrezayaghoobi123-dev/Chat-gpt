@@ -111,6 +111,23 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
         "scheduler-owner-test", "owner-registry-release-operation", "owner-registry-release-outbox",
         "c".repeat(64), "test-release-claim-assertion", "owner-registry-release-claim-jti", now - 10, now - 10,
       );
+      // The release path checks for a real Admission Receipt before it reaches
+      // the Registry revalidation fence. Seed a Registry-bound receipt so this
+      // test exercises REGISTRY_REVALIDATION_REQUIRED rather than the earlier
+      // TASK_ADMISSION_REQUIRED guard.
+      sql.exec(
+        "INSERT INTO orchestrator_task_admission_receipts (" +
+        "admission_id, jti, task_id, tenant_id, project_id, principal_id, task_digest, " +
+        "idempotency_key_digest, input_hash, membership_id, membership_version, " +
+        "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
+        "issued_at, expires_at, key_id, grant_digest, created_at, registry_linkage_digest" +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "owner-registry-release-admission", "owner-registry-release-admission-jti",
+        "owner-registry-release-task", "tenant-beta", "project-blue", "scheduler",
+        "d".repeat(64), "e".repeat(64), "f".repeat(64), "membership-owner-release",
+        1, 0, 1, "a".repeat(64), "policy-owner-release",
+        now - 10, now + 60_000, "test", "b".repeat(64), now - 10, "c".repeat(64),
+      );
       sql.exec(
         "INSERT INTO orchestrator_audit_events (event_id, task_id, actor_id, actor_role, event_type, details_json, previous_hash, event_hash, created_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)",
         "owner-audit-alpha-head", "owner-audit-task-alpha", "42", "owner", "OWNER_NOTE",

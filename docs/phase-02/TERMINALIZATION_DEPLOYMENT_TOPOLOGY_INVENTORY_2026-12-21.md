@@ -190,3 +190,26 @@ Only the `WriteControl` namespace was present in the returned account inventory.
 ### Revised engineering disposition
 
 The next safe work item is a **configuration contract reconciliation**: determine whether the two Admission Signer service targets represent separate services or naming drift, establish one authoritative expected Worker/namespace/service-binding manifest, and test that each Wrangler environment conforms to it. Do not provision resources or modify live bindings as part of this source-only reconciliation.
+
+
+## Source-level service call-graph cross-check — 2026-12-21
+
+The following source references were inspected at the same PR branch revision:
+
+- `cloud-engineering-connector/worker.js` (499 lines): the main Worker invokes `PLATFORM_ADMISSION_SCHEDULER` at line 170. No `ADMISSION_SIGNER` reference appears in this file.
+- `platform-admission-scheduler/worker.js`: reads `env.DIRECTORY_POLICY_SIGNER` at line 965 and `env.PLATFORM_ADMISSION_SIGNER` at line 1115, then calls those bindings through internal Worker requests.
+- `platform-admission-signer/worker.js`: consumes its `ISSUANCE_REGISTRY` Durable Object binding for keyset observation and grant consumption (around lines 489 and 510).
+- `platform-admission-directory-signer/worker.js`: exposes its internal admission routes; its Wrangler file declares cross-script Directory and Registry Durable Object bindings.
+
+### Call-graph classification
+
+| Binding / route | Source evidence | Classification |
+|---|---|---|
+| Connector → `PLATFORM_ADMISSION_SCHEDULER` | Main Worker calls the binding at line 170 | `SOURCE_REFERENCED` |
+| Scheduler → `DIRECTORY_POLICY_SIGNER` | Scheduler reads/calls binding at lines 965 and 688 | `SOURCE_REFERENCED` |
+| Scheduler → `PLATFORM_ADMISSION_SIGNER` | Scheduler reads/calls binding at lines 1115 and 1135 | `SOURCE_REFERENCED` |
+| Connector → `ADMISSION_SIGNER` | Declared in connector Wrangler config; no reference found in the inspected 499-line main Worker | `CONFIG_ONLY_IN_INSPECTED_ENTRYPOINT` |
+
+This narrows the earlier naming contradiction: the `PLATFORM_ADMISSION_SIGNER` target has an explicit source call path from Scheduler, while the connector's separate `ADMISSION_SIGNER` binding is not referenced by the inspected main Worker. It may be legacy, used by another execution path, or stale; this bounded inspection cannot distinguish those possibilities.
+
+**Do not delete or rename `ADMISSION_SIGNER` solely from this finding.** First establish whether any other exported handler, scheduled path, compatibility consumer, or external integration depends on it. The correct repair is to make the declared deployment graph match the complete source call graph—not to provision every declared binding blindly.

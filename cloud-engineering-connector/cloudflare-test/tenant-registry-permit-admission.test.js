@@ -922,6 +922,7 @@ describe("TenantRegistry permit admission fence", () => {
       taskId: "task-directory-digest-mismatch",
     });
     await installLedgerReceipt(stub, receipt);
+    const attestation = await makeTerminalAttestation(receipt, admission);
     await installDirectoryOperationReceipt(stub, {
       found: true,
       valid: true,
@@ -935,8 +936,15 @@ describe("TenantRegistry permit admission fence", () => {
       attemptNumber: 1,
       eventId: "directory-terminal-event-mismatch",
       eventRevision: 2,
+      acceptanceEventId: attestation.directoryAcceptanceEventId,
+      directoryAcceptanceDigest: attestation.directoryAcceptanceDigest,
+      outboxId: receipt.registryAdmissionProof.outboxId,
+      admissionId: receipt.admissionId,
+      registryLinkageDigest: receipt.registryAdmissionProof.registryLinkageDigest,
       sourceLedgerReceiptDigest: "e".repeat(64),
-    });
+      terminalAttestation: attestation.assertion,
+      terminalAttestationDigest: attestation.digest,
+    }, { publicKeys: attestation.publicKeys, keyStatus: attestation.keyStatus });
 
     await expectPermitScopeHeld(stub, "tenant-directory-digest-mismatch", "DIRECTORY_RECEIPT_INVALID");
   });

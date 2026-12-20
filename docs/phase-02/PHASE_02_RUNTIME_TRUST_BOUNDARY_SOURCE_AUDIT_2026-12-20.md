@@ -1,0 +1,67 @@
+# Phase 02 — Runtime Trust-Boundary Source Audit
+**Date:** 2026-12-20  
+**Audit baseline:** PR #751 HEAD `644287a417124208ec95ca5a48a20c319874f1ea`  
+**Scope:** Read-only source inspection of the Registry, Orchestrator Ledger, TenantDirectory, and the linked Backend fork. This document records source facts; it does not claim a live deployment or Production state.
+
+## 1. Executive result
+
+The current implementation is correctly fail-closed at the Registry terminalization boundary, but the end-to-end terminal proof protocol is not implemented. The current source has useful admission, reservation, lease-fencing, completion-review, and outbox primitives. Those primitives are not equivalent to an independently issued Terminal Attestation, a durable signed Ledger Terminal Receipt, or a separately signed Directory Terminal ACK.
+
+**Decision:** retain the Registry Scope Lock. Do not add a success path by treating Task state, completion-review evidence, reservation proof, or legacy Directory outbox flags as terminal proof.
+
+## 2. Exact source findings
+
+| Component | Exact source | Observed behavior | Classification |
+|---|---|---|---|
+| Ledger terminal read | `cloud-engineering-connector/orchestrator-ledger.js:3058-3314` | `getTerminalTaskReceipt` reads current Task and Admission rows; for COMPLETED it validates persisted Completion Review material; then constructs a `receiptVersion: 2` payload in memory and returns `sha256Canonical(payload)`. This method does not persist a dedicated immutable terminal-receipt row, append a terminalization event, or issue a terminal-receipt signature. | IMPLEMENTED_SOURCE for read/consistency checks; DESIGN_ONLY for signed immutable terminal receipt |
+| Ledger worker transition | `cloud-engineering-connector/orchestrator-ledger.js:4435-4462` | Registry-bound terminal transitions return `REGISTRY_TERMINALIZATION_NOT_READY`. The ordinary worker path also returns `ARTIFACT_VERIFICATION_UNAVAILABLE` for VERIFYING because no Ledger-owned Artifact Verifier receipt store/API is available. | IMPLEMENTED_SOURCE fail-closed guards |
+| Directory acceptance receipt | `cloud-engineering-connector/identity/tenant-directory.js:3395-3505` | `getRegistryOperationReceipt` validates the acceptance root, revision-1 accepted event, audit event, active Scope Lock, and outbox row. Its response hardcodes `terminal: false` and `sourceLedgerReceiptDigest: null`. It does not emit a Terminal ACK. | IMPLEMENTED_SOURCE for acceptance proof; UNKNOWN/DESIGN_ONLY for terminal ACK |
+| Registry resolution | `cloud-engineering-connector/tenant-registry.js:1618-1790` (inspect exact current method body before any future edit) | Reads the Ledger terminal projection and Directory operation receipt, checks scope and reservation provenance, then returns `DIRECTORY_TERMINAL_ACK_UNIMPLEMENTED`. The Scope Lock is not released and no resolution receipt is created by this fail-closed branch. | IMPLEMENTED_SOURCE fail-closed boundary; terminal success path unavailable |
+| Directory signer | `cloud-engineering-connector/platform-admission-directory-signer/worker.js` | Existing worker signs Platform Admission / Registry reservation artifacts under its current admission-specific key configuration and audiences. Inspection did not establish a distinct read-only Evidence Verifier or Terminal ACK issuer boundary. | IMPLEMENTED_SOURCE for admission signing; not evidence of terminal verifier |
+| Reviewer identity | `cloud-engineering-connector/orchestrator-reviewer-identity.js` | Existing Ed25519 reviewer assertions are operation/purpose-specific completion-review credentials. They do not, by themselves, establish the proposed general Terminal Attestation issuer or an independently deployed verifier. | IMPLEMENTED_SOURCE for completion review; not terminal attestation |
+
+## 3. Backend repository boundary
+
+The inspected linked Backend fork commit is `mohammadrezayaghoobi123-dev/The-Brain@86c3a9972fad1c44e30964ebff1ecfebbba34c9`. Its inspected tree contains the HTTP service, database, Service Principal, and contract tests, but no Ledger terminal receipt producer, TenantDirectory terminal ACK consumer, Artifact Verifier, or Registry terminalization protocol implementation was identified in that commit.
+
+This is a repository/commit-scoped observation, not a claim about every other repository, deployed Worker, or account.
+
+## 4. Missing implementation obligations
+
+The following are distinct missing proof obligations; they must not be collapsed into one boolean or one key:
+
+1. **Independent Evidence Verifier:** separate execution/security boundary, read-only access to evidence sources, no Task/Directory/Registry mutation authority, source lineage and trust-domain validation, and a typed `SUPPORTED / REJECTED / DISPUTED / UNKNOWN` decision.
+2. **Terminal Attestation:** strict versioned claims binding tenant/project/task/admission, attempt, lease generation, Registry claim generation, linkage digest, evidence bundle, admission-time policy digest, effect disposition, issuer, key ID, expiry, JTI, and signature.
+3. **Ledger Terminal Receipt:** dedicated terminal-receipt signing purpose/key; durable immutable receipt and append-only event; atomic Task terminal transition + receipt + event + Directory outbox + lease-fence invalidation in one Ledger transaction.
+4. **Directory Terminal ACK:** independent Directory terminal-ACK issuer/key purpose; signature verification of the exact Ledger receipt and attestation; exact acceptance/reservation/claim-generation binding; durable inbox deduplication + immutable ACK + event + delivery outbox in one Directory transaction.
+5. **Registry resolution:** verify both source receipts and their digest linkage; recheck immutable acceptance root and current Scope Lock owner; append immutable resolution event/receipt and release only the matching active coordination lock in one Registry transaction.
+6. **Ledger confirmation:** verify and durably record the exact Registry Resolution Receipt before reporting Registry completion.
+7. **Recovery and replay:** deterministic idempotency, durable replay/inbox state, conflict quarantine, fencing, and tested crash/retry behavior across each independent local transaction.
+8. **Artifact/effect evidence:** a separately verified artifact/effect-disposition contract. A worker-supplied digest, timeout, exit code, retry exhaustion, or missing artifact is not proof of no effect.
+
+## 5. Key and service-boundary safety
+
+- Do not reuse Platform Admission, Directory admission-reservation, Scheduler, Worker, Completion Reviewer, or Registry Admission/Reservation keys for a new terminal protocol.
+- Do not infer that the existing Platform Admission Signer is an acceptable verifier merely because it already signs admission receipts. Its actual deployment isolation, service bindings, read-only permissions, source access, and dedicated key purpose must first be proven.
+- The Directory terminal ACK issuer and Ledger terminal receipt issuer are separate authorities and must have separate key purposes and verification policies.
+- No key material, secrets, environment variables, live bindings, or deployment configuration were changed by this audit.
+
+## 6. Safe next implementation gate
+
+Before runtime code is written, complete a source-backed service-boundary decision for the verifier and the two terminal receipt issuers. The decision must identify the actual deployed Worker/process boundary, exact bindings, read/write permissions, dedicated key purposes, key custody/rotation/revocation policy, and durable storage ownership. If the existing signer cannot meet verifier isolation without gaining mutation authority, stop and present the smallest service-boundary alternative; do not silently expand its authority.
+
+Then implement one atomic vertical slice at a time:
+1. Verifier contract and adversarial tests;
+2. Ledger receipt persistence/signature and atomic outbox;
+3. Directory receipt verification/ACK inbox and outbox;
+4. Registry verification/resolution/guarded lock release;
+5. Ledger confirmation and crash/replay integration tests.
+
+Each slice remains fail-closed until its predecessor's exact signed contract and tests are present. No synthetic `terminal: true` fixture may be treated as evidence of a real Directory ACK.
+
+## 7. Verification and non-actions
+
+- This is a documentation-only audit; no runtime source or tests were changed.
+- PR #751 remains Draft/open/unmerged.
+- No rebase, force-push, merge, deploy, staging mutation, Production/Main mutation, live migration, secret/key change, or Actor Write was performed.
+- CI status must be refreshed against the new documentation commit before reporting it as verified.

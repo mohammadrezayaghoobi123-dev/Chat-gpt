@@ -910,11 +910,18 @@ describe("TenantRegistry Ledger terminal receipt contract", () => {
   it("rejects a v3 receipt with a tampered signed assertion even when both public digests are recomputed", async () => {
     const fixture = await makeReceiptFixture(3);
     const originalAssertion = fixture.proof.reservationAssertion;
-    const finalCharacter = originalAssertion.slice(-1);
-    const replacementCharacter = finalCharacter === "A" ? "B" : "A";
+    const assertionParts = originalAssertion.split(".");
+    expect(assertionParts).toHaveLength(4);
+    const encodedSignature = assertionParts[3].replace(/-/g, "+").replace(/_/g, "/");
+    const paddedSignature = encodedSignature.padEnd(Math.ceil(encodedSignature.length / 4) * 4, "=");
+    const signatureBytes = Uint8Array.from(atob(paddedSignature), character => character.charCodeAt(0));
+    expect(signatureBytes).toHaveLength(64);
+    signatureBytes[0] ^= 0x01;
+    const tamperedSignature = btoa(String.fromCharCode(...signatureBytes))
+      .replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
     const substituted = {
       ...fixture.proof,
-      reservationAssertion: originalAssertion.slice(0, -1) + replacementCharacter,
+      reservationAssertion: [...assertionParts.slice(0, 3), tamperedSignature].join("."),
     };
     substituted.reservationAssertionDigest = await sha256Text(substituted.reservationAssertion);
     const receipt = { ...fixture.receipt, registryAdmissionProof: substituted };

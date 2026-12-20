@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createTenantRegistryAssertion } from "../identity/tenant-registry-assertion.js";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createRegistryAdmissionReservationAssertion } from "../identity/registry-admission-reservation-assertion.js";
+import { registryTerminalDirectoryAcceptanceDigest } from "../identity/registry-terminal-attestation.js";
 
 const keys = { registryA: "c".repeat(64) };
 const keyPolicy = { activeKid: "registryA", verifyOnlyUntil: {} };
@@ -340,8 +341,24 @@ function encodeBase64Url(bytes) {
 
 async function makeTerminalAttestation(receipt, admission, {
   directoryAcceptanceEventId = "directory-acceptance-event-001",
-  directoryAcceptanceDigest = "a".repeat(64),
+  directoryAcceptanceDigest = null,
 } = {}) {
+  const acceptanceReceipt = {
+    acceptanceId: directoryAcceptanceEventId,
+    attemptNumber: receipt.registryAdmissionProof.attemptNumber,
+    environment: "staging",
+    eventId: directoryAcceptanceEventId,
+    eventRevision: 1,
+    operationId: admission.operationId,
+    operationState: "ACCEPTED",
+    outboxId: receipt.registryAdmissionProof.outboxId,
+    outboxState: "LEASED",
+    projectId: receipt.projectId,
+    requestDigest: receipt.registryAdmissionProof.registryOperationDigest,
+    taskId: receipt.taskId,
+    tenantId: receipt.tenantId,
+  };
+  directoryAcceptanceDigest ??= await registryTerminalDirectoryAcceptanceDigest(acceptanceReceipt);
   const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
   const claims = {

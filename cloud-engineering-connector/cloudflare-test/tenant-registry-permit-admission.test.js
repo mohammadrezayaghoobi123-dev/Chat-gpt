@@ -335,7 +335,7 @@ async function installDirectoryOperationReceipt(stub, receipt, {
 function encodeBase64Url(bytes) {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
 async function makeTerminalAttestation(receipt, admission, {
@@ -361,7 +361,7 @@ async function makeTerminalAttestation(receipt, admission, {
     outboxId: receipt.registryAdmissionProof.outboxId,
     projectId: receipt.projectId,
     registryLinkageDigest: receipt.registryAdmissionProof.registryLinkageDigest,
-    state: "COMPLETED",
+    terminalState: "COMPLETED",
     sub: "service:registry-terminal-attestor",
     taskId: receipt.taskId,
     tenantId: receipt.tenantId,

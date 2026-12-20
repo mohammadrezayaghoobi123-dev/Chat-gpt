@@ -96,7 +96,13 @@ async function makeEvidence() {
       v: 1,
     },
   );
-  const reservationAssertionDigest = await sha256Canonical({ assertion: reservationAssertion });
+  const reservationAssertionDigestBytes = await crypto.subtle.digest(
+    "SHA-256", new TextEncoder().encode(reservationAssertion),
+  );
+  const reservationAssertionDigest = Array.from(
+    new Uint8Array(reservationAssertionDigestBytes),
+    byte => byte.toString(16).padStart(2, "0"),
+  ).join("");
   const registryAdmissionProof = {
     ...linkage,
     registryLinkageDigest,

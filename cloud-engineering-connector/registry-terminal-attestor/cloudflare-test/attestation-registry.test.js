@@ -144,6 +144,35 @@ describe("RegistryTerminalAttestationRegistry", () => {
     expect(left.jti).toBe(right.jti);
   });
 
+  it("rejects an assertion digest that does not match the stored signed assertion", async () => {
+    const stub = getStub("op-" + "6".repeat(64));
+    const scopedOperationId = "op-" + "6".repeat(64);
+    const nowMs = Date.now();
+    const reserved = await stub.reserveIssuance({
+      operationId: scopedOperationId,
+      evidenceDigest,
+      nowMs,
+      ttlSeconds: 900,
+    });
+    const assertion = assertionFor(reserved.jti);
+    await expect(stub.commitIssuance({
+      operationId: scopedOperationId,
+      evidenceDigest,
+      generation: reserved.generation,
+      jti: reserved.jti,
+      issuedAt: reserved.issuedAt,
+      expiresAt: reserved.expiresAt,
+      assertion,
+      assertionDigest: "e".repeat(64),
+      nowMs: nowMs + 1,
+    })).rejects.toMatchObject({ code: "REGISTRY_TERMINAL_ATTESTOR_ASSERTION_DIGEST_MISMATCH" });
+    expect(await stub.getIssuance({ operationId: scopedOperationId })).toMatchObject({
+      found: true,
+      assertion: null,
+      assertionDigest: null,
+    });
+  });
+
   it("rejects deletion and replacement of append-only issuance evidence", async () => {
     const stub = getStub("op-" + "7".repeat(64));
     const scopedOperationId = "op-" + "7".repeat(64);

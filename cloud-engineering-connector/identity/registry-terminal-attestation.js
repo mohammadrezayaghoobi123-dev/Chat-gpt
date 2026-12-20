@@ -1,4 +1,4 @@
-import { canonicalJson } from "../orchestrator-protocol.js";
+import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 
 const ISSUER = "master-brain-registry-terminal-attestor";
 const AUDIENCE = "tenant-directory-and-registry";
@@ -117,6 +117,41 @@ function validateStatus(status, nowMs) {
       Number.isSafeInteger(status.revokedAt) && status.revokedAt > 0;
   }
   return false;
+}
+
+export async function registryTerminalDirectoryAcceptanceDigest(receipt) {
+  if (!receipt || typeof receipt !== "object" || Array.isArray(receipt) ||
+      Object.getPrototypeOf(receipt) !== Object.prototype ||
+      !IDENTIFIER.test(receipt.tenantId ?? "") ||
+      !IDENTIFIER.test(receipt.projectId ?? "") ||
+      !IDENTIFIER.test(receipt.taskId ?? "") ||
+      !/^op-[a-f0-9]{64}$/.test(receipt.operationId ?? "") ||
+      !IDENTIFIER.test(receipt.outboxId ?? "") ||
+      !IDENTIFIER.test(receipt.eventId ?? "") ||
+      receipt.acceptanceId !== receipt.eventId ||
+      !(receipt.environment === "staging" || receipt.environment === "production") ||
+      !SHA256.test(receipt.requestDigest ?? "") ||
+      !Number.isSafeInteger(receipt.attemptNumber) || receipt.attemptNumber < 1 || receipt.attemptNumber > 8 ||
+      receipt.eventRevision !== 1 ||
+      receipt.operationState !== "ACCEPTED" ||
+      receipt.outboxState !== "LEASED") {
+    throw reject();
+  }
+  return sha256Canonical({
+    acceptanceId: receipt.acceptanceId,
+    attemptNumber: receipt.attemptNumber,
+    environment: receipt.environment,
+    eventId: receipt.eventId,
+    eventRevision: receipt.eventRevision,
+    operationId: receipt.operationId,
+    operationState: receipt.operationState,
+    outboxId: receipt.outboxId,
+    outboxState: receipt.outboxState,
+    projectId: receipt.projectId,
+    requestDigest: receipt.requestDigest,
+    taskId: receipt.taskId,
+    tenantId: receipt.tenantId,
+  });
 }
 
 export async function createRegistryTerminalAttestation(privateJwk, kid, claims) {

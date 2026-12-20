@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { sha256Canonical } from "../orchestrator-protocol.js";
 
 const SCHEMA_VERSION = 1;
 const TTL_SECONDS = 900;
@@ -249,7 +250,7 @@ export class RegistryTerminalAttestationRegistry extends DurableObject {
     return result;
   }
 
-  commitIssuance({
+  async commitIssuance({
     operationId, evidenceDigest, generation, jti, issuedAt, expiresAt,
     assertion, assertionDigest, nowMs = Date.now(),
   } = {}) {
@@ -257,6 +258,10 @@ export class RegistryTerminalAttestationRegistry extends DurableObject {
       operationId, evidenceDigest, generation, jti, issuedAt, expiresAt,
       assertion, assertionDigest, nowMs,
     });
+    const actualAssertionDigest = await sha256Canonical({ assertion });
+    if (actualAssertionDigest !== assertionDigest) {
+      throw fail("REGISTRY_TERMINAL_ATTESTOR_ASSERTION_DIGEST_MISMATCH");
+    }
     const sql = this.ctx.storage.sql;
     let result;
     this.ctx.storage.transactionSync(() => {

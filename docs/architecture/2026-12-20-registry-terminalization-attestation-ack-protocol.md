@@ -5,6 +5,22 @@
 **Scope:** OrchestratorLedger, TenantDirectory, TenantRegistry  
 **Safety:** no merge, deploy, production mutation, or main-branch change is authorized by this document.
 
+## 0. Cross-repository authority inventory (2026-12-20)
+
+This inventory is deliberately bounded to the inspected default-branch artifacts. It does not claim that uninspected private services or external key-management systems do not exist; absent evidence is recorded as **UNKNOWN / NOT ESTABLISHED**, not as proof of non-existence.
+
+| Candidate repository / evidence | Observed state | Terminalization implication |
+|---|---|---|
+| `mohammadrezayaghoobi123-dev/master-brain-security-engine`, current `main` tree and README | The repository tree contains only `README.md`. README describes bootstrap-only status; scanner code, workflow dispatch, Sigstore signing, and target-object intake are not implemented. | It is not currently an operational Terminal Attestor or Artifact Verifier. |
+| `mohammadrezayaghoobi123-dev/gitleaks-controller-lab`, `docs/evidence/2026-12-08-workflow-dispatch-proof.md` | Demonstrates a narrow lab workflow-dispatch/reconciliation experiment. The evidence explicitly excludes App Check creation, publisher authenticity, and end-to-end security-gate readiness. | It is lab evidence only; it does not supply independent signing, terminal attestation, or artifact verification. |
+| `mohammadrezayaghoobi123-dev/Master_Brain`, `docs/PRODUCTION_READINESS_EVIDENCE_AUDIT.md` | Historical audit dated 2026-12-01, audited revision `68d59c046c8fb5e6084fdc415ebc52de413d7581`, decision NOT APPROVED. It records production readiness as incomplete and distinguishes UNKNOWN from PASS. | Useful historical evidence discipline, but not a live Terminal Attestor or Artifact Verifier implementation. |
+
+**Result:** On the inspected repository evidence, neither an independently operated Terminal Attestor nor an operational Artifact Verifier has been established. This is a blocking prerequisite for G0/G1. Do not synthesize either authority inside OrchestratorLedger, TenantDirectory, TenantRegistry, or the existing lab controller.
+
+The evidence inventory must be refreshed when either service is implemented or an external authority is formally connected. A later implementation must provide immutable issuer identity, independently controlled key custody, verifiable policy/rotation/revocation evidence, signed artifact receipts, and hostile cross-repository conformance tests before the relevant gate can move from UNKNOWN to PASS.
+
+---
+
 ## 1. Problem statement
 
 PR #760 establishes historical Registry-admission proof transport: TenantDirectory verifies the immutable reservation and Ledger exposes the verified historical proof through `getHistoricalRegistryAdmissionProof`. The Task-level `getTerminalTaskReceipt` remains v2 and does not embed Registry authorization proof. This does not complete the Registry operation.

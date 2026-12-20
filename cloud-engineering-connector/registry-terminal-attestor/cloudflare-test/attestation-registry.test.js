@@ -87,12 +87,20 @@ describe("RegistryTerminalAttestationRegistry", () => {
       nowMs: Date.now(),
       ttlSeconds: 900,
     });
-    await expect(stub.reserveIssuance({
-      operationId: scopedOperationId,
-      evidenceDigest: "f".repeat(64),
-      nowMs: Date.now() + 1,
-      ttlSeconds: 900,
-    })).rejects.toMatchObject({ code: "REGISTRY_TERMINAL_ATTESTOR_EVIDENCE_CONFLICT" });
+    const rejectionCode = await runInDurableObject(stub, instance => {
+      try {
+        instance.reserveIssuance({
+          operationId: scopedOperationId,
+          evidenceDigest: "f".repeat(64),
+          nowMs: Date.now() + 1,
+          ttlSeconds: 900,
+        });
+      } catch (error) {
+        return error?.code ?? null;
+      }
+      return null;
+    });
+    expect(rejectionCode).toBe("REGISTRY_TERMINAL_ATTESTOR_EVIDENCE_CONFLICT");
   });
 
   it("rotates an expired pending issuance without deleting the prior event history", async () => {
@@ -156,17 +164,25 @@ describe("RegistryTerminalAttestationRegistry", () => {
       ttlSeconds: 900,
     });
     const assertion = assertionFor(reserved.jti);
-    await expect(stub.commitIssuance({
-      operationId: scopedOperationId,
-      evidenceDigest,
-      generation: reserved.generation,
-      jti: reserved.jti,
-      issuedAt: reserved.issuedAt,
-      expiresAt: reserved.expiresAt,
-      assertion,
-      assertionDigest: "e".repeat(64),
-      nowMs: nowMs + 1,
-    })).rejects.toMatchObject({ code: "REGISTRY_TERMINAL_ATTESTOR_ASSERTION_DIGEST_MISMATCH" });
+    const rejectionCode = await runInDurableObject(stub, async instance => {
+      try {
+        await instance.commitIssuance({
+          operationId: scopedOperationId,
+          evidenceDigest,
+          generation: reserved.generation,
+          jti: reserved.jti,
+          issuedAt: reserved.issuedAt,
+          expiresAt: reserved.expiresAt,
+          assertion,
+          assertionDigest: "e".repeat(64),
+          nowMs: nowMs + 1,
+        });
+      } catch (error) {
+        return error?.code ?? null;
+      }
+      return null;
+    });
+    expect(rejectionCode).toBe("REGISTRY_TERMINAL_ATTESTOR_ASSERTION_DIGEST_MISMATCH");
     expect(await stub.getIssuance({ operationId: scopedOperationId })).toMatchObject({
       found: true,
       assertion: null,

@@ -5,6 +5,7 @@ import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createRegistryAdmissionReservationAssertion } from "../identity/registry-admission-reservation-assertion.js";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
+import { makeSignedRegistryTerminalReceiptFixture } from "./registry-terminal-receipt-fixture.js";
 
 const keyId = "registryA";
 const workerKeyId = "workerA";
@@ -21,13 +22,8 @@ async function prepareDirectory(tenantId) {
   const registryKeys = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   const exportedPublicJwk = await crypto.subtle.exportKey("jwk", registryKeys.publicKey);
   const exportedPrivateJwk = await crypto.subtle.exportKey("jwk", registryKeys.privateKey);
-  const directoryKeys = {
-    kty: "OKP", crv: "Ed25519", x: exportedPublicJwk.x, ext: true, key_ops: ["verify"],
-  };
-  const privateJwk = {
-    kty: "OKP", crv: "Ed25519", x: exportedPrivateJwk.x, d: exportedPrivateJwk.d,
-    ext: true, key_ops: ["sign"],
-  };
+  const directoryKeys = exportedPublicJwk;
+  const privateJwk = exportedPrivateJwk;
   await runInDurableObject(stub, instance => {
     instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
     instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeys;
@@ -424,4 +420,120 @@ it("exposes historical reservations through the tenant-bound Ledger adapter", as
     admissionId: "admission-reservation-001",
     tenantId: "another-tenant",
   })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCOPE_MISMATCH" });
+});
+
+it("atomically ACKs a signed Ledger terminal receipt, preserves historical proof, and releases the Directory scope lock", async () => {
+  const tenantId = "tenant-registry-terminal-ack";
+  const { stub, privateJwk } = await prepareDirectory(tenantId);
+  const claim = await prepareClaim(stub, tenantId);
+  const reservationAssertion = await makeReservationAssertion(privateJwk, claim);
+  const reserved = await reserve(stub, reservationAssertion, claim);
+  expect(reserved.reserved).toBe(true);
+
+  const historical = await stub.getHistoricalRegistryAdmissionReservation({
+    admissionId: "admission-reservation-001",
+    tenantId,
+  });
+  expect(historical).toMatchObject({ found: true, valid: true });
+  const registryAdmissionProof = {
+    admissionId: historical.admissionId,
+    linkageVersion: 1,
+    attemptNumber: historical.attemptNumber,
+    claimAssertionJti: historical.claimAssertionJti,
+    claimGeneration: historical.claimGeneration,
+    claimLeaseUntil: historical.claimLeaseUntil,
+    claimPrincipal: historical.claimPrincipal,
+    claimRequestId: historical.claimRequestId,
+    environment: historical.environment,
+    operationId: historical.operationId,
+    outboxId: historical.outboxId,
+    projectId: historical.projectId,
+    registryAcceptanceReceiptDigest: historical.registryAcceptanceReceiptDigest,
+    registryLinkageDigest: historical.registryLinkageDigest,
+    registryOperationDigest: historical.registryOperationDigest,
+    reservationAssertion: historical.reservationAssertion,
+    reservationAssertionDigest: historical.reservationDigest,
+    reservationAssertionJti: historical.reservationAssertionJti,
+    reservationKeyId: historical.reservationKeyId,
+    reservedAt: historical.reservedAt,
+    taskId: historical.taskId,
+    tenantId: historical.tenantId,
+  };
+  const fixture = await makeSignedRegistryTerminalReceiptFixture({
+    tenant_id: tenantId,
+    environment: "staging",
+    operation_id: claim.operationId,
+    operation_type: "execution_start",
+    scheduler_namespace: "scheduler-reservation",
+    scheduled_window: "window-reservation",
+    project_id: claim.projectId,
+    task_id: claim.taskId,
+    attempt_number: claim.attemptNumber,
+    request_digest: claim.requestDigest,
+  }, {
+    admissionId: "admission-reservation-001",
+    registryAdmissionProof,
+  });
+  await runInDurableObject(stub, instance => {
+    instance.env.ORCHESTRATOR_LEDGER_REGISTRY_TERMINAL_PUBLIC_KEYS =
+      JSON.stringify(fixture.verification.ledgerTerminalPublicKeys);
+    instance.env.ORCHESTRATOR_LEDGER_REGISTRY_TERMINAL_KEY_STATUS =
+      JSON.stringify(fixture.verification.ledgerTerminalKeyStatus);
+  });
+
+  const acknowledged = await stub.acknowledgeRegistryOperation({ receipt: fixture.receipt });
+  expect(acknowledged).toMatchObject({
+    acknowledged: true,
+    replay: false,
+    eventRevision: 2,
+    sourceLedgerReceiptDigest: fixture.receipt.taskReceiptDigest,
+    registryTerminalReceiptDigest: fixture.receipt.receiptDigest,
+  });
+  const terminal = stub.getRegistryOperationReceipt({
+    operationId: claim.operationId,
+    tenantId,
+    environment: "staging",
+    requestDigest: claim.requestDigest,
+  });
+  expect(terminal).toMatchObject({
+    found: true,
+    valid: true,
+    terminal: true,
+    operationState: "COMPLETED",
+    outboxState: "ACKNOWLEDGED",
+    eventRevision: 2,
+    sourceLedgerReceiptDigest: fixture.receipt.taskReceiptDigest,
+    registryTerminalReceiptDigest: fixture.receipt.receiptDigest,
+  });
+  const historicalAfterAck = await stub.getHistoricalRegistryAdmissionReservation({
+    admissionId: "admission-reservation-001",
+    tenantId,
+  });
+  expect(historicalAfterAck).toMatchObject({ found: true, valid: true });
+
+  const replay = await stub.acknowledgeRegistryOperation({ receipt: fixture.receipt });
+  expect(replay).toMatchObject({
+    acknowledged: true,
+    replay: true,
+    eventId: acknowledged.eventId,
+  });
+  const persisted = await runInDurableObject(stub, instance => ({
+    ackCount: Number(instance.ctx.storage.sql.exec(
+      "SELECT COUNT(*) AS count FROM tenant_directory_registry_terminal_ack_receipts WHERE outbox_id=?",
+      claim.outboxId,
+    ).one().count),
+    outboxState: instance.ctx.storage.sql.exec(
+      "SELECT delivery_state FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
+      claim.outboxId,
+    ).one().delivery_state,
+    scopeLockCount: Number(instance.ctx.storage.sql.exec(
+      "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_scope_locks WHERE operation_id=?",
+      claim.operationId,
+    ).one().count),
+  }));
+  expect(persisted).toEqual({
+    ackCount: 1,
+    outboxState: "ACKNOWLEDGED",
+    scopeLockCount: 0,
+  });
 });

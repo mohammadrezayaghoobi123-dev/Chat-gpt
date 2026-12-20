@@ -509,16 +509,10 @@ describe("OrchestratorLedger atomic completion review submission", () => {
       const pair = await crypto.subtle.generateKey(
         { name: "Ed25519" }, true, ["sign", "verify"],
       );
-      const exportedPrivate = await crypto.subtle.exportKey("jwk", pair.privateKey);
-      const exportedPublic = await crypto.subtle.exportKey("jwk", pair.publicKey);
-      const privateJwk = {
-        kty: "OKP", crv: "Ed25519", x: exportedPrivate.x, d: exportedPrivate.d,
-        ext: true, key_ops: ["sign"],
-      };
-      const publicJwk = {
-        kty: "OKP", crv: "Ed25519", x: exportedPublic.x,
-        ext: true, key_ops: ["verify"],
-      };
+      const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+      const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+      expect(privateJwk.alg).toBe("EdDSA");
+      expect(publicJwk.alg).toBe("EdDSA");
       instance.env.ORCHESTRATOR_LEDGER_REGISTRY_TERMINAL_PRIVATE_JWK = JSON.stringify(privateJwk);
       instance.env.ORCHESTRATOR_LEDGER_REGISTRY_TERMINAL_KEY_ID = "ledger-terminal-key-01";
 

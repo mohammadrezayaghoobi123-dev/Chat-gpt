@@ -25,7 +25,7 @@ export async function makeSignedRegistryTerminalReceiptFixture(rootInput = {}, o
   const tenantId = root.tenant_id;
   const version = options.version ?? 3;
   const updatedAt = options.updatedAt ?? nowMs + 1000;
-  const admissionId = options.admissionId ?? "admission-" + root.task_id;
+  const admissionId = options.admissionId ?? options.registryAdmissionProof?.admissionId ?? "admission-" + root.task_id;
   const linkage = {
     admissionId,
     attemptNumber: root.attempt_number,
@@ -51,14 +51,8 @@ export async function makeSignedRegistryTerminalReceiptFixture(rootInput = {}, o
   );
   const reservationPrivateExport = await crypto.subtle.exportKey("jwk", reservationPair.privateKey);
   const reservationPublicExport = await crypto.subtle.exportKey("jwk", reservationPair.publicKey);
-  const reservationPrivateJwk = {
-    kty: "OKP", crv: "Ed25519", x: reservationPrivateExport.x, d: reservationPrivateExport.d,
-    ext: true, key_ops: ["sign"],
-  };
-  const reservationPublicJwk = {
-    kty: "OKP", crv: "Ed25519", x: reservationPublicExport.x,
-    ext: true, key_ops: ["verify"],
-  };
+  const reservationPrivateJwk = reservationPrivateExport;
+  const reservationPublicJwk = reservationPublicExport;
   const reservationKeyId = "registry-key-1";
   const reservationAssertionJti = "reservation-jti-" + root.task_id;
   const reservationClaims = {
@@ -91,7 +85,7 @@ export async function makeSignedRegistryTerminalReceiptFixture(rootInput = {}, o
     reservationPrivateJwk, reservationKeyId, reservationClaims,
   );
   const reservationAssertionDigest = await sha256Text(reservationAssertion);
-  const proof = {
+  const generatedProof = {
     ...linkage,
     registryLinkageDigest,
     reservationAssertion,
@@ -100,6 +94,7 @@ export async function makeSignedRegistryTerminalReceiptFixture(rootInput = {}, o
     reservationKeyId,
     reservedAt: nowMs,
   };
+  const proof = options.registryAdmissionProof ?? generatedProof;
 
   const completionReview = {
     reviewRequestId: "review-request-" + root.task_id,
@@ -198,14 +193,8 @@ export async function makeSignedRegistryTerminalReceiptFixture(rootInput = {}, o
   );
   const ledgerPrivateExport = await crypto.subtle.exportKey("jwk", ledgerPair.privateKey);
   const ledgerPublicExport = await crypto.subtle.exportKey("jwk", ledgerPair.publicKey);
-  const ledgerPrivateJwk = {
-    kty: "OKP", crv: "Ed25519", x: ledgerPrivateExport.x, d: ledgerPrivateExport.d,
-    ext: true, key_ops: ["sign"],
-  };
-  const ledgerPublicJwk = {
-    kty: "OKP", crv: "Ed25519", x: ledgerPublicExport.x,
-    ext: true, key_ops: ["verify"],
-  };
+  const ledgerPrivateJwk = ledgerPrivateExport;
+  const ledgerPublicJwk = ledgerPublicExport;
   const ledgerKeyId = "ledger-terminal-key-1";
   const claims = {
     v: 1,

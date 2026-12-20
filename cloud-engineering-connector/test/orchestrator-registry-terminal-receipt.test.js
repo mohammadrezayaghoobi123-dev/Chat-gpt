@@ -148,3 +148,55 @@ test("rejects extension claims rather than silently changing the receipt protoco
     error => error.code === "ORCHESTRATOR_REGISTRY_TERMINAL_RECEIPT_ASSERTION_REJECTED",
   );
 });
+
+test("accepts JOSE EdDSA metadata and undefined WebCrypto members but rejects conflicting key metadata", async () => {
+  const value = await fixture();
+  const privateJwk = {
+    ...value.privateJwk,
+    alg: "EdDSA",
+    dp: undefined,
+    use: undefined,
+    pub: undefined,
+    priv: undefined,
+  };
+  const publicJwk = {
+    ...value.publicJwk,
+    alg: "EdDSA",
+    d: undefined,
+    use: undefined,
+    pub: undefined,
+    priv: undefined,
+  };
+  const assertion = await createOrchestratorRegistryTerminalReceiptAssertion(
+    privateJwk, "ledger-terminal-key-01", value.claims,
+  );
+  const verified = await verifyOrchestratorRegistryTerminalReceiptAssertion(
+    assertion,
+    { "ledger-terminal-key-01": publicJwk },
+    { "ledger-terminal-key-01": { status: "active" } },
+    value.expected,
+  );
+  assert.equal(verified.keyId, "ledger-terminal-key-01");
+
+  await assert.rejects(
+    createOrchestratorRegistryTerminalReceiptAssertion(
+      { ...privateJwk, alg: "Ed25519" }, "ledger-terminal-key-01", value.claims,
+    ),
+    error => error.code === "ORCHESTRATOR_REGISTRY_TERMINAL_RECEIPT_KEY_INVALID",
+  );
+  await assert.rejects(
+    verifyOrchestratorRegistryTerminalReceiptAssertion(
+      assertion,
+      { "ledger-terminal-key-01": { ...publicJwk, alg: "RS256" } },
+      { "ledger-terminal-key-01": { status: "active" } },
+      value.expected,
+    ),
+    error => error.code === "ORCHESTRATOR_REGISTRY_TERMINAL_RECEIPT_KEY_INVALID",
+  );
+  await assert.rejects(
+    createOrchestratorRegistryTerminalReceiptAssertion(
+      { ...privateJwk, use: "sig" }, "ledger-terminal-key-01", value.claims,
+    ),
+    error => error.code === "ORCHESTRATOR_REGISTRY_TERMINAL_RECEIPT_KEY_INVALID",
+  );
+});

@@ -4,7 +4,8 @@ import { verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createTenantDirectorySignerAssertion } from "./tenant-directory-signer-assertion.js";
 import { createMembershipRevocationTransitionAssertion } from "../orchestrator-authorization-transition.js";
-import { verifyRegistryAdmissionReservationAssertion, verifyHistoricalRegistryAdmissionReservationAssertion } from "./registry-admission-reservation-assertion.js";
+import { verifyRegistryAdmissionReservationAssertion, verifyHistoricalRegistryAdmissionReservationAssertion } from "./registry-admission-reservation-assertion.js";
+import { verifyOrchestratorRegistryTerminalReceiptAssertion } from "./orchestrator-registry-terminal-receipt.js";
 import { applyNullableUniqueColumnMigration } from "../sqlite-migration-helpers.js";
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -20,6 +21,18 @@ const EXECUTION_KEY_REVOCATION_REASONS = new Set(["grace_expired", "emergency_co
 const START_PERMIT_ISSUER = "tenant-directory";
 const START_PERMIT_AUDIENCE = "orchestrator-ledger";
 const ED25519 = Object.freeze({ name: "Ed25519" });
+const REGISTRY_TERMINAL_RECEIPT_PAYLOAD_KEYS = Object.freeze([
+  "receiptVersion", "taskReceiptVersion", "taskReceiptDigest", "taskReceipt", "registryAdmissionProof",
+  "taskId", "tenantId", "projectId", "environment", "admissionId", "operationId", "outboxId",
+  "attemptNumber", "registryOperationDigest", "registryLinkageDigest", "registryAcceptanceReceiptDigest",
+  "claimRequestId", "claimPrincipal", "claimGeneration", "claimAssertionJti", "claimLeaseUntil",
+  "terminalState", "taskVersion", "taskUpdatedAt", "completionReviewReceiptId", "completionReviewDigest",
+  "reservationAssertionDigest",
+]);
+const REGISTRY_TERMINAL_RECEIPT_TRANSPORT_KEYS = Object.freeze([
+  "found", "valid", "integrityValid", "signatureVerified", "terminal", "receiptId", "receiptDigest",
+  "assertion", "assertionDigest", "keyId", "jti", "issuedAt", "expiresAt", "recordedAt",
+]);
 
 function fail(code, message) {
   return Object.assign(new Error(message), { code });
@@ -522,6 +535,7 @@ const TENANT_DIRECTORY_REGISTRY_TABLES = Object.freeze([
   "tenant_directory_registry_operation_claim_events",
   "tenant_directory_registry_claim_migration_quarantine",
   "tenant_directory_registry_admission_reservations",
+  "tenant_directory_registry_terminal_ack_receipts",
 ]);
 const TENANT_DIRECTORY_REGISTRY_TRIGGERS = Object.freeze([
   "tenant_directory_registry_operations_no_update",
@@ -556,6 +570,10 @@ const TENANT_DIRECTORY_REGISTRY_TRIGGERS = Object.freeze([
   "tenant_directory_registry_admission_reservations_no_replace",
   "tenant_directory_registry_admission_reservations_insert_guard",
   "tenant_directory_registry_admission_reservations_outbox_fence",
+  "tenant_directory_registry_terminal_ack_receipts_no_update",
+  "tenant_directory_registry_terminal_ack_receipts_no_delete",
+  "tenant_directory_registry_terminal_ack_receipts_no_replace",
+  "tenant_directory_registry_terminal_ack_receipts_insert_guard",
 ]);
 
 function registryOutboxUpdateGuardSql({ requireV15ClaimProof, allowExpiredReclaim }) {
@@ -1077,6 +1095,180 @@ function registryAdmissionReservationTriggersValid(sql) {
   });
 }
 
+function registryTerminalAckTableSql() {
+  return "CREATE TABLE IF NOT EXISTS tenant_directory_registry_terminal_ack_receipts (" +
+    "receipt_id TEXT PRIMARY KEY CHECK(receipt_id='tdra-' || registry_terminal_receipt_digest), " +
+    "event_id TEXT NOT NULL UNIQUE CHECK(event_id='td-registry-terminal-ack-' || substr(registry_terminal_receipt_digest,1,40)), " +
+    "aggregate_revision INTEGER NOT NULL CHECK(aggregate_revision=2), " +
+    "tenant_id TEXT NOT NULL, project_id TEXT NOT NULL, task_id TEXT NOT NULL, " +
+    "environment TEXT NOT NULL CHECK(environment IN ('staging','production')), " +
+    "operation_id TEXT NOT NULL, operation_type TEXT NOT NULL, scheduler_namespace TEXT NOT NULL, scheduled_window TEXT NOT NULL, " +
+    "admission_id TEXT NOT NULL, outbox_id TEXT NOT NULL UNIQUE, attempt_number INTEGER NOT NULL CHECK(attempt_number BETWEEN 1 AND 8), " +
+    "registry_operation_digest TEXT NOT NULL CHECK(length(registry_operation_digest)=64 AND registry_operation_digest NOT GLOB '*[^0-9a-f]*'), " +
+    "registry_linkage_digest TEXT NOT NULL CHECK(length(registry_linkage_digest)=64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*'), " +
+    "registry_acceptance_receipt_digest TEXT NOT NULL CHECK(length(registry_acceptance_receipt_digest)=64 AND registry_acceptance_receipt_digest NOT GLOB '*[^0-9a-f]*'), " +
+    "claim_request_id TEXT NOT NULL, claim_principal TEXT NOT NULL CHECK(claim_principal='orchestrator-ledger'), " +
+    "claim_generation INTEGER NOT NULL CHECK(claim_generation>0), claim_assertion_jti TEXT NOT NULL, claim_lease_until INTEGER NOT NULL CHECK(claim_lease_until>0), " +
+    "reservation_assertion TEXT NOT NULL, reservation_assertion_digest TEXT NOT NULL CHECK(length(reservation_assertion_digest)=64 AND reservation_assertion_digest NOT GLOB '*[^0-9a-f]*'), " +
+    "reservation_assertion_jti TEXT NOT NULL, reservation_key_id TEXT NOT NULL, reserved_at INTEGER NOT NULL CHECK(reserved_at>0), " +
+    "terminal_state TEXT NOT NULL CHECK(terminal_state='COMPLETED'), task_version INTEGER NOT NULL CHECK(task_version>0), " +
+    "task_updated_at INTEGER NOT NULL CHECK(task_updated_at>0), completion_review_receipt_id TEXT NOT NULL, " +
+    "completion_review_digest TEXT NOT NULL CHECK(length(completion_review_digest)=64 AND completion_review_digest NOT GLOB '*[^0-9a-f]*'), " +
+    "task_receipt_digest TEXT NOT NULL CHECK(length(task_receipt_digest)=64 AND task_receipt_digest NOT GLOB '*[^0-9a-f]*'), " +
+    "registry_terminal_receipt_digest TEXT NOT NULL UNIQUE CHECK(length(registry_terminal_receipt_digest)=64 AND registry_terminal_receipt_digest NOT GLOB '*[^0-9a-f]*'), " +
+    "registry_terminal_receipt_assertion TEXT NOT NULL, registry_terminal_receipt_assertion_digest TEXT NOT NULL CHECK(length(registry_terminal_receipt_assertion_digest)=64 AND registry_terminal_receipt_assertion_digest NOT GLOB '*[^0-9a-f]*'), " +
+    "registry_terminal_receipt_key_id TEXT NOT NULL, registry_terminal_receipt_jti TEXT NOT NULL, " +
+    "registry_terminal_receipt_issued_at INTEGER NOT NULL CHECK(registry_terminal_receipt_issued_at>0), " +
+    "registry_terminal_receipt_expires_at INTEGER NOT NULL CHECK(registry_terminal_receipt_expires_at>registry_terminal_receipt_issued_at), " +
+    "payload_json TEXT NOT NULL CHECK(json_valid(payload_json) AND length(payload_json)<=65536), " +
+    "acknowledged_at INTEGER NOT NULL CHECK(acknowledged_at>0), event_type TEXT NOT NULL CHECK(event_type='registry.operation.terminal_acknowledged'), " +
+    "from_state TEXT NOT NULL CHECK(from_state='ACCEPTED'), to_state TEXT NOT NULL CHECK(to_state='COMPLETED'), " +
+    "actor_id TEXT NOT NULL CHECK(actor_id='orchestrator-ledger'), request_digest TEXT NOT NULL, acceptance_id TEXT NOT NULL, " +
+    "created_at INTEGER NOT NULL CHECK(created_at>0), UNIQUE(operation_id, attempt_number), " +
+    "FOREIGN KEY(outbox_id) REFERENCES tenant_directory_registry_operation_outbox(outbox_id))";
+}
+
+function registryTerminalAckOutboxFenceSql() {
+  return "CREATE TRIGGER tenant_directory_registry_admission_reservations_outbox_fence " +
+    "BEFORE UPDATE ON tenant_directory_registry_operation_outbox " +
+    "WHEN EXISTS(SELECT 1 FROM tenant_directory_registry_admission_reservations r WHERE r.outbox_id=OLD.outbox_id) " +
+    "AND NOT (OLD.delivery_state='LEASED' AND NEW.delivery_state='ACKNOWLEDGED' " +
+    "AND NEW.outbox_id=OLD.outbox_id AND NEW.operation_id=OLD.operation_id AND NEW.attempt_number=OLD.attempt_number " +
+    "AND NEW.tenant_id=OLD.tenant_id AND NEW.environment=OLD.environment AND NEW.request_digest=OLD.request_digest " +
+    "AND NEW.attempt_count=OLD.attempt_count AND NEW.next_attempt_at=OLD.next_attempt_at " +
+    "AND NEW.claim_request_id=OLD.claim_request_id AND NEW.claim_principal=OLD.claim_principal " +
+    "AND NEW.claim_request_digest=OLD.claim_request_digest AND NEW.claim_generation=OLD.claim_generation " +
+    "AND NEW.claim_assertion_jti IS OLD.claim_assertion_jti AND NEW.lease_until=OLD.lease_until " +
+    "AND NEW.last_error_code IS OLD.last_error_code AND NEW.created_at=OLD.created_at AND NEW.updated_at>=OLD.updated_at " +
+    "AND EXISTS(SELECT 1 FROM tenant_directory_registry_terminal_ack_receipts a " +
+    "WHERE a.outbox_id=OLD.outbox_id AND a.operation_id=OLD.operation_id AND a.attempt_number=OLD.attempt_number " +
+    "AND a.tenant_id=OLD.tenant_id AND a.environment=OLD.environment AND a.request_digest=OLD.request_digest)) " +
+    "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_RESERVED_OUTBOX_TERMINAL_ACK_REQUIRED'); END";
+}
+
+function registryTerminalAckScopeLockDeleteGuardSql() {
+  return "CREATE TRIGGER tenant_directory_registry_operation_scope_locks_no_delete " +
+    "BEFORE DELETE ON tenant_directory_registry_operation_scope_locks " +
+    "WHEN NOT EXISTS(SELECT 1 FROM tenant_directory_registry_terminal_ack_receipts a " +
+    "WHERE a.operation_id=OLD.operation_id AND a.tenant_id=OLD.tenant_id " +
+    "AND a.operation_type=OLD.operation_type AND a.scheduler_namespace=OLD.scheduler_namespace) " +
+    "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_SCOPE_LOCK_TERMINAL_ACK_REQUIRED'); END";
+}
+
+function registryTerminalAckGuardStatements() {
+  return [
+    ...appendOnlyTableTriggers(
+      "tenant_directory_registry_terminal_ack_receipts",
+      "TENANT_DIRECTORY_REGISTRY_TERMINAL_ACK_APPEND_ONLY",
+    ),
+    uniqueInsertTrigger(
+      "tenant_directory_registry_terminal_ack_receipts", "a",
+      "a.receipt_id=NEW.receipt_id OR a.event_id=NEW.event_id OR a.outbox_id=NEW.outbox_id OR " +
+      "a.registry_terminal_receipt_digest=NEW.registry_terminal_receipt_digest OR " +
+      "(a.operation_id=NEW.operation_id AND a.attempt_number=NEW.attempt_number)",
+      "TENANT_DIRECTORY_REGISTRY_TERMINAL_ACK_CONFLICT",
+    ),
+    "CREATE TRIGGER tenant_directory_registry_terminal_ack_receipts_insert_guard " +
+    "BEFORE INSERT ON tenant_directory_registry_terminal_ack_receipts WHEN NOT EXISTS(" +
+    "SELECT 1 FROM tenant_directory_registry_operations root " +
+    "JOIN tenant_directory_registry_operation_attempts a ON a.operation_id=root.operation_id AND a.attempt_number=NEW.attempt_number " +
+    "JOIN tenant_directory_registry_operation_outbox o ON o.operation_id=root.operation_id AND o.attempt_number=NEW.attempt_number " +
+    "JOIN tenant_directory_registry_admission_reservations r ON r.outbox_id=o.outbox_id " +
+    "JOIN tenant_directory_registry_operation_claim_events e ON e.outbox_id=o.outbox_id AND e.claim_generation=o.claim_generation " +
+    "JOIN tenant_directory_registry_operation_events accepted ON accepted.event_id=root.acceptance_id " +
+    "JOIN tenant_directory_registry_operation_scope_locks scope ON scope.operation_id=root.operation_id " +
+    "WHERE root.operation_id=NEW.operation_id AND root.tenant_id=NEW.tenant_id AND root.project_id=NEW.project_id " +
+    "AND root.task_id=NEW.task_id AND root.environment=NEW.environment AND root.operation_type=NEW.operation_type " +
+    "AND root.scheduler_namespace=NEW.scheduler_namespace AND root.scheduled_window=NEW.scheduled_window " +
+    "AND root.request_digest=NEW.registry_operation_digest AND root.acceptance_id=NEW.acceptance_id " +
+    "AND a.tenant_id=NEW.tenant_id AND a.environment=NEW.environment AND a.request_digest=NEW.registry_operation_digest " +
+    "AND o.outbox_id=NEW.outbox_id AND o.delivery_state='LEASED' AND o.tenant_id=NEW.tenant_id " +
+    "AND o.environment=NEW.environment AND o.request_digest=NEW.registry_operation_digest " +
+    "AND o.claim_request_id=NEW.claim_request_id AND o.claim_principal=NEW.claim_principal " +
+    "AND o.claim_generation=NEW.claim_generation AND o.claim_assertion_jti=NEW.claim_assertion_jti " +
+    "AND o.lease_until=NEW.claim_lease_until AND e.claim_request_id=NEW.claim_request_id " +
+    "AND e.claim_principal=NEW.claim_principal AND e.claim_generation=NEW.claim_generation " +
+    "AND e.claim_assertion_jti=NEW.claim_assertion_jti AND e.lease_until=NEW.claim_lease_until " +
+    "AND r.admission_id=NEW.admission_id AND r.tenant_id=NEW.tenant_id AND r.project_id=NEW.project_id " +
+    "AND r.task_id=NEW.task_id AND r.environment=NEW.environment AND r.operation_id=NEW.operation_id " +
+    "AND r.outbox_id=NEW.outbox_id AND r.attempt_number=NEW.attempt_number " +
+    "AND r.registry_operation_digest=NEW.registry_operation_digest " +
+    "AND r.registry_linkage_digest=NEW.registry_linkage_digest " +
+    "AND r.registry_acceptance_receipt_digest=NEW.registry_acceptance_receipt_digest " +
+    "AND r.claim_request_id=NEW.claim_request_id AND r.claim_principal=NEW.claim_principal " +
+    "AND r.claim_generation=NEW.claim_generation AND r.claim_assertion_jti=NEW.claim_assertion_jti " +
+    "AND r.claim_lease_until=NEW.claim_lease_until AND r.reservation_assertion=NEW.reservation_assertion " +
+    "AND r.reservation_assertion_jti=NEW.reservation_assertion_jti AND r.reservation_key_id=NEW.reservation_key_id " +
+    "AND r.reserved_at=NEW.reserved_at AND scope.tenant_id=NEW.tenant_id " +
+    "AND scope.operation_type=NEW.operation_type AND scope.scheduler_namespace=NEW.scheduler_namespace " +
+    "AND accepted.operation_id=NEW.operation_id AND accepted.aggregate_revision=1 " +
+    "AND accepted.to_state='ACCEPTED' AND accepted.acceptance_id=NEW.acceptance_id " +
+    "AND NEW.aggregate_revision=2 AND NEW.event_type='registry.operation.terminal_acknowledged' " +
+    "AND NEW.from_state='ACCEPTED' AND NEW.to_state='COMPLETED' AND NEW.actor_id='orchestrator-ledger' " +
+    "AND NEW.request_digest=NEW.registry_operation_digest " +
+    "AND json_extract(NEW.payload_json,'$.taskReceiptDigest')=NEW.task_receipt_digest " +
+    "AND json_extract(NEW.payload_json,'$.registryAdmissionProof.reservationAssertion')=NEW.reservation_assertion " +
+    "AND json_extract(NEW.payload_json,'$.registryAdmissionProof.reservationAssertionDigest')=NEW.reservation_assertion_digest " +
+    "AND json_extract(NEW.payload_json,'$.registryTerminalReceiptDigest') IS NULL " +
+    "AND json_extract(NEW.payload_json,'$.taskReceipt.receiptDigest')=NEW.task_receipt_digest " +
+    "AND json_extract(NEW.payload_json,'$.terminalState')='COMPLETED') " +
+    "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_REGISTRY_TERMINAL_ACK_SCOPE_MISMATCH'); END",
+    registryTerminalAckOutboxFenceSql(),
+    registryTerminalAckScopeLockDeleteGuardSql(),
+  ];
+}
+
+function registryTerminalAckTriggersValid(sql) {
+  const reservationStatements = registryAdmissionReservationGuardStatements().slice(0, 4);
+  return [...reservationStatements, ...registryTerminalAckGuardStatements()].every(statement => {
+    const name = statement.match(/^CREATE TRIGGER(?: IF NOT EXISTS)?\s+([A-Za-z0-9_]+)/i)?.[1];
+    if (!name) return false;
+    const stored = sql.exec(
+      "SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?",
+      name,
+    ).toArray()[0]?.sql;
+    return normalizeRegistrySqlDefinition(stored) === normalizeRegistrySqlDefinition(statement);
+  });
+}
+
+function applyTenantDirectoryRegistrySchemaMigrationV19(ctx) {
+  const sql = ctx.storage.sql;
+  const currentVersion = Number(sql.exec(
+    "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations",
+  ).one().version ?? 0);
+  if (currentVersion >= 19) return;
+  if (![17, 18].includes(currentVersion)) {
+    throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Registry terminal ACK v19 requires a verified schema v17 or v18 predecessor.");
+  }
+  ctx.storage.transactionSync(() => {
+    sql.exec(registryTerminalAckTableSql());
+    sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_scope_locks_no_delete");
+    sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
+    for (const statement of registryTerminalAckGuardStatements()) sql.exec(statement);
+    const columns = sql.exec(
+      "PRAGMA table_info(tenant_directory_registry_terminal_ack_receipts)",
+    ).toArray().map(column => column.name);
+    const required = [
+      "receipt_id", "event_id", "aggregate_revision", "tenant_id", "project_id", "task_id", "environment",
+      "operation_id", "operation_type", "scheduler_namespace", "scheduled_window", "admission_id", "outbox_id",
+      "attempt_number", "registry_operation_digest", "registry_linkage_digest", "registry_acceptance_receipt_digest",
+      "claim_request_id", "claim_principal", "claim_generation", "claim_assertion_jti", "claim_lease_until",
+      "reservation_assertion", "reservation_assertion_digest", "reservation_assertion_jti", "reservation_key_id",
+      "reserved_at", "terminal_state", "task_version", "task_updated_at", "completion_review_receipt_id",
+      "completion_review_digest", "task_receipt_digest", "registry_terminal_receipt_digest",
+      "registry_terminal_receipt_assertion", "registry_terminal_receipt_assertion_digest",
+      "registry_terminal_receipt_key_id", "registry_terminal_receipt_jti",
+      "registry_terminal_receipt_issued_at", "registry_terminal_receipt_expires_at",
+      "payload_json", "acknowledged_at", "event_type", "from_state", "to_state", "actor_id",
+      "request_digest", "acceptance_id", "created_at",
+    ];
+    if (required.some(name => !columns.includes(name)) || !registryTerminalAckTriggersValid(sql)) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Registry terminal ACK v19 table or trigger integrity verification failed.");
+    }
+    sql.exec("INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(19, ?)", Date.now());
+  });
+}
+
 function applyTenantDirectoryRegistrySchemaMigrationV17(ctx) {
   const sql = ctx.storage.sql;
   const currentVersion = Number(sql.exec(
@@ -1130,7 +1322,7 @@ export class TenantDirectory extends DurableObject {
       "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations"
     ).one();
     const schemaVersionBefore = Number(migrationRow.version ?? 0);
-    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 17) {
+    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 19) {
       throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Tenant Directory schema version is unsupported.");
     }
 
@@ -1968,7 +2160,8 @@ export class TenantDirectory extends DurableObject {
     if (schemaVersionBefore < 14) applyTenantDirectorySchemaMigration(this.ctx, 14, registryV14MigrationStatements);
     applyTenantDirectoryRegistrySchemaMigrationV15(this.ctx);
     applyTenantDirectoryRegistrySchemaMigrationV16(this.ctx);
-    applyTenantDirectoryRegistrySchemaMigrationV17(this.ctx);
+    applyTenantDirectoryRegistrySchemaMigrationV17(this.ctx);
+    applyTenantDirectoryRegistrySchemaMigrationV19(this.ctx);
 
     const schemaVersionAfterRegistryMigration = Number(sql.exec("SELECT MAX(version) AS version FROM tenant_directory_schema_migrations").one().version ?? 0);
     const registryOutboxColumns = sql.exec(
@@ -2020,12 +2213,12 @@ export class TenantDirectory extends DurableObject {
           "WHERE o.delivery_state='LEASED' AND (" + registryOutboxActiveClaimInvalidSql("o") + ")"
         ).one().count)
       : 1;
-    if (schemaVersionAfterRegistryMigration !== 17 ||
+    if (schemaVersionAfterRegistryMigration !== 19 ||
         !hasRequiredV15OutboxColumns || !hasRequiredV15EventColumns ||
         invalidRegistryClaimEvents !== 0 || invalidRegistryClaimProvenance !== 0 || invalidActiveRegistryClaims !== 0 ||
         !hasClaimEventTable || registryClaimEventTriggers.length !== 4 ||
         registryClaimIndexes.length !== 4 || !registryClaimIndexesValid(sql) ||
-      !registryAdmissionReservationTriggersValid(sql) ||
+      !registryTerminalAckTriggersValid(sql) ||
         !registryClaimTriggerDefinitionsValid(sql, { requireV16Provenance: true }) ||
         sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_claim_migration_quarantine'").toArray().length !== 1) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Schema version 15 requires complete durable Registry claim identity, append-only events, unique indexes, and verified active claims.");
@@ -3531,7 +3724,7 @@ export class TenantDirectory extends DurableObject {
       sql.exec("PRAGMA table_info(tenant_directory_registry_operation_claim_events)").toArray().some(column => column.name === "provenance_status") &&
       Number(sql.exec("SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events e WHERE " +
         registryClaimEventProvenanceInvalidSql("e")).one().count) === 0 &&
-      registryAdmissionReservationTriggersValid(sql) &&
+      registryTerminalAckTriggersValid(sql) &&
       registryOperationTables.every(name =>
         sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name=?", name).toArray().length === 1) &&
       registryOperationTriggers.every(name =>

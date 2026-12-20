@@ -14,7 +14,6 @@ import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createRegistryAdmissionReservationAssertion } from "../identity/registry-admission-reservation-assertion.js";
 
 const WORKER_KEYS = JSON.stringify({ test: "f".repeat(64) });
-const registryAdmissionProofForTest = (instance, input) => instance.getHistoricalRegistryAdmissionProof(input);
 
 async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tenantId, projectId,
   idempotencyKey, inputHash, admissionId, jti, action = "task.create", resourceDigest,
@@ -1723,7 +1722,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       const created = await createTask(instance, fixture);
       expect(created.created).toBe(true);
 
-      const receipt = await registryAdmissionProofForTest(instance, {
+      const receipt = await instance.getHistoricalRegistryAdmissionProof({
         taskId: fixture.task.taskId,
         tenantId: fixture.task.tenantId,
         projectId: fixture.task.projectId,
@@ -1764,7 +1763,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         now,
         now,
       );
-      const receipt = await registryAdmissionProofForTest(instance, {
+      const receipt = await instance.getHistoricalRegistryAdmissionProof({
         taskId: fixture.task.taskId,
         tenantId: fixture.task.tenantId,
         projectId: fixture.task.projectId,
@@ -1820,7 +1819,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
       const created = await createTask(instance, fixture);
       expect(created.created).toBe(true);
-      const receipt = await registryAdmissionProofForTest(instance, { taskId, tenantId, projectId });
+      const receipt = await instance.getHistoricalRegistryAdmissionProof({ taskId, tenantId, projectId });
       expect(receipt).toMatchObject({
         found: true,
         valid: true,
@@ -1917,7 +1916,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       };
       const created = await createTask(instance, fixture);
       expect(created.created).toBe(true);
-      const receipt = await registryAdmissionProofForTest(instance, {
+      const receipt = await instance.getHistoricalRegistryAdmissionProof({
         taskId: fixture.task.taskId,
         tenantId: fixture.task.tenantId,
         projectId: fixture.task.projectId,
@@ -1991,7 +1990,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       };
       const created = await createTask(instance, fixture);
       expect(created.created).toBe(true);
-      const receipt = await registryAdmissionProofForTest(instance, {
+      const receipt = await instance.getHistoricalRegistryAdmissionProof({
         taskId: fixture.task.taskId,
         tenantId: fixture.task.tenantId,
         projectId: fixture.task.projectId,

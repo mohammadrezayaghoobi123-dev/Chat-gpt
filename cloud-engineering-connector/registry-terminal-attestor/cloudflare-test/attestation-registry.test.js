@@ -344,10 +344,23 @@ describe("RegistryTerminalAttestationRegistry", () => {
         "CREATE TRIGGER registry_terminal_attestor_issuance_no_delete " +
         "BEFORE DELETE ON registry_terminal_attestor_issuance BEGIN SELECT 1; END",
       );
-      return instance.inspectIntegritySync();
+      const integrity = instance.inspectIntegritySync();
+      let rejectionCode = null;
+      try {
+        instance.reserveIssuance({
+          operationId: "op-" + "3".repeat(64),
+          evidenceDigest,
+          nowMs: Date.now() + 1,
+          ttlSeconds: 900,
+        });
+      } catch (error) {
+        rejectionCode = error?.code ?? null;
+      }
+      return { integrity, rejectionCode };
     });
-    expect(integrity.ready).toBe(false);
-    expect(integrity.invalidTriggers).toContain("registry_terminal_attestor_issuance_no_delete");
+    expect(integrity.integrity.ready).toBe(false);
+    expect(integrity.integrity.invalidTriggers).toContain("registry_terminal_attestor_issuance_no_delete");
+    expect(integrity.rejectionCode).toBe("REGISTRY_TERMINAL_ATTESTOR_SCHEMA_CORRUPT");
   });
 
 });

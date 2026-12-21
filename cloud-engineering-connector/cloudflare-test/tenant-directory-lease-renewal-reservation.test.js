@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
@@ -230,14 +230,24 @@ describe("TenantDirectory serialized Lease-renewal reservations", () => {
     publicKeyBytes.fill(0);
     signatureBytes.fill(0);
 
-    const exactRetry = await makeRenewalInput({
-      tenantId, projectId, taskId, principalId, membershipId,
-      leaseUntil: input.leaseUntil,
-      leaseMs: input.leaseMs,
-      renewalOperationId: input.renewalOperationId,
-      leaseRenewalReservationId: input.leaseRenewalReservationId,
-    });
-    const replay = await adapters.leaseRenewalStore.reserveLeaseRenewal(exactRetry);
+    // Move the wall clock across a whole-second boundary before retrying.
+    // The signed permit must remain byte-identical because its iat/exp are
+    // anchored to the immutable reservation.createdAt snapshot.
+    const retryNow = Date.now() + 2_000;
+    const dateNowSpy = vi.spyOn(Date, "now").mockReturnValue(retryNow);
+    let replay;
+    try {
+      const exactRetry = await makeRenewalInput({
+        tenantId, projectId, taskId, principalId, membershipId,
+        leaseUntil: input.leaseUntil,
+        leaseMs: input.leaseMs,
+        renewalOperationId: input.renewalOperationId,
+        leaseRenewalReservationId: input.leaseRenewalReservationId,
+      });
+      replay = await adapters.leaseRenewalStore.reserveLeaseRenewal(exactRetry);
+    } finally {
+      dateNowSpy.mockRestore();
+    }
     expect(replay).toMatchObject({
       reserved: true,
       replay: true,

@@ -131,3 +131,12 @@ test("Credentials are never logged and no automatic rollback is claimed", () => 
   assert.match(workflow, /STAGING_MCP_URL/);
   assert.doesNotMatch(workflow, /wrangler rollback|automatic rollback/i);
 });
+
+test("topology conformance gate blocks Staging release before credentialed preflight and deployment", () => {
+  const gate = workflow.indexOf("name: Verify repository and live Staging topology conformance");
+  const preflight = workflow.indexOf("name: Verify current Staging prerequisites and record rollback target");
+  const deploy = workflow.indexOf("name: Deploy the explicitly named Staging environment");
+  assert.ok(gate >= 0, "Staging release must run the topology conformance gate");
+  assert.ok(gate < preflight && preflight < deploy, "Topology gate must run before credentials and deployment");
+  assert.match(workflow.slice(gate, preflight), /run: npm run check:topology/);
+});

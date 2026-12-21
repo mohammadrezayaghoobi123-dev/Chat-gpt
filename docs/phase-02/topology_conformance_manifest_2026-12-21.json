@@ -1,0 +1,296 @@
+{
+  "schemaVersion": 1,
+  "scope": "mohammadrezayaghoobi123-dev/Chat-gpt :: cloud-engineering-connector",
+  "purpose": "Read-only Staging topology conformance gate; source declarations are checked against Wrangler files and live observations remain separate evidence.",
+  "sourceBaseline": {
+    "commitPrefix": "61a51746836f",
+    "files": [
+      "wrangler.toml",
+      "admission-signer/wrangler.toml",
+      "platform-admission-signer/wrangler.toml",
+      "platform-admission-directory-signer/wrangler.toml",
+      "platform-admission-scheduler/wrangler.toml"
+    ]
+  },
+  "evidence": {
+    "observedAt": "2026-12-21",
+    "maxAgeDays": 1,
+    "datePrecision": "LOCAL_CALENDAR_DATE_WITH_ONE_DAY_UTC_BOUNDARY_SKEW",
+    "inventoryDocument": "docs/phase-02/TERMINALIZATION_DEPLOYMENT_TOPOLOGY_INVENTORY_2026-12-21.md",
+    "inventoryType": "CLOUDFLARE_CONNECTED_ACCOUNT_READ_ONLY_API_SNAPSHOT",
+    "accountSelection": "USER_CONFIRMED_AUTHORITATIVE_STAGING_ACCOUNT",
+    "accountIdentity": "NOT_INDEPENDENTLY_VERIFIED",
+    "scopeLimit": "Only resources visible to the connected account at observation time; not proof of organization-wide absence or deployed-source equivalence."
+  },
+  "sourceGraph": {
+    "workers": [
+      {
+        "id": "connector",
+        "config": "wrangler.toml",
+        "root": {
+          "name": "chat-gpt111",
+          "durableObjects": [
+            {
+              "name": "KNOWLEDGE_STORE",
+              "className": "KnowledgeStore"
+            },
+            {
+              "name": "ORCHESTRATOR_LEDGER",
+              "className": "OrchestratorLedger"
+            },
+            {
+              "name": "TENANT_DIRECTORY",
+              "className": "TenantDirectory"
+            }
+          ],
+          "services": [
+            {
+              "binding": "ADMISSION_SIGNER",
+              "service": "chat-gpt111-admission-signer"
+            },
+            {
+              "binding": "PLATFORM_ADMISSION_SCHEDULER",
+              "service": "chat-gpt111-platform-admission-scheduler"
+            }
+          ],
+          "migrations": []
+        },
+        "staging": {
+          "name": "chat-gpt111-staging",
+          "durableObjects": [
+            {
+              "name": "KNOWLEDGE_STORE",
+              "className": "KnowledgeStore"
+            },
+            {
+              "name": "ORCHESTRATOR_LEDGER",
+              "className": "OrchestratorLedger"
+            },
+            {
+              "name": "TENANT_DIRECTORY",
+              "className": "TenantDirectory"
+            },
+            {
+              "name": "TENANT_REGISTRY",
+              "className": "TenantRegistry"
+            },
+            {
+              "name": "WRITE_CONTROL",
+              "className": "WriteControl"
+            }
+          ],
+          "services": [
+            {
+              "binding": "ADMISSION_SIGNER",
+              "service": "chat-gpt111-admission-signer-staging"
+            },
+            {
+              "binding": "PLATFORM_ADMISSION_SCHEDULER",
+              "service": "chat-gpt111-staging-platform-admission-scheduler"
+            }
+          ],
+          "migrations": []
+        }
+      },
+      {
+        "id": "legacy-admission-signer",
+        "config": "admission-signer/wrangler.toml",
+        "root": {
+          "name": "chat-gpt111-admission-signer",
+          "durableObjects": [],
+          "services": [],
+          "migrations": []
+        },
+        "staging": {
+          "name": "chat-gpt111-admission-signer-staging",
+          "durableObjects": [],
+          "services": [],
+          "migrations": []
+        }
+      },
+      {
+        "id": "platform-admission-signer",
+        "config": "platform-admission-signer/wrangler.toml",
+        "root": {
+          "name": "master-brain-platform-admission-signer",
+          "durableObjects": [
+            {
+              "name": "ISSUANCE_REGISTRY",
+              "className": "AdmissionIssuanceRegistry"
+            }
+          ],
+          "services": [],
+          "migrations": [
+            {
+              "tag": "v1",
+              "newSqliteClasses": [
+                "AdmissionIssuanceRegistry"
+              ]
+            }
+          ]
+        },
+        "staging": {
+          "name": "master-brain-platform-admission-signer-staging",
+          "durableObjects": [
+            {
+              "name": "ISSUANCE_REGISTRY",
+              "className": "AdmissionIssuanceRegistry"
+            }
+          ],
+          "services": [],
+          "migrations": [
+            {
+              "tag": "v1",
+              "newSqliteClasses": [
+                "AdmissionIssuanceRegistry"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "directory-policy-signer",
+        "config": "platform-admission-directory-signer/wrangler.toml",
+        "root": {
+          "name": "chat-gpt111-platform-admission-directory-signer",
+          "durableObjects": [
+            {
+              "name": "TENANT_DIRECTORY",
+              "className": "TenantDirectory",
+              "scriptName": "chat-gpt111"
+            }
+          ],
+          "services": [],
+          "migrations": []
+        },
+        "staging": {
+          "name": "chat-gpt111-staging-platform-admission-directory-signer",
+          "durableObjects": [
+            {
+              "name": "TENANT_DIRECTORY",
+              "className": "TenantDirectory",
+              "scriptName": "chat-gpt111-staging"
+            },
+            {
+              "name": "TENANT_REGISTRY",
+              "className": "TenantRegistry",
+              "scriptName": "chat-gpt111-staging"
+            }
+          ],
+          "services": [],
+          "migrations": []
+        }
+      },
+      {
+        "id": "platform-admission-scheduler",
+        "config": "platform-admission-scheduler/wrangler.toml",
+        "root": {
+          "name": "chat-gpt111-platform-admission-scheduler",
+          "durableObjects": [
+            {
+              "name": "ADMISSION_INTENT_QUEUE",
+              "className": "AdmissionIntentQueue"
+            },
+            {
+              "name": "ORCHESTRATOR_LEDGER",
+              "className": "OrchestratorLedger",
+              "scriptName": "chat-gpt111"
+            }
+          ],
+          "services": [
+            {
+              "binding": "DIRECTORY_POLICY_SIGNER",
+              "service": "chat-gpt111-platform-admission-directory-signer"
+            },
+            {
+              "binding": "PLATFORM_ADMISSION_SIGNER",
+              "service": "master-brain-platform-admission-signer"
+            }
+          ],
+          "migrations": [
+            {
+              "tag": "v1",
+              "newSqliteClasses": [
+                "AdmissionIntentQueue"
+              ]
+            }
+          ]
+        },
+        "staging": {
+          "name": "chat-gpt111-staging-platform-admission-scheduler",
+          "durableObjects": [
+            {
+              "name": "ADMISSION_INTENT_QUEUE",
+              "className": "AdmissionIntentQueue"
+            },
+            {
+              "name": "ORCHESTRATOR_LEDGER",
+              "className": "OrchestratorLedger",
+              "scriptName": "chat-gpt111-staging"
+            }
+          ],
+          "services": [
+            {
+              "binding": "DIRECTORY_POLICY_SIGNER",
+              "service": "chat-gpt111-staging-platform-admission-directory-signer"
+            },
+            {
+              "binding": "PLATFORM_ADMISSION_SIGNER",
+              "service": "master-brain-platform-admission-signer-staging"
+            }
+          ],
+          "migrations": [
+            {
+              "tag": "v1",
+              "newSqliteClasses": [
+                "AdmissionIntentQueue"
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "liveStagingObservation": {
+    "expectedWorkerScripts": [
+      "chat-gpt111-staging",
+      "chat-gpt111-admission-signer-staging",
+      "master-brain-platform-admission-signer-staging",
+      "chat-gpt111-staging-platform-admission-directory-signer",
+      "chat-gpt111-staging-platform-admission-scheduler"
+    ],
+    "observedWorkerScripts": [
+      "chat-gpt111-staging"
+    ],
+    "expectedDurableObjectClasses": [
+      "KnowledgeStore",
+      "OrchestratorLedger",
+      "TenantDirectory",
+      "TenantRegistry",
+      "WriteControl",
+      "AdmissionIssuanceRegistry",
+      "AdmissionIntentQueue"
+    ],
+    "observedDurableObjectClasses": [
+      "WriteControl"
+    ],
+    "expectedServiceBindings": [
+      "chat-gpt111-staging/ADMISSION_SIGNER->chat-gpt111-admission-signer-staging",
+      "chat-gpt111-staging/PLATFORM_ADMISSION_SCHEDULER->chat-gpt111-staging-platform-admission-scheduler",
+      "chat-gpt111-staging-platform-admission-scheduler/DIRECTORY_POLICY_SIGNER->chat-gpt111-staging-platform-admission-directory-signer",
+      "chat-gpt111-staging-platform-admission-scheduler/PLATFORM_ADMISSION_SIGNER->master-brain-platform-admission-signer-staging"
+    ],
+    "observedServiceBindings": [],
+    "unobservableServiceBindings": [
+      "chat-gpt111-staging-platform-admission-scheduler/DIRECTORY_POLICY_SIGNER->chat-gpt111-staging-platform-admission-directory-signer",
+      "chat-gpt111-staging-platform-admission-scheduler/PLATFORM_ADMISSION_SIGNER->master-brain-platform-admission-signer-staging"
+    ]
+  },
+  "nonGoals": [
+    "No Worker or Durable Object provisioning.",
+    "No Wrangler binding or migration changes.",
+    "No deployment or post-deploy smoke.",
+    "No secret or key reads, writes, rotations, or custody changes.",
+    "No Main/Production changes or Actor Writes."
+  ]
+}

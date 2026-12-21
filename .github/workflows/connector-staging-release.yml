@@ -63,6 +63,9 @@ jobs:
           }));
           NODE
 
+      - name: Verify repository and live Staging topology conformance
+        run: npm run check:topology
+
       - name: Verify current Staging prerequisites and record rollback target
         id: preflight
         env:

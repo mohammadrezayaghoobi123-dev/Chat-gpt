@@ -197,11 +197,18 @@ export class RegistryTerminalAttestationRegistry extends DurableObject {
     };
   }
 
+  assertIntegritySync() {
+    const integrity = this.inspectIntegritySync();
+    if (!integrity.ready) throw fail("REGISTRY_TERMINAL_ATTESTOR_SCHEMA_CORRUPT");
+    return integrity;
+  }
+
   reserveIssuance({ operationId, evidenceDigest, nowMs, ttlSeconds = TTL_SECONDS } = {}) {
     validateScope({ operationId, evidenceDigest, nowMs, ttlSeconds });
     const sql = this.ctx.storage.sql;
     let result;
     this.ctx.storage.transactionSync(() => {
+      this.assertIntegritySync();
       const current = sql.exec(
         "SELECT operation_id, evidence_digest, generation, jti, issued_at, expires_at, " +
         "assertion, assertion_digest, created_at, updated_at " +
@@ -277,6 +284,7 @@ export class RegistryTerminalAttestationRegistry extends DurableObject {
     const sql = this.ctx.storage.sql;
     let result;
     this.ctx.storage.transactionSync(() => {
+      this.assertIntegritySync();
       const current = sql.exec(
         "SELECT operation_id, evidence_digest, generation, jti, issued_at, expires_at, assertion, assertion_digest, updated_at " +
         "FROM registry_terminal_attestor_issuance WHERE operation_id=?",
@@ -344,6 +352,7 @@ export class RegistryTerminalAttestationRegistry extends DurableObject {
   }
 
   getIssuance({ operationId } = {}) {
+    this.assertIntegritySync();
     if (typeof operationId !== "string" || !/^op-[a-f0-9]{64}$/.test(operationId)) {
       throw fail("REGISTRY_TERMINAL_ATTESTOR_INPUT_INVALID");
     }

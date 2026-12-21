@@ -91,6 +91,12 @@ function assertDurableObjectBinding(toml, section, name, className, scriptName) 
   }
 }
 
+
+function assertNoDurableObjectBinding(toml, section, name) {
+  assert.equal(durableObjectBindings(toml, section).some(entry => entry.name === name), false,
+    `Unexpected ${section} binding ${name}`);
+}
+
 function assertServiceTarget(toml, binding, target, staging = false) {
   const section = staging ? "[[env.staging.services]]" : "[[services]]";
   const entry = serviceEntries(toml).find(item =>
@@ -146,4 +152,65 @@ test("Scheduler and signer Durable Object bindings have their required migration
     "TENANT_DIRECTORY", "TenantDirectory", "chat-gpt111-staging");
   assertDurableObjectBinding(root, "[[durable_objects.bindings]]",
     "TENANT_DIRECTORY", "TenantDirectory", undefined);
+});
+
+
+test("Connector ADMISSION_SIGNER binding resolves to the dedicated legacy signer Worker in root and staging", () => {
+  const root = read("wrangler.toml");
+  const signer = read("admission-signer/wrangler.toml");
+  assertWorkerExists("admission-signer");
+  assertServiceTarget(root, "ADMISSION_SIGNER", serviceName(signer));
+  assertServiceTarget(root, "ADMISSION_SIGNER", serviceName(signer, true), true);
+});
+
+
+test("root and staging Durable Object graph preserves environment isolation and cross-Worker targets", () => {
+  const connector = read("wrangler.toml");
+  const scheduler = read("platform-admission-scheduler/wrangler.toml");
+  const directorySigner = read("platform-admission-directory-signer/wrangler.toml");
+  const platformSigner = read("platform-admission-signer/wrangler.toml");
+
+  // Main Connector: Registry is intentionally Staging-only; do not silently
+  // introduce a root/default Registry binding or lose the Staging dependency.
+  for (const [name, className] of [
+    ["KNOWLEDGE_STORE", "KnowledgeStore"],
+    ["ORCHESTRATOR_LEDGER", "OrchestratorLedger"],
+    ["TENANT_DIRECTORY", "TenantDirectory"],
+  ]) {
+    assertDurableObjectBinding(connector, "[[durable_objects.bindings]]", name, className, undefined);
+    assertDurableObjectBinding(connector, "[[env.staging.durable_objects.bindings]]", name, className, undefined);
+  }
+  assertNoDurableObjectBinding(connector, "[[durable_objects.bindings]]", "TENANT_REGISTRY");
+  assertDurableObjectBinding(connector, "[[env.staging.durable_objects.bindings]]",
+    "TENANT_REGISTRY", "TenantRegistry", undefined);
+  assertDurableObjectBinding(connector, "[[env.staging.durable_objects.bindings]]",
+    "WRITE_CONTROL", "WriteControl", undefined);
+
+  // Scheduler queue is local to each Scheduler Worker; Ledger is cross-script
+  // and must target the environment-matched Connector Worker.
+  assertDurableObjectBinding(scheduler, "[[durable_objects.bindings]]",
+    "ADMISSION_INTENT_QUEUE", "AdmissionIntentQueue", undefined);
+  assertDurableObjectBinding(scheduler, "[[env.staging.durable_objects.bindings]]",
+    "ADMISSION_INTENT_QUEUE", "AdmissionIntentQueue", undefined);
+  assertDurableObjectBinding(scheduler, "[[durable_objects.bindings]]",
+    "ORCHESTRATOR_LEDGER", "OrchestratorLedger", "chat-gpt111");
+  assertDurableObjectBinding(scheduler, "[[env.staging.durable_objects.bindings]]",
+    "ORCHESTRATOR_LEDGER", "OrchestratorLedger", "chat-gpt111-staging");
+
+  // Directory signer uses Directory in both environments and Registry only in Staging.
+  assertDurableObjectBinding(directorySigner, "[[durable_objects.bindings]]",
+    "TENANT_DIRECTORY", "TenantDirectory", "chat-gpt111");
+  assertNoDurableObjectBinding(directorySigner, "[[durable_objects.bindings]]", "TENANT_REGISTRY");
+  assertDurableObjectBinding(directorySigner, "[[env.staging.durable_objects.bindings]]",
+    "TENANT_DIRECTORY", "TenantDirectory", "chat-gpt111-staging");
+  assertDurableObjectBinding(directorySigner, "[[env.staging.durable_objects.bindings]]",
+    "TENANT_REGISTRY", "TenantRegistry", "chat-gpt111-staging");
+
+  // Platform signer owns a separate issuance registry in each environment.
+  assertDurableObjectBinding(platformSigner, "[[durable_objects.bindings]]",
+    "ISSUANCE_REGISTRY", "AdmissionIssuanceRegistry", undefined);
+  assertDurableObjectBinding(platformSigner, "[[env.staging.durable_objects.bindings]]",
+    "ISSUANCE_REGISTRY", "AdmissionIssuanceRegistry", undefined);
+  assert.match(platformSigner, /\[\[migrations\]\][\s\S]*?tag = "v1"[\s\S]*?new_sqlite_classes = \["AdmissionIssuanceRegistry"\]/);
+  assert.match(platformSigner, /\[\[env\.staging\.migrations\]\][\s\S]*?tag = "v1"[\s\S]*?new_sqlite_classes = \["AdmissionIssuanceRegistry"\]/);
 });

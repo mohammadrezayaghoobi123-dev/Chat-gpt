@@ -661,85 +661,133 @@ describe("TenantRegistry permit admission fence", () => {
 
     await expectPermitScopeHeld(stub, tenantId, "DIRECTORY_RESERVATION_PROOF_INVALID");
   });
-  it("releases the operation scope only after a Directory terminal receipt bound to the Ledger completion", async () => {
-    const tenantId = "tenant-permit-release";
+  it("rejects replay of a persisted v2 resolution without an independent Directory Terminal ACK", async () => {
+    const tenantId = "tenant-permit-v2-resolution-without-terminal-ack";
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName(tenantId));
-    const { admission, receipt, reservationProof } = await prepareDirectoryTerminalResolution(stub, {
+    const { admission } = await prepareDirectoryTerminalResolution(stub, {
       tenantId,
-      taskId: "task-release-001",
-      permitJti: "esp-release-001",
-      eventId: "directory-terminal-event-002",
-      outboxId: "directory-outbox-release",
+      taskId: "task-v2-resolution-without-terminal-ack",
+      permitJti: "esp-v2-resolution-without-terminal-ack",
+      eventId: "directory-terminal-v2-resolution",
+      outboxId: "directory-outbox-v2-resolution",
+    });
+    const changeId = "pr-" + admission.operationId.slice(3);
+    const aggregateId = tenantId + ":" + admission.operationId;
+    const eventId = "tr-resolved-" + "d".repeat(64);
+    const legacyV2Result = JSON.stringify({
+      resolved: true,
+      resolutionEvidenceVersion: 2,
+    });
+    const before = await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec(
+        "INSERT INTO tenant_registry_events(" +
+        "event_id, aggregate_type, aggregate_id, aggregate_revision, tenant_id, environment, " +
+        "event_type, from_state, to_state, catalog_revision, tenant_revision, " +
+        "actor_or_service_identity, assertion_jti, reason_code, request_digest, policy_version, created_at) " +
+        "VALUES(?, 'permit_admission', ?, 2, ?, 'staging', " +
+        "'tenant.permit.admission.resolved', 'RESERVED', 'COMPLETED', 1, 1, " +
+        "'orchestrator-ledger', NULL, 'ledger_task_completed', ?, 'policy-v1', ?)",
+        eventId, aggregateId, tenantId, requestDigest, Date.now(),
+      );
+      instance.ctx.storage.sql.exec(
+        "INSERT INTO tenant_registry_change_receipts(" +
+        "change_id, tenant_id, request_digest, event_id, result_json, created_at) " +
+        "VALUES(?, ?, ?, ?, ?, ?)",
+        changeId, tenantId, requestDigest, eventId, legacyV2Result, Date.now(),
+      );
+      const receipt = instance.ctx.storage.sql.exec(
+        "SELECT event_id, result_json FROM tenant_registry_change_receipts WHERE change_id = ?",
+        changeId,
+      ).one();
+      const event = instance.ctx.storage.sql.exec(
+        "SELECT event_id, event_type, aggregate_id FROM tenant_registry_events WHERE event_id = ?",
+        eventId,
+      ).one();
+      return { receipt, event };
     });
 
+    let replayError;
+    try {
+      await stub.resolvePermitAdmission({
+        tenantId,
+        operationType: "execution_start",
+        schedulerNamespace: "scheduler-default",
+        scheduledWindow: "window-001",
+      });
+    } catch (error) {
+      replayError = error;
+    }
+    expect(replayError).toMatchObject({ code: "TENANT_REGISTRY_STATE_CORRUPT" });
+    const after = await runInDurableObject(stub, instance => ({
+      receipt: instance.ctx.storage.sql.exec(
+        "SELECT event_id, result_json FROM tenant_registry_change_receipts WHERE change_id = ?",
+        changeId,
+      ).one(),
+      event: instance.ctx.storage.sql.exec(
+        "SELECT event_id, event_type, aggregate_id FROM tenant_registry_events WHERE event_id = ?",
+        eventId,
+      ).one(),
+    }));
+    expect(after).toEqual(before);
+    expect(await admissionCounts(stub, tenantId)).toMatchObject({
+      roots: 1,
+      resolutionReceipts: 1,
+      locks: 1,
+    });
+  });
+
+  it("keeps the operation scope locked when only legacy Directory terminal flags exist", async () => {
+    const tenantId = "tenant-terminal-ack-unimplemented";
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName(tenantId));
+    const { admission, receipt } = await prepareDirectoryTerminalResolution(stub, {
+      tenantId,
+      taskId: "task-terminal-ack-unimplemented",
+      permitJti: "esp-terminal-ack-unimplemented",
+      eventId: "directory-terminal-legacy-flags",
+      outboxId: "directory-outbox-legacy-flags",
+    });
     const scope = {
-      tenantId: "tenant-permit-release",
+      tenantId,
       operationType: "execution_start",
       schedulerNamespace: "scheduler-default",
       scheduledWindow: "window-001",
     };
-    const resolved = await stub.resolvePermitAdmission(scope);
-    expect(resolved).toMatchObject({
-      resolved: true,
+
+    const result = await stub.resolvePermitAdmission(scope);
+    expect(result).toMatchObject({
+      resolved: false,
       replayed: false,
-      tenantId: "tenant-permit-release",
-      taskId: "task-release-001",
-      projectId: "project-001",
-      terminalState: "COMPLETED",
-      receiptDigest: receipt.receiptDigest,
+      operatorHold: true,
+      reason: "DIRECTORY_TERMINAL_ACK_UNIMPLEMENTED",
+      operationState: "COMPLETED",
+      outboxState: "ACKNOWLEDGED",
     });
-    expect(await admissionCounts(stub, "tenant-permit-release")).toEqual({
+    expect(await admissionCounts(stub, tenantId)).toMatchObject({
       roots: 1,
-      jtis: 1,
-      receipts: 1,
-      resolutionReceipts: 1,
-      locks: 0,
+      locks: 1,
+      resolutionReceipts: 0,
     });
 
-    const replay = await stub.resolvePermitAdmission(scope);
-    expect(replay).toMatchObject({ resolved: true, replayed: true });
-
-    const nextWindow = await reserve(stub, {
-      tenantId: "tenant-permit-release",
+    const retry = await stub.resolvePermitAdmission(scope);
+    expect(retry).toMatchObject({
+      resolved: false,
+      replayed: false,
+      operatorHold: true,
+      reason: "DIRECTORY_TERMINAL_ACK_UNIMPLEMENTED",
+    });
+    await expect(reserve(stub, {
+      tenantId,
       scheduledWindow: "window-002",
-      taskId: "task-release-002",
-      permitJti: "esp-release-002",
-    });
-    expect(nextWindow).toMatchObject({ accepted: true, replayed: false, scopeLocked: true });
-    expect(await admissionCounts(stub, "tenant-permit-release")).toEqual({
-      roots: 2,
-      jtis: 2,
-      receipts: 2,
-      resolutionReceipts: 1,
+      taskId: "task-terminal-ack-next-window",
+      permitJti: "esp-terminal-ack-next-window",
+    })).rejects.toMatchObject({ code: "TENANT_REGISTRY_OPERATION_SCOPE_BUSY" });
+    expect(await admissionCounts(stub, tenantId)).toMatchObject({
+      roots: 1,
       locks: 1,
+      resolutionReceipts: 0,
     });
-
-    const firstWindowReplay = await reserve(stub, {
-      tenantId: "tenant-permit-release",
-      scheduledWindow: "window-001",
-      taskId: "task-release-001",
-      permitJti: "esp-release-001",
-    });
-    expect(firstWindowReplay).toMatchObject({
-      accepted: true,
-      replayed: true,
-      operationId: resolved.operationId,
-      scopeLocked: false,
-    });
-
-    const firstWindowResolutionReplay = await stub.resolvePermitAdmission(scope);
-    expect(firstWindowResolutionReplay).toMatchObject({
-      resolved: true,
-      replayed: true,
-      operationId: resolved.operationId,
-    });
-    expect(await admissionCounts(stub, "tenant-permit-release")).toEqual({
-      roots: 2,
-      jtis: 3,
-      receipts: 2,
-      resolutionReceipts: 1,
-      locks: 1,
-    });
+    expect(receipt.receiptDigest).toMatch(/^[a-f0-9]{64}$/);
+    expect(admission.operationId).toBeTruthy();
   });
 
   it("holds the scope when a Directory terminal receipt is bound to a different Ledger digest", async () => {
@@ -1039,4 +1087,50 @@ describe("TenantRegistry permit admission fence", () => {
       resolutionReceipts: 0,
     });
   });
+  it("keeps the scope locked under concurrent resolution attempts without a Directory Terminal ACK", async () => {
+    const tenantId = "tenant-permit-concurrent-terminal-ack-hold";
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName(tenantId));
+    const { admission, receipt } = await prepareDirectoryTerminalResolution(stub, {
+      tenantId,
+      taskId: "task-concurrent-terminal-ack-hold",
+      permitJti: "esp-concurrent-terminal-ack-hold",
+      eventId: "directory-terminal-concurrent-legacy",
+      outboxId: "directory-outbox-concurrent-legacy",
+    });
+    const scope = {
+      tenantId,
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+      scheduledWindow: "window-001",
+    };
+    const results = await Promise.all([
+      stub.resolvePermitAdmission(scope),
+      stub.resolvePermitAdmission(scope),
+    ]);
+    expect(results).toHaveLength(2);
+    for (const result of results) {
+      expect(result).toMatchObject({
+        resolved: false,
+        operatorHold: true,
+        reason: "DIRECTORY_TERMINAL_ACK_UNIMPLEMENTED",
+      });
+    }
+    expect(await admissionCounts(stub, tenantId)).toEqual({
+      roots: 1,
+      jtis: 1,
+      receipts: 1,
+      resolutionReceipts: 0,
+      locks: 1,
+    });
+    const resolutionEvents = await runInDurableObject(stub, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT event_id FROM tenant_registry_events WHERE tenant_id = ? AND event_type = 'tenant.permit.admission.resolved'",
+        tenantId,
+      ).toArray(),
+    );
+    expect(resolutionEvents).toHaveLength(0);
+    expect(receipt.receiptDigest).toMatch(/^[a-f0-9]{64}$/);
+    expect(admission.operationId).toBeTruthy();
+  });
+
 });

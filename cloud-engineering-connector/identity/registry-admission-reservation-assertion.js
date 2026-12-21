@@ -77,24 +77,47 @@ function validateJwk(jwk, privateRequired) {
   const allowedKeys = privateRequired
     ? ["crv", "d", "ext", "key_ops", "kty", "x"]
     : ["crv", "ext", "key_ops", "kty", "x"];
-  const expectedOperation = privateRequired ? "sign" : "verify";
+  const knownJwkMembers = new Set([
+    ...allowedKeys,
+    "alg", "d", "dp", "dq", "e", "k", "n", "oth", "p", "priv", "pub", "q", "qi", "use", "y",
+  ]);
   if (!jwk || typeof jwk !== "object" || Array.isArray(jwk) ||
-      Object.keys(jwk).sort((left, right) => left.localeCompare(right, "en")).join(",") !== [...allowedKeys].sort((left, right) => left.localeCompare(right, "en")).join(",") ||
-      jwk.kty !== "OKP" || jwk.crv !== "Ed25519" || jwk.ext !== true ||
-      !Array.isArray(jwk.key_ops) || jwk.key_ops.length !== 1 || jwk.key_ops[0] !== expectedOperation ||
-      typeof jwk.x !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(jwk.x) ||
-      (privateRequired && (typeof jwk.d !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(jwk.d)))) {
+      Object.keys(jwk).some(key => !knownJwkMembers.has(key)) ||
+      (jwk.alg !== undefined && jwk.alg !== "EdDSA")) {
     throw reject("REGISTRY_ADMISSION_RESERVATION_KEY_INVALID");
   }
+
+  // RFC 8037 defines "EdDSA" as the JOSE alg identifier for Ed25519 keys.
+  // Some WebCrypto implementations also materialize optional members for other
+  // JWK key types as own properties with value undefined; these are not serialized
+  // JWK members and must not make an otherwise exact Ed25519 key fail validation.
+  // Remove undefined optional members and alg metadata before importing the key;
+  // the algorithm is fixed by the validated OKP/Ed25519 shape below.
+  const normalizedJwk = Object.fromEntries(
+    Object.entries(jwk).filter(([key, value]) => key !== "alg" && value !== undefined),
+  );
+  const actualKeys = Object.keys(normalizedJwk).sort((left, right) => left.localeCompare(right, "en"));
+  const expectedKeys = [...allowedKeys].sort((left, right) => left.localeCompare(right, "en"));
+  const expectedOperation = privateRequired ? "sign" : "verify";
+  if (actualKeys.join(",") !== expectedKeys.join(",") ||
+      normalizedJwk.kty !== "OKP" || normalizedJwk.crv !== "Ed25519" || normalizedJwk.ext !== true ||
+      !Array.isArray(normalizedJwk.key_ops) || normalizedJwk.key_ops.length !== 1 ||
+      normalizedJwk.key_ops[0] !== expectedOperation ||
+      typeof normalizedJwk.x !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(normalizedJwk.x) ||
+      (privateRequired &&
+        (typeof normalizedJwk.d !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(normalizedJwk.d)))) {
+    throw reject("REGISTRY_ADMISSION_RESERVATION_KEY_INVALID");
+  }
+  return normalizedJwk;
 }
 
 export async function createRegistryAdmissionReservationAssertion(privateJwk, kid, claims) {
   if (!KEY_ID.test(kid ?? "")) throw reject("REGISTRY_ADMISSION_RESERVATION_KEY_INVALID");
-  validateJwk(privateJwk, true);
+  const normalizedPrivateJwk = validateJwk(privateJwk, true);
   const nowSeconds = Math.floor(Date.now() / 1000);
   validateClaims(claims, nowSeconds);
   if (claims.exp <= nowSeconds || claims.iat < nowSeconds - CLOCK_SKEW_SECONDS) throw reject();
-  const key = await crypto.subtle.importKey("jwk", privateJwk, { name: "Ed25519" }, false, ["sign"]);
+  const key = await crypto.subtle.importKey("jwk", normalizedPrivateJwk, { name: "Ed25519" }, false, ["sign"]);
   const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
   const signingInput = "tdra1." + kid + "." + payload;
   const signature = new Uint8Array(await crypto.subtle.sign(
@@ -119,7 +142,7 @@ async function verifyRegistryAdmissionReservationAssertionWithPolicy(
     const [prefix, kid, payload, signature] = parts;
     const jwk = publicKeys[kid];
     const status = keyStatus[kid];
-    validateJwk(jwk, false);
+    const normalizedPublicJwk = validateJwk(jwk, false);
 
     const payloadBytes = decodeBase64Url(payload);
     const claimsText = new TextDecoder("utf-8", { fatal: true }).decode(payloadBytes);
@@ -148,7 +171,7 @@ async function verifyRegistryAdmissionReservationAssertionWithPolicy(
       throw reject();
     }
 
-    const key = await crypto.subtle.importKey("jwk", jwk, { name: "Ed25519" }, false, ["verify"]);
+    const key = await crypto.subtle.importKey("jwk", normalizedPublicJwk, { name: "Ed25519" }, false, ["verify"]);
     const verified = await crypto.subtle.verify(
       { name: "Ed25519" }, key, decodeBase64Url(signature, 64),
       new TextEncoder().encode(prefix + "." + kid + "." + payload),

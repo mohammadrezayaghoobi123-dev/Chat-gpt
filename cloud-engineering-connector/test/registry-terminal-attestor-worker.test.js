@@ -12,6 +12,46 @@ import { sha256Canonical } from "../orchestrator-protocol.js";
 const accessClientId = "test-attestor-client-id-0123456789";
 const accessClientSecret = "test-attestor-client-secret-0123456789";
 
+const accessIssuer = "https://masterbrain-attestor-test.cloudflareaccess.com";
+const accessAudience = "registry-terminal-attestor-test-audience";
+const accessSigningKeys = await crypto.subtle.generateKey(
+  { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: Uint8Array.of(1, 0, 1), hash: "SHA-256" },
+  true,
+  ["sign", "verify"],
+);
+const accessPublicJwk = {
+  ...(await crypto.subtle.exportKey("jwk", accessSigningKeys.publicKey)),
+  kid: "registry-attestor-test-key",
+  alg: "RS256",
+  use: "sig",
+};
+function encodeAccessSegment(value) {
+  return encodeBase64Url(new TextEncoder().encode(JSON.stringify(value)));
+}
+async function createAccessJwt(overrides = {}) {
+  const header = encodeAccessSegment({ alg: "RS256", typ: "JWT", kid: accessPublicJwk.kid });
+  const now = Math.floor(Date.now() / 1000);
+  const payload = encodeAccessSegment({
+    iss: accessIssuer,
+    aud: [accessAudience],
+    exp: now + 300,
+    iat: now,
+    nbf: now - 5,
+    type: "app",
+    common_name: accessClientId,
+    sub: "",
+    ...overrides,
+  });
+  const signingInput = header + "." + payload;
+  const signature = await crypto.subtle.sign(
+    "RSASSA-PKCS1-v1_5",
+    accessSigningKeys.privateKey,
+    new TextEncoder().encode(signingInput),
+  );
+  return signingInput + "." + encodeBase64Url(new Uint8Array(signature));
+}
+const validAccessJwt = await createAccessJwt();
+
 function encodeBase64Url(bytes) {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -279,7 +319,7 @@ function createRegistryNamespace() {
 }
 
 function makeRequest(body, {
-  accessJwt = "verified-by-cloudflare-access",
+  accessJwt = validAccessJwt,
   clientId = accessClientId,
   clientSecret = accessClientSecret,
 } = {}) {
@@ -303,6 +343,16 @@ function makeEnv(evidence, attestorKey, overrides = {}) {
   const originalFetch = globalThis.fetch;
   const calls = [];
   globalThis.fetch = async (input, init = {}) => {
+    const url = String(input);
+    if (url === accessIssuer + "/cdn-cgi/access/certs") {
+      return new Response(JSON.stringify({ keys: [accessPublicJwk] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (url.endsWith("/cdn-cgi/access/certs")) {
+      return new Response("unavailable", { status: 503, headers: { "content-type": "text/plain" } });
+    }
     const headers = new Headers(init.headers);
     const body = JSON.parse(init.body);
     calls.push({ url: String(input), method: init.method, redirect: init.redirect, body });
@@ -333,6 +383,9 @@ function makeEnv(evidence, attestorKey, overrides = {}) {
     env: {
       TENANT_REGISTRY_ENVIRONMENT: evidence.scope.environment,
       REGISTRY_TERMINAL_ATTESTOR_HOST: "attestor.example.test",
+      REGISTRY_TERMINAL_ATTESTOR_ACCESS_ISSUER: accessIssuer,
+      REGISTRY_TERMINAL_ATTESTOR_ACCESS_AUDIENCE: accessAudience,
+      REGISTRY_TERMINAL_ATTESTOR_ACCESS_SERVICE_TOKEN_CLIENT_ID: accessClientId,
       REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_ID: accessClientId,
       REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_SECRET: accessClientSecret,
       REGISTRY_TERMINAL_ATTESTOR_KEY_ID: "terminalA",
@@ -360,7 +413,7 @@ test("rejects a non-JSON content type before fetching evidence", async () => {
         method: "POST",
         headers: {
           "content-type": "text/plain",
-          "cf-access-jwt-assertion": "verified-by-cloudflare-access",
+          "cf-access-jwt-assertion": validAccessJwt,
           "cf-access-client-id": accessClientId,
           "cf-access-client-secret": accessClientSecret,
         },
@@ -401,7 +454,7 @@ test("bounds streaming request reads and cancels an oversized body without conte
         method: "POST",
         headers: {
           "content-type": "application/json",
-          "cf-access-jwt-assertion": "verified-by-cloudflare-access",
+          "cf-access-jwt-assertion": validAccessJwt,
           "cf-access-client-id": accessClientId,
           "cf-access-client-secret": accessClientSecret,
         },
@@ -569,6 +622,96 @@ test("rejects unauthenticated and extra-field requests before reading the eviden
       assertion: "caller-controlled",
     }), setup.env);
     assert.equal(extraField.status, 400);
+    assert.equal(setup.calls.length, 0);
+  } finally {
+    setup.restore();
+  }
+});
+
+test("rejects a forged non-JWT Access assertion before fetching evidence", async () => {
+  const evidence = await makeEvidence();
+  const attestorKey = await makeAttestorKey();
+  const setup = makeEnv(evidence, attestorKey);
+  try {
+    const response = await worker.fetch(makeRequest({
+      tenantId: evidence.scope.tenantId,
+      projectId: evidence.scope.projectId,
+      taskId: evidence.scope.taskId,
+    }, { accessJwt: "not.a.jwt" }), setup.env);
+    assert.equal(response.status, 401);
+    assert.equal(setup.calls.length, 0);
+  } finally {
+    setup.restore();
+  }
+});
+
+test("rejects a correctly signed Access JWT with the wrong audience or service principal", async () => {
+  const evidence = await makeEvidence();
+  const attestorKey = await makeAttestorKey();
+  const setup = makeEnv(evidence, attestorKey);
+  try {
+    for (const token of [
+      await createAccessJwt({ aud: ["different-application-audience"] }),
+      await createAccessJwt({ common_name: "attacker-controlled-client-id" }),
+      await createAccessJwt({ iss: "https://attacker.cloudflareaccess.com" }),
+    ]) {
+      const response = await worker.fetch(makeRequest({
+        tenantId: evidence.scope.tenantId,
+        projectId: evidence.scope.projectId,
+        taskId: evidence.scope.taskId,
+      }, { accessJwt: token }), setup.env);
+      assert.equal(response.status, 401);
+    }
+    assert.equal(setup.calls.length, 0);
+  } finally {
+    setup.restore();
+  }
+});
+
+test("rejects expired and signature-tampered Access JWTs", async () => {
+  const evidence = await makeEvidence();
+  const attestorKey = await makeAttestorKey();
+  const setup = makeEnv(evidence, attestorKey);
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    const expired = await createAccessJwt({ iat: now - 600, nbf: now - 600, exp: now - 120 });
+    const parts = validAccessJwt.split(".");
+    parts[2] = (parts[2][0] === "A" ? "B" : "A") + parts[2].slice(1);
+    for (const token of [expired, parts.join(".")]) {
+      const response = await worker.fetch(makeRequest({
+        tenantId: evidence.scope.tenantId,
+        projectId: evidence.scope.projectId,
+        taskId: evidence.scope.taskId,
+      }, { accessJwt: token }), setup.env);
+      assert.equal(response.status, 401);
+    }
+    assert.equal(setup.calls.length, 0);
+  } finally {
+    setup.restore();
+  }
+});
+
+test("fails closed when Access verifier configuration or signing keys are unavailable", async () => {
+  const evidence = await makeEvidence();
+  const attestorKey = await makeAttestorKey();
+  const setup = makeEnv(evidence, attestorKey);
+  try {
+    delete setup.env.REGISTRY_TERMINAL_ATTESTOR_ACCESS_AUDIENCE;
+    const missingConfig = await worker.fetch(makeRequest({
+      tenantId: evidence.scope.tenantId,
+      projectId: evidence.scope.projectId,
+      taskId: evidence.scope.taskId,
+    }), setup.env);
+    assert.equal(missingConfig.status, 503);
+
+    setup.env.REGISTRY_TERMINAL_ATTESTOR_ACCESS_ISSUER = "https://unavailable.cloudflareaccess.com";
+    setup.env.REGISTRY_TERMINAL_ATTESTOR_ACCESS_AUDIENCE = accessAudience;
+    const unavailableKeys = await worker.fetch(makeRequest({
+      tenantId: evidence.scope.tenantId,
+      projectId: evidence.scope.projectId,
+      taskId: evidence.scope.taskId,
+    }, { accessJwt: await createAccessJwt({ iss: "https://unavailable.cloudflareaccess.com" }) }), setup.env);
+    assert.equal(unavailableKeys.status, 503);
     assert.equal(setup.calls.length, 0);
   } finally {
     setup.restore();

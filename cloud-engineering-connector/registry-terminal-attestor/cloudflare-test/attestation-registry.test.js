@@ -328,4 +328,26 @@ describe("RegistryTerminalAttestationRegistry", () => {
       );
     })).rejects.toThrow();
   });
+
+  it("detects a dropped safety trigger even when an attacker recreates its name with a no-op body", async () => {
+    const stub = getStub("op-" + "2".repeat(64));
+    const scopedOperationId = "op-" + "2".repeat(64);
+    await stub.reserveIssuance({
+      operationId: scopedOperationId,
+      evidenceDigest,
+      nowMs: Date.now(),
+      ttlSeconds: 900,
+    });
+    const integrity = await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec("DROP TRIGGER registry_terminal_attestor_issuance_no_delete");
+      instance.ctx.storage.sql.exec(
+        "CREATE TRIGGER registry_terminal_attestor_issuance_no_delete " +
+        "BEFORE DELETE ON registry_terminal_attestor_issuance BEGIN SELECT 1; END",
+      );
+      return instance.inspectIntegritySync();
+    });
+    expect(integrity.ready).toBe(false);
+    expect(integrity.invalidTriggers).toContain("registry_terminal_attestor_issuance_no_delete");
+  });
+
 });

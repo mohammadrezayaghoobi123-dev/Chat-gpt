@@ -3,6 +3,7 @@ import { createTenantDirectoryAdapters } from "./identity/tenant-directory-adapt
 import { createTenantDirectoryAdminAssertion } from "./identity/tenant-directory-assertion.js";
 import { canonicalJson } from "./orchestrator-protocol.js";
 import { taskAdmissionDigest } from "./orchestrator-admission.js";
+import { verifyCloudflareAccessServiceToken } from "./identity/cloudflare-access-jwt.js";
 const VERSION = "0.1.0";
 const MAX_FILES = 12;
 const MAX_FILE_BYTES = 100_000;
@@ -488,130 +489,6 @@ const REGISTRY_EVIDENCE_LEDGER_OBJECT_NAME = "platform-task-admission-global-v1"
 const REGISTRY_EVIDENCE_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const REGISTRY_EVIDENCE_SHA256 = /^[a-f0-9]{64}$/;
 
-let registryEvidenceAccessJwksCache = null;
-const REGISTRY_EVIDENCE_ACCESS_JWKS_TTL_MS = 5 * 60 * 1000;
-const REGISTRY_EVIDENCE_ACCESS_CLOCK_SKEW_SECONDS = 60;
-
-function decodeRegistryAccessBase64Url(segment) {
- if (typeof segment !== "string" || !/^[A-Za-z0-9_-]+$/.test(segment) || segment.length > 16_384)
-  throw new Error("Invalid JWT encoding.");
- const normalized = segment.replace(/-/g, "+").replace(/_/g, "/");
- const padded = normalized + "=".repeat((4 - normalized.length % 4) % 4);
- const binary = atob(padded);
- return Uint8Array.from(binary, character => character.charCodeAt(0));
-}
-
-function parseRegistryAccessJwtSegment(segment) {
- const value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(
-  decodeRegistryAccessBase64Url(segment),
- ));
- if (!value || typeof value !== "object" || Array.isArray(value) ||
-     Object.getPrototypeOf(value) !== Object.prototype) throw new Error("Invalid JWT JSON object.");
- return value;
-}
-
-async function fetchRegistryEvidenceAccessJwks(issuer, forceRefresh = false) {
- const now = Date.now();
- if (!forceRefresh && registryEvidenceAccessJwksCache?.issuer === issuer &&
-     now - registryEvidenceAccessJwksCache.fetchedAt < REGISTRY_EVIDENCE_ACCESS_JWKS_TTL_MS)
-  return registryEvidenceAccessJwksCache.keys;
-
- let response;
- try {
-  response = await fetch(issuer + "/cdn-cgi/access/certs", {
-   method: "GET",
-   headers: { accept: "application/json" },
-   redirect: "error",
-   signal: AbortSignal.timeout(5000),
-  });
- } catch {
-  throw Object.assign(new Error("Cloudflare Access signing keys are unavailable."), { code: "ACCESS_JWKS_UNAVAILABLE" });
- }
- if (!response || response.status !== 200 || response.redirected === true ||
-     !/^application\/json(?:\s*;|$)/i.test(response.headers?.get("content-type") ?? ""))
-  throw Object.assign(new Error("Cloudflare Access signing keys are unavailable."), { code: "ACCESS_JWKS_UNAVAILABLE" });
-
- let document;
- try { document = await readJsonLimited(response, 65_536); }
- catch {
-  throw Object.assign(new Error("Cloudflare Access signing keys are invalid."), { code: "ACCESS_JWKS_UNAVAILABLE" });
- }
- if (!document || typeof document !== "object" || Array.isArray(document) ||
-     !Array.isArray(document.keys) || document.keys.length < 1 || document.keys.length > 32 ||
-     document.keys.some(key => !key || typeof key !== "object" || Array.isArray(key) ||
-      typeof key.kid !== "string" || !key.kid || key.kty !== "RSA" ||
-      (key.alg !== undefined && key.alg !== "RS256") ||
-      (key.use !== undefined && key.use !== "sig") ||
-      (key.key_ops !== undefined && (!Array.isArray(key.key_ops) || !key.key_ops.includes("verify")))) ||
-      new Set(document.keys.map(candidate => candidate?.kid)).size !== document.keys.length) {
-  throw Object.assign(new Error("Cloudflare Access signing keys are invalid."), { code: "ACCESS_JWKS_UNAVAILABLE" });
- }
- registryEvidenceAccessJwksCache = { issuer, fetchedAt: now, keys: document.keys };
- return document.keys;
-}
-
-async function verifyRegistryEvidenceAccessAssertion(token, env) {
- const issuer = env.REGISTRY_EVIDENCE_ACCESS_ISSUER;
- const audience = env.REGISTRY_EVIDENCE_ACCESS_AUDIENCE;
- const serviceTokenClientId = env.REGISTRY_EVIDENCE_ACCESS_SERVICE_TOKEN_CLIENT_ID;
- if (typeof issuer !== "string" || typeof audience !== "string" || !audience ||
-     typeof serviceTokenClientId !== "string" || !serviceTokenClientId)
-  return "unavailable";
-
- let issuerUrl;
- try { issuerUrl = new URL(issuer); } catch { return "unavailable"; }
- if (issuerUrl.protocol !== "https:" || issuerUrl.origin !== issuer ||
-     !issuerUrl.hostname.endsWith(".cloudflareaccess.com") ||
-     issuerUrl.hostname === "cloudflareaccess.com" || issuerUrl.pathname !== "/" ||
-     issuerUrl.search || issuerUrl.hash || issuerUrl.username || issuerUrl.password)
-  return "unavailable";
-
- try {
-  if (typeof token !== "string" || !token || token.length > 16_384) return "invalid";
-  const parts = token.split(".");
-  if (parts.length !== 3) return "invalid";
-  const header = parseRegistryAccessJwtSegment(parts[0]);
-  const payload = parseRegistryAccessJwtSegment(parts[1]);
-  if (header.alg !== "RS256" || typeof header.kid !== "string" || !header.kid ||
-      header.kid.length > 128 || header.jku !== undefined || header.x5u !== undefined ||
-      header.crit !== undefined || (header.typ !== undefined && header.typ !== "JWT"))
-   return "invalid";
-
-  const now = Math.floor(Date.now() / 1000);
-  const skew = REGISTRY_EVIDENCE_ACCESS_CLOCK_SKEW_SECONDS;
-  const audienceMatches = payload.aud === audience ||
-   (Array.isArray(payload.aud) && payload.aud.length <= 16 && payload.aud.includes(audience));
-  if (payload.iss !== issuer || !audienceMatches ||
-      !Number.isSafeInteger(payload.exp) || payload.exp <= now ||
-      !Number.isSafeInteger(payload.iat) || payload.iat > now + skew ||
-      payload.iat >= payload.exp ||
-      (payload.nbf !== undefined && (!Number.isSafeInteger(payload.nbf) || payload.nbf > now + skew)) ||
-      payload.type !== "app" || payload.sub !== "" || payload.common_name !== serviceTokenClientId)
-   return "invalid";
-
-  let keys = await fetchRegistryEvidenceAccessJwks(issuer);
-  let jwk = keys.find(key => key.kid === header.kid);
-  if (!jwk) {
-   keys = await fetchRegistryEvidenceAccessJwks(issuer, true);
-   jwk = keys.find(key => key.kid === header.kid);
-  }
-  if (!jwk) return "invalid";
-
-  const verificationKey = await crypto.subtle.importKey(
-   "jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"],
-  );
-  const validSignature = await crypto.subtle.verify(
-   { name: "RSASSA-PKCS1-v1_5" },
-   verificationKey,
-   decodeRegistryAccessBase64Url(parts[2]),
-   new TextEncoder().encode(parts[0] + "." + parts[1]),
-  );
-  return validSignature ? "valid" : "invalid";
- } catch (error) {
-  return error?.code === "ACCESS_JWKS_UNAVAILABLE" ? "unavailable" : "invalid";
- }
-}
-
 async function handleRegistryEvidenceGateway(request, env) {
  const url = new URL(request.url);
  const allowedHost = env.REGISTRY_EVIDENCE_GATEWAY_HOST;
@@ -620,7 +497,11 @@ async function handleRegistryEvidenceGateway(request, env) {
      url.search || url.hash) return json({error:"forbidden"},403);
  const accessAssertion = request.headers.get("cf-access-jwt-assertion") || "";
  if (!accessAssertion || accessAssertion.length > 16_384) return json({error:"unauthorized"},401);
- const accessVerification = await verifyRegistryEvidenceAccessAssertion(accessAssertion, env);
+ const accessVerification = await verifyCloudflareAccessServiceToken(accessAssertion, {
+  issuer: env.REGISTRY_EVIDENCE_ACCESS_ISSUER,
+  audience: env.REGISTRY_EVIDENCE_ACCESS_AUDIENCE,
+  serviceTokenClientId: env.REGISTRY_EVIDENCE_ACCESS_SERVICE_TOKEN_CLIENT_ID,
+ });
  if (accessVerification === "unavailable") return json({error:"access_authentication_unavailable"},503);
  if (accessVerification !== "valid") return json({error:"unauthorized"},401);
  if (request.method !== "POST") return json({error:"method_not_allowed"},405,{"allow":"POST"});

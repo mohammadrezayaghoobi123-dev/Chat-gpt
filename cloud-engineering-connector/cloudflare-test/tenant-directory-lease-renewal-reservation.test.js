@@ -140,7 +140,7 @@ async function beginRevocation(adapters, tenantId, principalId, transitionId) {
 }
 
 describe("TenantDirectory serialized Lease-renewal reservations", () => {
-  it("persists one immutable reservation and returns the same snapshot on exact retry", async () => {
+  it("replays a byte-identical Ed25519 permit when an exact retry crosses a wall-clock second", async () => {
     const tenantId = "tenant-renew-reservation-a";
     const projectId = "project-renew-reservation-a";
     const taskId = "task-renew-reservation-a";

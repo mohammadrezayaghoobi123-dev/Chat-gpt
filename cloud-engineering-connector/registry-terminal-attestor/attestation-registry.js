@@ -175,20 +175,25 @@ export class RegistryTerminalAttestationRegistry extends DurableObject {
   inspectIntegritySync() {
     const sql = this.ctx.storage.sql;
     const objects = sql.exec(
-      "SELECT type, name FROM sqlite_master WHERE type IN ('table','trigger')",
+      "SELECT type, name, sql FROM sqlite_master WHERE type IN ('table','trigger')",
     ).toArray();
     const tables = new Set(objects.filter(x => x.type === "table").map(x => x.name));
-    const triggers = new Set(objects.filter(x => x.type === "trigger").map(x => x.name));
+    const triggers = new Map(objects.filter(x => x.type === "trigger").map(x => [x.name, x.sql]));
     const version = Number(sql.exec(
       "SELECT MAX(version) AS version FROM registry_terminal_attestor_schema_migrations",
     ).one().version ?? 0);
     const missingTables = REQUIRED_TABLES.filter(name => !tables.has(name));
     const missingTriggers = REQUIRED_TRIGGERS.filter(name => !triggers.has(name));
+    const invalidTriggers = REQUIRED_TRIGGERS.filter(name =>
+      triggers.has(name) && normalizeSql(triggers.get(name)) !== normalizeSql(REQUIRED_TRIGGER_SQL[name]),
+    );
     return {
-      ready: version === SCHEMA_VERSION && missingTables.length === 0 && missingTriggers.length === 0,
+      ready: version === SCHEMA_VERSION && missingTables.length === 0 &&
+        missingTriggers.length === 0 && invalidTriggers.length === 0,
       version,
       missingTables,
       missingTriggers,
+      invalidTriggers,
     };
   }
 

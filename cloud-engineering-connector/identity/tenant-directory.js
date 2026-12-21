@@ -5885,7 +5885,9 @@ export class TenantDirectory extends DurableObject {
       throw fail("LEASE_RENEWAL_SIGNER_UNAVAILABLE", "No active tenant execution signing key is available.");
     }
 
-    const issuedAt = Math.floor(Date.now() / 1000);
+    // Permit claims are immutable parts of the reservation snapshot.
+    // Exact retries must reproduce the same signed token byte-for-byte.
+    const issuedAt = Math.floor(reservation.createdAt / 1000);
     const expiresAt = Math.min(
       issuedAt + START_PERMIT_LIFETIME_SECONDS,
       Math.floor(reservation.expiresAt / 1000),

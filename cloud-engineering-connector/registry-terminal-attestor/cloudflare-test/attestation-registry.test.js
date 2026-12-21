@@ -350,3 +350,5 @@ describe("RegistryTerminalAttestationRegistry", () => {
     })).rejects.toThrow();
   });
 });
+
+// CI verification marker: rerun after validation workflow cancellation.

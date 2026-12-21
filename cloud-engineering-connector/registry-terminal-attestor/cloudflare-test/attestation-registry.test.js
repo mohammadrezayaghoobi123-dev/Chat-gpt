@@ -351,4 +351,4 @@ describe("RegistryTerminalAttestationRegistry", () => {
   });
 });
 
-// CI verification marker: rerun after validation workflow cancellation.
+// CI verification marker: exact PR-770 source snapshot validation 2026-12-21.

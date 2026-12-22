@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { readTextBounded } from "./core.js";
+import { isAuthorized, readTextBounded } from "./core.js";
 
 export const TRUSTED_REPLAY_IDENTITY = Object.freeze({
   issuer: "https://token.actions.githubusercontent.com",
@@ -424,3 +424,61 @@ export class ReplayRegistry extends DurableObject {
     }
   }
 }
+
+export async function handleReplayRegistryConsume(request, env, json) {
+  if (request.method !== "POST") {
+    return json({ error: "Method not allowed." }, 405, { allow: "POST" });
+  }
+
+  const configuredSecret = env.REPLAY_REGISTRY_AUTH_TOKEN;
+  if (typeof configuredSecret !== "string" ||
+      configuredSecret.length < 32 || configuredSecret.length > 512) {
+    return json({ error: "Replay registry authentication is unavailable." }, 503);
+  }
+
+  const authorization = request.headers.get("authorization") || "";
+  if (!/^Bearer ([^ ]+)$/.test(authorization) ||
+      !isAuthorized(authorization, configuredSecret)) {
+    return json({ error: "Unauthorized." }, 401, { "www-authenticate": "Bearer" });
+  }
+
+  let payload;
+  try {
+    const bodyText = await readTextBounded(
+      request.body,
+      request.headers.get("content-length"),
+      MAX_BODY_BYTES
+    );
+    payload = validateReplayPayload(JSON.parse(bodyText));
+  } catch {
+    return json({ error: "Invalid replay registry request." }, 400);
+  }
+  if (!payload) return json({ error: "Invalid replay registry identity or digest." }, 400);
+
+  if (!env.REPLAY_REGISTRY ||
+      typeof env.REPLAY_REGISTRY.idFromName !== "function" ||
+      typeof env.REPLAY_REGISTRY.get !== "function") {
+    return json({ error: "Replay registry storage is unavailable." }, 503);
+  }
+
+  try {
+    const objectName = await replayRegistryObjectName(payload);
+    const stub = env.REPLAY_REGISTRY.get(env.REPLAY_REGISTRY.idFromName(objectName));
+    const response = await stub.fetch(new Request("https://replay-registry.internal/consume", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload)
+    }));
+    if (![201, 409].includes(response.status)) {
+      return json({ error: "Replay registry transaction failed closed." }, 503);
+    }
+    const result = await response.json();
+    if (!result || !["CONSUMED", "REPLAY", "IDENTITY_CONFLICT"].includes(result.status)) {
+      return json({ error: "Replay registry returned an invalid response." }, 503);
+    }
+    return json(result, response.status);
+  } catch {
+    return json({ error: "Replay registry is unavailable; consumption was not confirmed." }, 503);
+  }
+}
+

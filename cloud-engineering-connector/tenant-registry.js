@@ -1,5 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { verifyTenantRegistryAssertion } from "./identity/tenant-registry-assertion.js";
+import { verifyHistoricalRegistryAdmissionReservationAssertion } from "./identity/registry-admission-reservation-assertion.js";
+import { registryTerminalDirectoryAcceptanceDigest, verifyRegistryTerminalAttestation } from "./identity/registry-terminal-attestation.js";
 import { sha256Canonical } from "./orchestrator-protocol.js";
 
 const SCHEMA_VERSION = 5;
@@ -58,9 +60,42 @@ const REQUIRED_TRIGGER_SQL = {
     "CREATE TRIGGER tenant_registry_operation_scope_locks_release_guard BEFORE DELETE ON tenant_registry_operation_scope_locks WHEN NOT EXISTS(SELECT 1 FROM tenant_registry_events e JOIN tenant_registry_change_receipts r ON r.event_id = e.event_id WHERE e.event_type = 'tenant.permit.admission.resolved' AND e.aggregate_type = 'permit_admission' AND e.aggregate_id = (OLD.tenant_id || ':' || OLD.operation_id) AND e.aggregate_revision = 2 AND e.tenant_id = OLD.tenant_id AND e.environment = OLD.environment AND e.to_state = 'COMPLETED' AND e.request_digest = (SELECT request_digest FROM tenant_registry_permit_admissions WHERE tenant_id = OLD.tenant_id AND operation_id = OLD.operation_id) AND r.change_id = ('pr-' || substr(OLD.operation_id, 4)) AND r.tenant_id = OLD.tenant_id AND length(r.request_digest) = 64 AND r.request_digest NOT GLOB '*[^0-9a-f]*') BEGIN SELECT RAISE(ABORT, 'tenant registry operation scope lock requires an authoritative completion receipt'); END",
 };
 const REQUIRED_TABLES_SET = new Set(REQUIRED_TABLES);
+
+function parseRegistryReservationConfig(value) {
+  if (typeof value === "string") {
+    try { value = JSON.parse(value); } catch { return null; }
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+      Object.getPrototypeOf(value) !== Object.prototype) return null;
+  return value;
+}
 const V4_SCOPE_INDEX_SQL =
   "CREATE UNIQUE INDEX tenant_registry_permit_admissions_by_scope " +
   "ON tenant_registry_permit_admissions(tenant_id, operation_type, scheduler_namespace)";
+
+
+function assertTenantRegistryEnvironment(sql, environment) {
+  const storedEnvironment = sql.exec(
+    "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
+  ).toArray()[0]?.value;
+  if (storedEnvironment !== environment) {
+    throw Object.assign(new Error("Tenant Registry environment mismatch."), {
+      code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
+    });
+  }
+}
+
+function insertTenantRegistryAssertionJti(sql, verified, nowMs, tenantId, changeId, eventId, resultJson) {
+  return sql.exec(
+    "INSERT INTO tenant_registry_assertion_jtis(" +
+    "jti, issuer, subject, operation, key_id, issued_at, expires_at, consumed_at, " +
+    "tenant_id, change_id, request_digest, event_id, result_json) " +
+    "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    verified.jti, "tenant-registry-control-plane", verified.subject,
+    verified.operation, verified.kid, verified.issuedAt, verified.expiresAt,
+    nowMs, tenantId, changeId, verified.targetDigest, eventId, resultJson,
+  );
+}
 
 function normalizeSchemaSql(value) {
   return String(value ?? "").replace(/\s+/g, " ").trim().replace(/;$/, "").toLowerCase();
@@ -81,6 +116,201 @@ async function deriveOperationId(environment, tenantId, operationType, scheduler
   const hex = Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");
   digest.fill(0);
   return "op-" + hex;
+}
+
+const REGISTRY_ADMISSION_PROOF_KEYS = [
+  "admissionId", "attemptNumber", "claimAssertionJti", "claimGeneration",
+  "claimLeaseUntil", "claimPrincipal", "claimRequestId", "environment",
+  "linkageVersion", "operationId", "outboxId", "projectId", "registryAcceptanceReceiptDigest",
+  "registryLinkageDigest", "registryOperationDigest", "reservationAssertion",
+  "reservationAssertionDigest", "reservationAssertionJti", "reservationKeyId",
+  "reservedAt", "taskId", "tenantId",
+];
+const REGISTRY_ADMISSION_PROOF_KEY_SET = new Set(REGISTRY_ADMISSION_PROOF_KEYS);
+
+
+export async function validateLedgerTerminalReceiptForPermitAdmission(ledgerReceipt, root, tenantId, reservationVerification = {}) {
+  if (!ledgerReceipt || typeof ledgerReceipt !== "object" || Array.isArray(ledgerReceipt) ||
+      !root || typeof root !== "object" || Array.isArray(root) ||
+      typeof tenantId !== "string" ||
+      ledgerReceipt.found !== true || ledgerReceipt.valid !== true ||
+      ledgerReceipt.taskId !== root.task_id ||
+      ledgerReceipt.tenantId !== tenantId ||
+      ledgerReceipt.projectId !== root.project_id ||
+      typeof ledgerReceipt.admissionId !== "string" || ledgerReceipt.admissionId.length < 1 ||
+      typeof ledgerReceipt.admissionJti !== "string" || ledgerReceipt.admissionJti.length < 1 ||
+      !/^[a-f0-9]{64}$/.test(ledgerReceipt.taskDigest ?? "") ||
+      !/^[a-f0-9]{64}$/.test(ledgerReceipt.grantDigest ?? "") ||
+      !Number.isSafeInteger(ledgerReceipt.version) || ledgerReceipt.version < 1 ||
+      !Number.isSafeInteger(ledgerReceipt.updatedAt) || ledgerReceipt.updatedAt < 1) {
+    return false;
+  }
+
+  const completionReview = ledgerReceipt.completionReview;
+  const completionReviewValid = ledgerReceipt.state !== "COMPLETED" || (
+    completionReview && typeof completionReview === "object" &&
+    !Array.isArray(completionReview) &&
+    typeof completionReview.reviewRequestId === "string" && completionReview.reviewRequestId.length > 0 &&
+    typeof completionReview.completionReviewReceiptId === "string" && completionReview.completionReviewReceiptId.length > 0 &&
+    ["SUPPORTED", "PROVISIONALLY_SUPPORTED"].includes(completionReview.reviewOutcome) &&
+    typeof completionReview.reviewReportDigest === "string" && /^[a-f0-9]{64}$/.test(completionReview.reviewReportDigest) &&
+    typeof completionReview.reviewerId === "string" && completionReview.reviewerId.length > 0 &&
+    typeof completionReview.reviewerJti === "string" && completionReview.reviewerJti.length > 0 &&
+    typeof completionReview.reviewerKeyId === "string" && completionReview.reviewerKeyId.length > 0 &&
+    completionReview.reviewerRole === "reviewer" &&
+    completionReview.reviewerOperation === "submitCompletionReview" &&
+    Number.isSafeInteger(completionReview.reviewerIssuedAt) &&
+    Number.isSafeInteger(completionReview.reviewerExpiresAt) &&
+    completionReview.reviewerExpiresAt > completionReview.reviewerIssuedAt &&
+    Number.isSafeInteger(completionReview.reviewerConsumedAt) &&
+    completionReview.reviewerConsumedAt >= completionReview.reviewerIssuedAt - 5 &&
+    completionReview.reviewerConsumedAt <= completionReview.reviewerExpiresAt + 5 &&
+    typeof completionReview.reviewerAssertionDigest === "string" && /^[a-f0-9]{64}$/.test(completionReview.reviewerAssertionDigest) &&
+    Number.isSafeInteger(completionReview.reviewerLeaseGeneration) && completionReview.reviewerLeaseGeneration > 0 &&
+    typeof completionReview.commitSha === "string" && /^[a-f0-9]{40}$/.test(completionReview.commitSha) &&
+    typeof completionReview.evidenceDigest === "string" && /^[a-f0-9]{64}$/.test(completionReview.evidenceDigest) &&
+    typeof completionReview.policyVersion === "string" && completionReview.policyVersion.length > 0 &&
+    (completionReview.reviewOutcome === "PROVISIONALLY_SUPPORTED"
+      ? completionReview.provisionalCompletionAuthorized === true &&
+        completionReview.provisionalCompletionPolicyVersion === completionReview.policyVersion
+      : completionReview.provisionalCompletionAuthorized === false &&
+        completionReview.provisionalCompletionPolicyVersion === "") &&
+    Number.isSafeInteger(completionReview.taskVersionBefore) &&
+    Number.isSafeInteger(completionReview.taskVersionAfter) &&
+    completionReview.taskVersionBefore > 0 &&
+    completionReview.taskVersionAfter === completionReview.taskVersionBefore + 1 &&
+    Number.isSafeInteger(completionReview.reviewReceiptCreatedAt) &&
+    completionReview.reviewReceiptCreatedAt > 0
+  );
+  if (!completionReviewValid) return false;
+
+  const receiptVersion = ledgerReceipt.receiptVersion;
+  const proof = ledgerReceipt.registryAdmissionProof;
+  // Permit admission is a Registry-only boundary: a Task-level v2 receipt is
+  // never sufficient evidence for releasing the Registry operation lock.
+  if (receiptVersion !== 3 || !proof || typeof proof !== "object" || Array.isArray(proof)) return false;
+  const proofKeys = Object.keys(proof);
+  if (proofKeys.length !== REGISTRY_ADMISSION_PROOF_KEYS.length ||
+      proofKeys.some(key => !REGISTRY_ADMISSION_PROOF_KEY_SET.has(key))) return false;
+  {
+    const identifier = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+    if (proof.admissionId !== ledgerReceipt.admissionId ||
+        proof.tenantId !== tenantId ||
+        proof.projectId !== root.project_id ||
+        proof.taskId !== root.task_id ||
+        proof.environment !== root.environment ||
+        proof.linkageVersion !== 1 ||
+        proof.operationId !== root.operation_id ||
+        proof.attemptNumber !== Number(root.attempt_number) ||
+        proof.registryOperationDigest !== root.request_digest ||
+        !/^[a-f0-9]{64}$/.test(proof.registryOperationDigest ?? "") ||
+        !/^[a-f0-9]{64}$/.test(proof.registryAcceptanceReceiptDigest ?? "") ||
+        !/^[a-f0-9]{64}$/.test(proof.registryLinkageDigest ?? "") ||
+        proof.claimPrincipal !== "orchestrator-ledger" ||
+        typeof proof.claimRequestId !== "string" || !identifier.test(proof.claimRequestId) ||
+        !Number.isSafeInteger(proof.claimGeneration) || proof.claimGeneration < 1 ||
+        typeof proof.claimAssertionJti !== "string" || !identifier.test(proof.claimAssertionJti) ||
+        !Number.isSafeInteger(proof.claimLeaseUntil) || proof.claimLeaseUntil < 1 ||
+        typeof proof.outboxId !== "string" || !identifier.test(proof.outboxId) ||
+        typeof proof.operationId !== "string" || !/^op-[a-f0-9]{64}$/.test(proof.operationId) ||
+        !Number.isSafeInteger(proof.attemptNumber) || proof.attemptNumber < 1 || proof.attemptNumber > 8 ||
+        typeof proof.reservationAssertion !== "string" ||
+        proof.reservationAssertion.length < 1 || proof.reservationAssertion.length > 8192 ||
+        !/^[a-f0-9]{64}$/.test(proof.reservationAssertionDigest ?? "") ||
+        typeof proof.reservationAssertionJti !== "string" || !identifier.test(proof.reservationAssertionJti) ||
+        typeof proof.reservationKeyId !== "string" || !identifier.test(proof.reservationKeyId) ||
+        !Number.isSafeInteger(proof.reservedAt) || proof.reservedAt < 1 ||
+        proof.reservedAt > proof.claimLeaseUntil) return false;
+    let assertionDigest;
+    try {
+      const digestBytes = await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(proof.reservationAssertion),
+      );
+      assertionDigest = Array.from(new Uint8Array(digestBytes), byte =>
+        byte.toString(16).padStart(2, "0")).join("");
+    } catch {
+      return false;
+    }
+    if (assertionDigest !== proof.reservationAssertionDigest) return false;
+
+    const linkage = {
+      admissionId: proof.admissionId,
+      attemptNumber: proof.attemptNumber,
+      claimAssertionJti: proof.claimAssertionJti,
+      claimGeneration: proof.claimGeneration,
+      claimLeaseUntil: proof.claimLeaseUntil,
+      claimPrincipal: proof.claimPrincipal,
+      claimRequestId: proof.claimRequestId,
+      environment: proof.environment,
+      linkageVersion: proof.linkageVersion,
+      operationId: proof.operationId,
+      outboxId: proof.outboxId,
+      projectId: proof.projectId,
+      registryAcceptanceReceiptDigest: proof.registryAcceptanceReceiptDigest,
+      registryOperationDigest: proof.registryOperationDigest,
+      taskId: proof.taskId,
+      tenantId: proof.tenantId,
+    };
+    if (await sha256Canonical(linkage) !== proof.registryLinkageDigest) return false;
+
+    const publicKeys = parseRegistryReservationConfig(reservationVerification?.reservationPublicKeys);
+    const keyStatus = parseRegistryReservationConfig(reservationVerification?.reservationKeyStatus);
+    if (!publicKeys || !keyStatus) return false;
+    const expectedClaims = {
+      admissionId: proof.admissionId,
+      attemptNumber: proof.attemptNumber,
+      claimAssertionJti: proof.claimAssertionJti,
+      claimGeneration: proof.claimGeneration,
+      claimLeaseUntil: proof.claimLeaseUntil,
+      claimPrincipal: proof.claimPrincipal,
+      claimRequestId: proof.claimRequestId,
+      environment: proof.environment,
+      operationId: proof.operationId,
+      outboxId: proof.outboxId,
+      projectId: proof.projectId,
+      registryAcceptanceReceiptDigest: proof.registryAcceptanceReceiptDigest,
+      registryLinkageDigest: proof.registryLinkageDigest,
+      registryOperationDigest: proof.registryOperationDigest,
+      taskId: proof.taskId,
+      tenantId: proof.tenantId,
+    };
+    let verifiedReservation;
+    try {
+      verifiedReservation = await verifyHistoricalRegistryAdmissionReservationAssertion(
+        proof.reservationAssertion,
+        publicKeys,
+        keyStatus,
+        expectedClaims,
+        proof.reservedAt,
+      );
+    } catch {
+      return false;
+    }
+    if (verifiedReservation.keyId !== proof.reservationKeyId ||
+        verifiedReservation.jti !== proof.reservationAssertionJti) return false;
+  }
+
+  const receiptPayload = {
+    receiptVersion,
+    taskId: ledgerReceipt.taskId,
+    tenantId: ledgerReceipt.tenantId,
+    projectId: ledgerReceipt.projectId,
+    state: ledgerReceipt.state,
+    version: ledgerReceipt.version,
+    updatedAt: ledgerReceipt.updatedAt,
+    admissionId: ledgerReceipt.admissionId,
+    admissionJti: ledgerReceipt.admissionJti,
+    taskDigest: ledgerReceipt.taskDigest,
+    grantDigest: ledgerReceipt.grantDigest,
+    completionReview,
+  };
+  if (receiptVersion === 3) receiptPayload.registryAdmissionProof = proof;
+  try {
+    return ledgerReceipt.receiptDigest === await sha256Canonical(receiptPayload);
+  } catch {
+    return false;
+  }
 }
 
 function loadPermitAdmissionResolution(sql, root, scope) {
@@ -591,14 +821,7 @@ export class TenantRegistry extends DurableObject {
           code: "TENANT_REGISTRY_SCHEMA_CORRUPT",
         });
       }
-      const storedEnvironment = sql.exec(
-        "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
-      ).toArray()[0]?.value;
-      if (storedEnvironment !== environment) {
-        throw Object.assign(new Error("Tenant Registry environment mismatch."), {
-          code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
-        });
-      }
+      assertTenantRegistryEnvironment(sql, environment);
 
       const existingJti = sql.exec(
         "SELECT tenant_id, change_id, request_digest, event_id, result_json " +
@@ -844,15 +1067,9 @@ export class TenantRegistry extends DurableObject {
     }, keyPolicy);
 
     const sql = this.ctx.storage.sql;
-    const consumeJti = (eventId, resultJson) => sql.exec(
-      "INSERT INTO tenant_registry_assertion_jtis(" +
-      "jti, issuer, subject, operation, key_id, issued_at, expires_at, consumed_at, " +
-      "tenant_id, change_id, request_digest, event_id, result_json) " +
-      "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      verified.jti, "tenant-registry-control-plane", verified.subject,
-      verified.operation, verified.kid, verified.issuedAt, verified.expiresAt,
-      nowMs, tenantId, changeId, verified.targetDigest, eventId, resultJson,
-    );
+    const consumeJti = (eventId, resultJson) => insertTenantRegistryAssertionJti(
+        sql, verified, nowMs, tenantId, changeId, eventId, resultJson,
+      );
     let result;
     this.ctx.storage.transactionSync(() => {
       if (!this.inspectIntegritySync().ready) {
@@ -860,14 +1077,7 @@ export class TenantRegistry extends DurableObject {
           code: "TENANT_REGISTRY_SCHEMA_CORRUPT",
         });
       }
-      const storedEnvironment = sql.exec(
-        "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
-      ).toArray()[0]?.value;
-      if (storedEnvironment !== environment) {
-        throw Object.assign(new Error("Tenant Registry environment mismatch."), {
-          code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
-        });
-      }
+      assertTenantRegistryEnvironment(sql, environment);
 
       const existingJti = sql.exec(
         "SELECT tenant_id, change_id, request_digest, event_id, result_json " +
@@ -1175,14 +1385,7 @@ export class TenantRegistry extends DurableObject {
           code: "TENANT_REGISTRY_SCHEMA_CORRUPT",
         });
       }
-      const storedEnvironment = sql.exec(
-        "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
-      ).toArray()[0]?.value;
-      if (storedEnvironment !== environment) {
-        throw Object.assign(new Error("Tenant Registry environment mismatch."), {
-          code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
-        });
-      }
+      assertTenantRegistryEnvironment(sql, environment);
 
       const existingJti = sql.exec(
         "SELECT tenant_id, change_id, request_digest, event_id, result_json, operation " +
@@ -1285,14 +1488,8 @@ export class TenantRegistry extends DurableObject {
         }
         return false;
       };
-      const consumeJti = (eventId, resultJson) => sql.exec(
-        "INSERT INTO tenant_registry_assertion_jtis(" +
-        "jti, issuer, subject, operation, key_id, issued_at, expires_at, consumed_at, " +
-        "tenant_id, change_id, request_digest, event_id, result_json) " +
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        verified.jti, "tenant-registry-control-plane", verified.subject,
-        verified.operation, verified.kid, verified.issuedAt, verified.expiresAt,
-        nowMs, tenantId, changeId, verified.targetDigest, eventId, resultJson,
+      const consumeJti = (eventId, resultJson) => insertTenantRegistryAssertionJti(
+        sql, verified, nowMs, tenantId, changeId, eventId, resultJson,
       );
 
       if (existingJti) {
@@ -1566,7 +1763,7 @@ export class TenantRegistry extends DurableObject {
     let ledgerReceipt;
     try {
       const ledger = ledgerNamespace.get(ledgerNamespace.idFromName(ORCHESTRATOR_LEDGER_OBJECT_NAME));
-      ledgerReceipt = await ledger.getTerminalTaskReceipt({
+      ledgerReceipt = await ledger.getHistoricalRegistryAdmissionProof({
         taskId: root.task_id,
         tenantId,
         projectId: root.project_id,
@@ -1577,70 +1774,10 @@ export class TenantRegistry extends DurableObject {
     if (!ledgerReceipt || ledgerReceipt.found !== true) {
       return { resolved: false, replayed: false, reason: "TASK_NOT_FOUND" };
     }
-    const completionReview = ledgerReceipt.completionReview;
-    const completionReviewValid = ledgerReceipt.state !== "COMPLETED" || (
-      completionReview && typeof completionReview === "object" &&
-      !Array.isArray(completionReview) &&
-      typeof completionReview.reviewRequestId === "string" && completionReview.reviewRequestId.length > 0 &&
-      typeof completionReview.completionReviewReceiptId === "string" && completionReview.completionReviewReceiptId.length > 0 &&
-      ["SUPPORTED", "PROVISIONALLY_SUPPORTED"].includes(completionReview.reviewOutcome) &&
-      typeof completionReview.reviewReportDigest === "string" && /^[a-f0-9]{64}$/.test(completionReview.reviewReportDigest) &&
-      typeof completionReview.reviewerId === "string" && completionReview.reviewerId.length > 0 &&
-      typeof completionReview.reviewerJti === "string" && completionReview.reviewerJti.length > 0 &&
-      typeof completionReview.reviewerKeyId === "string" && completionReview.reviewerKeyId.length > 0 &&
-      completionReview.reviewerRole === "reviewer" &&
-      completionReview.reviewerOperation === "submitCompletionReview" &&
-      Number.isSafeInteger(completionReview.reviewerIssuedAt) &&
-      Number.isSafeInteger(completionReview.reviewerExpiresAt) &&
-      completionReview.reviewerExpiresAt > completionReview.reviewerIssuedAt &&
-      Number.isSafeInteger(completionReview.reviewerConsumedAt) &&
-      completionReview.reviewerConsumedAt >= completionReview.reviewerIssuedAt - 5 &&
-      completionReview.reviewerConsumedAt <= completionReview.reviewerExpiresAt + 5 &&
-      typeof completionReview.reviewerAssertionDigest === "string" && /^[a-f0-9]{64}$/.test(completionReview.reviewerAssertionDigest) &&
-      Number.isSafeInteger(completionReview.reviewerLeaseGeneration) && completionReview.reviewerLeaseGeneration > 0 &&
-      typeof completionReview.commitSha === "string" && /^[a-f0-9]{40}$/.test(completionReview.commitSha) &&
-      typeof completionReview.evidenceDigest === "string" && /^[a-f0-9]{64}$/.test(completionReview.evidenceDigest) &&
-      typeof completionReview.policyVersion === "string" && completionReview.policyVersion.length > 0 &&
-      (completionReview.reviewOutcome === "PROVISIONALLY_SUPPORTED"
-        ? completionReview.provisionalCompletionAuthorized === true &&
-          completionReview.provisionalCompletionPolicyVersion === completionReview.policyVersion
-        : completionReview.provisionalCompletionAuthorized === false &&
-          completionReview.provisionalCompletionPolicyVersion === "") &&
-      Number.isSafeInteger(completionReview.taskVersionBefore) &&
-      Number.isSafeInteger(completionReview.taskVersionAfter) &&
-      completionReview.taskVersionBefore > 0 &&
-      completionReview.taskVersionAfter === completionReview.taskVersionBefore + 1 &&
-      Number.isSafeInteger(completionReview.reviewReceiptCreatedAt) &&
-      completionReview.reviewReceiptCreatedAt > 0
-    );
-    if (ledgerReceipt.valid !== true ||
-        ledgerReceipt.receiptVersion !== 2 ||
-        ledgerReceipt.taskId !== root.task_id ||
-        ledgerReceipt.tenantId !== tenantId ||
-        ledgerReceipt.projectId !== root.project_id ||
-        !completionReviewValid) {
-      return {
-        resolved: false,
-        replayed: false,
-        operatorHold: true,
-        reason: "LEDGER_RECEIPT_INVALID",
-      };
-    }
-    const receiptPayload = {
-      receiptVersion: 2,
-      taskId: ledgerReceipt.taskId,
-      tenantId: ledgerReceipt.tenantId,
-      projectId: ledgerReceipt.projectId,
-      state: ledgerReceipt.state,
-      version: ledgerReceipt.version,
-      updatedAt: ledgerReceipt.updatedAt,
-      admissionId: ledgerReceipt.admissionId,
-      admissionJti: ledgerReceipt.admissionJti,
-      taskDigest: ledgerReceipt.taskDigest,
-      grantDigest: ledgerReceipt.grantDigest,
-      completionReview,
-    };
-    if (ledgerReceipt.receiptDigest !== await sha256Canonical(receiptPayload)) {
+    if (!await validateLedgerTerminalReceiptForPermitAdmission(ledgerReceipt, root, tenantId, {
+      reservationPublicKeys: this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS,
+      reservationKeyStatus: this.env?.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS,
+    })) {
       return {
         resolved: false,
         replayed: false,
@@ -1666,9 +1803,10 @@ export class TenantRegistry extends DurableObject {
     if (!directoryNamespace?.get || !directoryNamespace?.idFromName) {
       return { resolved: false, replayed: false, reason: "DIRECTORY_BINDING_UNAVAILABLE" };
     }
+    let directory;
     let directoryReceipt;
     try {
-      const directory = directoryNamespace.get(directoryNamespace.idFromName(tenantId));
+      directory = directoryNamespace.get(directoryNamespace.idFromName(tenantId));
       directoryReceipt = await directory.getRegistryOperationReceipt({
         operationId: root.operation_id,
         tenantId,
@@ -1698,6 +1836,278 @@ export class TenantRegistry extends DurableObject {
         operatorHold: true,
         reason: "DIRECTORY_RECEIPT_INVALID",
       };
+    }
+    if (directoryReceipt.terminal !== true) {
+      if (directoryReceipt.operationState !== "ACCEPTED" ||
+          directoryReceipt.outboxState !== "LEASED" ||
+          directoryReceipt.eventRevision !== 1 ||
+          directoryReceipt.acceptanceId !== directoryReceipt.eventId) {
+        return {
+          resolved: false,
+          replayed: false,
+          reason: "DIRECTORY_OPERATION_NOT_TERMINAL",
+          operationState: directoryReceipt.operationState,
+          outboxState: directoryReceipt.outboxState,
+        };
+      }
+      const attestorUrlValue = this.env?.REGISTRY_TERMINAL_ATTESTOR_URL;
+      const accessClientId = this.env?.REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_ID;
+      const accessClientSecret = this.env?.REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_SECRET;
+      if (typeof attestorUrlValue !== "string" ||
+          typeof accessClientId !== "string" || accessClientId.length < 8 ||
+          typeof accessClientSecret !== "string" || accessClientSecret.length < 32) {
+        return {
+          resolved: false,
+          replayed: false,
+          reason: "REGISTRY_TERMINAL_ATTESTOR_UNAVAILABLE",
+        };
+      }
+      let attestorUrl;
+      try {
+        attestorUrl = new URL(attestorUrlValue);
+      } catch {
+        return {
+          resolved: false,
+          replayed: false,
+          operatorHold: true,
+          reason: "REGISTRY_TERMINAL_ATTESTOR_URL_INVALID",
+        };
+      }
+      if (attestorUrl.protocol !== "https:" ||
+          attestorUrl.username || attestorUrl.password ||
+          attestorUrl.pathname !== "/v1/attest" ||
+          attestorUrl.search || attestorUrl.hash) {
+        return {
+          resolved: false,
+          replayed: false,
+          operatorHold: true,
+          reason: "REGISTRY_TERMINAL_ATTESTOR_URL_INVALID",
+        };
+      }
+
+      let directoryAcceptanceDigest;
+      try {
+        directoryAcceptanceDigest = await registryTerminalDirectoryAcceptanceDigest(directoryReceipt);
+      } catch {
+        return {
+          resolved: false,
+          replayed: false,
+          operatorHold: true,
+          reason: "DIRECTORY_ACCEPTANCE_EVIDENCE_INVALID",
+        };
+      }
+      const directoryAcceptanceEventId = directoryReceipt.acceptanceEventId ?? directoryReceipt.eventId;
+      let attestorResponse;
+      let attestorResult;
+      try {
+        attestorResponse = await globalThis.fetch(attestorUrl, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "cf-access-client-id": accessClientId,
+            "cf-access-client-secret": accessClientSecret,
+          },
+          body: JSON.stringify({
+            tenantId,
+            projectId: root.project_id,
+            taskId: root.task_id,
+          }),
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (attestorResponse.status !== 200) {
+          return {
+            resolved: false,
+            replayed: false,
+            reason: "REGISTRY_TERMINAL_ATTESTATOR_UNAVAILABLE",
+          };
+        }
+        attestorResult = await attestorResponse.json();
+      } catch {
+        return {
+          resolved: false,
+          replayed: false,
+          reason: "REGISTRY_TERMINAL_ATTESTATOR_UNAVAILABLE",
+        };
+      }
+      if (!attestorResult || attestorResult.found !== true ||
+          attestorResult.valid !== true ||
+          typeof attestorResult.assertion !== "string" ||
+          !/^[a-f0-9]{64}$/.test(attestorResult.assertionDigest ?? "") ||
+          await sha256Canonical({ assertion: attestorResult.assertion }) !== attestorResult.assertionDigest) {
+        return {
+          resolved: false,
+          replayed: false,
+          operatorHold: true,
+          reason: "REGISTRY_TERMINAL_ATTESTATOR_ASSERTION_INVALID",
+        };
+      }
+
+      const proof = ledgerReceipt.registryAdmissionProof;
+      try {
+        await verifyRegistryTerminalAttestation(
+          attestorResult.assertion,
+          this.env?.REGISTRY_TERMINAL_ATTESTOR_PUBLIC_KEYS,
+          this.env?.REGISTRY_TERMINAL_ATTESTOR_KEY_STATUS,
+          {
+            environment,
+            tenantId,
+            projectId: root.project_id,
+            taskId: root.task_id,
+            operationId: root.operation_id,
+            outboxId: proof?.outboxId,
+            admissionId: ledgerReceipt.admissionId,
+            attemptNumber: Number(root.attempt_number),
+            terminalState: "COMPLETED",
+            ledgerReceiptDigest: ledgerReceipt.receiptDigest,
+            directoryAcceptanceDigest,
+            directoryAcceptanceEventId,
+            registryLinkageDigest: proof?.registryLinkageDigest,
+          },
+          Date.now(),
+        );
+      } catch {
+        return {
+          resolved: false,
+          replayed: false,
+          operatorHold: true,
+          reason: "REGISTRY_TERMINAL_ATTESTATOR_ASSERTION_INVALID",
+        };
+      }
+
+      if (typeof directory.recordRegistryTerminalAcknowledgement !== "function") {
+        return {
+          resolved: false,
+          replayed: false,
+          reason: "DIRECTORY_ACK_UNAVAILABLE",
+        };
+      }
+      let acknowledgement;
+      try {
+        acknowledgement = await directory.recordRegistryTerminalAcknowledgement({
+          tenantId,
+          operationId: root.operation_id,
+          environment,
+          requestDigest: root.request_digest,
+          attestation: attestorResult.assertion,
+        });
+      } catch {
+        return {
+          resolved: false,
+          replayed: false,
+          reason: "DIRECTORY_ACK_UNAVAILABLE",
+        };
+      }
+      if (!acknowledgement || acknowledgement.found !== true ||
+          acknowledgement.valid !== true || acknowledgement.terminal !== true ||
+          acknowledgement.terminalAttestationDigest !== attestorResult.assertionDigest) {
+        return {
+          resolved: false,
+          replayed: false,
+          operatorHold: true,
+          reason: "DIRECTORY_ACK_INVALID",
+        };
+      }
+      try {
+        directoryReceipt = await directory.getRegistryOperationReceipt({
+          operationId: root.operation_id,
+          tenantId,
+          environment,
+          requestDigest: root.request_digest,
+        });
+      } catch {
+        return {
+          resolved: false,
+          replayed: false,
+          reason: "DIRECTORY_RECEIPT_UNAVAILABLE",
+        };
+      }
+      if (!directoryReceipt || directoryReceipt.found !== true ||
+          directoryReceipt.valid !== true || directoryReceipt.terminal !== true ||
+          directoryReceipt.terminalAttestation !== attestorResult.assertion ||
+          directoryReceipt.terminalAttestationDigest !== attestorResult.assertionDigest ||
+          directoryReceipt.acceptanceEventId !== directoryAcceptanceEventId ||
+          directoryReceipt.directoryAcceptanceDigest !== directoryAcceptanceDigest) {
+        return {
+          resolved: false,
+          replayed: false,
+          operatorHold: true,
+          reason: "DIRECTORY_ACK_RECEIPT_INVALID",
+        };
+      }
+    }
+
+    let terminalAttestationDigest = null;
+    let directoryAckDigest = null;
+    if (directoryReceipt.terminal === true) {
+      if (typeof directoryReceipt.terminalAttestation !== "string" ||
+          !/^[a-f0-9]{64}$/.test(directoryReceipt.terminalAttestationDigest ?? "")) {
+        return {
+          resolved: false,
+          replayed: false,
+          operatorHold: true,
+          reason: "DIRECTORY_TERMINAL_ATTESTATION_MISSING",
+        };
+      }
+      const proof = ledgerReceipt.registryAdmissionProof;
+      let verifiedAttestation = null;
+      try {
+        verifiedAttestation = await verifyRegistryTerminalAttestation(
+          directoryReceipt.terminalAttestation,
+          this.env?.REGISTRY_TERMINAL_ATTESTOR_PUBLIC_KEYS,
+          this.env?.REGISTRY_TERMINAL_ATTESTOR_KEY_STATUS,
+          {
+            environment,
+            tenantId,
+            projectId: root.project_id,
+            taskId: root.task_id,
+            operationId: root.operation_id,
+            outboxId: proof?.outboxId,
+            admissionId: ledgerReceipt.admissionId,
+            attemptNumber: Number(root.attempt_number),
+            terminalState: "COMPLETED",
+            ledgerReceiptDigest: ledgerReceipt.receiptDigest,
+            directoryAcceptanceDigest: directoryReceipt.directoryAcceptanceDigest,
+            directoryAcceptanceEventId: directoryReceipt.acceptanceEventId,
+            registryLinkageDigest: proof?.registryLinkageDigest,
+          },
+          Date.now(),
+        );
+      } catch {
+        verifiedAttestation = null;
+      }
+      if (!verifiedAttestation) {
+        return {
+          resolved: false,
+          replayed: false,
+          operatorHold: true,
+          reason: "DIRECTORY_TERMINAL_ATTESTATION_INVALID",
+        };
+      }
+      terminalAttestationDigest = await sha256Canonical({
+        assertion: directoryReceipt.terminalAttestation,
+      });
+      if (terminalAttestationDigest !== directoryReceipt.terminalAttestationDigest ||
+          directoryReceipt.outboxId !== proof?.outboxId ||
+          directoryReceipt.admissionId !== ledgerReceipt.admissionId ||
+          directoryReceipt.registryLinkageDigest !== proof?.registryLinkageDigest ||
+          directoryReceipt.sourceLedgerReceiptDigest !== ledgerReceipt.receiptDigest) {
+        return {
+          resolved: false,
+          replayed: false,
+          operatorHold: true,
+          reason: "DIRECTORY_RECEIPT_INVALID",
+        };
+      }
+      directoryAckDigest = await sha256Canonical({
+        eventId: directoryReceipt.eventId,
+        eventRevision: directoryReceipt.eventRevision,
+        operationId: directoryReceipt.operationId,
+        outboxId: directoryReceipt.outboxId,
+        tenantId: directoryReceipt.tenantId,
+        sourceLedgerReceiptDigest: directoryReceipt.sourceLedgerReceiptDigest,
+        terminalAttestationDigest,
+        directoryAcceptanceDigest: directoryReceipt.directoryAcceptanceDigest,
+      });
     }
     if (directoryReceipt.terminal === true &&
         directoryReceipt.sourceLedgerReceiptDigest !== ledgerReceipt.receiptDigest) {
@@ -1735,14 +2145,7 @@ export class TenantRegistry extends DurableObject {
           code: "TENANT_REGISTRY_SCHEMA_CORRUPT",
         });
       }
-      const storedEnvironment = sql.exec(
-        "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
-      ).toArray()[0]?.value;
-      if (storedEnvironment !== environment) {
-        throw Object.assign(new Error("Tenant Registry environment mismatch."), {
-          code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
-        });
-      }
+      assertTenantRegistryEnvironment(sql, environment);
       const currentRoot = sql.exec(
         "SELECT * FROM tenant_registry_permit_admissions WHERE tenant_id = ? AND operation_id = ?",
         tenantId, operationId,
@@ -1801,6 +2204,10 @@ export class TenantRegistry extends DurableObject {
         admissionId: ledgerReceipt.admissionId,
         admissionJti: ledgerReceipt.admissionJti,
         receiptDigest: ledgerReceipt.receiptDigest,
+        terminalAttestationDigest,
+        directoryAcceptanceDigest: directoryReceipt.directoryAcceptanceDigest ?? null,
+        directoryAcceptanceEventId: directoryReceipt.acceptanceEventId ?? null,
+        directoryAckDigest,
         resolutionEventId: eventId,
         resolvedAt: nowMs,
       };
@@ -1860,14 +2267,7 @@ export class TenantRegistry extends DurableObject {
       });
     }
     const sql = this.ctx.storage.sql;
-    const storedEnvironment = sql.exec(
-      "SELECT value FROM tenant_registry_metadata WHERE key = 'environment'",
-    ).toArray()[0]?.value;
-    if (storedEnvironment !== environment) {
-      throw Object.assign(new Error("Tenant Registry environment mismatch."), {
-        code: "TENANT_REGISTRY_ENVIRONMENT_MISMATCH",
-      });
-    }
+    assertTenantRegistryEnvironment(sql, environment);
 
     const root = sql.exec(
       "SELECT * FROM tenant_registry_permit_admissions WHERE tenant_id=? AND operation_id=?",

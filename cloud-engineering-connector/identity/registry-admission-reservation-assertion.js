@@ -6,6 +6,7 @@ const SUBJECT = "service:platform-admission-directory-signer";
 const OPERATION = "reserveRegistryAdmission";
 const MAX_LIFETIME_SECONDS = 30;
 const CLOCK_SKEW_SECONDS = 5;
+const MAX_VERIFY_ONLY_GRACE_MS = 30 * 24 * 60 * 60 * 1000;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const KEY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -129,6 +130,55 @@ export async function verifyRegistryAdmissionReservationAssertion(assertion, pub
     if (canonicalJson(claims) !== claimsText) throw reject();
     const nowSeconds = Math.floor(nowMs / 1000);
     validateClaims(claims, nowSeconds, expected);
+    const key = await crypto.subtle.importKey("jwk", jwk, { name: "Ed25519" }, false, ["verify"]);
+    const verified = await crypto.subtle.verify(
+      { name: "Ed25519" }, key, decodeBase64Url(signature, 64),
+      new TextEncoder().encode(prefix + "." + kid + "." + payload),
+    );
+    if (!verified) throw reject();
+    return Object.freeze({ ...claims, keyId: kid });
+  } catch (error) {
+    if (error?.code?.startsWith("REGISTRY_ADMISSION_RESERVATION_")) throw error;
+    throw reject();
+  }
+}
+
+
+export async function verifyHistoricalRegistryAdmissionReservationAssertion(
+  assertion, publicKeys, keyStatus, expected, reservedAtMs = Date.now(),
+) {
+  try {
+    if (!expected || typeof expected !== "object" || Array.isArray(expected) ||
+        Object.keys(expected).length === 0 ||
+        Object.getPrototypeOf(expected) !== Object.prototype ||
+        typeof assertion !== "string" || assertion.length > 8192 ||
+        !publicKeys || typeof publicKeys !== "object" || Array.isArray(publicKeys) ||
+        !keyStatus || typeof keyStatus !== "object" || Array.isArray(keyStatus) ||
+        !Number.isSafeInteger(reservedAtMs) || reservedAtMs < 1) throw reject();
+    const parts = assertion.split(".");
+    if (parts.length !== 4 || parts[0] !== "tdra1" || !KEY_ID.test(parts[1])) throw reject();
+    const [prefix, kid, payload, signature] = parts;
+    const jwk = publicKeys[kid];
+    const status = keyStatus[kid];
+    validateJwk(jwk, false);
+    const payloadBytes = decodeBase64Url(payload);
+    const claimsText = new TextDecoder("utf-8", { fatal: true }).decode(payloadBytes);
+    const claims = JSON.parse(claimsText);
+    if (canonicalJson(claims) !== claimsText) throw reject();
+    validateClaims(claims, Math.floor(reservedAtMs / 1000), expected);
+    const activeStatus = Boolean(
+      status && status.status === "active" && Object.keys(status).length === 1,
+    );
+    const historicalVerifyOnlyStatus = Boolean(
+      status && status.status === "verify_only" &&
+      Object.keys(status).length === 2 &&
+      Number.isSafeInteger(status.verifyOnlyUntil) &&
+      status.verifyOnlyUntil > 0 &&
+      status.verifyOnlyUntil <= Date.now() + MAX_VERIFY_ONLY_GRACE_MS &&
+      claims.iat * 1000 <= status.verifyOnlyUntil &&
+      reservedAtMs <= status.verifyOnlyUntil
+    );
+    if (!activeStatus && !historicalVerifyOnlyStatus) throw reject();
     const key = await crypto.subtle.importKey("jwk", jwk, { name: "Ed25519" }, false, ["verify"]);
     const verified = await crypto.subtle.verify(
       { name: "Ed25519" }, key, decodeBase64Url(signature, 64),

@@ -88,15 +88,46 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
       const tasks = [
         { taskId: "owner-audit-task-alpha", tenantId: "tenant-alpha", projectId: "project-red" },
         { taskId: "owner-audit-task-beta", tenantId: "tenant-beta", projectId: "project-blue" },
+        { taskId: "owner-registry-bound-task", tenantId: "tenant-beta", projectId: "project-blue" },
+        { taskId: "owner-registry-release-task", tenantId: "tenant-beta", projectId: "project-blue", initialState: "QUARANTINED" },
       ];
       for (const task of tasks) {
         sql.exec(
-          "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, 'SCHEDULED', 1, ?, ?, ?, ?, ?)",
-          task.taskId, "idem-" + task.taskId, "d".repeat(64), JSON.stringify({
-            ...task, state: "SCHEDULED", version: 1, createdAt: now - 10, updatedAt: now - 10,
+          "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?)",
+          task.taskId, "idem-" + task.taskId, "d".repeat(64), task.initialState ?? "SCHEDULED", JSON.stringify({
+            ...task, state: task.initialState ?? "SCHEDULED", version: 1, createdAt: now - 10, updatedAt: now - 10,
           }), now - 10, now - 10, task.tenantId, task.projectId,
         );
       }
+      sql.exec(
+        "INSERT INTO orchestrator_registry_claim_attempts (claim_request_id, tenant_id, project_id, task_id, environment, operation_type, scheduler_namespace, operation_id, outbox_id, attempt_number, request_digest, claim_assertion, claim_assertion_jti, lease_ms, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'staging', 'execution_start', ?, ?, ?, 1, ?, ?, ?, 1000, 'PREPARED', ?, ?)",
+        "owner-registry-claim-request", "tenant-beta", "project-blue", "owner-registry-bound-task",
+        "scheduler-owner-test", "owner-registry-operation", "owner-registry-outbox",
+        "a".repeat(64), "test-claim-assertion", "owner-registry-claim-jti", now - 10, now - 10,
+      );
+      sql.exec(
+        "INSERT INTO orchestrator_registry_claim_attempts (claim_request_id, tenant_id, project_id, task_id, environment, operation_type, scheduler_namespace, operation_id, outbox_id, attempt_number, request_digest, claim_assertion, claim_assertion_jti, lease_ms, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'staging', 'execution_start', ?, ?, ?, 1, ?, ?, ?, 1000, 'PREPARED', ?, ?)",
+        "owner-registry-release-claim-request", "tenant-beta", "project-blue", "owner-registry-release-task",
+        "scheduler-owner-test", "owner-registry-release-operation", "owner-registry-release-outbox",
+        "c".repeat(64), "test-release-claim-assertion", "owner-registry-release-claim-jti", now - 10, now - 10,
+      );
+      // The release path checks for a real Admission Receipt before it reaches
+      // the Registry revalidation fence. Seed a Registry-bound receipt so this
+      // test exercises REGISTRY_REVALIDATION_REQUIRED rather than the earlier
+      // TASK_ADMISSION_REQUIRED guard.
+      sql.exec(
+        "INSERT INTO orchestrator_task_admission_receipts (" +
+        "admission_id, jti, task_id, tenant_id, project_id, principal_id, task_digest, " +
+        "idempotency_key_digest, input_hash, membership_id, membership_version, " +
+        "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
+        "issued_at, expires_at, key_id, grant_digest, created_at, registry_linkage_digest" +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "owner-registry-release-admission", "owner-registry-release-admission-jti",
+        "owner-registry-release-task", "tenant-beta", "project-blue", "scheduler",
+        "d".repeat(64), "e".repeat(64), "f".repeat(64), "membership-owner-release",
+        1, 0, 1, "a".repeat(64), "policy-owner-release",
+        now - 10, now + 60_000, "test", "b".repeat(64), now - 10, "c".repeat(64),
+      );
       sql.exec(
         "INSERT INTO orchestrator_audit_events (event_id, task_id, actor_id, actor_role, event_type, details_json, previous_hash, event_hash, created_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)",
         "owner-audit-alpha-head", "owner-audit-task-alpha", "42", "owner", "OWNER_NOTE",
@@ -155,6 +186,112 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
         "SELECT event_hash FROM orchestrator_audit_events WHERE event_id = ?",
         "owner-audit-alpha-head",
       ).one().event_hash).toBe("e".repeat(64));
+
+      const registryCommand = {
+        eventId: "owner-registry-cancel-event",
+        operation: "cancel",
+        reason: "attempted cancellation without terminal attestation",
+        taskId: "owner-registry-bound-task",
+      };
+      const registryCommandHashBytes = await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(canonicalJson(registryCommand)),
+      );
+      const registryCommandHash = Array.from(new Uint8Array(registryCommandHashBytes), byte =>
+        byte.toString(16).padStart(2, "0"),
+      ).join("");
+      const registryAssertionContext = {
+        actorId: "42",
+        repositoryId: 123,
+        taskId: registryCommand.taskId,
+        operation: registryCommand.operation,
+        deliveryId: "owner-registry-delivery-001",
+        commentId: "987654322",
+        commandHash: registryCommandHash,
+      };
+      const registryAssertion = await createOwnerAssertion(
+        keySet, "test", registryAssertionContext, now + 1,
+      );
+      const registryResult = await instance.executeOwnerCommand({
+        assertion: registryAssertion,
+        assertionContext: registryAssertionContext,
+        command: registryCommand,
+        bodySha256: "b".repeat(64),
+        provenance: {
+          eventName: "issue_comment.created",
+          repository: "org/repo",
+          issueNumber: 18,
+          commentCreatedAt: now,
+        },
+        now: now + 1,
+      });
+
+      expect(registryResult).toMatchObject({
+        applied: false,
+        conflict: true,
+        reason: "REGISTRY_TERMINALIZATION_NOT_READY",
+      });
+      expect(sql.exec(
+        "SELECT state, version FROM orchestrator_tasks WHERE task_id = ?",
+        "owner-registry-bound-task",
+      ).one()).toEqual({ state: "SCHEDULED", version: 1 });
+      expect(sql.exec(
+        "SELECT 1 FROM orchestrator_execution_leases WHERE task_id = ?",
+        "owner-registry-bound-task",
+      ).toArray()).toHaveLength(0);
+
+      const releaseCommand = {
+        eventId: "owner-registry-release-event",
+        operation: "release",
+        reason: "attempted release without registry revalidation",
+        taskId: "owner-registry-release-task",
+      };
+      const releaseCommandHashBytes = await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(canonicalJson(releaseCommand)),
+      );
+      const releaseCommandHash = Array.from(new Uint8Array(releaseCommandHashBytes), byte =>
+        byte.toString(16).padStart(2, "0"),
+      ).join("");
+      const releaseAssertionContext = {
+        actorId: "42",
+        repositoryId: 123,
+        taskId: releaseCommand.taskId,
+        operation: releaseCommand.operation,
+        deliveryId: "owner-registry-release-delivery-001",
+        commentId: "987654323",
+        commandHash: releaseCommandHash,
+      };
+      const releaseAssertion = await createOwnerAssertion(
+        keySet, "test", releaseAssertionContext, now + 2,
+      );
+      const releaseResult = await instance.executeOwnerCommand({
+        assertion: releaseAssertion,
+        assertionContext: releaseAssertionContext,
+        command: releaseCommand,
+        bodySha256: "c".repeat(64),
+        provenance: {
+          eventName: "issue_comment.created",
+          repository: "org/repo",
+          issueNumber: 19,
+          commentCreatedAt: now + 1,
+        },
+        now: now + 2,
+      });
+
+      expect(releaseResult).toMatchObject({
+        applied: false,
+        conflict: true,
+        reason: "REGISTRY_REVALIDATION_REQUIRED",
+      });
+      expect(sql.exec(
+        "SELECT state, version FROM orchestrator_tasks WHERE task_id = ?",
+        "owner-registry-release-task",
+      ).one()).toEqual({ state: "QUARANTINED", version: 1 });
+      expect(sql.exec(
+        "SELECT 1 FROM orchestrator_execution_leases WHERE task_id = ?",
+        "owner-registry-release-task",
+      ).toArray()).toHaveLength(0);
     });
   });
 });

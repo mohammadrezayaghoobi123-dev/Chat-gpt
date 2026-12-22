@@ -10,6 +10,8 @@ import {
   createTaskAdmissionGrant,
   taskAdmissionDigest,
 } from "../orchestrator-admission.js";
+import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
+import { createRegistryAdmissionReservationAssertion } from "../identity/registry-admission-reservation-assertion.js";
 
 const WORKER_KEYS = JSON.stringify({ test: "f".repeat(64) });
 
@@ -96,6 +98,124 @@ async function workerAssertion(now) {
   });
 }
 
+function encodeBase64Url(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+}
+
+async function prepareRealDirectoryReservation({ tenantId, projectId, taskId, admissionId, suffix }) {
+  const directory = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+  const reservationKeys = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const reservationPublic = await crypto.subtle.exportKey("jwk", reservationKeys.publicKey);
+  const reservationPrivate = await crypto.subtle.exportKey("jwk", reservationKeys.privateKey);
+  const reservationPublicJwk = {
+    kty: "OKP", crv: "Ed25519", x: reservationPublic.x, ext: true, key_ops: ["verify"],
+  };
+  const reservationPrivateJwk = {
+    kty: "OKP", crv: "Ed25519", x: reservationPrivate.x, d: reservationPrivate.d,
+    ext: true, key_ops: ["sign"],
+  };
+  const permitKeys = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const permitPublicRaw = new Uint8Array(await crypto.subtle.exportKey("raw", permitKeys.publicKey));
+  const permitPublicSet = JSON.stringify({ registryA: encodeBase64Url(permitPublicRaw) });
+  const operationPayload = {
+    tenantId, projectId, taskId, operationType: "execution_start",
+    schedulerNamespace: "scheduler-" + suffix, scheduledWindow: "window-" + suffix,
+  };
+  const requestDigest = await sha256Canonical(operationPayload);
+  const identity = {
+    environment: "staging", tenantId, operationType: operationPayload.operationType,
+    schedulerNamespace: operationPayload.schedulerNamespace, scheduledWindow: operationPayload.scheduledWindow,
+  };
+  const identityDigest = new Uint8Array(await crypto.subtle.digest(
+    "SHA-256", new TextEncoder().encode(JSON.stringify(identity)),
+  ));
+  const operationId = "op-" + Array.from(identityDigest, byte => byte.toString(16).padStart(2, "0")).join("");
+  const nowMs = Date.now();
+  const issuedAt = Math.floor(nowMs / 1000);
+  const permitClaims = {
+    v: 1, iss: "tenant-registry", aud: "tenant-directory",
+    purpose: "tenant-registry-operation", op: "acceptRegistryOperation", env: "staging",
+    tenantId, projectId, taskId, operationType: operationPayload.operationType,
+    schedulerNamespace: operationPayload.schedulerNamespace, scheduledWindow: operationPayload.scheduledWindow,
+    operationId, permitId: "permit-" + suffix, attemptNumber: 1, tenantRevision: 1,
+    pauseEpoch: 0, policyVersion: "policy-v1", permitKeyPolicyRevision: 1,
+    requestDigest, iat: issuedAt, exp: issuedAt + 30, jti: "trp-jti-" + suffix,
+  };
+  const permitPayload = encodeBase64Url(new TextEncoder().encode(canonicalJson(permitClaims)));
+  const permitSigningInput = "trp1.registryA." + permitPayload;
+  const permitSignature = new Uint8Array(await crypto.subtle.sign(
+    { name: "Ed25519" }, permitKeys.privateKey, new TextEncoder().encode(permitSigningInput),
+  ));
+  await runInDurableObject(directory, instance => {
+    instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
+    instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+    instance.env.TENANT_DIRECTORY_REGISTRY_PERMIT_PUBLIC_KEYS = permitPublicSet;
+    instance.env.TENANT_DIRECTORY_REGISTRY_PERMIT_KEY_POLICY = JSON.stringify({
+      revision: 1, activeKid: "registryA", verifyOnlyUntil: {},
+    });
+    instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS =
+      JSON.stringify({ registryA: reservationPublicJwk });
+    instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS =
+      JSON.stringify({ registryA: { status: "active" } });
+  });
+  const accepted = await directory.acceptRegistryOperation({
+    permit: permitSigningInput + "." + encodeBase64Url(permitSignature),
+    operationPayload,
+  });
+  const claimRequestId = "claim-" + suffix;
+  const leaseMs = 120_000;
+  const claimAssertion = await createAgentWorkerAssertion(WORKER_KEYS, "test", {
+    subject: "orchestrator-ledger",
+    operation: "claimRegistryOperationOutbox",
+    tenantId, projectId, taskId, operationId, attemptNumber: 1,
+    environment: "staging", outboxId: accepted.outboxId,
+    claimRequestId, requestDigest, leaseMs, nowMs: Date.now(),
+  });
+  const claim = await directory.claimRegistryOperationOutbox({
+    tenantId, environment: "staging", operationId, attemptNumber: 1,
+    outboxId: accepted.outboxId, claimRequestId, requestDigest, leaseMs,
+    assertion: claimAssertion,
+  });
+  expect(claim.claimed).toBe(true);
+  const claimAssertionJti = await runInDurableObject(directory, instance =>
+    instance.ctx.storage.sql.exec(
+      "SELECT claim_assertion_jti FROM tenant_directory_registry_operation_outbox WHERE outbox_id=?",
+      accepted.outboxId,
+    ).toArray()[0].claim_assertion_jti);
+  const claimPrincipal = "orchestrator-ledger";
+  const claimGeneration = claim.claimGeneration;
+  const claimLeaseUntil = claim.leaseUntil;
+  const registryAcceptanceReceiptDigest = "a".repeat(64);
+  const linkage = {
+    admissionId, attemptNumber: 1, claimAssertionJti, claimGeneration, claimLeaseUntil,
+    claimPrincipal, claimRequestId, environment: "staging", linkageVersion: 1,
+    operationId, outboxId: accepted.outboxId, projectId,
+    registryAcceptanceReceiptDigest, registryOperationDigest: requestDigest, taskId, tenantId,
+  };
+  const registryLinkageDigest = await sha256Canonical(linkage);
+  const signedLinkage = { ...linkage };
+  delete signedLinkage.linkageVersion;
+  const reservationIssuedAt = Math.floor(Date.now() / 1000);
+  const reservationClaims = {
+    v: 1, iss: "platform-admission-directory-signer", aud: "tenant-directory",
+    sub: "service:platform-admission-directory-signer", operation: "reserveRegistryAdmission",
+    ...signedLinkage, jti: "reservation-jti-" + suffix, iat: reservationIssuedAt,
+    exp: reservationIssuedAt + 20,
+    registryLinkageDigest,
+  };
+  const reservationAssertion = await createRegistryAdmissionReservationAssertion(
+    reservationPrivateJwk, "registryA", reservationClaims,
+  );
+  const reserved = await directory.reserveRegistryAdmission({
+    admissionId, assertion: reservationAssertion, attemptNumber: 1,
+    operationId, outboxId: accepted.outboxId, tenantId,
+  });
+  expect(reserved.reserved).toBe(true);
+  return { registryLinkageDigest, operationId, outboxId: accepted.outboxId, requestDigest };
+}
+
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
 }
@@ -143,6 +263,105 @@ function insertLegacyUnadmittedTask(instance, { taskId, tenantId, projectId, wor
 function tableCount(instance, table) {
   return Number(instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM " + table).one().count);
 }
+
+function expectAdmissionRejectedWithoutPersistence(instance, result, reason, additionalTables = []) {
+  expect(result).toEqual({ created: false, reason });
+  for (const table of [
+    "orchestrator_tasks",
+    "orchestrator_task_admission_receipts",
+    ...additionalTables,
+  ]) expect(tableCount(instance, table)).toBe(0);
+}
+
+async function createTaskWithAdmission(instance, fixture) {
+  instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+  const created = await createTask(instance, fixture);
+  expect(created.created).toBe(true);
+  return created;
+}
+
+
+async function createTaskWithExecutionLease(instance, fixture) {
+  await createTaskWithAdmission(instance, fixture);
+  const sql = instance.ctx.storage.sql;
+  const workerId = fixture.task.executorId;
+  const now = Math.max(Date.now(), fixture.task.updatedAt + 1);
+  const leaseUntil = now + 60_000;
+  sql.exec(
+    "INSERT INTO orchestrator_execution_leases (task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id) " +
+    "VALUES (?, ?, 1, ?, ?, ?, ?)",
+    fixture.task.taskId, workerId, leaseUntil, now, fixture.task.tenantId, fixture.task.projectId,
+  );
+  return { sql, workerId, now, leaseUntil };
+}
+
+function createTaskTransitionAssertion(fixture, workerId, now, operation = "transitionTask") {
+  return createAgentWorkerAssertion(WORKER_KEYS, "test", {
+    subject: workerId,
+    operation,
+    tenantId: fixture.task.tenantId,
+    projectId: fixture.task.projectId,
+    taskId: fixture.task.taskId,
+    nowMs: now,
+  });
+}
+
+async function historicalRegistryProofFor(instance, fixture) {
+  return instance.getHistoricalRegistryAdmissionProof({
+    taskId: fixture.task.taskId,
+    tenantId: fixture.task.tenantId,
+    projectId: fixture.task.projectId,
+  });
+}
+
+function expectInvalidHistoricalRegistryProof(receipt, reason) {
+  expect(receipt).toMatchObject({
+    found: true,
+    valid: false,
+    terminal: false,
+    reason,
+  });
+}
+
+async function makeHistoricalReservationFixture(fixture, {
+  suffix = "terminal-proof",
+  registryLinkageDigest = "d".repeat(64),
+} = {}) {
+  const reservationAssertion = "tdra1.test.payload.signature";
+  const assertionBytes = new TextEncoder().encode(reservationAssertion);
+  const digestBytes = await crypto.subtle.digest("SHA-256", assertionBytes);
+  const reservationDigest = Array.from(new Uint8Array(digestBytes), byte =>
+    byte.toString(16).padStart(2, "0")).join("");
+  const reservedAt = Date.now();
+  return {
+    found: true,
+    valid: true,
+    admissionId: fixture.claims.admissionId,
+    tenantId: fixture.task.tenantId,
+    projectId: fixture.task.projectId,
+    taskId: fixture.task.taskId,
+    environment: "staging",
+    linkageVersion: 1,
+    operationId: "op-" + "e".repeat(64),
+    outboxId: "outbox-" + suffix,
+    attemptNumber: 1,
+    registryOperationDigest: "a".repeat(64),
+    registryAcceptanceReceiptDigest: "b".repeat(64),
+    registryLinkageDigest,
+    claimPrincipal: "orchestrator-ledger",
+    claimRequestId: "claim-" + suffix,
+    claimGeneration: 1,
+    claimAssertionJti: "claim-assertion-" + suffix,
+    claimLeaseUntil: reservedAt + 60_000,
+    reservationAssertionJti: "reservation-jti-" + suffix,
+    reservationKeyId: "test",
+    reservationAssertion,
+    reservationDigest,
+    reservedAt,
+  };
+}
+
 
 async function acceptVersionTwoGrant(ledger, newer, newerGrant) {
   return runInDurableObject(ledger, async instance => {
@@ -382,9 +601,9 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         grant: invalidGrant,
         keyPolicy: { keysetVersion: 2, keyStatusSet: { test: { status: "active" } } },
       });
-      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
-      expect(tableCount(instance, "orchestrator_admission_keyset_high_water")).toBe(0);
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expectAdmissionRejectedWithoutPersistence(instance, result, "TASK_ADMISSION_INVALID", [
+        "orchestrator_admission_keyset_high_water",
+      ]);
     });
   });
 
@@ -403,9 +622,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         keyStatusSet: { test: { status: "active" } },
       });
       const result = await createTask(instance, fixture, { grant: futureGrant });
-      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
-      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expectAdmissionRejectedWithoutPersistence(instance, result, "TASK_ADMISSION_INVALID");
     });
   });
 
@@ -417,10 +634,9 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = undefined;
       const result = await createTask(instance, fixture, { withoutKeyPolicy: true });
-      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
-      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
-      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+      expectAdmissionRejectedWithoutPersistence(instance, result, "TASK_ADMISSION_INVALID", [
+        "orchestrator_outbox_events",
+      ]);
     });
   });
 
@@ -436,12 +652,11 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(fixture.keyPolicy);
       const result = await createTask(instance, fixture, { grant: mismatchedGrant });
-      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
-      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
-      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
-      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
-      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+      expectAdmissionRejectedWithoutPersistence(instance, result, "TASK_ADMISSION_INVALID", [
+        "orchestrator_outbox_events",
+        "orchestrator_claim_candidates",
+        "orchestrator_consumed_assertions",
+      ]);
     });
   });
 
@@ -492,9 +707,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
       const result = await createTask(instance, fixture);
-      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
-      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expectAdmissionRejectedWithoutPersistence(instance, result, "TASK_ADMISSION_INVALID");
       expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
       expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
       expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
@@ -630,11 +843,10 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       } finally {
         clock.mockRestore();
       }
-      expect(result).toEqual({ created: false, reason: "TASK_ADMISSION_EXPIRED" });
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
-      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
-      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
-      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+      expectAdmissionRejectedWithoutPersistence(instance, result, "TASK_ADMISSION_EXPIRED", [
+        "orchestrator_outbox_events",
+        "orchestrator_consumed_assertions",
+      ]);
     });
   });
 
@@ -1318,20 +1530,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     const fixture = await makeAdmissionFixture({ suffix: "registry-terminalization-gate-" + crypto.randomUUID() });
     const ledger = ledgerFor("registry-terminalization-gate-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      const created = await createTask(instance, fixture);
-      expect(created.created).toBe(true);
-
-      const sql = instance.ctx.storage.sql;
-      const workerId = fixture.task.executorId;
-      const now = Math.max(Date.now(), fixture.task.updatedAt + 1);
-      const leaseUntil = now + 60_000;
-      sql.exec(
-        "INSERT INTO orchestrator_execution_leases (task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id) " +
-        "VALUES (?, ?, 1, ?, ?, ?, ?)",
-        fixture.task.taskId, workerId, leaseUntil, now, fixture.task.tenantId, fixture.task.projectId,
-      );
+      const { sql, workerId, now, leaseUntil } = await createTaskWithExecutionLease(instance, fixture);
       sql.exec(
         "INSERT INTO orchestrator_registry_claim_attempts (" +
         "claim_request_id, tenant_id, project_id, task_id, environment, operation_type, scheduler_namespace, " +
@@ -1402,28 +1601,9 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     const fixture = await makeAdmissionFixture({ suffix: "artifact-verification-gate-" + crypto.randomUUID() });
     const ledger = ledgerFor("artifact-verification-gate-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      const created = await createTask(instance, fixture);
-      expect(created.created).toBe(true);
-
-      const sql = instance.ctx.storage.sql;
-      const workerId = fixture.task.executorId;
-      const leaseUntil = Math.max(Date.now(), fixture.task.updatedAt + 1) + 60_000;
-      let now = leaseUntil - 60_000;
-      sql.exec(
-        "INSERT INTO orchestrator_execution_leases (task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id) " +
-        "VALUES (?, ?, 1, ?, ?, ?, ?)",
-        fixture.task.taskId, workerId, leaseUntil, now, fixture.task.tenantId, fixture.task.projectId,
-      );
-      const assertion = operation => createAgentWorkerAssertion(WORKER_KEYS, "test", {
-        subject: workerId,
-        operation,
-        tenantId: fixture.task.tenantId,
-        projectId: fixture.task.projectId,
-        taskId: fixture.task.taskId,
-        nowMs: now,
-      });
+      const { sql, workerId, now: initialNow, leaseUntil } = await createTaskWithExecutionLease(instance, fixture);
+      let now = initialNow;
+      const assertion = operation => createTaskTransitionAssertion(fixture, workerId, now, operation);
       const actor = { id: workerId, role: "agent", authenticated: true, identityVerified: true };
       const started = await instance.transitionTask({
         taskId: fixture.task.taskId,
@@ -1518,29 +1698,8 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
     const ledger = ledgerFor("validation-ready-worker-bypass-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      const created = await createTask(instance, fixture);
-      expect(created.created).toBe(true);
-
-      const sql = instance.ctx.storage.sql;
-      const workerId = fixture.task.executorId;
-      const now = Math.max(Date.now(), fixture.task.updatedAt + 1);
-      const leaseUntil = now + 60_000;
-      sql.exec(
-        "INSERT INTO orchestrator_execution_leases (task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id) " +
-        "VALUES (?, ?, 1, ?, ?, ?, ?)",
-        fixture.task.taskId, workerId, leaseUntil, now,
-        fixture.task.tenantId, fixture.task.projectId,
-      );
-      const workerAssertion = await createAgentWorkerAssertion(WORKER_KEYS, "test", {
-        subject: workerId,
-        operation: "transitionTask",
-        tenantId: fixture.task.tenantId,
-        projectId: fixture.task.projectId,
-        taskId: fixture.task.taskId,
-        nowMs: now,
-      });
+      const { sql, workerId, now, leaseUntil } = await createTaskWithExecutionLease(instance, fixture);
+      const workerAssertion = await createTaskTransitionAssertion(fixture, workerId, now);
       const outboxBefore = sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE task_id=? AND tenant_id=? AND project_id=?",
         fixture.task.taskId, fixture.task.tenantId, fixture.task.projectId,
@@ -1588,6 +1747,254 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         "SELECT COUNT(*) AS count FROM orchestrator_audit_events WHERE tenant_id=? AND project_id=?",
         fixture.task.tenantId, fixture.task.projectId,
       ).one().count).toBe(auditBefore);
+    });
+  });
+
+
+  it("refuses a Registry-bound Task receipt when TenantDirectory has no historical reservation proof", async () => {
+    const registryLinkageDigest = "d".repeat(64);
+    const fixture = await makeAdmissionFixture({ registryLinkageDigest });
+    const ledger = ledgerFor("terminal-registry-proof-missing-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      await createTaskWithAdmission(instance, fixture);
+
+      const receipt = await historicalRegistryProofFor(instance, fixture);
+      expectInvalidHistoricalRegistryProof(receipt, "TASK_REGISTRY_HISTORICAL_RESERVATION_MISSING");
+    });
+  });
+
+  it("fails closed when a legacy Registry claim attempt exists without an immutable linkage digest", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("terminal-registry-legacy-claim-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      await createTaskWithAdmission(instance, fixture);
+      const now = Date.now();
+      instance.ctx.storage.sql.exec(
+        "INSERT INTO orchestrator_registry_claim_attempts (" +
+          "claim_request_id, tenant_id, project_id, task_id, environment, operation_type, " +
+          "scheduler_namespace, operation_id, outbox_id, attempt_number, request_digest, " +
+          "claim_assertion, claim_assertion_jti, lease_ms, status, created_at, updated_at" +
+        ") VALUES (?, ?, ?, ?, 'staging', 'execution_start', ?, ?, ?, 1, ?, 'synthetic-claim', ?, 1000, 'PREPARED', ?, ?)",
+        "legacy-claim-" + crypto.randomUUID(),
+        fixture.task.tenantId,
+        fixture.task.projectId,
+        fixture.task.taskId,
+        "scheduler-" + crypto.randomUUID(),
+        "op-" + "f".repeat(64),
+        "outbox-legacy-claim",
+        "a".repeat(64),
+        "legacy-claim-jti",
+        now,
+        now,
+      );
+      const receipt = await historicalRegistryProofFor(instance, fixture);
+      expectInvalidHistoricalRegistryProof(receipt, "TASK_REGISTRY_HISTORICAL_RESERVATION_INVALID");
+    });
+  });
+
+  it("preserves non-Registry Task receipt behavior without requesting Registry proof", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("terminal-no-registry-proof-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const created = await createTask(instance, fixture);
+      expect(created.created).toBe(true);
+      const receipt = await instance.getTerminalTaskReceipt({
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+      });
+      console.log("TASK_RECEIPT_V2_DEBUG", JSON.stringify(receipt));
+      expect(receipt).toMatchObject({
+        found: true,
+        valid: true,
+        terminal: false,
+        receiptVersion: 2,
+      });
+    });
+  });
+
+  it("verifies the historical reservation through a real TenantDirectory Durable Object", async () => {
+    const suffix = crypto.randomUUID();
+    const tenantId = "tenant-cross-do-" + suffix;
+    const projectId = "project-cross-do-" + suffix;
+    const taskId = "task-cross-do-" + suffix;
+    const admissionId = "admission-cross-do-" + suffix;
+    const directoryProof = await prepareRealDirectoryReservation({
+      tenantId, projectId, taskId, admissionId, suffix,
+    });
+    const fixture = await makeAdmissionFixture({
+      taskId, tenantId, projectId, admissionId,
+      registryLinkageDigest: directoryProof.registryLinkageDigest,
+    });
+    const ledger = ledgerFor("terminal-registry-real-directory-" + suffix);
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const created = await createTask(instance, fixture);
+      expect(created.created).toBe(true);
+      const receipt = await instance.getHistoricalRegistryAdmissionProof({ taskId, tenantId, projectId });
+      expect(receipt).toMatchObject({
+        found: true,
+        valid: true,
+        terminal: false,
+        receiptVersion: 3,
+        registryAdmissionProof: {
+          admissionId,
+          tenantId,
+          projectId,
+          taskId,
+          operationId: directoryProof.operationId,
+          outboxId: directoryProof.outboxId,
+          registryOperationDigest: directoryProof.requestDigest,
+          registryLinkageDigest: directoryProof.registryLinkageDigest,
+        },
+      });
+    });
+  });
+
+  it("binds a validated historical Registry reservation into the Ledger receipt digest", async () => {
+    const registryLinkageDigest = "d".repeat(64);
+    const fixture = await makeAdmissionFixture({ registryLinkageDigest });
+    const historical = await makeHistoricalReservationFixture(fixture);
+    const expectedProof = Object.fromEntries([
+      "admissionId",
+      "linkageVersion",
+      "attemptNumber",
+      "claimAssertionJti",
+      "claimGeneration",
+      "claimLeaseUntil",
+      "claimPrincipal",
+      "claimRequestId",
+      "environment",
+      "operationId",
+      "outboxId",
+      "projectId",
+      "registryAcceptanceReceiptDigest",
+      "registryLinkageDigest",
+      "registryOperationDigest",
+      "reservationAssertion",
+      "reservationAssertionJti",
+      "reservationKeyId",
+      "reservedAt",
+      "taskId",
+      "tenantId",
+    ].map(key => [key, historical[key]]));
+    expectedProof.reservationAssertionDigest = historical.reservationDigest;
+    const ledger = ledgerFor("terminal-registry-proof-valid-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      instance.env.TENANT_DIRECTORY = {
+        idFromName: name => name,
+        get: name => ({
+          getHistoricalRegistryAdmissionReservation: async input => {
+            expect(name).toBe(fixture.task.tenantId);
+            expect(input).toEqual({
+              admissionId: fixture.claims.admissionId,
+              tenantId: fixture.task.tenantId,
+            });
+            return historical;
+          },
+        }),
+      };
+      const created = await createTask(instance, fixture);
+      expect(created.created).toBe(true);
+      const receipt = await instance.getHistoricalRegistryAdmissionProof({
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+      });
+      expect(receipt).toMatchObject({
+        found: true,
+        valid: true,
+        receiptVersion: 3,
+        registryAdmissionProof: expectedProof,
+      });
+      const expectedPayload = {
+        receiptVersion: 3,
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        state: fixture.task.state,
+        version: fixture.task.version,
+        updatedAt: fixture.task.updatedAt,
+        admissionId: fixture.claims.admissionId,
+        admissionJti: fixture.claims.jti,
+        taskDigest: fixture.claims.taskDigest,
+        grantDigest: fixture.digest,
+        completionReview: null,
+        registryAdmissionProof: expectedProof,
+      };
+      expect(receipt.receiptDigest).toBe(await sha256Canonical(expectedPayload));
+    });
+  });
+
+  it("rejects a historical Registry proof whose linkage digest differs from the immutable admission receipt", async () => {
+    const registryLinkageDigest = "d".repeat(64);
+    const fixture = await makeAdmissionFixture({ registryLinkageDigest });
+    const historical = await makeHistoricalReservationFixture(fixture, {
+      suffix: "terminal-proof-substituted",
+      registryLinkageDigest: "c".repeat(64),
+    });
+    const ledger = ledgerFor("terminal-registry-proof-substituted-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      instance.env.TENANT_DIRECTORY = {
+        idFromName: name => name,
+        get: () => ({ getHistoricalRegistryAdmissionReservation: async () => historical }),
+      };
+      const created = await createTask(instance, fixture);
+      expect(created.created).toBe(true);
+      const receipt = await historicalRegistryProofFor(instance, fixture);
+      expectInvalidHistoricalRegistryProof(receipt, "TASK_REGISTRY_HISTORICAL_RESERVATION_INVALID");
+    });
+  });
+  it("keeps the Task-level receipt v2 unchanged for Registry-bound Tasks", async () => {
+    const registryLinkageDigest = "d".repeat(64);
+    const fixture = await makeAdmissionFixture({ registryLinkageDigest });
+    const ledger = ledgerFor("task-receipt-v2-registry-isolation-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      instance.env.TENANT_DIRECTORY = {
+        idFromName: name => name,
+        get: () => ({
+          getHistoricalRegistryAdmissionReservation: async () => {
+            throw new Error("Task-level receipt must not request Registry proof");
+          },
+        }),
+      };
+      const created = await createTask(instance, fixture);
+      expect(created.created).toBe(true);
+      const receipt = await instance.getTerminalTaskReceipt({
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+      });
+      expect(receipt).toMatchObject({
+        found: true,
+        valid: true,
+        terminal: false,
+        receiptVersion: 2,
+      });
+      expect(receipt).not.toHaveProperty("registryAdmissionProof");
+      expect(receipt.receiptDigest).toBe(await sha256Canonical({
+        receiptVersion: 2,
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        state: fixture.task.state,
+        version: fixture.task.version,
+        updatedAt: fixture.task.updatedAt,
+        admissionId: fixture.claims.admissionId,
+        admissionJti: fixture.claims.jti,
+        taskDigest: fixture.claims.taskDigest,
+        grantDigest: fixture.digest,
+        completionReview: null,
+      }));
     });
   });
 

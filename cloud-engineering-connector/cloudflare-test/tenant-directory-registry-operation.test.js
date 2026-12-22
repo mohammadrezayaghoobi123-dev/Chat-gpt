@@ -1,127 +1,56 @@
 import { env } from "cloudflare:workers";
+import { rewindRegistryScopeLifecycleV20, rewindRegistryTerminalAckV21 } from "./tenant-directory-schema-test-helpers.js";
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
-import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
+import { sha256Canonical } from "../orchestrator-protocol.js";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 import { TenantDirectory } from "../identity/tenant-directory.js";
+import { makeRegistryPermit, prepareDirectory } from "./tenant-directory-registry-operation-fixtures.js";
 
 const keyId = "registryA";
 const policyRevision = 7;
 
-function encodeBase64Url(bytes) {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
-}
+const ONE_REGISTRY_OPERATION = Object.freeze({
+  roots: 1,
+  attempts: 1,
+  outbox: 1,
+  events: 1,
+  jtis: 1,
+  locks: 1,
+});
+const EMPTY_REGISTRY_OPERATION = Object.freeze({
+  roots: 0,
+  attempts: 0,
+  outbox: 0,
+  events: 0,
+  jtis: 0,
+  locks: 0,
+});
 
-async function makeRegistryPermit({
-  keyPair,
-  tenantId,
-  projectId = "project-registry-001",
-  taskId = "task-registry-001",
-  operationType = "execution_start",
-  schedulerNamespace = "scheduler-default",
-  scheduledWindow = "window-001",
-  attemptNumber = 1,
-  permitId = "trp-permit-001",
-  permitJti = "trp-jti-001",
-  tenantRevision = 1,
-  pauseEpoch = 0,
-  policyVersion = "policy-v1",
-  nowMs = Date.now(),
-  permitKeyPolicyRevision = policyRevision,
-} = {}) {
-  const operationIdentity = {
-    environment: "staging",
-    tenantId,
-    operationType,
-    schedulerNamespace,
-    scheduledWindow,
-  };
-  const identityDigest = new Uint8Array(await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(JSON.stringify(operationIdentity)),
-  ));
-  const operationId = "op-" + Array.from(identityDigest,
-    byte => byte.toString(16).padStart(2, "0")).join("");
-  identityDigest.fill(0);
-  const operationPayload = {
-    tenantId,
-    projectId,
-    taskId,
-    operationType,
-    schedulerNamespace,
-    scheduledWindow,
-  };
-  const requestDigest = await sha256Canonical(operationPayload);
-  const issuedAt = Math.floor(nowMs / 1000);
-  const claims = {
-    v: 1,
-    iss: "tenant-registry",
-    aud: "tenant-directory",
-    purpose: "tenant-registry-operation",
-    op: "acceptRegistryOperation",
-    env: "staging",
-    tenantId,
-    projectId,
-    taskId,
-    operationType,
-    schedulerNamespace,
-    scheduledWindow,
-    operationId,
-    permitId,
-    attemptNumber,
-    tenantRevision,
-    pauseEpoch,
-    policyVersion,
-    permitKeyPolicyRevision,
-    requestDigest,
-    iat: issuedAt,
-    exp: issuedAt + 30,
-    jti: permitJti,
-  };
-  const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
-  const signingInput = "trp1." + keyId + "." + payload;
-  const signature = new Uint8Array(await crypto.subtle.sign(
-    { name: "Ed25519" },
-    keyPair.privateKey,
-    new TextEncoder().encode(signingInput),
-  ));
-  return {
-    permit: signingInput + "." + encodeBase64Url(signature),
-    operationPayload,
-    operationId,
-    requestDigest,
-    permitId,
-    permitJti,
-    attemptNumber,
-    tenantId,
-    projectId,
-    taskId,
-  };
-}
-
-async function prepareDirectory(tenantId) {
-  const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
-  const keyPair = await crypto.subtle.generateKey(
-    { name: "Ed25519" },
-    true,
-    ["sign", "verify"],
-  );
-  const publicKey = new Uint8Array(await crypto.subtle.exportKey("raw", keyPair.publicKey));
-  const publicKeySet = JSON.stringify({ [keyId]: encodeBase64Url(publicKey) });
-  await runInDurableObject(stub, instance => {
-    instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
-    instance.env.LEDGER_WORKER_ASSERTION_KEYS = JSON.stringify({ workerA: "a".repeat(64) });
-    instance.env.TENANT_DIRECTORY_REGISTRY_PERMIT_PUBLIC_KEYS = publicKeySet;
-    instance.env.TENANT_DIRECTORY_REGISTRY_PERMIT_KEY_POLICY = JSON.stringify({
-      revision: policyRevision,
-      activeKid: keyId,
-      verifyOnlyUntil: {},
-    });
+async function captureRegistryOperationFailure(stub, prepared) {
+  return runInDurableObject(stub, async instance => {
+    try {
+      await instance.acceptRegistryOperation({
+        permit: prepared.permit,
+        operationPayload: prepared.operationPayload,
+      });
+      return { rejected: false, code: null };
+    } catch (error) {
+      return { rejected: true, code: error?.code ?? null };
+    }
   });
-  return { stub, keyPair };
+}
+
+function activeRegistryOperationRequest(prepared, tenantId = prepared.tenantId) {
+  return {
+    tenantId,
+    projectId: prepared.projectId,
+    taskId: prepared.taskId,
+    environment: "staging",
+    operationType: "execution_start",
+    schedulerNamespace: "scheduler-default",
+  };
 }
 
 async function registryOperationCounts(stub, tenantId) {
@@ -133,7 +62,7 @@ async function registryOperationCounts(stub, tenantId) {
       "(SELECT COUNT(*) FROM tenant_directory_registry_operation_outbox WHERE tenant_id = ?) AS outbox, " +
       "(SELECT COUNT(*) FROM tenant_directory_registry_operation_events WHERE tenant_id = ?) AS events, " +
       "(SELECT COUNT(*) FROM tenant_directory_registry_permit_jtis WHERE tenant_id = ?) AS jtis, " +
-      "(SELECT COUNT(*) FROM tenant_directory_registry_operation_scope_locks WHERE tenant_id = ?) AS locks",
+      "(SELECT COUNT(*) FROM tenant_directory_registry_active_operation_scope_locks WHERE tenant_id = ?) AS locks",
       tenantId,
       tenantId,
       tenantId,
@@ -151,6 +80,57 @@ async function registryOperationCounts(stub, tenantId) {
     };
   });
 }
+
+async function releaseRegistryScopeForTest(stub, { tenantId, operationId, resolutionDigest = "d".repeat(64) }) {
+  return runInDurableObject(stub, instance => {
+    const sql = instance.ctx.storage.sql;
+    const root = sql.exec(
+      "SELECT * FROM tenant_directory_registry_operations WHERE operation_id=? AND tenant_id=?",
+      operationId, tenantId,
+    ).one();
+    const active = sql.exec(
+      "SELECT * FROM tenant_directory_registry_active_operation_scope_locks WHERE tenant_id=? AND operation_type=? AND scheduler_namespace=?",
+      tenantId, root.operation_type, root.scheduler_namespace,
+    ).one();
+    const latest = Number(sql.exec(
+      "SELECT COALESCE(MAX(revision),0) AS revision FROM tenant_directory_registry_operation_scope_lock_events WHERE tenant_id=? AND operation_type=? AND scheduler_namespace=?",
+      tenantId, root.operation_type, root.scheduler_namespace,
+    ).one().revision);
+    const revision = latest + 1;
+    sql.exec(
+      "INSERT INTO tenant_directory_registry_operation_scope_lock_events(" +
+      "event_id,tenant_id,environment,operation_type,scheduler_namespace,operation_id,revision,event_type,resolution_receipt_digest,created_at) " +
+      "VALUES(?,?,?,?,?,?,?,'RELEASED',?,?)",
+      "test-scope-release-" + operationId, tenantId, root.environment, root.operation_type,
+      root.scheduler_namespace, operationId, revision, resolutionDigest, Date.now(),
+    );
+    sql.exec(
+      "DELETE FROM tenant_directory_registry_active_operation_scope_locks WHERE tenant_id=? AND operation_type=? AND scheduler_namespace=? AND operation_id=?",
+      tenantId, root.operation_type, root.scheduler_namespace, operationId,
+    );
+    return { revision, activeOperationId: active.operation_id };
+  });
+}
+
+function ensureLegacyScopeLockRow(sql, prepared) {
+  const root = sql.exec(
+    "SELECT * FROM tenant_directory_registry_operations WHERE operation_id=? AND tenant_id=?",
+    prepared.operationId, prepared.tenantId,
+  ).one();
+  const existing = sql.exec(
+    "SELECT operation_id FROM tenant_directory_registry_operation_scope_locks WHERE operation_id=?",
+    prepared.operationId,
+  ).toArray()[0];
+  if (!existing) {
+    sql.exec(
+      "INSERT INTO tenant_directory_registry_operation_scope_locks(" +
+      "tenant_id,environment,operation_type,scheduler_namespace,operation_id,accepted_at) VALUES(?,?,?,?,?,?)",
+      prepared.tenantId, root.environment, root.operation_type, root.scheduler_namespace,
+      prepared.operationId, Number(root.created_at),
+    );
+  }
+}
+
 
 describe("TenantDirectory Registry operation acceptance", () => {
   it("atomically persists the operation root, permit attempt, ready outbox, and acceptance event", async () => {
@@ -181,14 +161,7 @@ describe("TenantDirectory Registry operation acceptance", () => {
       permitJti: prepared.permitJti,
       requestDigest: prepared.requestDigest,
     });
-    expect(await registryOperationCounts(stub, tenantId)).toEqual({
-      roots: 1,
-      attempts: 1,
-      outbox: 1,
-      events: 1,
-      jtis: 1,
-      locks: 1,
-    });
+    expect(await registryOperationCounts(stub, tenantId)).toEqual(ONE_REGISTRY_OPERATION);
     const durableRows = await runInDurableObject(stub, instance => ({
       root: instance.ctx.storage.sql.exec(
         "SELECT operation_id, tenant_id, environment, operation_type, scheduler_namespace, " +
@@ -212,6 +185,18 @@ describe("TenantDirectory Registry operation acceptance", () => {
         "FROM tenant_directory_registry_operation_events WHERE operation_id = ?",
         prepared.operationId,
       ).toArray()[0],
+      scopeEvents: instance.ctx.storage.sql.exec(
+        "SELECT operation_id, revision, event_type, resolution_receipt_digest FROM tenant_directory_registry_operation_scope_lock_events WHERE operation_id=? ORDER BY revision",
+        prepared.operationId,
+      ).toArray(),
+      activeScope: instance.ctx.storage.sql.exec(
+        "SELECT operation_id, tenant_id, environment, operation_type, scheduler_namespace, revision FROM tenant_directory_registry_active_operation_scope_locks WHERE operation_id=?",
+        prepared.operationId,
+      ).toArray()[0],
+      legacyScope: instance.ctx.storage.sql.exec(
+        "SELECT operation_id FROM tenant_directory_registry_operation_scope_locks WHERE operation_id=?",
+        prepared.operationId,
+      ).toArray(),
     }));
     expect(durableRows.root).toMatchObject({
       operation_id: prepared.operationId,
@@ -250,6 +235,21 @@ describe("TenantDirectory Registry operation acceptance", () => {
       to_state: "ACCEPTED",
       request_digest: prepared.requestDigest,
     });
+    expect(durableRows.scopeEvents).toEqual([{
+      operation_id: prepared.operationId,
+      revision: 1,
+      event_type: "ACQUIRED",
+      resolution_receipt_digest: null,
+    }]);
+    expect(durableRows.activeScope).toMatchObject({
+      operation_id: prepared.operationId,
+      tenant_id: tenantId,
+      environment: "staging",
+      operation_type: "execution_start",
+      scheduler_namespace: "scheduler-default",
+      revision: 1,
+    });
+    expect(durableRows.legacyScope).toEqual([]);
   });
 
   it("exposes a tenant-bound, integrity-checked acceptance receipt without treating it as terminal", async () => {
@@ -289,6 +289,17 @@ describe("TenantDirectory Registry operation acceptance", () => {
     });
     expect(receipt.outboxId).toBeTruthy();
     expect(receipt.eventId).toBeTruthy();
+
+    // A real Directory acceptance must remain nonterminal after DO eviction.
+    await evictDurableObject(stub);
+    const recovered = await stub.getRegistryOperationReceipt({
+      operationId: prepared.operationId,
+      tenantId,
+      environment: "staging",
+      requestDigest: prepared.requestDigest,
+    });
+    expect(recovered).toEqual(receipt);
+    expect(await registryOperationCounts(stub, tenantId)).toEqual(ONE_REGISTRY_OPERATION);
 
     const substituted = await stub.getRegistryOperationReceipt({
       operationId: prepared.operationId,
@@ -334,14 +345,7 @@ describe("TenantDirectory Registry operation acceptance", () => {
       acceptanceId: first.acceptanceId,
       permitJti: prepared.permitJti,
     });
-    expect(await registryOperationCounts(stub, tenantId)).toEqual({
-      roots: 1,
-      attempts: 1,
-      outbox: 1,
-      events: 1,
-      jtis: 1,
-      locks: 1,
-    });
+    expect(await registryOperationCounts(stub, tenantId)).toEqual(ONE_REGISTRY_OPERATION);
   });
 
   it("rejects a consumed JTI substituted onto different operation content", async () => {
@@ -362,29 +366,253 @@ describe("TenantDirectory Registry operation acceptance", () => {
     });
     expect(substituted.operationId).toBe(first.operationId);
     expect(substituted.requestDigest).not.toBe(first.requestDigest);
-    const substitutedOutcome = await runInDurableObject(stub, async instance => {
-      try {
-        await instance.acceptRegistryOperation({
-          permit: substituted.permit,
-          operationPayload: substituted.operationPayload,
-        });
-        return { rejected: false };
-      } catch (error) {
-        return { rejected: true, code: error?.code ?? null };
-      }
-    });
+    const substitutedOutcome = await captureRegistryOperationFailure(stub, substituted);
     expect(substitutedOutcome).toEqual({
       rejected: true,
       code: "TENANT_DIRECTORY_REGISTRY_PERMIT_REPLAY_CONFLICT",
     });
-    expect(await registryOperationCounts(stub, tenantId)).toEqual({
-      roots: 1,
-      attempts: 1,
-      outbox: 1,
-      events: 1,
-      jtis: 1,
-      locks: 1,
+    expect(await registryOperationCounts(stub, tenantId)).toEqual(ONE_REGISTRY_OPERATION);
+  });
+
+  it("releases and reacquires a scope with monotonic append-only event revisions", async () => {
+    const tenantId = "tenant-registry-scope-reacquire";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const first = await makeRegistryPermit({ keyPair, tenantId });
+    await stub.acceptRegistryOperation({ permit: first.permit, operationPayload: first.operationPayload });
+
+    const released = await releaseRegistryScopeForTest(stub, { tenantId, operationId: first.operationId });
+    expect(released.revision).toBe(2);
+
+    const second = await makeRegistryPermit({
+      keyPair, tenantId, scheduledWindow: "window-002",
+      permitId: "trp-permit-window-002", permitJti: "trp-jti-window-002",
     });
+    expect(second.operationId).not.toBe(first.operationId);
+    await expect(stub.acceptRegistryOperation({
+      permit: second.permit, operationPayload: second.operationPayload,
+    })).resolves.toMatchObject({ accepted: true, operationId: second.operationId });
+
+    const state = await runInDurableObject(stub, instance => ({
+      events: instance.ctx.storage.sql.exec(
+        "SELECT operation_id, revision, event_type FROM tenant_directory_registry_operation_scope_lock_events " +
+        "WHERE tenant_id=? AND operation_type='execution_start' AND scheduler_namespace='scheduler-default' ORDER BY revision",
+        tenantId,
+      ).toArray(),
+      active: instance.ctx.storage.sql.exec(
+        "SELECT operation_id, revision FROM tenant_directory_registry_active_operation_scope_locks WHERE tenant_id=?",
+        tenantId,
+      ).toArray(),
+      legacy: instance.ctx.storage.sql.exec(
+        "SELECT operation_id FROM tenant_directory_registry_operation_scope_locks WHERE tenant_id=?",
+        tenantId,
+      ).toArray(),
+    }));
+    expect(state.events).toEqual([
+      { operation_id: first.operationId, revision: 1, event_type: "ACQUIRED" },
+      { operation_id: first.operationId, revision: 2, event_type: "RELEASED" },
+      { operation_id: second.operationId, revision: 3, event_type: "ACQUIRED" },
+    ]);
+    expect(state.active).toEqual([{ operation_id: second.operationId, revision: 3 }]);
+    expect(state.legacy).toEqual([]);
+  });
+
+  it("atomically backfills v19 legacy locks and rolls back all v20 DDL when marker insertion fails", async () => {
+    const tenantId = "tenant-registry-scope-v20-marker-rollback";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    await stub.acceptRegistryOperation({ permit: prepared.permit, operationPayload: prepared.operationPayload });
+
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      rewindRegistryTerminalAckV21(sql);
+      rewindRegistryScopeLifecycleV20(sql);
+      ensureLegacyScopeLockRow(sql, prepared);
+      sql.exec(
+        "CREATE TRIGGER tenant_directory_test_block_v20_marker " +
+        "BEFORE INSERT ON tenant_directory_schema_migrations WHEN NEW.version=20 " +
+        "BEGIN SELECT RAISE(ABORT, 'TEST_FORCE_V20_MARKER_ROLLBACK'); END",
+      );
+    });
+    await expect(runInDurableObject(stub, instance => instance.ensureSchema()))
+      .rejects.toThrow("TEST_FORCE_V20_MARKER_ROLLBACK");
+
+    const rolledBack = await runInDurableObject(stub, instance => ({
+      version: Number(instance.ctx.storage.sql.exec(
+        "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations",
+      ).one().version),
+      eventsTable: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_operation_scope_lock_events'",
+      ).one().count),
+      activeTable: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_active_operation_scope_locks'",
+      ).one().count),
+      legacy: instance.ctx.storage.sql.exec(
+        "SELECT operation_id FROM tenant_directory_registry_operation_scope_locks WHERE operation_id=?",
+        prepared.operationId,
+      ).toArray(),
+    }));
+    expect(rolledBack).toEqual({
+      version: 19, eventsTable: 0, activeTable: 0,
+      legacy: [{ operation_id: prepared.operationId }],
+    });
+
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec("DROP TRIGGER tenant_directory_test_block_v20_marker");
+      instance.ensureSchema();
+    });
+    const upgraded = await runInDurableObject(stub, instance => ({
+      ping: instance.ping(),
+      events: instance.ctx.storage.sql.exec(
+        "SELECT operation_id, revision, event_type FROM tenant_directory_registry_operation_scope_lock_events WHERE operation_id=?",
+        prepared.operationId,
+      ).toArray(),
+      active: instance.ctx.storage.sql.exec(
+        "SELECT operation_id, revision FROM tenant_directory_registry_active_operation_scope_locks WHERE operation_id=?",
+        prepared.operationId,
+      ).toArray(),
+    }));
+    expect(upgraded.ping).toMatchObject({ ok: true, schemaVersion: 20, registryScopeLockLifecycleIntegrity: true });
+    expect(upgraded.events).toEqual([{ operation_id: prepared.operationId, revision: 1, event_type: "ACQUIRED" }]);
+    expect(upgraded.active).toEqual([{ operation_id: prepared.operationId, revision: 1 }]);
+  });
+
+  it("fails closed when a legacy scope lock no longer matches its immutable operation root", async () => {
+    const tenantId = "tenant-registry-scope-v20-orphan";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    await stub.acceptRegistryOperation({ permit: prepared.permit, operationPayload: prepared.operationPayload });
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      rewindRegistryTerminalAckV21(sql);
+      rewindRegistryScopeLifecycleV20(sql);
+      ensureLegacyScopeLockRow(sql, prepared);
+      const noUpdateGuard = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='tenant_directory_registry_operation_scope_locks_no_update'",
+      ).one().sql;
+      sql.exec("DROP TRIGGER tenant_directory_registry_operation_scope_locks_no_update");
+      sql.exec(
+        "UPDATE tenant_directory_registry_operation_scope_locks SET operation_type='wrong_scope' WHERE operation_id=?",
+        prepared.operationId,
+      );
+      sql.exec(noUpdateGuard);
+    });
+    await expect(runInDurableObject(stub, instance => instance.ensureSchema()))
+      .rejects.toMatchObject({ code: "TENANT_DIRECTORY_REGISTRY_SCOPE_LOCK_BACKFILL_INVALID" });
+    const state = await runInDurableObject(stub, instance => ({
+      version: Number(instance.ctx.storage.sql.exec(
+        "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations",
+      ).one().version),
+      eventTable: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_operation_scope_lock_events'",
+      ).one().count),
+      legacy: instance.ctx.storage.sql.exec(
+        "SELECT operation_type FROM tenant_directory_registry_operation_scope_locks WHERE operation_id=?",
+        prepared.operationId,
+      ).toArray(),
+    }));
+    expect(state).toEqual({ version: 19, eventTable: 0, legacy: [{ operation_type: "wrong_scope" }] });
+  });
+
+  it("blocks direct scope unlock without a matching append-only RELEASED event", async () => {
+    const tenantId = "tenant-registry-scope-direct-unlock";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    await stub.acceptRegistryOperation({ permit: prepared.permit, operationPayload: prepared.operationPayload });
+
+    const attempted = await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      let deleteMessage = null;
+      let invalidReleaseMessage = null;
+      try {
+        sql.exec(
+          "DELETE FROM tenant_directory_registry_active_operation_scope_locks WHERE operation_id=?",
+          prepared.operationId,
+        );
+      } catch (error) {
+        deleteMessage = String(error?.message ?? error);
+      }
+      try {
+        sql.exec(
+          "INSERT INTO tenant_directory_registry_operation_scope_lock_events(" +
+          "event_id,tenant_id,environment,operation_type,scheduler_namespace,operation_id,revision,event_type,resolution_receipt_digest,created_at) " +
+          "SELECT ?,tenant_id,environment,operation_type,scheduler_namespace,operation_id,2,'RELEASED',NULL,? " +
+          "FROM tenant_directory_registry_operations WHERE operation_id=?",
+          "invalid-release-" + prepared.operationId, Date.now(), prepared.operationId,
+        );
+      } catch (error) {
+        invalidReleaseMessage = String(error?.message ?? error);
+      }
+      return {
+        deleteMessage,
+        invalidReleaseMessage,
+        active: sql.exec(
+          "SELECT operation_id,revision FROM tenant_directory_registry_active_operation_scope_locks WHERE operation_id=?",
+          prepared.operationId,
+        ).toArray(),
+        events: sql.exec(
+          "SELECT revision,event_type FROM tenant_directory_registry_operation_scope_lock_events WHERE operation_id=? ORDER BY revision",
+          prepared.operationId,
+        ).toArray(),
+        ping: instance.ping(),
+      };
+    });
+    expect(attempted.deleteMessage).toContain("TENANT_DIRECTORY_ACTIVE_SCOPE_LOCK_RELEASE_EVENT_REQUIRED");
+    expect(attempted.invalidReleaseMessage).toContain("TENANT_DIRECTORY_SCOPE_LOCK_EVENT_INVALID");
+    expect(attempted.active).toEqual([{ operation_id: prepared.operationId, revision: 1 }]);
+    expect(attempted.events).toEqual([{ revision: 1, event_type: "ACQUIRED" }]);
+    expect(attempted.ping).toMatchObject({ ok: true, schemaVersion: 20, registryScopeLockLifecycleIntegrity: true });
+  });
+
+  it("rejects duplicate legacy scope rows before v20 backfill without dropping either row", async () => {
+    const tenantId = "tenant-registry-scope-v20-duplicate-legacy";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    await stub.acceptRegistryOperation({ permit: prepared.permit, operationPayload: prepared.operationPayload });
+
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      rewindRegistryTerminalAckV21(sql);
+      rewindRegistryScopeLifecycleV20(sql);
+      const root = sql.exec(
+        "SELECT tenant_id,environment,operation_type,scheduler_namespace,operation_id,created_at " +
+        "FROM tenant_directory_registry_operations WHERE operation_id=?",
+        prepared.operationId,
+      ).one();
+      for (const trigger of [
+        "tenant_directory_registry_operation_scope_locks_no_update",
+        "tenant_directory_registry_operation_scope_locks_no_delete",
+        "tenant_directory_registry_operation_scope_locks_no_replace",
+        "tenant_directory_registry_operation_scope_locks_insert_guard",
+      ]) sql.exec("DROP TRIGGER IF EXISTS " + trigger);
+      sql.exec("DROP TABLE tenant_directory_registry_operation_scope_locks");
+      sql.exec(
+        "CREATE TABLE tenant_directory_registry_operation_scope_locks(" +
+        "tenant_id TEXT NOT NULL,environment TEXT NOT NULL,operation_type TEXT NOT NULL," +
+        "scheduler_namespace TEXT NOT NULL,operation_id TEXT NOT NULL,accepted_at INTEGER NOT NULL)",
+      );
+      for (let n = 0; n < 2; n++) {
+        sql.exec(
+          "INSERT INTO tenant_directory_registry_operation_scope_locks(" +
+          "tenant_id,environment,operation_type,scheduler_namespace,operation_id,accepted_at) VALUES(?,?,?,?,?,?)",
+          root.tenant_id, root.environment, root.operation_type, root.scheduler_namespace,
+          root.operation_id, Number(root.created_at),
+        );
+      }
+    });
+    await expect(runInDurableObject(stub, instance => instance.ensureSchema()))
+      .rejects.toMatchObject({ code: "TENANT_DIRECTORY_REGISTRY_SCOPE_LOCK_BACKFILL_INVALID" });
+    const state = await runInDurableObject(stub, instance => ({
+      version: Number(instance.ctx.storage.sql.exec(
+        "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations",
+      ).one().version),
+      eventsTable: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_operation_scope_lock_events'",
+      ).one().count),
+      legacyRows: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_scope_locks",
+      ).one().count),
+    }));
+    expect(state).toEqual({ version: 19, eventsTable: 0, legacyRows: 2 });
   });
 
   it("blocks a later scheduled window while the prior tenant operation scope is unresolved", async () => {
@@ -404,29 +632,12 @@ describe("TenantDirectory Registry operation acceptance", () => {
       permitJti: "trp-jti-window-002",
     });
     expect(laterWindow.operationId).not.toBe(first.operationId);
-    const laterWindowOutcome = await runInDurableObject(stub, async instance => {
-      try {
-        await instance.acceptRegistryOperation({
-          permit: laterWindow.permit,
-          operationPayload: laterWindow.operationPayload,
-        });
-        return { rejected: false };
-      } catch (error) {
-        return { rejected: true, code: error?.code ?? null };
-      }
-    });
+    const laterWindowOutcome = await captureRegistryOperationFailure(stub, laterWindow);
     expect(laterWindowOutcome).toEqual({
       rejected: true,
       code: "TENANT_DIRECTORY_REGISTRY_OPERATION_SCOPE_BUSY",
     });
-    expect(await registryOperationCounts(stub, tenantId)).toEqual({
-      roots: 1,
-      attempts: 1,
-      outbox: 1,
-      events: 1,
-      jtis: 1,
-      locks: 1,
-    });
+    expect(await registryOperationCounts(stub, tenantId)).toEqual(ONE_REGISTRY_OPERATION);
   });
 
   it("rolls back every acceptance record when the append-only event insert fails", async () => {
@@ -451,14 +662,7 @@ describe("TenantDirectory Registry operation acceptance", () => {
     });
     expect(rollbackOutcome.rejected).toBe(true);
 
-    expect(await registryOperationCounts(stub, tenantId)).toEqual({
-      roots: 0,
-      attempts: 0,
-      outbox: 0,
-      events: 0,
-      jtis: 0,
-      locks: 0,
-    });
+    expect(await registryOperationCounts(stub, tenantId)).toEqual(EMPTY_REGISTRY_OPERATION);
     const auditCount = await runInDurableObject(stub, instance => Number(
       instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM tenant_directory_audit_events " +
@@ -484,30 +688,13 @@ describe("TenantDirectory Registry operation acceptance", () => {
     );
     expect(actualNamespaceName).toBe(namespaceTenantId);
 
-    const outcome = await runInDurableObject(stub, async instance => {
-      try {
-        await instance.acceptRegistryOperation({
-          permit: prepared.permit,
-          operationPayload: prepared.operationPayload,
-        });
-        return { rejected: false, code: null };
-      } catch (error) {
-        return { rejected: true, code: error?.code ?? null };
-      }
-    });
+    const outcome = await captureRegistryOperationFailure(stub, prepared);
 
     expect(outcome).toEqual({
       rejected: true,
       code: "TENANT_DIRECTORY_NAMESPACE_MISMATCH",
     });
-    expect(await registryOperationCounts(stub, permitTenantId)).toEqual({
-      roots: 0,
-      attempts: 0,
-      outbox: 0,
-      events: 0,
-      jtis: 0,
-      locks: 0,
-    });
+    expect(await registryOperationCounts(stub, permitTenantId)).toEqual(EMPTY_REGISTRY_OPERATION);
   });
 
 
@@ -531,29 +718,12 @@ describe("TenantDirectory Registry operation acceptance", () => {
       );
     });
 
-    const replayOutcome = await runInDurableObject(stub, async instance => {
-      try {
-        await instance.acceptRegistryOperation({
-          permit: prepared.permit,
-          operationPayload: prepared.operationPayload,
-        });
-        return { rejected: false, code: null };
-      } catch (error) {
-        return { rejected: true, code: error?.code ?? null };
-      }
-    });
+    const replayOutcome = await captureRegistryOperationFailure(stub, prepared);
     expect(replayOutcome).toEqual({
       rejected: true,
       code: "TENANT_DIRECTORY_REGISTRY_STATE_CORRUPT",
     });
-    expect(await registryOperationCounts(stub, tenantId)).toEqual({
-      roots: 1,
-      attempts: 1,
-      outbox: 1,
-      events: 1,
-      jtis: 1,
-      locks: 1,
-    });
+    expect(await registryOperationCounts(stub, tenantId)).toEqual(ONE_REGISTRY_OPERATION);
   });
 
 });
@@ -793,11 +963,13 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_replace");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
       sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
+      rewindRegistryTerminalAckV21(sql);
+      rewindRegistryScopeLifecycleV20(sql);
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (17, 18, 19)");
       sql.exec("DROP TRIGGER tenant_directory_registry_operation_claim_events_insert_guard");
       sql.exec("DROP TRIGGER tenant_directory_registry_operation_claim_events_no_update");
       sql.exec("ALTER TABLE tenant_directory_registry_operation_claim_events DROP COLUMN provenance_status");
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=16");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (16, 18, 19)");
       instance.ensureSchema();
     });
 
@@ -834,7 +1006,9 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_replace");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
       sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
+      rewindRegistryTerminalAckV21(sql);
+      rewindRegistryScopeLifecycleV20(sql);
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (17, 18, 19)");
       const guardSql = sql.exec(
         "SELECT sql FROM sqlite_master WHERE type='trigger' " +
         "AND name='tenant_directory_registry_operation_claim_events_insert_guard'",
@@ -853,7 +1027,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       sql.exec("ALTER TABLE tenant_directory_registry_operation_claim_events DROP COLUMN provenance_status");
       sql.exec(v15Guard);
       sql.exec(noUpdateSql);
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=16");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (16, 18, 19)");
       sql.exec(
         "CREATE TRIGGER tenant_directory_test_block_v16_marker " +
         "BEFORE INSERT ON tenant_directory_schema_migrations WHEN NEW.version=16 " +
@@ -940,7 +1114,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
         accepted.outboxId,
       ).one(),
     }));
-    expect(upgraded.version).toBe(17);
+    expect(upgraded.version).toBe(20);
     expect(upgraded.event).toMatchObject({
       request_digest: prepared.requestDigest,
       claim_principal: "orchestrator-ledger",
@@ -1100,14 +1274,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       operationPayload: prepared.operationPayload,
     });
 
-    const discovered = await stub.discoverActiveRegistryOperation({
-      tenantId,
-      projectId: prepared.projectId,
-      taskId: prepared.taskId,
-      environment: "staging",
-      operationType: "execution_start",
-      schedulerNamespace: "scheduler-default",
-    });
+    const discovered = await stub.discoverActiveRegistryOperation(activeRegistryOperationRequest(prepared, tenantId));
     expect(discovered).toMatchObject({
       found: true,
       valid: true,
@@ -1174,14 +1341,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
         );
       });
 
-      const discovered = await stub.discoverActiveRegistryOperation({
-        tenantId,
-        projectId: prepared.projectId,
-        taskId: prepared.taskId,
-        environment: "staging",
-        operationType: "execution_start",
-        schedulerNamespace: "scheduler-default",
-      });
+      const discovered = await stub.discoverActiveRegistryOperation(activeRegistryOperationRequest(prepared, tenantId));
       expect(discovered).toMatchObject({
         found: true,
         valid: false,
@@ -1210,14 +1370,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       );
     });
 
-    const discovered = await stub.discoverActiveRegistryOperation({
-      tenantId,
-      projectId: prepared.projectId,
-      taskId: prepared.taskId,
-      environment: "staging",
-      operationType: "execution_start",
-      schedulerNamespace: "scheduler-default",
-    });
+    const discovered = await stub.discoverActiveRegistryOperation(activeRegistryOperationRequest(prepared, tenantId));
     expect(discovered).toMatchObject({
       found: true,
       valid: false,

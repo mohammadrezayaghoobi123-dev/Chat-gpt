@@ -13,7 +13,6 @@ const signerEnvironment = {
   TENANT_DIRECTORY_SIGNER_AUTH_KEYS: JSON.stringify({ test: signerAuthKey }),
   TENANT_DIRECTORY_SIGNER_AUTH_KEY_POLICY: JSON.stringify({ activeKeyId: "test", verifyOnlyUntil: {} }),
 };
-
 export default defineConfig({
   plugins: [
     cloudflareTest({

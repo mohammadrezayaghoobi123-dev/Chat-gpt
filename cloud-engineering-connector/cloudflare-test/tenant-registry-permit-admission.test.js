@@ -1,8 +1,12 @@
+import assert from "node:assert/strict";
 import { env } from "cloudflare:workers";
+import { registryTerminalReceiptPayload } from "./registry-terminal-receipt-test-helpers.js";
 import { runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createTenantRegistryAssertion } from "../identity/tenant-registry-assertion.js";
-import { sha256Canonical } from "../orchestrator-protocol.js";
+import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
+import { createRegistryAdmissionReservationAssertion } from "../identity/registry-admission-reservation-assertion.js";
+import { registryTerminalDirectoryAcceptanceDigest } from "../identity/registry-terminal-attestation.js";
 
 const keys = { registryA: "c".repeat(64) };
 const keyPolicy = { activeKid: "registryA", verifyOnlyUntil: {} };
@@ -164,8 +168,125 @@ async function makeLedgerReceipt({
   };
 }
 
+let reservationSignerPromise;
+async function getReservationSigner() {
+  reservationSignerPromise ??= crypto.subtle.generateKey(
+    { name: "Ed25519" }, true, ["sign", "verify"],
+  ).then(async pair => {
+    const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+    const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+    return {
+      privateJwk: {
+        crv: privateJwk.crv,
+        d: privateJwk.d,
+        ext: true,
+        key_ops: ["sign"],
+        kty: privateJwk.kty,
+        x: privateJwk.x,
+      },
+      publicJwk: {
+        crv: publicJwk.crv,
+        ext: true,
+        key_ops: ["verify"],
+        kty: publicJwk.kty,
+        x: publicJwk.x,
+      },
+    };
+  });
+  return reservationSignerPromise;
+}
+
 async function installLedgerReceipt(stub, receipt) {
-  await runInDurableObject(stub, instance => {
+  const signer = await getReservationSigner();
+  await runInDurableObject(stub, async instance => {
+    const root = instance.ctx.storage.sql.exec(
+      "SELECT * FROM tenant_registry_permit_admissions WHERE tenant_id = ? AND task_id = ? AND project_id = ?",
+      receipt.tenantId, receipt.taskId, receipt.projectId,
+    ).toArray()[0];
+    expect(root).toBeTruthy();
+    const reservedAt = Date.now();
+    const claimLeaseUntil = reservedAt + 120_000;
+    const linkage = {
+      admissionId: receipt.admissionId,
+      attemptNumber: Number(root.attempt_number),
+      claimAssertionJti: "claim-jti-001",
+      claimGeneration: 1,
+      claimLeaseUntil,
+      claimPrincipal: "orchestrator-ledger",
+      claimRequestId: "claim-request-001",
+      environment: root.environment,
+      linkageVersion: 1,
+      operationId: root.operation_id,
+      outboxId: "outbox-001",
+      projectId: root.project_id,
+      registryAcceptanceReceiptDigest: "c".repeat(64),
+      registryOperationDigest: root.request_digest,
+      taskId: root.task_id,
+      tenantId: root.tenant_id,
+    };
+    const registryLinkageDigest = await sha256Canonical(linkage);
+    const nowSeconds = Math.floor(reservedAt / 1000);
+    const reservationAssertion = await createRegistryAdmissionReservationAssertion(
+      signer.privateJwk,
+      "reservationA",
+      {
+        admissionId: linkage.admissionId,
+        aud: "tenant-directory",
+        claimAssertionJti: linkage.claimAssertionJti,
+        claimGeneration: linkage.claimGeneration,
+        claimLeaseUntil: linkage.claimLeaseUntil,
+        claimPrincipal: linkage.claimPrincipal,
+        claimRequestId: linkage.claimRequestId,
+        exp: nowSeconds + 30,
+        iat: nowSeconds,
+        iss: "platform-admission-directory-signer",
+        jti: "reservation-jti-001",
+        operation: "reserveRegistryAdmission",
+        operationId: linkage.operationId,
+        outboxId: linkage.outboxId,
+        projectId: linkage.projectId,
+        registryAcceptanceReceiptDigest: linkage.registryAcceptanceReceiptDigest,
+        registryLinkageDigest,
+        registryOperationDigest: linkage.registryOperationDigest,
+        sub: "service:platform-admission-directory-signer",
+        taskId: linkage.taskId,
+        tenantId: linkage.tenantId,
+        attemptNumber: linkage.attemptNumber,
+        environment: linkage.environment,
+        v: 1,
+      },
+    );
+    const assertionDigestBytes = await crypto.subtle.digest(
+      "SHA-256", new TextEncoder().encode(reservationAssertion),
+    );
+    const reservationAssertionDigest = Array.from(new Uint8Array(assertionDigestBytes), byte =>
+      byte.toString(16).padStart(2, "0")).join("");
+    const registryAdmissionProof = {
+      ...linkage,
+      registryLinkageDigest,
+      reservationAssertion,
+      reservationAssertionDigest,
+      reservationAssertionJti: "reservation-jti-001",
+      reservationKeyId: "reservationA",
+      reservedAt,
+    };
+    const payload = registryTerminalReceiptPayload(receipt, { receiptVersion: 3, registryAdmissionProof });
+    Object.assign(receipt, payload, {
+      registryAdmissionProof,
+      receiptDigest: await sha256Canonical(payload),
+    });
+    instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_PUBLIC_KEYS = JSON.stringify({
+      reservationA: {
+        crv: signer.publicJwk.crv,
+        ext: true,
+        key_ops: ["verify"],
+        kty: signer.publicJwk.kty,
+        x: signer.publicJwk.x,
+      },
+    });
+    instance.env.TENANT_DIRECTORY_REGISTRY_ADMISSION_RESERVATION_KEY_STATUS = JSON.stringify({
+      reservationA: { status: "active" },
+    });
     instance.env.ORCHESTRATOR_LEDGER = {
       idFromName: name => {
         expect(name).toBe("platform-task-admission-global-v1");
@@ -173,23 +294,26 @@ async function installLedgerReceipt(stub, receipt) {
       },
       get: name => {
         expect(name).toBe("platform-task-admission-global-v1");
-        return ({
-        getTerminalTaskReceipt: async request => {
-          expect(request).toEqual({
-            taskId: receipt.taskId,
-            tenantId: receipt.tenantId,
-            projectId: receipt.projectId,
-          });
-          return receipt;
-        },
-      });
+        return {
+          getHistoricalRegistryAdmissionProof: async request => {
+            expect(request).toEqual({
+              taskId: receipt.taskId,
+              tenantId: receipt.tenantId,
+              projectId: receipt.projectId,
+            });
+            return receipt;
+          },
+        };
       },
     };
   });
 }
 
 
-async function installDirectoryOperationReceipt(stub, receipt) {
+async function installDirectoryOperationReceipt(stub, receipt, {
+  publicKeys = null,
+  keyStatus = null,
+} = {}) {
   await runInDurableObject(stub, instance => {
     instance.env.TENANT_DIRECTORY = {
       idFromName: tenantId => tenantId,
@@ -205,7 +329,89 @@ async function installDirectoryOperationReceipt(stub, receipt) {
         },
       }),
     };
+    if (publicKeys) instance.env.REGISTRY_TERMINAL_ATTESTOR_PUBLIC_KEYS = JSON.stringify(publicKeys);
+    if (keyStatus) instance.env.REGISTRY_TERMINAL_ATTESTOR_KEY_STATUS = JSON.stringify(keyStatus);
   });
+}
+
+function encodeBase64Url(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+}
+
+async function makeTerminalAttestation(receipt, admission, {
+  directoryAcceptanceEventId = "directory-acceptance-event-001",
+  directoryAcceptanceDigest = null,
+} = {}) {
+  const acceptanceReceipt = {
+    acceptanceId: directoryAcceptanceEventId,
+    attemptNumber: receipt.registryAdmissionProof.attemptNumber,
+    environment: "staging",
+    eventId: directoryAcceptanceEventId,
+    eventRevision: 1,
+    operationId: admission.operationId,
+    operationState: "ACCEPTED",
+    operationType: "execution_start",
+    outboxId: receipt.registryAdmissionProof.outboxId,
+    scheduledWindow: "window-001",
+    schedulerNamespace: "scheduler-default",
+    outboxState: "LEASED",
+    projectId: receipt.projectId,
+    requestDigest: receipt.registryAdmissionProof.registryOperationDigest,
+    taskId: receipt.taskId,
+    tenantId: receipt.tenantId,
+  };
+  directoryAcceptanceDigest ??= await registryTerminalDirectoryAcceptanceDigest(acceptanceReceipt);
+  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  const claims = {
+    admissionId: receipt.admissionId,
+    attemptNumber: receipt.registryAdmissionProof.attemptNumber,
+    aud: "tenant-directory-and-registry",
+    directoryAcceptanceDigest,
+    directoryAcceptanceEventId,
+    environment: "staging",
+    exp: Math.floor(Date.now() / 1000) + 300,
+    iat: Math.floor(Date.now() / 1000),
+    iss: "master-brain-registry-terminal-attestor",
+    jti: "terminal-attestor-" + crypto.randomUUID(),
+    ledgerReceiptDigest: receipt.receiptDigest,
+    operation: "attestRegistryTerminalization",
+    operationId: admission.operationId,
+    outboxId: receipt.registryAdmissionProof.outboxId,
+    projectId: receipt.projectId,
+    registryLinkageDigest: receipt.registryAdmissionProof.registryLinkageDigest,
+    terminalState: "COMPLETED",
+    sub: "service:registry-terminal-attestor",
+    taskId: receipt.taskId,
+    tenantId: receipt.tenantId,
+    v: 1,
+  };
+  const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
+  const signingInput = "rta1.terminalA." + payload;
+  const signature = new Uint8Array(await crypto.subtle.sign(
+    { name: "Ed25519" }, pair.privateKey, new TextEncoder().encode(signingInput),
+  ));
+  const assertion = signingInput + "." + encodeBase64Url(signature);
+  const digest = await sha256Canonical({ assertion });
+  const publicKeys = {
+    terminalA: {
+      crv: publicJwk.crv,
+      ext: true,
+      key_ops: ["verify"],
+      kty: publicJwk.kty,
+      x: publicJwk.x,
+    },
+  };
+  return {
+    assertion,
+    digest,
+    directoryAcceptanceDigest,
+    directoryAcceptanceEventId,
+    publicKeys,
+    keyStatus: { terminalA: { status: "active" } },
+  };
 }
 
 async function admissionCounts(stub, tenantId) {
@@ -504,6 +710,200 @@ describe("TenantRegistry permit admission fence", () => {
     });
   });
 
+  it("rejects a Directory terminal receipt that lacks an independent Attestor signature", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-terminal-attestor-required"));
+    await setupTenant(stub, "tenant-terminal-attestor-required");
+    const admission = await reserve(stub, {
+      tenantId: "tenant-terminal-attestor-required",
+      taskId: "task-terminal-attestor-required",
+      permitJti: "esp-terminal-attestor-required",
+    });
+    const receipt = await makeLedgerReceipt({
+      tenantId: "tenant-terminal-attestor-required",
+      projectId: "project-001",
+      taskId: "task-terminal-attestor-required",
+    });
+    await installLedgerReceipt(stub, receipt);
+    await installDirectoryOperationReceipt(stub, {
+      found: true,
+      valid: true,
+      terminal: true,
+      environment: "staging",
+      tenantId: "tenant-terminal-attestor-required",
+      operationId: admission.operationId,
+      requestDigest,
+      operationState: "COMPLETED",
+      outboxState: "ACKNOWLEDGED",
+      attemptNumber: 1,
+      eventId: "directory-terminal-event-without-attestor",
+      eventRevision: 2,
+      sourceLedgerReceiptDigest: receipt.receiptDigest,
+    });
+
+    const result = await stub.resolvePermitAdmission({
+      tenantId: "tenant-terminal-attestor-required",
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+      scheduledWindow: "window-001",
+    });
+
+    expect(result).toMatchObject({
+      resolved: false,
+      replayed: false,
+      operatorHold: true,
+      reason: "DIRECTORY_TERMINAL_ATTESTATION_MISSING",
+    });
+    expect(await admissionCounts(stub, "tenant-terminal-attestor-required")).toMatchObject({
+      roots: 1,
+      locks: 1,
+      resolutionReceipts: 0,
+    });
+  });
+
+  it("obtains an independent Attestor assertion and records Directory ACK before resolving", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-attestor-directory-ack"));
+    await setupTenant(stub, "tenant-attestor-directory-ack");
+    const admission = await reserve(stub, {
+      tenantId: "tenant-attestor-directory-ack",
+      taskId: "task-attestor-directory-ack",
+      permitJti: "esp-attestor-directory-ack",
+    });
+    const receipt = await makeLedgerReceipt({
+      tenantId: "tenant-attestor-directory-ack",
+      projectId: "project-001",
+      taskId: "task-attestor-directory-ack",
+    });
+    await installLedgerReceipt(stub, receipt);
+    const attestation = await makeTerminalAttestation(receipt, admission);
+    const acceptanceReceipt = {
+      found: true,
+      valid: true,
+      terminal: false,
+      environment: "staging",
+      tenantId: "tenant-attestor-directory-ack",
+      projectId: "project-001",
+      taskId: "task-attestor-directory-ack",
+      operationId: admission.operationId,
+      requestDigest: receipt.registryAdmissionProof.registryOperationDigest,
+      operationState: "ACCEPTED",
+      operationType: "execution_start",
+      outboxState: "LEASED",
+      scheduledWindow: "window-001",
+      schedulerNamespace: "scheduler-default",
+      attemptNumber: 1,
+      outboxId: receipt.registryAdmissionProof.outboxId,
+      acceptanceId: attestation.directoryAcceptanceEventId,
+      acceptanceEventId: attestation.directoryAcceptanceEventId,
+      directoryAcceptanceDigest: attestation.directoryAcceptanceDigest,
+      eventId: attestation.directoryAcceptanceEventId,
+      eventRevision: 1,
+      sourceLedgerReceiptDigest: null,
+    };
+    const terminalReceipt = {
+      ...acceptanceReceipt,
+      terminal: true,
+      operationState: "COMPLETED",
+      outboxState: "ACKNOWLEDGED",
+      eventId: "directory-terminal-event-002",
+      eventRevision: 2,
+      acceptanceEventId: attestation.directoryAcceptanceEventId,
+      directoryAcceptanceDigest: attestation.directoryAcceptanceDigest,
+      admissionId: receipt.admissionId,
+      registryLinkageDigest: receipt.registryAdmissionProof.registryLinkageDigest,
+      sourceLedgerReceiptDigest: receipt.receiptDigest,
+      terminalAttestation: attestation.assertion,
+      terminalAttestationDigest: attestation.digest,
+    };
+    let attestorCalls = 0;
+    let directoryAckCalls = 0;
+    let directoryReads = 0;
+    let acknowledged = false;
+
+    await runInDurableObject(stub, instance => {
+      instance.env.REGISTRY_TERMINAL_ATTESTOR_URL = "https://attestor.example.com/v1/attest";
+      instance.env.REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_ID = "test-attestor-client-id";
+      instance.env.REGISTRY_TERMINAL_ATTESTOR_ACCESS_CLIENT_SECRET = "test-attestor-client-secret-0123456789";
+      instance.env.REGISTRY_TERMINAL_ATTESTOR_PUBLIC_KEYS = JSON.stringify(attestation.publicKeys);
+      instance.env.REGISTRY_TERMINAL_ATTESTOR_KEY_STATUS = JSON.stringify(attestation.keyStatus);
+      instance.env.TENANT_DIRECTORY = {
+        idFromName: tenantId => tenantId,
+        get: () => ({
+          getRegistryOperationReceipt: async request => {
+            directoryReads += 1;
+            expect(request).toEqual({
+              operationId: admission.operationId,
+              tenantId: "tenant-attestor-directory-ack",
+              environment: "staging",
+              requestDigest,
+            });
+            return acknowledged ? terminalReceipt : acceptanceReceipt;
+          },
+          recordRegistryTerminalAcknowledgement: async request => {
+            directoryAckCalls += 1;
+            expect(request).toEqual({
+              tenantId: "tenant-attestor-directory-ack",
+              operationId: admission.operationId,
+              environment: "staging",
+              requestDigest,
+              attestation: attestation.assertion,
+            });
+            acknowledged = true;
+            return { found: true, valid: true, terminal: true, terminalAttestationDigest: attestation.digest };
+          },
+        }),
+      };
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const request = new Request(input, init);
+      attestorCalls += 1;
+      expect(request.url).toBe("https://attestor.example.com/v1/attest");
+      expect(request.method).toBe("POST");
+      expect(request.headers.get("cf-access-client-id")).toBe("test-attestor-client-id");
+      expect(request.headers.get("cf-access-client-secret")).toBe("test-attestor-client-secret-0123456789");
+      expect(await request.json()).toEqual({
+        tenantId: "tenant-attestor-directory-ack",
+        projectId: "project-001",
+        taskId: "task-attestor-directory-ack",
+      });
+      return Response.json({
+        found: true,
+        valid: true,
+        assertion: attestation.assertion,
+        assertionDigest: attestation.digest,
+      });
+    });
+    let result;
+    try {
+      result = await stub.resolvePermitAdmission({
+        tenantId: "tenant-attestor-directory-ack",
+        operationType: "execution_start",
+        schedulerNamespace: "scheduler-default",
+        scheduledWindow: "window-001",
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+
+    assert.equal(result.resolved, true, JSON.stringify(result));
+    expect(result).toMatchObject({
+      resolved: true,
+      replayed: false,
+      tenantId: "tenant-attestor-directory-ack",
+      taskId: "task-attestor-directory-ack",
+      terminalState: "COMPLETED",
+      receiptDigest: receipt.receiptDigest,
+    });
+    expect(attestorCalls).toBe(1);
+    expect(directoryAckCalls).toBe(1);
+    expect(directoryReads).toBe(2);
+    expect(await admissionCounts(stub, "tenant-attestor-directory-ack")).toMatchObject({
+      roots: 1,
+      locks: 0,
+      resolutionReceipts: 1,
+    });
+  });
+
   it("releases the operation scope only after a Directory terminal receipt bound to the Ledger completion", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-scope-release"));
     await setupTenant(stub, "tenant-permit-release");
@@ -518,6 +918,7 @@ describe("TenantRegistry permit admission fence", () => {
       taskId: "task-release-001",
     });
     await installLedgerReceipt(stub, receipt);
+    const attestation = await makeTerminalAttestation(receipt, admission);
     await installDirectoryOperationReceipt(stub, {
       found: true,
       valid: true,
@@ -531,8 +932,15 @@ describe("TenantRegistry permit admission fence", () => {
       attemptNumber: 1,
       eventId: "directory-terminal-event-002",
       eventRevision: 2,
+      acceptanceEventId: attestation.directoryAcceptanceEventId,
+      directoryAcceptanceDigest: attestation.directoryAcceptanceDigest,
+      outboxId: receipt.registryAdmissionProof.outboxId,
+      admissionId: receipt.admissionId,
+      registryLinkageDigest: receipt.registryAdmissionProof.registryLinkageDigest,
       sourceLedgerReceiptDigest: receipt.receiptDigest,
-    });
+      terminalAttestation: attestation.assertion,
+      terminalAttestationDigest: attestation.digest,
+    }, { publicKeys: attestation.publicKeys, keyStatus: attestation.keyStatus });
 
     const scope = {
       tenantId: "tenant-permit-release",
@@ -604,6 +1012,68 @@ describe("TenantRegistry permit admission fence", () => {
     });
   });
 
+  it("rejects a tampered independent terminal Attestor signature", async () => {
+    const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-terminal-attestor-tampered"));
+    await setupTenant(stub, "tenant-terminal-attestor-tampered");
+    const admission = await reserve(stub, {
+      tenantId: "tenant-terminal-attestor-tampered",
+      taskId: "task-terminal-attestor-tampered",
+      permitJti: "esp-terminal-attestor-tampered",
+    });
+    const receipt = await makeLedgerReceipt({
+      tenantId: "tenant-terminal-attestor-tampered",
+      projectId: "project-001",
+      taskId: "task-terminal-attestor-tampered",
+    });
+    await installLedgerReceipt(stub, receipt);
+    const attestation = await makeTerminalAttestation(receipt, admission);
+    const parts = attestation.assertion.split(".");
+    const signature = parts[3];
+    parts[3] = (signature[0] === "A" ? "B" : "A") + signature.slice(1);
+    const assertion = parts.join(".");
+    const terminalAttestationDigest = await sha256Canonical({ assertion });
+    await installDirectoryOperationReceipt(stub, {
+      found: true,
+      valid: true,
+      terminal: true,
+      environment: "staging",
+      tenantId: "tenant-terminal-attestor-tampered",
+      operationId: admission.operationId,
+      requestDigest,
+      operationState: "COMPLETED",
+      outboxState: "ACKNOWLEDGED",
+      attemptNumber: 1,
+      eventId: "directory-terminal-event-tampered",
+      eventRevision: 2,
+      acceptanceEventId: attestation.directoryAcceptanceEventId,
+      directoryAcceptanceDigest: attestation.directoryAcceptanceDigest,
+      outboxId: receipt.registryAdmissionProof.outboxId,
+      admissionId: receipt.admissionId,
+      registryLinkageDigest: receipt.registryAdmissionProof.registryLinkageDigest,
+      sourceLedgerReceiptDigest: receipt.receiptDigest,
+      terminalAttestation: assertion,
+      terminalAttestationDigest,
+    }, { publicKeys: attestation.publicKeys, keyStatus: attestation.keyStatus });
+
+    const result = await stub.resolvePermitAdmission({
+      tenantId: "tenant-terminal-attestor-tampered",
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+      scheduledWindow: "window-001",
+    });
+    expect(result).toMatchObject({
+      resolved: false,
+      replayed: false,
+      operatorHold: true,
+      reason: "DIRECTORY_TERMINAL_ATTESTATION_INVALID",
+    });
+    expect(await admissionCounts(stub, "tenant-terminal-attestor-tampered")).toMatchObject({
+      roots: 1,
+      locks: 1,
+      resolutionReceipts: 0,
+    });
+  });
+
   it("holds the scope when a Directory terminal receipt is bound to a different Ledger digest", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-directory-digest-mismatch"));
     await setupTenant(stub, "tenant-directory-digest-mismatch");
@@ -617,6 +1087,7 @@ describe("TenantRegistry permit admission fence", () => {
       taskId: "task-directory-digest-mismatch",
     });
     await installLedgerReceipt(stub, receipt);
+    const attestation = await makeTerminalAttestation(receipt, admission);
     await installDirectoryOperationReceipt(stub, {
       found: true,
       valid: true,
@@ -630,8 +1101,15 @@ describe("TenantRegistry permit admission fence", () => {
       attemptNumber: 1,
       eventId: "directory-terminal-event-mismatch",
       eventRevision: 2,
+      acceptanceEventId: attestation.directoryAcceptanceEventId,
+      directoryAcceptanceDigest: attestation.directoryAcceptanceDigest,
+      outboxId: receipt.registryAdmissionProof.outboxId,
+      admissionId: receipt.admissionId,
+      registryLinkageDigest: receipt.registryAdmissionProof.registryLinkageDigest,
       sourceLedgerReceiptDigest: "e".repeat(64),
-    });
+      terminalAttestation: attestation.assertion,
+      terminalAttestationDigest: attestation.digest,
+    }, { publicKeys: attestation.publicKeys, keyStatus: attestation.keyStatus });
 
     await expectPermitScopeHeld(stub, "tenant-directory-digest-mismatch", "DIRECTORY_RECEIPT_INVALID");
   });
@@ -723,7 +1201,11 @@ describe("TenantRegistry permit admission fence", () => {
       tenantId: "tenant-permit-forged",
       taskId: "task-forged-001",
     });
-    await installLedgerReceipt(stub, { ...receipt, receiptDigest: "0".repeat(64) });
+    await installLedgerReceipt(stub, receipt);
+    // Corrupt the already-canonical v3 receipt after fixture installation.
+    // installLedgerReceipt computes the v3 digest; tampering before installation
+    // would be silently overwritten by the fixture helper.
+    receipt.receiptDigest = "0".repeat(64);
 
     await expectPermitScopeHeld(stub, "tenant-permit-forged", "LEDGER_RECEIPT_INVALID");
   });
@@ -827,7 +1309,7 @@ describe("TenantRegistry permit admission fence", () => {
     }
   });
 
-  it("accepts the Ledger v2 completion-review receipt contract before checking Directory terminality", async () => {
+  it("accepts the Ledger v3 Registry-proof receipt before checking Directory terminality", async () => {
     const stub = env.TENANT_REGISTRY.get(env.TENANT_REGISTRY.idFromName("permit-ledger-v2-contract"));
     await setupTenant(stub, "tenant-ledger-v2-contract");
     const admission = await reserve(stub, {

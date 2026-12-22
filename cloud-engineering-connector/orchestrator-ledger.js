@@ -3613,7 +3613,15 @@ export class OrchestratorLedger extends DurableObject {
     });
   }
 
-  async getTerminalTaskReceipt({ taskId, tenantId, projectId } = {}) {
+  getTerminalTaskReceipt(input = {}) {
+    return this._getTerminalTaskReceipt(input, false);
+  }
+
+  getHistoricalRegistryAdmissionProof(input = {}) {
+    return this._getTerminalTaskReceipt(input, true);
+  }
+
+  async _getTerminalTaskReceipt({ taskId, tenantId, projectId } = {}, includeRegistryProof = false) {
     try {
       identifier(taskId, "taskId");
       identifier(tenantId, "tenantId");
@@ -3849,8 +3857,123 @@ export class OrchestratorLedger extends DurableObject {
       };
     }
 
+
+    let registryAdmissionProof = null;
+    if (includeRegistryProof) {
+      const registryBound = hasRegistryTerminalizationBinding(sql, { taskId, tenantId, projectId });
+    const hasRegistryLinkageDigest = admissionReceipt.registryLinkageDigest !== undefined;
+    if (registryBound !== hasRegistryLinkageDigest) {
+      return {
+        found: true, valid: false, terminal: false,
+        reason: "TASK_REGISTRY_HISTORICAL_RESERVATION_INVALID",
+      };
+    }
+    if (registryBound) {
+      if (!SHA256.test(admissionReceipt.registryLinkageDigest ?? "") ||
+          typeof admissionReceipt.admissionId !== "string" ||
+          !IDENTIFIER.test(admissionReceipt.admissionId)) {
+        return {
+          found: true, valid: false, terminal: false,
+          reason: "TASK_REGISTRY_HISTORICAL_RESERVATION_INVALID",
+        };
+      }
+      let historical;
+      try {
+        const directoryAdapters = createTenantDirectoryAdapters(this.env?.TENANT_DIRECTORY, tenantId);
+        historical = await directoryAdapters.registryAdmissionStore.getHistoricalReservation({
+          admissionId: admissionReceipt.admissionId,
+          tenantId,
+        });
+      } catch {
+        return {
+          found: true, valid: false, terminal: false,
+          reason: "TASK_REGISTRY_HISTORICAL_RESERVATION_UNAVAILABLE",
+        };
+      }
+      if (historical?.found !== true) {
+        return {
+          found: true, valid: false, terminal: false,
+          reason: "TASK_REGISTRY_HISTORICAL_RESERVATION_MISSING",
+        };
+      }
+      const historicalScopeValid =
+        historical.valid === true &&
+        historical.linkageVersion === 1 &&
+        historical.admissionId === admissionReceipt.admissionId &&
+        historical.tenantId === tenantId &&
+        historical.projectId === projectId &&
+        historical.taskId === taskId &&
+        historical.registryLinkageDigest === admissionReceipt.registryLinkageDigest &&
+        (historical.environment === "staging" || historical.environment === "production") &&
+        typeof historical.operationId === "string" && IDENTIFIER.test(historical.operationId) &&
+        typeof historical.outboxId === "string" && IDENTIFIER.test(historical.outboxId) &&
+        Number.isSafeInteger(historical.attemptNumber) && historical.attemptNumber >= 1 && historical.attemptNumber <= 8 &&
+        SHA256.test(historical.registryOperationDigest ?? "") &&
+        SHA256.test(historical.registryAcceptanceReceiptDigest ?? "") &&
+        historical.claimPrincipal === "orchestrator-ledger" &&
+        typeof historical.claimRequestId === "string" && IDENTIFIER.test(historical.claimRequestId) &&
+        Number.isSafeInteger(historical.claimGeneration) && historical.claimGeneration >= 1 &&
+        typeof historical.claimAssertionJti === "string" && IDENTIFIER.test(historical.claimAssertionJti) &&
+        Number.isSafeInteger(historical.claimLeaseUntil) && historical.claimLeaseUntil > 0 &&
+        typeof historical.reservationAssertionJti === "string" && IDENTIFIER.test(historical.reservationAssertionJti) &&
+        typeof historical.reservationKeyId === "string" && IDENTIFIER.test(historical.reservationKeyId) &&
+        typeof historical.reservationAssertion === "string" &&
+        historical.reservationAssertion.length > 0 && historical.reservationAssertion.length <= 8192 &&
+        SHA256.test(historical.reservationDigest ?? "") &&
+        Number.isSafeInteger(historical.reservedAt) && historical.reservedAt >= 1;
+      if (!historicalScopeValid) {
+        return {
+          found: true, valid: false, terminal: false,
+          reason: "TASK_REGISTRY_HISTORICAL_RESERVATION_INVALID",
+        };
+      }
+      let assertionDigest;
+      try {
+        const assertionBytes = new TextEncoder().encode(historical.reservationAssertion);
+        const digestBytes = await crypto.subtle.digest("SHA-256", assertionBytes);
+        assertionDigest = Array.from(new Uint8Array(digestBytes), byte =>
+          byte.toString(16).padStart(2, "0")).join("");
+      } catch {
+        return {
+          found: true, valid: false, terminal: false,
+          reason: "TASK_REGISTRY_HISTORICAL_RESERVATION_INVALID",
+        };
+      }
+      if (assertionDigest !== historical.reservationDigest) {
+        return {
+          found: true, valid: false, terminal: false,
+          reason: "TASK_REGISTRY_HISTORICAL_RESERVATION_INVALID",
+        };
+      }
+      registryAdmissionProof = {
+        admissionId: historical.admissionId,
+        linkageVersion: historical.linkageVersion,
+        attemptNumber: historical.attemptNumber,
+        claimAssertionJti: historical.claimAssertionJti,
+        claimGeneration: historical.claimGeneration,
+        claimLeaseUntil: historical.claimLeaseUntil,
+        claimPrincipal: historical.claimPrincipal,
+        claimRequestId: historical.claimRequestId,
+        environment: historical.environment,
+        operationId: historical.operationId,
+        outboxId: historical.outboxId,
+        projectId: historical.projectId,
+        registryAcceptanceReceiptDigest: historical.registryAcceptanceReceiptDigest,
+        registryLinkageDigest: historical.registryLinkageDigest,
+        registryOperationDigest: historical.registryOperationDigest,
+        reservationAssertion: historical.reservationAssertion,
+        reservationAssertionDigest: historical.reservationDigest,
+        reservationAssertionJti: historical.reservationAssertionJti,
+        reservationKeyId: historical.reservationKeyId,
+        reservedAt: historical.reservedAt,
+        taskId: historical.taskId,
+        tenantId: historical.tenantId,
+      };
+    }
+    }
+
     const payload = {
-      receiptVersion: 2,
+      receiptVersion: includeRegistryProof ? 3 : 2,
       taskId,
       tenantId,
       projectId,
@@ -3862,12 +3985,14 @@ export class OrchestratorLedger extends DurableObject {
       taskDigest: admissionReceipt.taskDigest,
       grantDigest: admissionReceipt.grantDigest,
       completionReview: completionReviewProof,
+      ...(includeRegistryProof && registryAdmissionProof ? { registryAdmissionProof } : {}),
     };
     return {
       found: true,
       valid: true,
       terminal: isTerminalTaskState(row.state),
       ...payload,
+      ...(includeRegistryProof ? { registryAdmissionProof } : {}),
       receiptDigest: await sha256Canonical(payload),
     };
   }
@@ -7508,6 +7633,12 @@ export class OrchestratorLedger extends DurableObject {
         const conflictReason = !currentTask ? "TASK_NOT_FOUND"
           : !transitionAllowed ? "ILLEGAL_OWNER_TRANSITION"
           : command.operation === "release" && !taskHasAdmissionReceipt ? "TASK_ADMISSION_REQUIRED"
+          : command.operation === "release" && hasRegistryTerminalizationBinding(sql, {
+              taskId: command.taskId, tenantId: taskTenantId, projectId: taskProjectId,
+            }) ? "REGISTRY_REVALIDATION_REQUIRED"
+          : command.operation === "cancel" && hasRegistryTerminalizationBinding(sql, {
+              taskId: command.taskId, tenantId: taskTenantId, projectId: taskProjectId,
+            }) ? "REGISTRY_TERMINALIZATION_NOT_READY"
           : null;
         const resultingTask = conflictReason ? null : {
           ...currentTask,

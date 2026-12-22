@@ -87,3 +87,39 @@ This is a schema-lineage correction, not proof that the Attestor saga is operati
 ## Disposition
 
 **v18/v19 source port present; v20 source and tests present but exact-head verification pending; v21 ACK missing; v22 release missing/unverified. Not merge-ready. Not deployable. No Main/Production changes.**
+
+
+## Cross-PR trust-boundary integration status — 2026-12-22
+
+The Attestor trust boundary is being hardened in stacked Draft PRs. These source-level changes are not live Cloudflare configuration evidence.
+
+### PR #771 — Attestor to source Evidence Gateway
+
+- Exact recorded head: 8360575deace0629cdc76695c3c36d381cbfc4da.
+- Adds cryptographic RS256 Cloudflare Access Service Auth JWT verification for the Attestor-to-Gateway direction, including issuer, audience, principal, time claims, JWKS constraints, and fail-closed behavior.
+- Connector CI run 50697120771: SUCCESS.
+- Full History Secret Scan run 50697120751: SUCCESS.
+- SonarCloud Quality Gate: PASS; reported 0 new issues, 0 security hotspots, 0.0% new-code duplication.
+- Staging smoke skipped. Access application/policy, custom hostname/route, runtime variables, and token custody remain unprovisioned/unverified.
+
+### PR #772 — TenantRegistry to Attestor ingress
+
+- Exact recorded head: 57cebedcfd23ca9e90da2a09f5d3e40a3f6ae55f.
+- Extracts the shared Cloudflare Access JWT verifier and applies it to Attestor ingress; tests reject forged assertions before any evidence fetch.
+- Connector CI run 50698425467: SUCCESS.
+- Full History Secret Scan run 50698424697: SUCCESS.
+- SonarCloud Quality Gate: FAIL in the latest available PR comment due to 10.2% duplication on new code (required <=3%). This is an unresolved quality gate, not a pass.
+- Staging smoke skipped. Access application/policy, Attestor custom hostname/route, runtime verifier variables, and live cross-account requests remain unprovisioned/unverified.
+
+### Cross-PR operational boundary
+
+- PR #772 is stacked on PR #771; PR #771 is stacked on PR #760. All remain Draft/open/unmerged in the evidence reviewed.
+- The accessible Cloudflare identity previously returned one account, zero zones, Access not enabled, and zero custom Worker domains. The intended separate Attestor account was not visible to that connector identity. This does not prove that no second account exists; it means independent administration and key custody are not evidenced.
+- Therefore code-level JWT validation in PR #771/#772 does not establish edge-enforced Access, service-token custody, Attestor reachability, or a live two-way request path.
+- Do not provision guessed values, disable workers.dev, create routes/domains, or deploy until the intended independent account, administrator, zone/domain, Access policies, and distinct service-token custody are verifiably available.
+
+## Current quality-gate disposition
+
+- PR #760 latest available SonarCloud PR comment reports 5.7% duplication on new code and D Reliability rating. The exact commit binding of that comment to documentation reconciliation commit 8be8f01fc1f55e585766621205e1813c7eb57b4f was not retrieved; treat the PR Quality Gate as unresolved, not passed.
+- PR #772 SonarCloud Quality Gate failure at 10.2% duplication is explicitly unresolved.
+- PR #760 exact documentation commit 8be8f01fc1f55e585766621205e1813c7eb57b4f passed Connector CI run 51056710434 and Full History Secret Scan run 51056710438. These results apply only to that immutable commit; a later documentation commit requires new exact-head verification.

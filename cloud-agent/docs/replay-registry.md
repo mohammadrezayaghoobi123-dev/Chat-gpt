@@ -92,13 +92,13 @@ A retry is not idempotent success. There is no receipt-recovery read endpoint in
 
 ## Configuration and integration still required
 
-- Bind `REPLAY_REGISTRY` and apply migration `v3` by a separately authorized deployment.
-- Provision the same high-entropy `REPLAY_REGISTRY_AUTH_TOKEN` independently as a Cloudflare Worker secret and a GitHub Actions secret. Do not place it in source, a repository variable, logs, or command-line arguments.
-- Add a non-secret `REPLAY_REGISTRY_URL` GitHub Actions variable only after the endpoint is deployed and verified.
-- Update the trusted Security Engine workflow on a separate feature branch/PR, placing the registry call strictly after Sigstore and identity verification and scoping the secret to that step only.
+- **Production remains undeployed:** bind `REPLAY_REGISTRY` and apply migration `v3` only through a separately authorized Production deployment. The isolated Staging Worker uses its own `wrangler.staging.toml`, namespace, and migration tag `v1`; do not treat it as the Production namespace.
+- Provision the high-entropy `REPLAY_REGISTRY_AUTH_TOKEN` independently as a Cloudflare Worker secret and a GitHub Actions secret. Staging secret availability has not been verified. Do not place secret values in source, repository variables, logs, or command-line arguments.
+- Draft Security Engine PR #38 pins the isolated Staging endpoint in its post-verification consume step. A Production `REPLAY_REGISTRY_URL` variable must be configured separately, only after a Production endpoint is deployed and verified.
+- PR #38 contains the consumer workflow change, strictly after Sigstore and identity verification, with the secret scoped to that step. The PR remains Draft/unmerged and no authenticated live POST has been verified.
 - Add an independently authenticated receipt-recovery path if callers require recovery after ambiguous network timeouts; it must not convert a second consume into success.
 - Define and test backup, retention, recovery, anti-rollback, key custody, and monitoring. Durable Object persistence and a transaction do not alone prove resistance to administrative rollback or deletion.
-- Run a live concurrency/replay/conflict/failure matrix against the deployed backend before changing any evidence status.
+- Run a live Staging concurrency/replay/conflict/failure matrix, then a separate Production matrix after authorized deployment, before changing any evidence status.
 
 ## Local verification
 

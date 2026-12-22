@@ -1,4 +1,4 @@
-import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
+import { canonicalJson, compareCanonicalStrings, sha256Canonical } from "../orchestrator-protocol.js";
 
 const ISSUER = "master-brain-registry-terminal-attestor";
 const AUDIENCE = "tenant-directory-and-registry";
@@ -15,7 +15,7 @@ const CLAIM_KEYS = [
   "directoryAcceptanceEventId", "environment", "exp", "iat", "iss", "jti",
   "ledgerReceiptDigest", "operation", "operationId", "outboxId", "projectId",
   "registryLinkageDigest", "terminalState", "sub", "taskId", "tenantId", "v",
-].sort();
+].sort(compareCanonicalStrings);
 
 function reject(code = "REGISTRY_TERMINAL_ATTESTATION_REJECTED") {
   return Object.assign(new Error("Registry Terminal Attestation rejected."), { code });
@@ -53,7 +53,7 @@ function validateJwk(jwk, privateRequired) {
   const operation = privateRequired ? "sign" : "verify";
   if (!jwk || typeof jwk !== "object" || Array.isArray(jwk) ||
       Object.getPrototypeOf(jwk) !== Object.prototype ||
-      Object.keys(jwk).sort().join("\n") !== keys.join("\n") ||
+      Object.keys(jwk).sort(compareCanonicalStrings).join("\n") !== keys.join("\n") ||
       jwk.kty !== "OKP" || jwk.crv !== "Ed25519" || jwk.ext !== true ||
       !Array.isArray(jwk.key_ops) || jwk.key_ops.length !== 1 || jwk.key_ops[0] !== operation ||
       typeof jwk.x !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(jwk.x) ||
@@ -65,7 +65,7 @@ function validateJwk(jwk, privateRequired) {
 function validateClaims(claims, nowSeconds) {
   if (!claims || typeof claims !== "object" || Array.isArray(claims) ||
       Object.getPrototypeOf(claims) !== Object.prototype ||
-      Object.keys(claims).sort().join("\n") !== CLAIM_KEYS.join("\n") ||
+      Object.keys(claims).sort(compareCanonicalStrings).join("\n") !== CLAIM_KEYS.join("\n") ||
       claims.v !== 1 || claims.iss !== ISSUER || claims.aud !== AUDIENCE ||
       claims.sub !== SUBJECT || claims.operation !== OPERATION ||
       !IDENTIFIER.test(claims.admissionId ?? "") ||
@@ -104,7 +104,7 @@ function validateStatus(status, nowMs) {
   if (!status || typeof status !== "object" || Array.isArray(status) ||
       Object.getPrototypeOf(status) !== Object.prototype ||
       typeof status.status !== "string") return false;
-  const keys = Object.keys(status).sort().join(",");
+  const keys = Object.keys(status).sort(compareCanonicalStrings).join(",");
   if (status.status === "active") return keys === "status";
   if (status.status === "verify_only") {
     return keys === "status,verifyOnlyUntil" &&
@@ -190,8 +190,8 @@ export async function verifyRegistryTerminalAttestation(
       throw reject();
     }
 
-    const keyIds = Object.keys(publicKeys).sort();
-    const statusIds = Object.keys(keyStatus).sort();
+    const keyIds = Object.keys(publicKeys).sort(compareCanonicalStrings);
+    const statusIds = Object.keys(keyStatus).sort(compareCanonicalStrings);
     if (keyIds.length < 1 || keyIds.length > 4 ||
         keyIds.length !== statusIds.length ||
         keyIds.some((keyId, index) => keyId !== statusIds[index]) ||

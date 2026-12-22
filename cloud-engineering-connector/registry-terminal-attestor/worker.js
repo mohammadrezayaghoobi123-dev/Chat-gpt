@@ -5,7 +5,7 @@ import {
   registryTerminalDirectoryAcceptanceDigest,
   verifyRegistryTerminalAttestation,
 } from "../identity/registry-terminal-attestation.js";
-import { sha256Canonical } from "../orchestrator-protocol.js";
+import { compareCanonicalStrings, sha256Canonical } from "../orchestrator-protocol.js";
 import { verifyCloudflareAccessServiceToken } from "../identity/cloudflare-access-jwt.js";
 
 export { RegistryTerminalAttestationRegistry } from "./attestation-registry.js";
@@ -158,7 +158,7 @@ async function readGatewayEvidenceResponse(response) {
   }
   if (!bundle || typeof bundle !== "object" || Array.isArray(bundle) ||
       Object.getPrototypeOf(bundle) !== Object.prototype ||
-      Object.keys(bundle).sort().join(",") !== "directoryReceipt,historicalReservation,ledgerReceipt") {
+      Object.keys(bundle).sort(compareCanonicalStrings).join(",") !== "directoryReceipt,historicalReservation,ledgerReceipt") {
     throw Object.assign(new Error("Evidence Gateway response shape is invalid."), { code: "EVIDENCE_INVALID" });
   }
   return bundle;
@@ -354,7 +354,7 @@ async function attest(request, env) {
   const expectedKeys = ["projectId", "taskId", "tenantId"];
   if (!body || typeof body !== "object" || Array.isArray(body) ||
       Object.getPrototypeOf(body) !== Object.prototype ||
-      Object.keys(body).sort().join(",") !== expectedKeys.join(",") ||
+      Object.keys(body).sort(compareCanonicalStrings).join(",") !== expectedKeys.join(",") ||
       !IDENTIFIER.test(body.tenantId ?? "") ||
       !IDENTIFIER.test(body.projectId ?? "") ||
       !IDENTIFIER.test(body.taskId ?? "")) {

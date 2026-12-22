@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { rewindRegistryTerminalAckV19 } from "./tenant-directory-schema-test-helpers.js";
+import { rewindRegistryTerminalAckV21 } from "./tenant-directory-schema-test-helpers.js";
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { sha256Canonical } from "../orchestrator-protocol.js";
@@ -644,7 +644,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_replace");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
       sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
-      rewindRegistryTerminalAckV19(sql);
+      rewindRegistryTerminalAckV21(sql);
       sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
       sql.exec("DROP TRIGGER tenant_directory_registry_operation_claim_events_insert_guard");
       sql.exec("DROP TRIGGER tenant_directory_registry_operation_claim_events_no_update");
@@ -686,7 +686,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_no_replace");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
       sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
-      rewindRegistryTerminalAckV19(sql);
+      rewindRegistryTerminalAckV21(sql);
       sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
       const guardSql = sql.exec(
         "SELECT sql FROM sqlite_master WHERE type='trigger' " +

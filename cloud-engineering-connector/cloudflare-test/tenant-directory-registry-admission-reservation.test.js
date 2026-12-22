@@ -326,7 +326,7 @@ describe("TenantDirectory Registry admission reservation", () => {
       ping: instance.ping(),
     }));
     expect(state.count).toBe(1);
-    expect(state.ping).toMatchObject({ ok: true, schemaVersion: 19 });
+    expect(state.ping).toMatchObject({ ok: true, schemaVersion: 20 });
   });
 
   it("persists a canonical reservation-time public JWK snapshot and digest", async () => {
@@ -350,7 +350,7 @@ describe("TenantDirectory Registry admission reservation", () => {
     expect(snapshot.publicJwk).not.toHaveProperty("d");
     expect(state.row.reservation_key_snapshot).toBe(canonicalJson(snapshot));
     expect(await sha256Canonical(snapshot)).toBe(state.row.reservation_key_snapshot_digest);
-    expect(state.ping).toMatchObject({ ok: true, schemaVersion: 19 });
+    expect(state.ping).toMatchObject({ ok: true, schemaVersion: 20 });
   });
 
   it("blocks direct SQL insertion of private JWK material at the v19 database boundary", async () => {

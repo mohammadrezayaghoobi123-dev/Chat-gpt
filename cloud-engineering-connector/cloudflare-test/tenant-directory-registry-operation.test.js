@@ -497,7 +497,7 @@ describe("TenantDirectory Registry operation acceptance", () => {
       sql.exec(noUpdateGuard);
     });
     await expect(runInDurableObject(stub, instance => instance.ensureSchema()))
-      .rejects.toThrow("TENANT_DIRECTORY_REGISTRY_SCOPE_LOCK_BACKFILL_INVALID");
+      .rejects.toMatchObject({ code: "TENANT_DIRECTORY_REGISTRY_SCOPE_LOCK_BACKFILL_INVALID" });
     const state = await runInDurableObject(stub, instance => ({
       version: Number(instance.ctx.storage.sql.exec(
         "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations",

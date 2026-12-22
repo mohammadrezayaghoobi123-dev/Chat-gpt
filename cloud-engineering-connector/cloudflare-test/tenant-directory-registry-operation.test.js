@@ -513,6 +513,108 @@ describe("TenantDirectory Registry operation acceptance", () => {
     expect(state).toEqual({ version: 19, eventTable: 0, legacy: [{ operation_type: "wrong_scope" }] });
   });
 
+  it("blocks direct scope unlock without a matching append-only RELEASED event", async () => {
+    const tenantId = "tenant-registry-scope-direct-unlock";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    await stub.acceptRegistryOperation({ permit: prepared.permit, operationPayload: prepared.operationPayload });
+
+    const attempted = await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      let deleteMessage = null;
+      let invalidReleaseMessage = null;
+      try {
+        sql.exec(
+          "DELETE FROM tenant_directory_registry_active_operation_scope_locks WHERE operation_id=?",
+          prepared.operationId,
+        );
+      } catch (error) {
+        deleteMessage = String(error?.message ?? error);
+      }
+      try {
+        sql.exec(
+          "INSERT INTO tenant_directory_registry_operation_scope_lock_events(" +
+          "event_id,tenant_id,environment,operation_type,scheduler_namespace,operation_id,revision,event_type,resolution_receipt_digest,created_at) " +
+          "SELECT ?,tenant_id,environment,operation_type,scheduler_namespace,operation_id,2,'RELEASED',NULL,? " +
+          "FROM tenant_directory_registry_operations WHERE operation_id=?",
+          "invalid-release-" + prepared.operationId, Date.now(), prepared.operationId,
+        );
+      } catch (error) {
+        invalidReleaseMessage = String(error?.message ?? error);
+      }
+      return {
+        deleteMessage,
+        invalidReleaseMessage,
+        active: sql.exec(
+          "SELECT operation_id,revision FROM tenant_directory_registry_active_operation_scope_locks WHERE operation_id=?",
+          prepared.operationId,
+        ).toArray(),
+        events: sql.exec(
+          "SELECT revision,event_type FROM tenant_directory_registry_operation_scope_lock_events WHERE operation_id=? ORDER BY revision",
+          prepared.operationId,
+        ).toArray(),
+        ping: instance.ping(),
+      };
+    });
+    expect(attempted.deleteMessage).toContain("TENANT_DIRECTORY_ACTIVE_SCOPE_LOCK_RELEASE_EVENT_REQUIRED");
+    expect(attempted.invalidReleaseMessage).toContain("CHECK constraint failed");
+    expect(attempted.active).toEqual([{ operation_id: prepared.operationId, revision: 1 }]);
+    expect(attempted.events).toEqual([{ revision: 1, event_type: "ACQUIRED" }]);
+    expect(attempted.ping).toMatchObject({ ok: true, schemaVersion: 20, registryScopeLockLifecycleIntegrity: true });
+  });
+
+  it("rejects duplicate legacy scope rows before v20 backfill without dropping either row", async () => {
+    const tenantId = "tenant-registry-scope-v20-duplicate-legacy";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    await stub.acceptRegistryOperation({ permit: prepared.permit, operationPayload: prepared.operationPayload });
+
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      rewindRegistryTerminalAckV21(sql);
+      rewindRegistryScopeLifecycleV20(sql);
+      const root = sql.exec(
+        "SELECT tenant_id,environment,operation_type,scheduler_namespace,operation_id,created_at " +
+        "FROM tenant_directory_registry_operations WHERE operation_id=?",
+        prepared.operationId,
+      ).one();
+      for (const trigger of [
+        "tenant_directory_registry_operation_scope_locks_no_update",
+        "tenant_directory_registry_operation_scope_locks_no_delete",
+        "tenant_directory_registry_operation_scope_locks_no_replace",
+        "tenant_directory_registry_operation_scope_locks_insert_guard",
+      ]) sql.exec("DROP TRIGGER IF EXISTS " + trigger);
+      sql.exec("DROP TABLE tenant_directory_registry_operation_scope_locks");
+      sql.exec(
+        "CREATE TABLE tenant_directory_registry_operation_scope_locks(" +
+        "tenant_id TEXT NOT NULL,environment TEXT NOT NULL,operation_type TEXT NOT NULL," +
+        "scheduler_namespace TEXT NOT NULL,operation_id TEXT NOT NULL,accepted_at INTEGER NOT NULL)",
+      );
+      for (let n = 0; n < 2; n++) {
+        sql.exec(
+          "INSERT INTO tenant_directory_registry_operation_scope_locks(" +
+          "tenant_id,environment,operation_type,scheduler_namespace,operation_id,accepted_at) VALUES(?,?,?,?,?,?)",
+          root.tenant_id, root.environment, root.operation_type, root.scheduler_namespace,
+          root.operation_id, Number(root.created_at),
+        );
+      }
+    });
+    await expect(runInDurableObject(stub, instance => instance.ensureSchema()))
+      .rejects.toMatchObject({ code: "TENANT_DIRECTORY_REGISTRY_SCOPE_LOCK_BACKFILL_INVALID" });
+    const state = await runInDurableObject(stub, instance => ({
+      version: Number(instance.ctx.storage.sql.exec(
+        "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations",
+      ).one().version),
+      eventsTable: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_operation_scope_lock_events'",
+      ).one().count),
+      legacyRows: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_scope_locks",
+      ).one().count),
+    }));
+    expect(state).toEqual({ version: 19, eventsTable: 0, legacyRows: 2 });
+  });
+
   it("blocks a later scheduled window while the prior tenant operation scope is unresolved", async () => {
     const tenantId = "tenant-registry-operation-cross-window";
     const { stub, keyPair } = await prepareDirectory(tenantId);

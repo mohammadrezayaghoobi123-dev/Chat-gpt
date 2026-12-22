@@ -35,6 +35,15 @@
 - Timeout, unavailable dependency, expired assertion, unknown state, and integrity failure are fail-closed.
 - No artifact authenticity claim without an independent Artifact Verifier receipt.
 
+## Schema lineage reconciliation (approved)
+
+- The PR #760 branch currently starts TenantDirectory at schema v17; it does not contain reservation-key snapshot migrations.
+- The prerequisite v18 reservation-key snapshot migration is sourced from the validated PR #706 lineage; v19 public-only SQLite JWK enforcement is sourced from PR #712.
+- Port both migrations in order, preserving their data/trigger semantics and exact tests. Do not copy unrelated branch changes or retarget PR #760 to PR #706/#712.
+- Update all current-schema integrity checks and rollback fixtures to recognize schema v19 while preserving explicit v17/v18 historical migration fixtures.
+- Only after the v19 baseline is proven may terminalization use v20 scope lifecycle, v21 ACK, and v22 Directory release.
+- The v18/v19 port is a compatibility/security prerequisite, not evidence that terminalization is operational.
+
 ## Review Focus
 
 1. Concurrent duplicate attestations or ACKs for the same operation must converge on one durable receipt; different evidence digests must conflict.
@@ -144,7 +153,7 @@
 - [ ] **Step 6: Commit**
   `feat: add independently keyed registry terminal attestor`
 
-### Task 3: TenantDirectory v18 append-only scope lifecycle
+### Task 3: TenantDirectory v20 append-only scope lifecycle
 
 **Files:**
 - Modify: `cloud-engineering-connector/identity/tenant-directory.js`
@@ -168,9 +177,9 @@
 
 - [ ] **Step 2: Verify RED**
   Run: `cd cloud-engineering-connector && npm run test:do -- cloudflare-test/tenant-directory-registry-operation.test.js cloudflare-test/tenant-directory-registry-admission-reservation.test.js`
-  Expected: failures identify absent v18 lifecycle tables/events/projection.
+  Expected: failures identify absent v20 lifecycle tables/events/projection.
 
-- [ ] **Step 3: Implement v18 transactionally**
+- [ ] **Step 3: Implement v20 transactionally**
   - Create event table and active projection with strict scope/operation uniqueness.
   - Backfill each v17 lock into a revision-1 ACQUIRED event and active projection in one transaction.
   - Verify exact row counts, scope correspondence, required indexes, triggers, and migration marker before commit.
@@ -188,7 +197,7 @@
 - [ ] **Step 6: Commit**
   `feat: add append-only tenant directory scope lifecycle`
 
-### Task 4: TenantDirectory v19 terminal ACK receipt
+### Task 4: TenantDirectory v21 terminal ACK receipt
 
 **Files:**
 - Modify: `cloud-engineering-connector/identity/tenant-directory.js`
@@ -212,9 +221,9 @@
 
 - [ ] **Step 2: Verify RED**
   Run: `cd cloud-engineering-connector && npm run test:do -- cloudflare-test/tenant-directory-registry-operation.test.js`
-  Expected: missing v19 ACK behavior fails.
+  Expected: missing v21 ACK behavior fails.
 
-- [ ] **Step 3: Implement v19 and ACK API**
+- [ ] **Step 3: Implement v21 and ACK API**
   - Create append-only ACK receipt table and strict insert guards.
   - Replace v17 outbox fence only with a trigger that permits the exact LEASED→ACKNOWLEDGED transition when the matching ACK receipt exists.
   - Verify Attestor assertion before transaction; re-read operation/outbox/active lock inside transaction; write receipt, revision-2 event, and Outbox transition atomically.
@@ -274,7 +283,7 @@
 - [ ] **Step 6: Commit**
   `feat: require independent attestation for registry resolution`
 
-### Task 6: TenantDirectory v20 Resolution-gated lock release
+### Task 6: TenantDirectory v22 Resolution-gated lock release
 
 **Files:**
 - Modify: `cloud-engineering-connector/identity/tenant-directory.js`
@@ -302,7 +311,7 @@
   Run: `cd cloud-engineering-connector && npm run test:do -- cloudflare-test/tenant-directory-registry-operation.test.js cloudflare-test/tenant-registry-permit-admission.test.js`
   Expected: release/recovery behavior is absent.
 
-- [ ] **Step 3: Implement v20 and saga recovery**
+- [ ] **Step 3: Implement v22 and saga recovery**
   - Add strict Registry binding and environment-scoped DO lookup.
   - Validate Registry Resolution receipt against Directory ACK, Attestor, Ledger and operation scope.
   - Transactionally append RELEASED event and delete the active projection row.

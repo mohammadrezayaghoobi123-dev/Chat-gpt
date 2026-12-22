@@ -5,7 +5,7 @@ import { Script } from "node:vm";
 import { readFile } from "node:fs/promises";
 
 const coreSource = await readFile(new URL("../src/core.js", import.meta.url), "utf8");
-const workerSource = (await readFile(new URL("../src/worker.js", import.meta.url), "utf8")).replace('import { ReplayRegistry, replayRegistryObjectName, validateReplayPayload } from "./replay-registry.js";', 'class ReplayRegistry {} async function replayRegistryObjectName() { return "stub"; } function validateReplayPayload(value) { return value; }');
+const workerSource = (await readFile(new URL("../src/worker.js", import.meta.url), "utf8")).replace('import { ReplayRegistry, handleReplayRegistryConsume as handleReplayRegistryRequest } from "./replay-registry.js";', 'class ReplayRegistry {} async function handleReplayRegistryRequest(request, env, json) { return json({ error: "Stub replay registry handler." }, 503); }');
 const wranglerSource = await readFile(new URL("../wrangler.toml", import.meta.url), "utf8");
 const coreUrl = "data:text/javascript;base64," + Buffer.from(coreSource).toString("base64");
 const testableWorkerSource = workerSource

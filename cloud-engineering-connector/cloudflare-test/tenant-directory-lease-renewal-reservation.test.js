@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
@@ -140,7 +140,7 @@ async function beginRevocation(adapters, tenantId, principalId, transitionId) {
 }
 
 describe("TenantDirectory serialized Lease-renewal reservations", () => {
-  it("persists one immutable reservation and returns the same snapshot on exact retry", async () => {
+  it("replays a byte-identical Ed25519 permit when an exact retry crosses a wall-clock second", async () => {
     const tenantId = "tenant-renew-reservation-a";
     const projectId = "project-renew-reservation-a";
     const taskId = "task-renew-reservation-a";
@@ -230,14 +230,24 @@ describe("TenantDirectory serialized Lease-renewal reservations", () => {
     publicKeyBytes.fill(0);
     signatureBytes.fill(0);
 
-    const exactRetry = await makeRenewalInput({
-      tenantId, projectId, taskId, principalId, membershipId,
-      leaseUntil: input.leaseUntil,
-      leaseMs: input.leaseMs,
-      renewalOperationId: input.renewalOperationId,
-      leaseRenewalReservationId: input.leaseRenewalReservationId,
-    });
-    const replay = await adapters.leaseRenewalStore.reserveLeaseRenewal(exactRetry);
+    // Move the wall clock across a whole-second boundary before retrying.
+    // The signed permit must remain byte-identical because its iat/exp are
+    // anchored to the immutable reservation.createdAt snapshot.
+    const retryNow = Date.now() + 2_000;
+    const dateNowSpy = vi.spyOn(Date, "now").mockReturnValue(retryNow);
+    let replay;
+    try {
+      const exactRetry = await makeRenewalInput({
+        tenantId, projectId, taskId, principalId, membershipId,
+        leaseUntil: input.leaseUntil,
+        leaseMs: input.leaseMs,
+        renewalOperationId: input.renewalOperationId,
+        leaseRenewalReservationId: input.leaseRenewalReservationId,
+      });
+      replay = await adapters.leaseRenewalStore.reserveLeaseRenewal(exactRetry);
+    } finally {
+      dateNowSpy.mockRestore();
+    }
     expect(replay).toMatchObject({
       reserved: true,
       replay: true,

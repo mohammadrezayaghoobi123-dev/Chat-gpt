@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { rewindRegistryTerminalAckV21 } from "./tenant-directory-schema-test-helpers.js";
+import { rewindRegistryScopeLifecycleV20, rewindRegistryTerminalAckV21 } from "./tenant-directory-schema-test-helpers.js";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
@@ -86,6 +86,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
       sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
       rewindRegistryTerminalAckV21(sql);
+      rewindRegistryScopeLifecycleV20(sql);
       sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (17, 18, 19)");
       sql.exec(
         "INSERT INTO tenant_directory_registry_operations(" +
@@ -222,6 +223,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
       sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
       rewindRegistryTerminalAckV21(sql);
+      rewindRegistryScopeLifecycleV20(sql);
       sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (17, 18, 19)");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_outbox_update_guard");
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_claim_events_insert_guard");
@@ -234,6 +236,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_assertion_jti");
       sql.exec("ALTER TABLE tenant_directory_registry_operation_claim_events DROP COLUMN claim_assertion_jti");
       rewindRegistryTerminalAckV21(sql);
+      rewindRegistryScopeLifecycleV20(sql);
       sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (15, 16, 17, 18, 19)");
 
       // Seed one historical PR #618 claim event. Its principal and digest are
@@ -470,6 +473,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
       sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
       rewindRegistryTerminalAckV21(sql);
+      rewindRegistryScopeLifecycleV20(sql);
       sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (17, 18, 19)");
       // This hybrid combines PR #618's persisted principal with PR #631's
       // outbox digest/JTI, but has no append-only event table. It matches
@@ -480,6 +484,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("DROP TABLE tenant_directory_registry_claim_migration_quarantine");
       sql.exec("DROP TABLE tenant_directory_registry_operation_claim_events");
       rewindRegistryTerminalAckV21(sql);
+      rewindRegistryScopeLifecycleV20(sql);
       sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (15, 16, 17, 18, 19)");
     });
 
@@ -516,6 +521,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
       sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
       rewindRegistryTerminalAckV21(sql);
+      rewindRegistryScopeLifecycleV20(sql);
       sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (17, 18, 19)");
       // Reconstruct the materially different PR #631 v14 schema contract:
       // request digest and assertion JTI exist on the outbox, while the
@@ -534,6 +540,7 @@ describe("TenantDirectory schema v15 reconciliation", () => {
       sql.exec("DROP TABLE tenant_directory_registry_operation_claim_events");
       sql.exec("ALTER TABLE tenant_directory_registry_operation_outbox DROP COLUMN claim_principal");
       rewindRegistryTerminalAckV21(sql);
+      rewindRegistryScopeLifecycleV20(sql);
       sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (15, 16, 17, 18, 19)");
       sql.exec(
         "CREATE UNIQUE INDEX tenant_directory_registry_outbox_claim_request_unique " +

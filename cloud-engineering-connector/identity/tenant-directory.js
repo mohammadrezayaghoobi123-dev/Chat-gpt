@@ -1484,11 +1484,7 @@ function applyTenantDirectoryRegistrySchemaMigrationV20(ctx) {
     const existingActiveTable = sql.exec(
       "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_active_operation_scope_locks'",
     ).toArray().length === 1;
-    if ((existingEventTable && Number(sql.exec(
-      "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_scope_lock_events",
-    ).one().count) !== 0) || (existingActiveTable && Number(sql.exec(
-      "SELECT COUNT(*) AS count FROM tenant_directory_registry_active_operation_scope_locks",
-    ).one().count) !== 0)) {
+    if (existingEventTable || existingActiveTable) {
       throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Unversioned scope-lock lifecycle rows require operator reconciliation.");
     }
 

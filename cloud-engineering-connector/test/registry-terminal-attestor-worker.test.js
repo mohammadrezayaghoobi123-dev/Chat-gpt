@@ -9,6 +9,7 @@ import {
 import { registryTerminalReceiptPayload } from "../cloudflare-test/registry-terminal-receipt-test-helpers.js";
 import { sha256Canonical } from "../orchestrator-protocol.js";
 import { createCloudflareAccessJwtFixture } from "./cloudflare-access-jwt-fixtures.js";
+import { makeCompletionReview } from "../cloudflare-test/completion-review-test-helpers.js";
 
 const accessClientId = "test-attestor-client-id-0123456789";
 const accessClientSecret = "test-attestor-client-secret-0123456789";
@@ -128,30 +129,7 @@ async function makeEvidence() {
     reservationKeyId: "reservationA",
     reservedAt,
   };
-  const completionReview = {
-    reviewRequestId: "review-request-001",
-    completionReviewReceiptId: "review-receipt-001",
-    reviewOutcome: "SUPPORTED",
-    reviewReportDigest: "c".repeat(64),
-    reviewerId: "reviewer-001",
-    reviewerJti: "review-jti-001",
-    reviewerKeyId: "reviewer-key-001",
-    reviewerRole: "reviewer",
-    reviewerOperation: "submitCompletionReview",
-    reviewerIssuedAt: 100,
-    reviewerExpiresAt: 145,
-    reviewerConsumedAt: 110,
-    reviewerAssertionDigest: "d".repeat(64),
-    reviewerLeaseGeneration: 1,
-    commitSha: "f".repeat(40),
-    evidenceDigest: "e".repeat(64),
-    policyVersion: "completion-policy-v1",
-    provisionalCompletionAuthorized: false,
-    provisionalCompletionPolicyVersion: "",
-    taskVersionBefore: 2,
-    taskVersionAfter: 3,
-    reviewReceiptCreatedAt: 123456,
-  };
+  const completionReview = makeCompletionReview();
   const baseReceipt = {
     found: true,
     valid: true,
@@ -377,6 +355,17 @@ function makeEnv(evidence, attestorKey, overrides = {}) {
   };
 }
 
+async function withAttestorSetup(overrides = {}, callback) {
+  const evidence = await makeEvidence();
+  const attestorKey = await makeAttestorKey();
+  const setup = makeEnv(evidence, attestorKey, overrides);
+  try {
+    return await callback({ evidence, attestorKey, setup });
+  } finally {
+    setup.restore();
+  }
+}
+
 test("rejects a non-JSON content type before fetching evidence", async () => {
   const evidence = await makeEvidence();
   const attestorKey = await makeAttestorKey();
@@ -447,12 +436,9 @@ test("bounds streaming request reads and cancels an oversized body without conte
 });
 
 test("fails closed on Evidence Gateway redirects", async () => {
-  const evidence = await makeEvidence();
-  const attestorKey = await makeAttestorKey();
-  const setup = makeEnv(evidence, attestorKey, {
+  await withAttestorSetup({
     gatewayResponse: { status: 302, body: { location: "https://attacker.example.test/" } },
-  });
-  try {
+  }, async ({ evidence, setup }) => {
     const response = await worker.fetch(makeRequest({
       tenantId: evidence.scope.tenantId,
       projectId: evidence.scope.projectId,
@@ -460,11 +446,8 @@ test("fails closed on Evidence Gateway redirects", async () => {
     }), setup.env);
     assert.equal(response.status, 503);
     assert.deepEqual(await response.json(), { error: "evidence_unavailable" });
-  } finally {
-    setup.restore();
-  }
+  });
 });
-
 test("rejects oversized Evidence Gateway responses before parsing or signing", async () => {
   const evidence = await makeEvidence();
   const attestorKey = await makeAttestorKey();
@@ -546,27 +529,24 @@ test("attests only server-fetched valid Ledger and Directory evidence and return
 });
 
 test("rejects a persisted attestation whose digest is valid but whose signature is invalid", async () => {
-  const evidence = await makeEvidence();
-  const attestorKey = await makeAttestorKey();
-  const setup = makeEnv(evidence, attestorKey);
-  const invalidAssertion = "rta1.terminalA.invalid.invalid";
-  const invalidDigest = await sha256Canonical({ assertion: invalidAssertion });
-  setup.env.REGISTRY_TERMINAL_ATTESTATIONS = {
-    idFromName: value => value,
-    get: () => ({
-      reserveIssuance: async () => ({
-        found: true,
-        existing: true,
-        generation: 1,
-        jti: "rta-corrupt-record",
-        issuedAt: Date.now(),
-        expiresAt: Date.now() + 900_000,
-        assertion: invalidAssertion,
-        assertionDigest: invalidDigest,
+  await withAttestorSetup({}, async ({ evidence, setup }) => {
+    const invalidAssertion = "rta1.terminalA.invalid.invalid";
+    const invalidDigest = await sha256Canonical({ assertion: invalidAssertion });
+    setup.env.REGISTRY_TERMINAL_ATTESTATIONS = {
+      idFromName: value => value,
+      get: () => ({
+        reserveIssuance: async () => ({
+          found: true,
+          existing: true,
+          generation: 1,
+          jti: "rta-corrupt-record",
+          issuedAt: Date.now(),
+          expiresAt: Date.now() + 900_000,
+          assertion: invalidAssertion,
+          assertionDigest: invalidDigest,
+        }),
       }),
-    }),
-  };
-  try {
+    };
     const response = await worker.fetch(makeRequest({
       tenantId: evidence.scope.tenantId,
       projectId: evidence.scope.projectId,
@@ -574,11 +554,8 @@ test("rejects a persisted attestation whose digest is valid but whose signature 
     }), setup.env);
     assert.equal(response.status, 503);
     assert.deepEqual(await response.json(), { error: "attestor_registry_unavailable" });
-  } finally {
-    setup.restore();
-  }
+  });
 });
-
 test("rejects unauthenticated and extra-field requests before reading the evidence Gateway", async () => {
   const evidence = await makeEvidence();
   const attestorKey = await makeAttestorKey();
@@ -620,16 +597,20 @@ test("rejects a forged non-JWT Access assertion before fetching evidence", async
   }
 });
 
-test("rejects a correctly signed Access JWT with the wrong audience or service principal", async () => {
-  const evidence = await makeEvidence();
-  const attestorKey = await makeAttestorKey();
-  const setup = makeEnv(evidence, attestorKey);
-  try {
-    for (const token of [
+test("rejects Access JWTs with wrong audience, service principal, issuer, expiry, or signature", async () => {
+  await withAttestorSetup({}, async ({ evidence, setup }) => {
+    const now = Math.floor(Date.now() / 1000);
+    const expired = await createAccessJwt({ iat: now - 600, nbf: now - 600, exp: now - 120 });
+    const tamperedParts = validAccessJwt.split(".");
+    tamperedParts[2] = (tamperedParts[2][0] === "A" ? "B" : "A") + tamperedParts[2].slice(1);
+    const tokens = [
       await createAccessJwt({ aud: ["different-application-audience"] }),
       await createAccessJwt({ common_name: "attacker-controlled-client-id" }),
       await createAccessJwt({ iss: "https://attacker.cloudflareaccess.com" }),
-    ]) {
+      expired,
+      tamperedParts.join("."),
+    ];
+    for (const token of tokens) {
       const response = await worker.fetch(makeRequest({
         tenantId: evidence.scope.tenantId,
         projectId: evidence.scope.projectId,
@@ -638,34 +619,8 @@ test("rejects a correctly signed Access JWT with the wrong audience or service p
       assert.equal(response.status, 401);
     }
     assert.equal(setup.calls.length, 0);
-  } finally {
-    setup.restore();
-  }
+  });
 });
-
-test("rejects expired and signature-tampered Access JWTs", async () => {
-  const evidence = await makeEvidence();
-  const attestorKey = await makeAttestorKey();
-  const setup = makeEnv(evidence, attestorKey);
-  try {
-    const now = Math.floor(Date.now() / 1000);
-    const expired = await createAccessJwt({ iat: now - 600, nbf: now - 600, exp: now - 120 });
-    const parts = validAccessJwt.split(".");
-    parts[2] = (parts[2][0] === "A" ? "B" : "A") + parts[2].slice(1);
-    for (const token of [expired, parts.join(".")]) {
-      const response = await worker.fetch(makeRequest({
-        tenantId: evidence.scope.tenantId,
-        projectId: evidence.scope.projectId,
-        taskId: evidence.scope.taskId,
-      }, { accessJwt: token }), setup.env);
-      assert.equal(response.status, 401);
-    }
-    assert.equal(setup.calls.length, 0);
-  } finally {
-    setup.restore();
-  }
-});
-
 test("fails closed when Access verifier configuration or signing keys are unavailable", async () => {
   const evidence = await makeEvidence();
   const attestorKey = await makeAttestorKey();

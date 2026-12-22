@@ -2,7 +2,19 @@
 
 ## Status and release boundary
 
-This implementation adds a dedicated SQLite-backed Durable Object and an authenticated Worker endpoint. It is a **feature-branch candidate only**. No Cloudflare deployment, namespace materialization, production secret provisioning, Security Engine workflow change, or live end-to-end consumption has occurred.
+This implementation adds a dedicated SQLite-backed Durable Object and an authenticated Worker endpoint. It remains a **feature-branch candidate**. An isolated Staging Worker was deployed on 2026-12-22; Production has not been deployed or changed, staging credential provisioning is not verified, and no authenticated live end-to-end consumption has been demonstrated.
+
+### Isolated Staging deployment evidence
+
+- Worker: `master-brain-cloud-agent-replay-staging`
+- Endpoint: `https://master-brain-cloud-agent-replay-staging.mohammadrezayaghoobi123.workers.dev/internal/replay-registry/consume`
+- Deployment: `8366458e-db1f-40ce-adc8-18f6c8901c47`
+- Active version: `118a5312-8d64-4b77-b194-4dbb2002193a` (100% of Staging traffic)
+- Durable Object binding: `REPLAY_REGISTRY` → `ReplayRegistry`; isolated Staging migration tag `v1`.
+- The deployed module bytes were independently read from Cloudflare and their Git blob IDs matched PR #755 source commit `c69f6451a763a9c39d2d782c602b14499b4ae94b`: `src/core.js` = `1705374d055c061eca58509ad3021e2f692005b5`, `src/replay-registry.js` = `e1bb17400a2816144cc1db6d1b3e0005aeb4d721`, and `src/replay-registry-staging.js` = `b4cac30bdd01f3f894ea1be4f830e0bd1ca825d3`. The deployed version metadata identifies its upload source as API, so this byte-level comparison—not a Cloudflare commit annotation—is the source-identity evidence.
+- This Staging deployment is separate from the Production Worker configuration and does not establish secret availability, authenticated POST success, replay/concurrency behavior in the live environment, or Production readiness.
+
+The Security Engine consumer integration exists separately in Draft PR #38. Its CI verifies the consumer and workflow contract, but the live authenticated call remains unverified.
 
 The Security Engine evidence record MUST remain `anti_replay_status=NOT_IMPLEMENTED` until the complete consumer path and production recovery properties are independently verified. Passing local `workerd` tests is not production enforcement.
 

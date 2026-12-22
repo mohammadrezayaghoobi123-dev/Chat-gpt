@@ -645,11 +645,11 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
       sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
       rewindRegistryTerminalAckV21(sql);
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (17, 18, 19)");
       sql.exec("DROP TRIGGER tenant_directory_registry_operation_claim_events_insert_guard");
       sql.exec("DROP TRIGGER tenant_directory_registry_operation_claim_events_no_update");
       sql.exec("ALTER TABLE tenant_directory_registry_operation_claim_events DROP COLUMN provenance_status");
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=16");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (16, 18, 19)");
       instance.ensureSchema();
     });
 
@@ -687,7 +687,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
       sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
       rewindRegistryTerminalAckV21(sql);
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=17");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (17, 18, 19)");
       const guardSql = sql.exec(
         "SELECT sql FROM sqlite_master WHERE type='trigger' " +
         "AND name='tenant_directory_registry_operation_claim_events_insert_guard'",
@@ -706,7 +706,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       sql.exec("ALTER TABLE tenant_directory_registry_operation_claim_events DROP COLUMN provenance_status");
       sql.exec(v15Guard);
       sql.exec(noUpdateSql);
-      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=16");
+      sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (16, 18, 19)");
       sql.exec(
         "CREATE TRIGGER tenant_directory_test_block_v16_marker " +
         "BEFORE INSERT ON tenant_directory_schema_migrations WHEN NEW.version=16 " +
@@ -793,7 +793,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
         accepted.outboxId,
       ).one(),
     }));
-    expect(upgraded.version).toBe(17);
+    expect(upgraded.version).toBe(19);
     expect(upgraded.event).toMatchObject({
       request_digest: prepared.requestDigest,
       claim_principal: "orchestrator-ledger",

@@ -45,7 +45,7 @@ TenantDirectory on the PR #760 branch is currently v17. Before terminalization w
 
 The existing v17 lock table is retained as immutable legacy evidence. New operations use the event table and active projection. Historical Reservation validation uses the acquisition event, not the current active projection, so evidence remains verifiable after a later release.
 
-Migration v19 introduces append-only `tenant_directory_registry_terminal_ack_receipts`, strict insert guards, and the narrowly scoped outbox transition guard. It does not relax the reservation fence for any other update. The ACK method validates the Attestor assertion and then atomically writes the ACK receipt, revision-2 terminal event, and `LEASED -> ACKNOWLEDGED` outbox transition. The Directory active lock remains held.
+Migration v21 introduces append-only `tenant_directory_registry_terminal_ack_receipts`, strict insert guards, and the narrowly scoped outbox transition guard. It does not relax the reservation fence for any other update. The ACK method validates the Attestor assertion and then atomically writes the ACK receipt, revision-2 terminal event, and `LEASED -> ACKNOWLEDGED` outbox transition. The Directory active lock remains held.
 
 Migration v22 introduces the Directory release transition. The release method reads TenantRegistry's authoritative Resolution receipt through a dedicated DO binding, validates all scope and digest links, appends a `RELEASED` lock event, and removes only the active projection row in the same transaction. The historical event and legacy evidence remain.
 

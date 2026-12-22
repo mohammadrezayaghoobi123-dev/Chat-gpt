@@ -37,7 +37,7 @@ Private key material is supplied only as a Cloudflare secret named `REGISTRY_TER
 
 ## 4. Directory lifecycle data model
 
-TenantDirectory schema is currently v17. Migration v18 introduces:
+TenantDirectory on the PR #760 branch is currently v17. Before terminalization work, it must inherit the reservation-key snapshot lineage: v18 adds immutable reservation-time public-key snapshots and v19 hardens the SQLite boundary to accept only public Ed25519 JWKs. These are prerequisite migrations sourced from the validated PR #706 / PR #712 lineage and must not be reimplemented under new version numbers. The terminalization migrations are therefore v20, v21, and v22. Migration v20 introduces:
 - append-only `tenant_directory_registry_operation_scope_lock_events` with monotonically increasing per-scope revision and `ACQUIRED` / `RELEASED` event types;
 - `tenant_directory_registry_active_operation_scope_locks` as the unique active projection;
 - a transactional backfill of existing v17 lock rows into acquisition events and active projections;
@@ -47,7 +47,7 @@ The existing v17 lock table is retained as immutable legacy evidence. New operat
 
 Migration v19 introduces append-only `tenant_directory_registry_terminal_ack_receipts`, strict insert guards, and the narrowly scoped outbox transition guard. It does not relax the reservation fence for any other update. The ACK method validates the Attestor assertion and then atomically writes the ACK receipt, revision-2 terminal event, and `LEASED -> ACKNOWLEDGED` outbox transition. The Directory active lock remains held.
 
-Migration v20 introduces the Directory release transition. The release method reads TenantRegistry's authoritative Resolution receipt through a dedicated DO binding, validates all scope and digest links, appends a `RELEASED` lock event, and removes only the active projection row in the same transaction. The historical event and legacy evidence remain.
+Migration v22 introduces the Directory release transition. The release method reads TenantRegistry's authoritative Resolution receipt through a dedicated DO binding, validates all scope and digest links, appends a `RELEASED` lock event, and removes only the active projection row in the same transaction. The historical event and legacy evidence remain.
 
 ## 5. TenantRegistry behavior
 

@@ -2544,8 +2544,9 @@ export class TenantDirectory extends DurableObject {
         const scopeLock = sql.exec(
           "SELECT tenant_id, environment, operation_type, scheduler_namespace, operation_id, created_at AS accepted_at " +
           "FROM tenant_directory_registry_operation_scope_lock_events " +
-          "WHERE tenant_id=? AND operation_type=? AND scheduler_namespace=? AND operation_id=? AND event_type='ACQUIRED'",
+          "WHERE tenant_id=? AND environment=? AND operation_type=? AND scheduler_namespace=? AND operation_id=? AND event_type='ACQUIRED'",
           verified.tenantId,
+          verified.environment,
           verified.operationType,
           verified.schedulerNamespace,
           verified.operationId,

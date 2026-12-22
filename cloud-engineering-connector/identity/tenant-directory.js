@@ -1333,7 +1333,8 @@ function registryScopeLockLifecycleGuardStatements() {
       "BEFORE INSERT ON tenant_directory_registry_operation_scope_lock_events " +
       "WHEN EXISTS(SELECT 1 FROM tenant_directory_registry_operation_scope_lock_events e " +
       "WHERE e.event_id=NEW.event_id OR (e.tenant_id=NEW.tenant_id AND e.operation_type=NEW.operation_type " +
-      "AND e.scheduler_namespace=NEW.scheduler_namespace AND e.revision=NEW.revision)) " +
+      "AND e.scheduler_namespace=NEW.scheduler_namespace AND e.revision=NEW.revision) " +
+      "OR (e.operation_id=NEW.operation_id AND e.event_type=NEW.event_type)) " +
       "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_SCOPE_LOCK_EVENT_CONFLICT'); END",
     "CREATE TRIGGER tenant_directory_registry_operation_scope_lock_events_insert_guard " +
       "BEFORE INSERT ON tenant_directory_registry_operation_scope_lock_events " +
@@ -1341,6 +1342,8 @@ function registryScopeLockLifecycleGuardStatements() {
       "r.operation_id=NEW.operation_id AND r.tenant_id=NEW.tenant_id AND r.environment=NEW.environment " +
       "AND r.operation_type=NEW.operation_type AND r.scheduler_namespace=NEW.scheduler_namespace) " +
       "OR NEW.revision<>(SELECT COALESCE(MAX(e.revision),0)+1 FROM tenant_directory_registry_operation_scope_lock_events e " +
+      "WHERE e.tenant_id=NEW.tenant_id AND e.operation_type=NEW.operation_type AND e.scheduler_namespace=NEW.scheduler_namespace) " +
+      "OR NEW.created_at<(SELECT COALESCE(MAX(e.created_at),0) FROM tenant_directory_registry_operation_scope_lock_events e " +
       "WHERE e.tenant_id=NEW.tenant_id AND e.operation_type=NEW.operation_type AND e.scheduler_namespace=NEW.scheduler_namespace) " +
       "OR (NEW.event_type='ACQUIRED' AND (NEW.created_at<>(SELECT r.created_at FROM tenant_directory_registry_operations r WHERE r.operation_id=NEW.operation_id) " +
       "OR NEW.resolution_receipt_digest IS NOT NULL OR " +
@@ -1445,6 +1448,9 @@ function registryScopeLockLifecycleIntegrityValid(sql) {
       "WHERE r.operation_id IS NULL OR r.tenant_id<>e.tenant_id OR r.environment<>e.environment " +
       "OR r.operation_type<>e.operation_type OR r.scheduler_namespace<>e.scheduler_namespace " +
       "OR (e.event_type='ACQUIRED' AND r.created_at<>e.created_at) " +
+      "OR EXISTS(SELECT 1 FROM tenant_directory_registry_operation_scope_lock_events prior WHERE " +
+      "prior.tenant_id=e.tenant_id AND prior.operation_type=e.operation_type AND prior.scheduler_namespace=e.scheduler_namespace " +
+      "AND prior.revision<e.revision AND prior.created_at>e.created_at) " +
       "OR (e.event_type='RELEASED' AND NOT EXISTS(SELECT 1 FROM tenant_directory_registry_operation_scope_lock_events a " +
       "WHERE a.operation_id=e.operation_id AND a.event_type='ACQUIRED' AND a.tenant_id=e.tenant_id " +
       "AND a.environment=e.environment AND a.operation_type=e.operation_type AND a.scheduler_namespace=e.scheduler_namespace " +
@@ -1512,6 +1518,17 @@ function applyTenantDirectoryRegistrySchemaMigrationV20(ctx) {
     sql.exec(registryActiveOperationScopeLocksTableSql());
     for (const statement of registryScopeLockLifecycleGuardStatements()) sql.exec(statement);
 
+    const duplicateLegacyScopes = Number(sql.exec(
+      "SELECT COUNT(*) AS count FROM (SELECT tenant_id,operation_type,scheduler_namespace,COUNT(*) AS n " +
+      "FROM tenant_directory_registry_operation_scope_locks GROUP BY tenant_id,operation_type,scheduler_namespace HAVING n>1)",
+    ).one().count);
+    const duplicateLegacyOperations = Number(sql.exec(
+      "SELECT COUNT(*) AS count FROM (SELECT operation_id,COUNT(*) AS n " +
+      "FROM tenant_directory_registry_operation_scope_locks GROUP BY operation_id HAVING n>1)",
+    ).one().count);
+    if (duplicateLegacyScopes !== 0 || duplicateLegacyOperations !== 0) {
+      throw fail("TENANT_DIRECTORY_REGISTRY_SCOPE_LOCK_BACKFILL_INVALID", "Duplicate legacy Registry scope locks cannot be reconciled safely.");
+    }
     const legacyLocks = sql.exec(
       "SELECT tenant_id,environment,operation_type,scheduler_namespace,operation_id,accepted_at " +
       "FROM tenant_directory_registry_operation_scope_locks ORDER BY tenant_id,operation_type,scheduler_namespace",

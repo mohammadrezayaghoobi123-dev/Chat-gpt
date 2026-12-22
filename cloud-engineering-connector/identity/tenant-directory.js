@@ -1424,10 +1424,11 @@ function registryScopeLockLifecycleIntegrityValid(sql) {
       "LEFT JOIN tenant_directory_registry_operations r ON r.operation_id=e.operation_id " +
       "WHERE r.operation_id IS NULL OR r.tenant_id<>e.tenant_id OR r.environment<>e.environment " +
       "OR r.operation_type<>e.operation_type OR r.scheduler_namespace<>e.scheduler_namespace " +
+      "OR (e.event_type='ACQUIRED' AND r.created_at<>e.created_at) " +
       "OR (e.event_type='RELEASED' AND NOT EXISTS(SELECT 1 FROM tenant_directory_registry_operation_scope_lock_events a " +
       "WHERE a.operation_id=e.operation_id AND a.event_type='ACQUIRED' AND a.tenant_id=e.tenant_id " +
       "AND a.environment=e.environment AND a.operation_type=e.operation_type AND a.scheduler_namespace=e.scheduler_namespace " +
-      "AND a.revision=e.revision-1))"
+      "AND a.revision=e.revision-1 AND e.created_at>=a.created_at))"
     ).one().count);
     const invalidSequences = Number(sql.exec(
       "SELECT COUNT(*) AS count FROM (SELECT tenant_id,operation_type,scheduler_namespace," +
@@ -1451,7 +1452,16 @@ function registryScopeLockLifecycleIntegrityValid(sql) {
       "AND e.scheduler_namespace=l.scheduler_namespace AND e.revision=1 AND e.event_type='ACQUIRED' " +
       "WHERE e.event_id IS NULL OR e.created_at<>l.accepted_at"
     ).one().count);
-    return invalidEvents === 0 && invalidSequences === 0 && invalidActive === 0 && invalidLegacy === 0;
+    const missingLatestAcquisitions = Number(sql.exec(
+      "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_scope_lock_events e " +
+      "WHERE e.event_type='ACQUIRED' AND e.revision=(SELECT MAX(x.revision) FROM tenant_directory_registry_operation_scope_lock_events x " +
+      "WHERE x.tenant_id=e.tenant_id AND x.operation_type=e.operation_type AND x.scheduler_namespace=e.scheduler_namespace) " +
+      "AND NOT EXISTS(SELECT 1 FROM tenant_directory_registry_active_operation_scope_locks a WHERE " +
+      "a.tenant_id=e.tenant_id AND a.environment=e.environment AND a.operation_type=e.operation_type " +
+      "AND a.scheduler_namespace=e.scheduler_namespace AND a.operation_id=e.operation_id AND a.revision=e.revision)"
+    ).one().count);
+    return invalidEvents === 0 && invalidSequences === 0 && invalidActive === 0 &&
+      invalidLegacy === 0 && missingLatestAcquisitions === 0;
   } catch {
     return false;
   }

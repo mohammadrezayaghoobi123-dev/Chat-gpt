@@ -76,6 +76,10 @@ npm run check
 
 The browser console keeps the session capability in page memory only. The Durable Object stores only SHA-256 verifiers for the session capability and the authenticated principal credential; it never stores either raw token. It compares the session capability verifier in constant time and deletes both verifiers when the session expires. A capability is a bearer credential: anyone who obtains it can access that session while presenting the same principal credential.
 
+## Replay Registry candidate
+
+The isolated `ReplayRegistry` Durable Object and `/internal/replay-registry/consume` endpoint are feature-branch work only. The caller must verify Sigstore and the exact OIDC workflow identity before consumption. The registry's transport bearer token is not an OIDC verifier. Production secrets, deployment, Security Engine workflow integration, signed receipt recovery, and anti-rollback/recovery validation remain outstanding. Keep `anti_replay_status=NOT_IMPLEMENTED` until those gates are independently proven. See [`docs/replay-registry.md`](docs/replay-registry.md).
+
 ## Security boundaries
 
 - The repository owner/name are fixed in code.

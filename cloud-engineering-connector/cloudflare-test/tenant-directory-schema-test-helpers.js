@@ -1,4 +1,4 @@
-export function rewindRegistryTerminalAckV19(sql) {
+export function rewindRegistryTerminalAckV21(sql) {
   for (const name of [
     "tenant_directory_registry_terminal_ack_receipts_no_update",
     "tenant_directory_registry_terminal_ack_receipts_no_delete",
@@ -10,5 +10,5 @@ export function rewindRegistryTerminalAckV19(sql) {
     sql.exec("DROP TRIGGER IF EXISTS " + name);
   }
   sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_terminal_ack_receipts");
-  sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=19");
+  sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version=21");
 }

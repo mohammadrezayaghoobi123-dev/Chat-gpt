@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { rewindRegistryTerminalAckV21 } from "./tenant-directory-schema-test-helpers.js";
+import { rewindRegistryScopeLifecycleV20, rewindRegistryTerminalAckV21 } from "./tenant-directory-schema-test-helpers.js";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
@@ -896,6 +896,7 @@ describe("persistent Tenant Directory", () => {
       sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_admission_reservations_outbox_fence");
       sql.exec("DROP TABLE IF EXISTS tenant_directory_registry_admission_reservations");
       rewindRegistryTerminalAckV21(sql);
+      rewindRegistryScopeLifecycleV20(sql);
       sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version IN (17, 18, 19)");
       sql.exec("DROP TABLE tenant_directory_registry_operation_claim_events");
       instance.ctx.storage.sql.exec("DROP TRIGGER tenant_directory_registry_operation_outbox_update_guard");

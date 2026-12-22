@@ -78,6 +78,7 @@ case "${1:-}" in
     ;;
   --necessity-report)
     echo validator-necessity >> "$CALL_LOG"
+    echo VALIDATOR_NECESSITY_INVOKED
     exit "${NECESSITY_VALIDATOR_STATUS:-0}"
     ;;
   *)
@@ -247,6 +248,26 @@ esac
                 self.assertNotEqual(result.returncode, 0)
                 self.assertTrue("NECESSITY_DIAGNOSTIC" in result.stderr or "Necessity diagnostic report is missing or empty" in result.stderr)
                 self.assert_temp_workspace_cleaned()
+
+
+    def test_manifest_diagnostic_is_pending_until_validator_has_passed(self):
+        result = self.run_orchestrator()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        pending = result.stdout.index("manifest_verification=PENDING")
+        validator = result.stdout.index("VALIDATOR_NECESSITY_INVOKED")
+        success = result.stdout.index("GITLEAKS_ALLOWLIST_NECESSITY: PASS")
+        self.assertLess(pending, validator)
+        self.assertLess(validator, success)
+        self.assertNotIn("manifest_verification=NOT_RUN", result.stdout)
+        self.assertIn(
+            "GITLEAKS_ALLOWLIST_NECESSITY: PASS — reduced scan exactly matches the independent full-coordinate manifest.",
+            result.stdout,
+        )
+        self.assertNotIn("31-record full-coordinate manifest", result.stdout)
+        self.assertEqual(
+            self.calls(),
+            ["gitleaks-baseline", "validator-baseline", "validator-config", "gitleaks-necessity", "validator-necessity"],
+        )
 
 
 class GitleaksNecessityContractTests(unittest.TestCase):

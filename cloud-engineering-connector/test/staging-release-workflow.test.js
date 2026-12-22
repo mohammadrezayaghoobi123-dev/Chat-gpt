@@ -11,7 +11,7 @@ const worker = readFileSync(new URL("../worker.js", import.meta.url), "utf8");
 const contract = readFileSync(new URL("../staging-release-contract.js", import.meta.url), "utf8");
 
 test("Staging release is manual-only, main-only, and never deploys Production", () => {
-  assert.match(workflow, /^on:\n  workflow_dispatch:/m);
+  assert.match(workflow, /^on:\r?\n  workflow_dispatch:/m);
   assert.doesNotMatch(workflow, /^  pull_request:/m);
   assert.doesNotMatch(workflow, /^  push:/m);
   assert.match(workflow, /github\.ref == 'refs\/heads\/main'/);

@@ -1,12 +1,39 @@
 import { env } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../worker.js";
+import { createCloudflareAccessJwtFixture } from "../test/cloudflare-access-jwt-fixtures.js";
 
 const scope = {
   tenantId: "tenant-gateway-001",
   projectId: "project-gateway-001",
   taskId: "task-gateway-001",
 };
+const accessIssuer = "https://masterbrain-test.cloudflareaccess.com";
+const accessAudience = "registry-evidence-gateway-test-audience";
+const accessServiceTokenClientId = "registry-evidence-gateway-test-client";
+const accessFixture = await createCloudflareAccessJwtFixture({
+  issuer: accessIssuer,
+  audience: accessAudience,
+  clientId: accessServiceTokenClientId,
+  kid: "registry-gateway-test-key",
+});
+const {
+  publicJwk: accessPublicJwk,
+  createToken: createAccessToken,
+  validToken: validAccessToken,
+} = accessFixture;
+beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn(async (input) => {
+    const url = String(input);
+    if (url !== accessIssuer + "/cdn-cgi/access/certs") throw new Error("unexpected outbound URL");
+    return new Response(JSON.stringify({ keys: [accessPublicJwk] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }));
+});
+afterEach(() => vi.unstubAllGlobals());
+
 const proof = {
   admissionId: "admission-gateway-001",
   attemptNumber: 1,
@@ -83,6 +110,9 @@ function makeEnv(overrides = {}) {
     calls,
     env: {
       REGISTRY_EVIDENCE_GATEWAY_HOST: "evidence.example.test",
+      REGISTRY_EVIDENCE_ACCESS_ISSUER: accessIssuer,
+      REGISTRY_EVIDENCE_ACCESS_AUDIENCE: accessAudience,
+      REGISTRY_EVIDENCE_ACCESS_SERVICE_TOKEN_CLIENT_ID: accessServiceTokenClientId,
       ORCHESTRATOR_LEDGER: {
         idFromName(name) {
           calls.push(["ledger-id", name]);
@@ -109,7 +139,7 @@ function makeEnv(overrides = {}) {
 
 function request(body = scope, {
   host = "evidence.example.test",
-  accessAssertion = "verified-by-cloudflare-access",
+  accessAssertion = validAccessToken,
 } = {}) {
   return new Request("https://" + host + "/internal/registry-terminal-evidence", {
     method: "POST",
@@ -157,6 +187,84 @@ describe("Registry Evidence Gateway", () => {
     expect(calls).toHaveLength(0);
   });
 
+  it("rejects a forged non-JWT Access assertion before reading Registry evidence", async () => {
+    const { env, calls } = makeEnv();
+    const response = await worker.fetch(request(scope, { accessAssertion: "not.a.jwt" }), env);
+    expect(response.status).toBe(401);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("rejects a correctly signed Access JWT with the wrong audience", async () => {
+    const { env, calls } = makeEnv();
+    const token = await createAccessToken({ aud: ["different-application-audience"] });
+    const response = await worker.fetch(request(scope, { accessAssertion: token }), env);
+    expect(response.status).toBe(401);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("rejects a correctly signed Access JWT for a different service-token principal", async () => {
+    const { env, calls } = makeEnv();
+    const token = await createAccessToken({ common_name: "attacker-controlled-client-id" });
+    const response = await worker.fetch(request(scope, { accessAssertion: token }), env);
+    expect(response.status).toBe(401);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("rejects a correctly signed Access JWT from an untrusted issuer", async () => {
+    const { env, calls } = makeEnv();
+    const token = await createAccessToken({ iss: "https://attacker.cloudflareaccess.com" });
+    const response = await worker.fetch(request(scope, { accessAssertion: token }), env);
+    expect(response.status).toBe(401);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("rejects an expired Access JWT", async () => {
+    const { env, calls } = makeEnv();
+    const now = Math.floor(Date.now() / 1000);
+    const token = await createAccessToken({ iat: now - 600, nbf: now - 600, exp: now - 120 });
+    const response = await worker.fetch(request(scope, { accessAssertion: token }), env);
+    expect(response.status).toBe(401);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("rejects an Access JWT immediately after its expiration, without accepting clock-skew grace", async () => {
+    const { env, calls } = makeEnv();
+    const now = Math.floor(Date.now() / 1000);
+    const token = await createAccessToken({ iat: now - 300, nbf: now - 300, exp: now - 1 });
+    const response = await worker.fetch(request(scope, { accessAssertion: token }), env);
+    expect(response.status).toBe(401);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("rejects a tampered Access JWT signature", async () => {
+    const { env, calls } = makeEnv();
+    const parts = validAccessToken.split(".");
+    const signature = parts[2];
+    const replacement = signature[0] === "A" ? "B" : "A";
+    parts[2] = replacement + signature.slice(1);
+    const response = await worker.fetch(request(scope, { accessAssertion: parts.join(".") }), env);
+    expect(response.status).toBe(401);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("fails closed when the Access issuer configuration is missing", async () => {
+    const { env, calls } = makeEnv();
+    delete env.REGISTRY_EVIDENCE_ACCESS_ISSUER;
+    const response = await worker.fetch(request(), env);
+    expect(response.status).toBe(503);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("fails closed when the configured Access JWKS endpoint is unavailable", async () => {
+    const { env, calls } = makeEnv();
+    const alternateIssuer = "https://unavailable.cloudflareaccess.com";
+    env.REGISTRY_EVIDENCE_ACCESS_ISSUER = alternateIssuer;
+    const token = await createAccessToken({ iss: alternateIssuer });
+    const response = await worker.fetch(request(scope, { accessAssertion: token }), env);
+    expect(response.status).toBe(503);
+    expect(calls).toHaveLength(0);
+  });
+
   it("rejects workers.dev or other hosts so the Access-protected custom hostname cannot be bypassed", async () => {
     const { env, calls } = makeEnv();
     const response = await worker.fetch(request(scope, { host: "chat-gpt111.workers.dev" }), env);
@@ -179,6 +287,9 @@ describe("Registry Evidence Gateway", () => {
     };
     const response = await worker.fetch(request(realScope), {
       ...env,
+      REGISTRY_EVIDENCE_ACCESS_ISSUER: accessIssuer,
+      REGISTRY_EVIDENCE_ACCESS_AUDIENCE: accessAudience,
+      REGISTRY_EVIDENCE_ACCESS_SERVICE_TOKEN_CLIENT_ID: accessServiceTokenClientId,
       REGISTRY_EVIDENCE_GATEWAY_HOST: "evidence.example.test",
     });
     expect(response.status).toBe(409);
@@ -225,6 +336,9 @@ describe("Registry Evidence Gateway", () => {
     };
     const response = await worker.fetch(request(realScope), {
       ...env,
+      REGISTRY_EVIDENCE_ACCESS_ISSUER: accessIssuer,
+      REGISTRY_EVIDENCE_ACCESS_AUDIENCE: accessAudience,
+      REGISTRY_EVIDENCE_ACCESS_SERVICE_TOKEN_CLIENT_ID: accessServiceTokenClientId,
       ORCHESTRATOR_LEDGER: fakeLedger,
       REGISTRY_EVIDENCE_GATEWAY_HOST: "evidence.example.test",
     });

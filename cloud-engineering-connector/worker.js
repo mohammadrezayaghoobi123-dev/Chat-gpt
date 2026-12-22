@@ -3,6 +3,7 @@ import { createTenantDirectoryAdapters } from "./identity/tenant-directory-adapt
 import { createTenantDirectoryAdminAssertion } from "./identity/tenant-directory-assertion.js";
 import { canonicalJson } from "./orchestrator-protocol.js";
 import { taskAdmissionDigest } from "./orchestrator-admission.js";
+import { verifyCloudflareAccessServiceToken } from "./identity/cloudflare-access-jwt.js";
 const VERSION = "0.1.0";
 const MAX_FILES = 12;
 const MAX_FILE_BYTES = 100_000;
@@ -496,6 +497,13 @@ async function handleRegistryEvidenceGateway(request, env) {
      url.search || url.hash) return json({error:"forbidden"},403);
  const accessAssertion = request.headers.get("cf-access-jwt-assertion") || "";
  if (!accessAssertion || accessAssertion.length > 16_384) return json({error:"unauthorized"},401);
+ const accessVerification = await verifyCloudflareAccessServiceToken(accessAssertion, {
+  issuer: env.REGISTRY_EVIDENCE_ACCESS_ISSUER,
+  audience: env.REGISTRY_EVIDENCE_ACCESS_AUDIENCE,
+  serviceTokenClientId: env.REGISTRY_EVIDENCE_ACCESS_SERVICE_TOKEN_CLIENT_ID,
+ });
+ if (accessVerification === "unavailable") return json({error:"access_authentication_unavailable"},503);
+ if (accessVerification !== "valid") return json({error:"unauthorized"},401);
  if (request.method !== "POST") return json({error:"method_not_allowed"},405,{"allow":"POST"});
  if ((request.headers.get("content-type") || "").split(";",1)[0].trim().toLowerCase() !== "application/json") {
   return json({error:"unsupported_media_type"},415);

@@ -62,7 +62,7 @@ async function registryOperationCounts(stub, tenantId) {
       "(SELECT COUNT(*) FROM tenant_directory_registry_operation_outbox WHERE tenant_id = ?) AS outbox, " +
       "(SELECT COUNT(*) FROM tenant_directory_registry_operation_events WHERE tenant_id = ?) AS events, " +
       "(SELECT COUNT(*) FROM tenant_directory_registry_permit_jtis WHERE tenant_id = ?) AS jtis, " +
-      "(SELECT COUNT(*) FROM tenant_directory_registry_operation_scope_locks WHERE tenant_id = ?) AS locks",
+      "(SELECT COUNT(*) FROM tenant_directory_registry_active_operation_scope_locks WHERE tenant_id = ?) AS locks",
       tenantId,
       tenantId,
       tenantId,
@@ -80,6 +80,57 @@ async function registryOperationCounts(stub, tenantId) {
     };
   });
 }
+
+async function releaseRegistryScopeForTest(stub, { tenantId, operationId, resolutionDigest = "d".repeat(64) }) {
+  return runInDurableObject(stub, instance => {
+    const sql = instance.ctx.storage.sql;
+    const root = sql.exec(
+      "SELECT * FROM tenant_directory_registry_operations WHERE operation_id=? AND tenant_id=?",
+      operationId, tenantId,
+    ).one();
+    const active = sql.exec(
+      "SELECT * FROM tenant_directory_registry_active_operation_scope_locks WHERE tenant_id=? AND operation_type=? AND scheduler_namespace=?",
+      tenantId, root.operation_type, root.scheduler_namespace,
+    ).one();
+    const latest = Number(sql.exec(
+      "SELECT COALESCE(MAX(revision),0) AS revision FROM tenant_directory_registry_operation_scope_lock_events WHERE tenant_id=? AND operation_type=? AND scheduler_namespace=?",
+      tenantId, root.operation_type, root.scheduler_namespace,
+    ).one().revision);
+    const revision = latest + 1;
+    sql.exec(
+      "INSERT INTO tenant_directory_registry_operation_scope_lock_events(" +
+      "event_id,tenant_id,environment,operation_type,scheduler_namespace,operation_id,revision,event_type,resolution_receipt_digest,created_at) " +
+      "VALUES(?,?,?,?,?,?,?,'RELEASED',?,?)",
+      "test-scope-release-" + operationId, tenantId, root.environment, root.operation_type,
+      root.scheduler_namespace, operationId, revision, resolutionDigest, Date.now(),
+    );
+    sql.exec(
+      "DELETE FROM tenant_directory_registry_active_operation_scope_locks WHERE tenant_id=? AND operation_type=? AND scheduler_namespace=? AND operation_id=?",
+      tenantId, root.operation_type, root.scheduler_namespace, operationId,
+    );
+    return { revision, activeOperationId: active.operation_id };
+  });
+}
+
+async function ensureLegacyScopeLockRow(sql, prepared) {
+  const root = sql.exec(
+    "SELECT * FROM tenant_directory_registry_operations WHERE operation_id=? AND tenant_id=?",
+    prepared.operationId, prepared.tenantId,
+  ).one();
+  const existing = sql.exec(
+    "SELECT operation_id FROM tenant_directory_registry_operation_scope_locks WHERE operation_id=?",
+    prepared.operationId,
+  ).toArray()[0];
+  if (!existing) {
+    sql.exec(
+      "INSERT INTO tenant_directory_registry_operation_scope_locks(" +
+      "tenant_id,environment,operation_type,scheduler_namespace,operation_id,accepted_at) VALUES(?,?,?,?,?,?)",
+      prepared.tenantId, root.environment, root.operation_type, root.scheduler_namespace,
+      prepared.operationId, Number(root.created_at),
+    );
+  }
+}
+
 
 describe("TenantDirectory Registry operation acceptance", () => {
   it("atomically persists the operation root, permit attempt, ready outbox, and acceptance event", async () => {
@@ -134,6 +185,18 @@ describe("TenantDirectory Registry operation acceptance", () => {
         "FROM tenant_directory_registry_operation_events WHERE operation_id = ?",
         prepared.operationId,
       ).toArray()[0],
+      scopeEvents: instance.ctx.storage.sql.exec(
+        "SELECT operation_id, revision, event_type, resolution_receipt_digest FROM tenant_directory_registry_operation_scope_lock_events WHERE operation_id=? ORDER BY revision",
+        prepared.operationId,
+      ).toArray(),
+      activeScope: instance.ctx.storage.sql.exec(
+        "SELECT operation_id, tenant_id, environment, operation_type, scheduler_namespace, revision FROM tenant_directory_registry_active_operation_scope_locks WHERE operation_id=?",
+        prepared.operationId,
+      ).toArray()[0],
+      legacyScope: instance.ctx.storage.sql.exec(
+        "SELECT operation_id FROM tenant_directory_registry_operation_scope_locks WHERE operation_id=?",
+        prepared.operationId,
+      ).toArray(),
     }));
     expect(durableRows.root).toMatchObject({
       operation_id: prepared.operationId,
@@ -172,6 +235,21 @@ describe("TenantDirectory Registry operation acceptance", () => {
       to_state: "ACCEPTED",
       request_digest: prepared.requestDigest,
     });
+    expect(durableRows.scopeEvents).toEqual([{
+      operation_id: prepared.operationId,
+      revision: 1,
+      event_type: "ACQUIRED",
+      resolution_receipt_digest: null,
+    }]);
+    expect(durableRows.activeScope).toMatchObject({
+      operation_id: prepared.operationId,
+      tenant_id: tenantId,
+      environment: "staging",
+      operation_type: "execution_start",
+      scheduler_namespace: "scheduler-default",
+      revision: 1,
+    });
+    expect(durableRows.legacyScope).toEqual([]);
   });
 
   it("exposes a tenant-bound, integrity-checked acceptance receipt without treating it as terminal", async () => {
@@ -294,6 +372,142 @@ describe("TenantDirectory Registry operation acceptance", () => {
       code: "TENANT_DIRECTORY_REGISTRY_PERMIT_REPLAY_CONFLICT",
     });
     expect(await registryOperationCounts(stub, tenantId)).toEqual(ONE_REGISTRY_OPERATION);
+  });
+
+  it("releases and reacquires a scope with monotonic append-only event revisions", async () => {
+    const tenantId = "tenant-registry-scope-reacquire";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const first = await makeRegistryPermit({ keyPair, tenantId });
+    await stub.acceptRegistryOperation({ permit: first.permit, operationPayload: first.operationPayload });
+
+    const released = await releaseRegistryScopeForTest(stub, { tenantId, operationId: first.operationId });
+    expect(released.revision).toBe(2);
+
+    const second = await makeRegistryPermit({
+      keyPair, tenantId, scheduledWindow: "window-002",
+      permitId: "trp-permit-window-002", permitJti: "trp-jti-window-002",
+    });
+    expect(second.operationId).not.toBe(first.operationId);
+    await expect(stub.acceptRegistryOperation({
+      permit: second.permit, operationPayload: second.operationPayload,
+    })).resolves.toMatchObject({ accepted: true, operationId: second.operationId });
+
+    const state = await runInDurableObject(stub, instance => ({
+      events: instance.ctx.storage.sql.exec(
+        "SELECT operation_id, revision, event_type FROM tenant_directory_registry_operation_scope_lock_events " +
+        "WHERE tenant_id=? AND operation_type='execution_start' AND scheduler_namespace='scheduler-default' ORDER BY revision",
+        tenantId,
+      ).toArray(),
+      active: instance.ctx.storage.sql.exec(
+        "SELECT operation_id, revision FROM tenant_directory_registry_active_operation_scope_locks WHERE tenant_id=?",
+        tenantId,
+      ).toArray(),
+      legacy: instance.ctx.storage.sql.exec(
+        "SELECT operation_id FROM tenant_directory_registry_operation_scope_locks WHERE tenant_id=?",
+        tenantId,
+      ).toArray(),
+    }));
+    expect(state.events).toEqual([
+      { operation_id: first.operationId, revision: 1, event_type: "ACQUIRED" },
+      { operation_id: first.operationId, revision: 2, event_type: "RELEASED" },
+      { operation_id: second.operationId, revision: 3, event_type: "ACQUIRED" },
+    ]);
+    expect(state.active).toEqual([{ operation_id: second.operationId, revision: 3 }]);
+    expect(state.legacy).toEqual([]);
+  });
+
+  it("atomically backfills v19 legacy locks and rolls back all v20 DDL when marker insertion fails", async () => {
+    const tenantId = "tenant-registry-scope-v20-marker-rollback";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    await stub.acceptRegistryOperation({ permit: prepared.permit, operationPayload: prepared.operationPayload });
+
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      rewindRegistryTerminalAckV21(sql);
+      rewindRegistryScopeLifecycleV20(sql);
+      ensureLegacyScopeLockRow(sql, prepared);
+      sql.exec(
+        "CREATE TRIGGER tenant_directory_test_block_v20_marker " +
+        "BEFORE INSERT ON tenant_directory_schema_migrations WHEN NEW.version=20 " +
+        "BEGIN SELECT RAISE(ABORT, 'TEST_FORCE_V20_MARKER_ROLLBACK'); END",
+      );
+    });
+    await expect(runInDurableObject(stub, instance => instance.ensureSchema()))
+      .rejects.toThrow("TEST_FORCE_V20_MARKER_ROLLBACK");
+
+    const rolledBack = await runInDurableObject(stub, instance => ({
+      version: Number(instance.ctx.storage.sql.exec(
+        "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations",
+      ).one().version),
+      eventsTable: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_operation_scope_lock_events'",
+      ).one().count),
+      activeTable: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_active_operation_scope_locks'",
+      ).one().count),
+      legacy: instance.ctx.storage.sql.exec(
+        "SELECT operation_id FROM tenant_directory_registry_operation_scope_locks WHERE operation_id=?",
+        prepared.operationId,
+      ).toArray(),
+    }));
+    expect(rolledBack).toEqual({
+      version: 19, eventsTable: 0, activeTable: 0,
+      legacy: [{ operation_id: prepared.operationId }],
+    });
+
+    await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec("DROP TRIGGER tenant_directory_test_block_v20_marker");
+      instance.ensureSchema();
+    });
+    const upgraded = await runInDurableObject(stub, instance => ({
+      ping: instance.ping(),
+      events: instance.ctx.storage.sql.exec(
+        "SELECT operation_id, revision, event_type FROM tenant_directory_registry_operation_scope_lock_events WHERE operation_id=?",
+        prepared.operationId,
+      ).toArray(),
+      active: instance.ctx.storage.sql.exec(
+        "SELECT operation_id, revision FROM tenant_directory_registry_active_operation_scope_locks WHERE operation_id=?",
+        prepared.operationId,
+      ).toArray(),
+    }));
+    expect(upgraded.ping).toMatchObject({ ok: true, schemaVersion: 20, registryScopeLockLifecycleIntegrity: true });
+    expect(upgraded.events).toEqual([{ operation_id: prepared.operationId, revision: 1, event_type: "ACQUIRED" }]);
+    expect(upgraded.active).toEqual([{ operation_id: prepared.operationId, revision: 1 }]);
+  });
+
+  it("fails closed when a legacy scope lock no longer matches its immutable operation root", async () => {
+    const tenantId = "tenant-registry-scope-v20-orphan";
+    const { stub, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({ keyPair, tenantId });
+    await stub.acceptRegistryOperation({ permit: prepared.permit, operationPayload: prepared.operationPayload });
+    await runInDurableObject(stub, instance => {
+      const sql = instance.ctx.storage.sql;
+      rewindRegistryTerminalAckV21(sql);
+      rewindRegistryScopeLifecycleV20(sql);
+      ensureLegacyScopeLockRow(sql, prepared);
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_scope_locks_no_update");
+      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_scope_locks_insert_guard");
+      sql.exec(
+        "UPDATE tenant_directory_registry_operation_scope_locks SET operation_type='wrong_scope' WHERE operation_id=?",
+        prepared.operationId,
+      );
+    });
+    await expect(runInDurableObject(stub, instance => instance.ensureSchema()))
+      .rejects.toThrow("TENANT_DIRECTORY_REGISTRY_SCOPE_LOCK_BACKFILL_INVALID");
+    const state = await runInDurableObject(stub, instance => ({
+      version: Number(instance.ctx.storage.sql.exec(
+        "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations",
+      ).one().version),
+      eventTable: Number(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_operation_scope_lock_events'",
+      ).one().count),
+      legacy: instance.ctx.storage.sql.exec(
+        "SELECT operation_type FROM tenant_directory_registry_operation_scope_locks WHERE operation_id=?",
+        prepared.operationId,
+      ).toArray(),
+    }));
+    expect(state).toEqual({ version: 19, eventTable: 0, legacy: [{ operation_type: "wrong_scope" }] });
   });
 
   it("blocks a later scheduled window while the prior tenant operation scope is unresolved", async () => {

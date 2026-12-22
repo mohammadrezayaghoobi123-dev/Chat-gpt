@@ -55,8 +55,9 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Synthetic platform scheduler idempotency test line 118 (da274eb8)": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 118),
     "Synthetic platform scheduler idempotency test line 160 (da274eb8)": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 160),
     "Synthetic platform scheduler idempotency test line 181 (da274eb8)": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
+    "Historical Worker OAuth commit reference line 155 (84fb168a).": ("1614dc26851bcf39385309d4883f990a44d75fcd", "docs/security/2026-12-18-worker-access-oidc-integration-execution-ledger.md", 155),
 }
-EXPECTED_ALLOWLIST_COUNT = 48
+EXPECTED_ALLOWLIST_COUNT = 49
 TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"
 
 

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { compareCanonicalStrings } from "../orchestrator-protocol.js";
 import {
   createRegistryTerminalAttestation,
   verifyRegistryTerminalAttestation,
@@ -196,3 +197,12 @@ test("allows a reserved issuance to be signed after a worker retry while it rema
   assert.equal(verified.exp, now + 780);
 });
 
+
+
+test("compareCanonicalStrings preserves ECMAScript UTF-16 code-unit ordering", () => {
+  const values = ["é", "Z", "a", "😀", "\uE000", "\u{10000}"];
+  assert.deepEqual(
+    [...values].sort(compareCanonicalStrings),
+    [...values].sort(),
+  );
+});

@@ -328,4 +328,39 @@ describe("RegistryTerminalAttestationRegistry", () => {
       );
     })).rejects.toThrow();
   });
+
+  it("detects a dropped safety trigger even when an attacker recreates its name with a no-op body", async () => {
+    const stub = getStub("op-" + "2".repeat(64));
+    const scopedOperationId = "op-" + "2".repeat(64);
+    await stub.reserveIssuance({
+      operationId: scopedOperationId,
+      evidenceDigest,
+      nowMs: Date.now(),
+      ttlSeconds: 900,
+    });
+    const integrity = await runInDurableObject(stub, instance => {
+      instance.ctx.storage.sql.exec("DROP TRIGGER registry_terminal_attestor_issuance_no_delete");
+      instance.ctx.storage.sql.exec(
+        "CREATE TRIGGER registry_terminal_attestor_issuance_no_delete " +
+        "BEFORE DELETE ON registry_terminal_attestor_issuance BEGIN SELECT 1; END",
+      );
+      const integrity = instance.inspectIntegritySync();
+      let rejectionCode = null;
+      try {
+        instance.reserveIssuance({
+          operationId: "op-" + "3".repeat(64),
+          evidenceDigest,
+          nowMs: Date.now() + 1,
+          ttlSeconds: 900,
+        });
+      } catch (error) {
+        rejectionCode = error?.code ?? null;
+      }
+      return { integrity, rejectionCode };
+    });
+    expect(integrity.integrity.ready).toBe(false);
+    expect(integrity.integrity.invalidTriggers).toContain("registry_terminal_attestor_issuance_no_delete");
+    expect(integrity.rejectionCode).toBe("REGISTRY_TERMINAL_ATTESTOR_SCHEMA_CORRUPT");
+  });
+
 });

@@ -172,7 +172,7 @@
   - second operation cannot acquire an already active scope.
   - after a valid release event, the same scope can be acquired by a different operation.
   - historical reservation remains valid after release and after a later operation acquires the same scope.
-  - migration marker/DDL failure rolls back all v18 DDL and data backfill.
+  - migration marker/DDL failure rolls back all v20 DDL and data backfill.
   - malformed or duplicate historical locks stop migration without silently unlocking.
 
 - [ ] **Step 2: Verify RED**

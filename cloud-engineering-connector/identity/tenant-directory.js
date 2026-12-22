@@ -1520,11 +1520,11 @@ function applyTenantDirectoryRegistrySchemaMigrationV20(ctx) {
 
     const duplicateLegacyScopes = Number(sql.exec(
       "SELECT COUNT(*) AS count FROM (SELECT tenant_id,operation_type,scheduler_namespace,COUNT(*) AS n " +
-      "FROM tenant_directory_registry_operation_scope_locks GROUP BY tenant_id,operation_type,scheduler_namespace HAVING n>1)",
+      "FROM tenant_directory_registry_operation_scope_locks GROUP BY tenant_id,operation_type,scheduler_namespace HAVING COUNT(*)>1)",
     ).one().count);
     const duplicateLegacyOperations = Number(sql.exec(
       "SELECT COUNT(*) AS count FROM (SELECT operation_id,COUNT(*) AS n " +
-      "FROM tenant_directory_registry_operation_scope_locks GROUP BY operation_id HAVING n>1)",
+      "FROM tenant_directory_registry_operation_scope_locks GROUP BY operation_id HAVING COUNT(*)>1)",
     ).one().count);
     if (duplicateLegacyScopes !== 0 || duplicateLegacyOperations !== 0) {
       throw fail("TENANT_DIRECTORY_REGISTRY_SCOPE_LOCK_BACKFILL_INVALID", "Duplicate legacy Registry scope locks cannot be reconciled safely.");

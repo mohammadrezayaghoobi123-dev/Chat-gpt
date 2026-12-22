@@ -1339,10 +1339,11 @@ function registryScopeLockLifecycleGuardStatements() {
       "BEFORE INSERT ON tenant_directory_registry_operation_scope_lock_events " +
       "WHEN NOT EXISTS(SELECT 1 FROM tenant_directory_registry_operations r WHERE " +
       "r.operation_id=NEW.operation_id AND r.tenant_id=NEW.tenant_id AND r.environment=NEW.environment " +
-      "AND r.operation_type=NEW.operation_type AND r.scheduler_namespace=NEW.scheduler_namespace AND r.created_at=NEW.created_at) " +
+      "AND r.operation_type=NEW.operation_type AND r.scheduler_namespace=NEW.scheduler_namespace) " +
       "OR NEW.revision<>(SELECT COALESCE(MAX(e.revision),0)+1 FROM tenant_directory_registry_operation_scope_lock_events e " +
       "WHERE e.tenant_id=NEW.tenant_id AND e.operation_type=NEW.operation_type AND e.scheduler_namespace=NEW.scheduler_namespace) " +
-      "OR (NEW.event_type='ACQUIRED' AND (NEW.resolution_receipt_digest IS NOT NULL OR " +
+      "OR (NEW.event_type='ACQUIRED' AND (NEW.created_at<>(SELECT r.created_at FROM tenant_directory_registry_operations r WHERE r.operation_id=NEW.operation_id) " +
+      "OR NEW.resolution_receipt_digest IS NOT NULL OR " +
       "EXISTS(SELECT 1 FROM tenant_directory_registry_active_operation_scope_locks a WHERE " +
       "a.tenant_id=NEW.tenant_id AND a.operation_type=NEW.operation_type AND a.scheduler_namespace=NEW.scheduler_namespace) OR " +
       "EXISTS(SELECT 1 FROM tenant_directory_registry_operation_scope_lock_events e WHERE e.operation_id=NEW.operation_id AND e.event_type='ACQUIRED'))) " +

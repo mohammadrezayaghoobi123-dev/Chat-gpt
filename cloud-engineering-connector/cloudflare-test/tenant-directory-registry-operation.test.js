@@ -112,7 +112,7 @@ async function releaseRegistryScopeForTest(stub, { tenantId, operationId, resolu
   });
 }
 
-async function ensureLegacyScopeLockRow(sql, prepared) {
+function ensureLegacyScopeLockRow(sql, prepared) {
   const root = sql.exec(
     "SELECT * FROM tenant_directory_registry_operations WHERE operation_id=? AND tenant_id=?",
     prepared.operationId, prepared.tenantId,
@@ -486,12 +486,15 @@ describe("TenantDirectory Registry operation acceptance", () => {
       rewindRegistryTerminalAckV21(sql);
       rewindRegistryScopeLifecycleV20(sql);
       ensureLegacyScopeLockRow(sql, prepared);
-      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_scope_locks_no_update");
-      sql.exec("DROP TRIGGER IF EXISTS tenant_directory_registry_operation_scope_locks_insert_guard");
+      const noUpdateGuard = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='tenant_directory_registry_operation_scope_locks_no_update'",
+      ).one().sql;
+      sql.exec("DROP TRIGGER tenant_directory_registry_operation_scope_locks_no_update");
       sql.exec(
         "UPDATE tenant_directory_registry_operation_scope_locks SET operation_type='wrong_scope' WHERE operation_id=?",
         prepared.operationId,
       );
+      sql.exec(noUpdateGuard);
     });
     await expect(runInDurableObject(stub, instance => instance.ensureSchema()))
       .rejects.toThrow("TENANT_DIRECTORY_REGISTRY_SCOPE_LOCK_BACKFILL_INVALID");

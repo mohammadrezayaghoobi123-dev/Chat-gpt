@@ -519,6 +519,8 @@ const TENANT_DIRECTORY_REGISTRY_TABLES = Object.freeze([
   "tenant_directory_registry_operation_events",
   "tenant_directory_registry_permit_jtis",
   "tenant_directory_registry_operation_scope_locks",
+  "tenant_directory_registry_operation_scope_lock_events",
+  "tenant_directory_registry_active_operation_scope_locks",
   "tenant_directory_registry_operation_claim_events",
   "tenant_directory_registry_claim_migration_quarantine",
   "tenant_directory_registry_admission_reservations",
@@ -544,6 +546,14 @@ const TENANT_DIRECTORY_REGISTRY_TRIGGERS = Object.freeze([
   "tenant_directory_registry_operation_scope_locks_no_delete",
   "tenant_directory_registry_operation_scope_locks_no_replace",
   "tenant_directory_registry_operation_scope_locks_insert_guard",
+  "tenant_directory_registry_operation_scope_lock_events_no_update",
+  "tenant_directory_registry_operation_scope_lock_events_no_delete",
+  "tenant_directory_registry_operation_scope_lock_events_no_replace",
+  "tenant_directory_registry_operation_scope_lock_events_insert_guard",
+  "tenant_directory_registry_active_operation_scope_locks_no_update",
+  "tenant_directory_registry_active_operation_scope_locks_no_replace",
+  "tenant_directory_registry_active_operation_scope_locks_insert_guard",
+  "tenant_directory_registry_active_operation_scope_locks_delete_guard",
   "tenant_directory_registry_operation_claim_events_no_update",
   "tenant_directory_registry_operation_claim_events_no_delete",
   "tenant_directory_registry_operation_claim_events_no_replace",
@@ -1289,6 +1299,244 @@ function applyTenantDirectoryRegistrySchemaMigrationV19(ctx) {
   });
 }
 
+
+function registryOperationScopeLockEventsTableSql() {
+  return "CREATE TABLE tenant_directory_registry_operation_scope_lock_events (" +
+    "event_id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, environment TEXT NOT NULL CHECK(environment IN ('staging','production')), " +
+    "operation_type TEXT NOT NULL, scheduler_namespace TEXT NOT NULL, operation_id TEXT NOT NULL, " +
+    "revision INTEGER NOT NULL CHECK(revision>0), event_type TEXT NOT NULL CHECK(event_type IN ('ACQUIRED','RELEASED')), " +
+    "resolution_receipt_digest TEXT, created_at INTEGER NOT NULL CHECK(created_at>0), " +
+    "CHECK((event_type='ACQUIRED' AND resolution_receipt_digest IS NULL) OR " +
+    "(event_type='RELEASED' AND resolution_receipt_digest IS NOT NULL AND length(resolution_receipt_digest)=64 AND resolution_receipt_digest NOT GLOB '*[^0-9a-f]*')), " +
+    "UNIQUE(tenant_id, operation_type, scheduler_namespace, revision), UNIQUE(operation_id, event_type), " +
+    "FOREIGN KEY(operation_id) REFERENCES tenant_directory_registry_operations(operation_id))";
+}
+
+function registryActiveOperationScopeLocksTableSql() {
+  return "CREATE TABLE tenant_directory_registry_active_operation_scope_locks (" +
+    "tenant_id TEXT NOT NULL, environment TEXT NOT NULL CHECK(environment IN ('staging','production')), " +
+    "operation_type TEXT NOT NULL, scheduler_namespace TEXT NOT NULL, operation_id TEXT NOT NULL UNIQUE, " +
+    "revision INTEGER NOT NULL CHECK(revision>0), acquired_at INTEGER NOT NULL CHECK(acquired_at>0), " +
+    "PRIMARY KEY(tenant_id, operation_type, scheduler_namespace), " +
+    "FOREIGN KEY(operation_id) REFERENCES tenant_directory_registry_operations(operation_id))";
+}
+
+function registryScopeLockLifecycleGuardStatements() {
+  return [
+    "CREATE TRIGGER tenant_directory_registry_operation_scope_lock_events_no_update " +
+      "BEFORE UPDATE ON tenant_directory_registry_operation_scope_lock_events " +
+      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_SCOPE_LOCK_EVENT_APPEND_ONLY'); END",
+    "CREATE TRIGGER tenant_directory_registry_operation_scope_lock_events_no_delete " +
+      "BEFORE DELETE ON tenant_directory_registry_operation_scope_lock_events " +
+      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_SCOPE_LOCK_EVENT_APPEND_ONLY'); END",
+    "CREATE TRIGGER tenant_directory_registry_operation_scope_lock_events_no_replace " +
+      "BEFORE INSERT ON tenant_directory_registry_operation_scope_lock_events " +
+      "WHEN EXISTS(SELECT 1 FROM tenant_directory_registry_operation_scope_lock_events e " +
+      "WHERE e.event_id=NEW.event_id OR (e.tenant_id=NEW.tenant_id AND e.operation_type=NEW.operation_type " +
+      "AND e.scheduler_namespace=NEW.scheduler_namespace AND e.revision=NEW.revision)) " +
+      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_SCOPE_LOCK_EVENT_CONFLICT'); END",
+    "CREATE TRIGGER tenant_directory_registry_operation_scope_lock_events_insert_guard " +
+      "BEFORE INSERT ON tenant_directory_registry_operation_scope_lock_events " +
+      "WHEN NOT EXISTS(SELECT 1 FROM tenant_directory_registry_operations r WHERE " +
+      "r.operation_id=NEW.operation_id AND r.tenant_id=NEW.tenant_id AND r.environment=NEW.environment " +
+      "AND r.operation_type=NEW.operation_type AND r.scheduler_namespace=NEW.scheduler_namespace AND r.created_at=NEW.created_at) " +
+      "OR NEW.revision<>(SELECT COALESCE(MAX(e.revision),0)+1 FROM tenant_directory_registry_operation_scope_lock_events e " +
+      "WHERE e.tenant_id=NEW.tenant_id AND e.operation_type=NEW.operation_type AND e.scheduler_namespace=NEW.scheduler_namespace) " +
+      "OR (NEW.event_type='ACQUIRED' AND (NEW.resolution_receipt_digest IS NOT NULL OR " +
+      "EXISTS(SELECT 1 FROM tenant_directory_registry_active_operation_scope_locks a WHERE " +
+      "a.tenant_id=NEW.tenant_id AND a.operation_type=NEW.operation_type AND a.scheduler_namespace=NEW.scheduler_namespace) OR " +
+      "EXISTS(SELECT 1 FROM tenant_directory_registry_operation_scope_lock_events e WHERE e.operation_id=NEW.operation_id AND e.event_type='ACQUIRED'))) " +
+      "OR (NEW.event_type='RELEASED' AND (NEW.resolution_receipt_digest IS NULL OR length(NEW.resolution_receipt_digest)<>64 OR " +
+      "NEW.resolution_receipt_digest GLOB '*[^0-9a-f]*' OR NOT EXISTS(" +
+      "SELECT 1 FROM tenant_directory_registry_active_operation_scope_locks a WHERE a.tenant_id=NEW.tenant_id " +
+      "AND a.operation_type=NEW.operation_type AND a.scheduler_namespace=NEW.scheduler_namespace " +
+      "AND a.operation_id=NEW.operation_id AND a.environment=NEW.environment AND a.revision=NEW.revision-1 " +
+      "AND NEW.created_at>=a.acquired_at) OR NOT EXISTS(" +
+      "SELECT 1 FROM tenant_directory_registry_operation_scope_lock_events e WHERE e.operation_id=NEW.operation_id " +
+      "AND e.event_type='ACQUIRED' AND e.tenant_id=NEW.tenant_id AND e.operation_type=NEW.operation_type " +
+      "AND e.scheduler_namespace=NEW.scheduler_namespace AND e.environment=NEW.environment AND e.revision<NEW.revision))) " +
+      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_SCOPE_LOCK_EVENT_INVALID'); END",
+    "CREATE TRIGGER tenant_directory_registry_active_operation_scope_locks_no_update " +
+      "BEFORE UPDATE ON tenant_directory_registry_active_operation_scope_locks " +
+      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_ACTIVE_SCOPE_LOCK_IMMUTABLE'); END",
+    "CREATE TRIGGER tenant_directory_registry_active_operation_scope_locks_no_replace " +
+      "BEFORE INSERT ON tenant_directory_registry_active_operation_scope_locks " +
+      "WHEN EXISTS(SELECT 1 FROM tenant_directory_registry_active_operation_scope_locks a WHERE " +
+      "a.tenant_id=NEW.tenant_id AND a.operation_type=NEW.operation_type AND a.scheduler_namespace=NEW.scheduler_namespace) " +
+      "OR EXISTS(SELECT 1 FROM tenant_directory_registry_active_operation_scope_locks a WHERE a.operation_id=NEW.operation_id) " +
+      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_ACTIVE_SCOPE_LOCK_CONFLICT'); END",
+    "CREATE TRIGGER tenant_directory_registry_active_operation_scope_locks_insert_guard " +
+      "BEFORE INSERT ON tenant_directory_registry_active_operation_scope_locks " +
+      "WHEN NOT EXISTS(SELECT 1 FROM tenant_directory_registry_operation_scope_lock_events e " +
+      "JOIN tenant_directory_registry_operations r ON r.operation_id=e.operation_id " +
+      "WHERE e.operation_id=NEW.operation_id AND e.tenant_id=NEW.tenant_id AND e.environment=NEW.environment " +
+      "AND e.operation_type=NEW.operation_type AND e.scheduler_namespace=NEW.scheduler_namespace " +
+      "AND e.revision=NEW.revision AND e.event_type='ACQUIRED' AND e.created_at=NEW.acquired_at " +
+      "AND r.tenant_id=NEW.tenant_id AND r.environment=NEW.environment AND r.operation_type=NEW.operation_type " +
+      "AND r.scheduler_namespace=NEW.scheduler_namespace) " +
+      "OR NEW.revision<>(SELECT MAX(e.revision) FROM tenant_directory_registry_operation_scope_lock_events e " +
+      "WHERE e.tenant_id=NEW.tenant_id AND e.operation_type=NEW.operation_type AND e.scheduler_namespace=NEW.scheduler_namespace) " +
+      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_ACTIVE_SCOPE_LOCK_EVENT_REQUIRED'); END",
+    "CREATE TRIGGER tenant_directory_registry_active_operation_scope_locks_delete_guard " +
+      "BEFORE DELETE ON tenant_directory_registry_active_operation_scope_locks " +
+      "WHEN NOT EXISTS(SELECT 1 FROM tenant_directory_registry_operation_scope_lock_events e " +
+      "WHERE e.operation_id=OLD.operation_id AND e.tenant_id=OLD.tenant_id AND e.environment=OLD.environment " +
+      "AND e.operation_type=OLD.operation_type AND e.scheduler_namespace=OLD.scheduler_namespace " +
+      "AND e.revision=OLD.revision+1 AND e.event_type='RELEASED' AND e.resolution_receipt_digest IS NOT NULL) " +
+      "BEGIN SELECT RAISE(ABORT, 'TENANT_DIRECTORY_ACTIVE_SCOPE_LOCK_RELEASE_EVENT_REQUIRED'); END",
+  ];
+}
+
+function registryScopeLockLifecycleIntegrityValid(sql) {
+  try {
+    const requiredEventColumns = [
+      "event_id", "tenant_id", "environment", "operation_type", "scheduler_namespace",
+      "operation_id", "revision", "event_type", "resolution_receipt_digest", "created_at",
+    ];
+    const requiredActiveColumns = [
+      "tenant_id", "environment", "operation_type", "scheduler_namespace",
+      "operation_id", "revision", "acquired_at",
+    ];
+    const eventColumns = sql.exec(
+      "PRAGMA table_info(tenant_directory_registry_operation_scope_lock_events)",
+    ).toArray().map(row => row.name);
+    const activeColumns = sql.exec(
+      "PRAGMA table_info(tenant_directory_registry_active_operation_scope_locks)",
+    ).toArray().map(row => row.name);
+    if (!requiredEventColumns.every(name => eventColumns.includes(name)) ||
+        !requiredActiveColumns.every(name => activeColumns.includes(name))) return false;
+    const triggerNames = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'tenant_directory_registry_operation_scope_lock_events_no_update'," +
+      "'tenant_directory_registry_operation_scope_lock_events_no_delete'," +
+      "'tenant_directory_registry_operation_scope_lock_events_no_replace'," +
+      "'tenant_directory_registry_operation_scope_lock_events_insert_guard'," +
+      "'tenant_directory_registry_active_operation_scope_locks_no_update'," +
+      "'tenant_directory_registry_active_operation_scope_locks_no_replace'," +
+      "'tenant_directory_registry_active_operation_scope_locks_insert_guard'," +
+      "'tenant_directory_registry_active_operation_scope_locks_delete_guard')",
+    ).toArray();
+    if (triggerNames.length !== 8) return false;
+
+    const invalidEvents = Number(sql.exec(
+      "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_scope_lock_events e " +
+      "LEFT JOIN tenant_directory_registry_operations r ON r.operation_id=e.operation_id " +
+      "WHERE r.operation_id IS NULL OR r.tenant_id<>e.tenant_id OR r.environment<>e.environment " +
+      "OR r.operation_type<>e.operation_type OR r.scheduler_namespace<>e.scheduler_namespace " +
+      "OR (e.event_type='RELEASED' AND NOT EXISTS(SELECT 1 FROM tenant_directory_registry_operation_scope_lock_events a " +
+      "WHERE a.operation_id=e.operation_id AND a.event_type='ACQUIRED' AND a.tenant_id=e.tenant_id " +
+      "AND a.environment=e.environment AND a.operation_type=e.operation_type AND a.scheduler_namespace=e.scheduler_namespace " +
+      "AND a.revision=e.revision-1))"
+    ).one().count);
+    const invalidSequences = Number(sql.exec(
+      "SELECT COUNT(*) AS count FROM (SELECT tenant_id,operation_type,scheduler_namespace," +
+      "MIN(revision) AS min_revision,MAX(revision) AS max_revision,COUNT(*) AS event_count " +
+      "FROM tenant_directory_registry_operation_scope_lock_events GROUP BY tenant_id,operation_type,scheduler_namespace " +
+      "HAVING min_revision<>1 OR max_revision<>event_count)"
+    ).one().count);
+    const invalidActive = Number(sql.exec(
+      "SELECT COUNT(*) AS count FROM tenant_directory_registry_active_operation_scope_locks a " +
+      "LEFT JOIN tenant_directory_registry_operation_scope_lock_events e ON e.operation_id=a.operation_id " +
+      "AND e.tenant_id=a.tenant_id AND e.environment=a.environment AND e.operation_type=a.operation_type " +
+      "AND e.scheduler_namespace=a.scheduler_namespace AND e.revision=a.revision AND e.event_type='ACQUIRED' " +
+      "WHERE e.event_id IS NULL OR e.created_at<>a.acquired_at OR a.revision<>(SELECT MAX(x.revision) " +
+      "FROM tenant_directory_registry_operation_scope_lock_events x WHERE x.tenant_id=a.tenant_id " +
+      "AND x.operation_type=a.operation_type AND x.scheduler_namespace=a.scheduler_namespace)"
+    ).one().count);
+    const invalidLegacy = Number(sql.exec(
+      "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_scope_locks l " +
+      "LEFT JOIN tenant_directory_registry_operation_scope_lock_events e ON e.operation_id=l.operation_id " +
+      "AND e.tenant_id=l.tenant_id AND e.environment=l.environment AND e.operation_type=l.operation_type " +
+      "AND e.scheduler_namespace=l.scheduler_namespace AND e.revision=1 AND e.event_type='ACQUIRED' " +
+      "WHERE e.event_id IS NULL OR e.created_at<>l.accepted_at"
+    ).one().count);
+    return invalidEvents === 0 && invalidSequences === 0 && invalidActive === 0 && invalidLegacy === 0;
+  } catch {
+    return false;
+  }
+}
+
+function applyTenantDirectoryRegistrySchemaMigrationV20(ctx) {
+  const sql = ctx.storage.sql;
+  const currentVersion = Number(sql.exec(
+    "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations",
+  ).one().version ?? 0);
+  if (currentVersion >= 20) return;
+  if (currentVersion !== 19) {
+    throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Tenant Directory scope-lock lifecycle requires schema v19.");
+  }
+
+  ctx.storage.transactionSync(() => {
+    const existingEventTable = sql.exec(
+      "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_operation_scope_lock_events'",
+    ).toArray().length === 1;
+    const existingActiveTable = sql.exec(
+      "SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_active_operation_scope_locks'",
+    ).toArray().length === 1;
+    if ((existingEventTable && Number(sql.exec(
+      "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_scope_lock_events",
+    ).one().count) !== 0) || (existingActiveTable && Number(sql.exec(
+      "SELECT COUNT(*) AS count FROM tenant_directory_registry_active_operation_scope_locks",
+    ).one().count) !== 0)) {
+      throw fail("TENANT_DIRECTORY_SCHEMA_CORRUPT", "Unversioned scope-lock lifecycle rows require operator reconciliation.");
+    }
+
+    sql.exec(registryOperationScopeLockEventsTableSql());
+    sql.exec(registryActiveOperationScopeLocksTableSql());
+    for (const statement of registryScopeLockLifecycleGuardStatements()) sql.exec(statement);
+
+    const legacyLocks = sql.exec(
+      "SELECT tenant_id,environment,operation_type,scheduler_namespace,operation_id,accepted_at " +
+      "FROM tenant_directory_registry_operation_scope_locks ORDER BY tenant_id,operation_type,scheduler_namespace",
+    ).toArray();
+    for (const lock of legacyLocks) {
+      const root = sql.exec(
+        "SELECT tenant_id,environment,operation_type,scheduler_namespace,operation_id,created_at " +
+        "FROM tenant_directory_registry_operations WHERE operation_id=?",
+        lock.operation_id,
+      ).toArray()[0] ?? null;
+      if (!root || root.tenant_id !== lock.tenant_id || root.environment !== lock.environment ||
+          root.operation_type !== lock.operation_type || root.scheduler_namespace !== lock.scheduler_namespace ||
+          root.operation_id !== lock.operation_id || Number(root.created_at) !== Number(lock.accepted_at) ||
+          !Number.isSafeInteger(Number(lock.accepted_at)) || Number(lock.accepted_at) < 1) {
+        throw fail("TENANT_DIRECTORY_REGISTRY_SCOPE_LOCK_BACKFILL_INVALID", "A legacy Registry scope lock does not match its immutable operation root.");
+      }
+      const eventId = "td-registry-scope-acquired-v20-" + lock.operation_id;
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_operation_scope_lock_events(" +
+        "event_id,tenant_id,environment,operation_type,scheduler_namespace,operation_id,revision,event_type,resolution_receipt_digest,created_at) " +
+        "VALUES(?,?,?,?,?,?,1,'ACQUIRED',NULL,?)",
+        eventId, lock.tenant_id, lock.environment, lock.operation_type, lock.scheduler_namespace,
+        lock.operation_id, Number(lock.accepted_at),
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_active_operation_scope_locks(" +
+        "tenant_id,environment,operation_type,scheduler_namespace,operation_id,revision,acquired_at) " +
+        "VALUES(?,?,?,?,?,1,?)",
+        lock.tenant_id, lock.environment, lock.operation_type, lock.scheduler_namespace,
+        lock.operation_id, Number(lock.accepted_at),
+      );
+    }
+
+    const legacyCount = Number(sql.exec(
+      "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_scope_locks",
+    ).one().count);
+    const eventCount = Number(sql.exec(
+      "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_scope_lock_events WHERE event_type='ACQUIRED' AND revision=1",
+    ).one().count);
+    const activeCount = Number(sql.exec(
+      "SELECT COUNT(*) AS count FROM tenant_directory_registry_active_operation_scope_locks",
+    ).one().count);
+    if (legacyCount !== eventCount || legacyCount !== activeCount || !registryScopeLockLifecycleIntegrityValid(sql)) {
+      throw fail("TENANT_DIRECTORY_REGISTRY_SCOPE_LOCK_BACKFILL_INVALID", "Tenant Directory scope-lock lifecycle backfill failed integrity verification.");
+    }
+    sql.exec(
+      "INSERT INTO tenant_directory_schema_migrations(version, applied_at) VALUES(20, ?)",
+      Date.now(),
+    );
+  });
+}
+
 export class TenantDirectory extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -1304,7 +1552,7 @@ export class TenantDirectory extends DurableObject {
       "SELECT MAX(version) AS version FROM tenant_directory_schema_migrations"
     ).one();
     const schemaVersionBefore = Number(migrationRow.version ?? 0);
-    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 19) {
+    if (!Number.isSafeInteger(schemaVersionBefore) || schemaVersionBefore < 0 || schemaVersionBefore > 20) {
       throw fail("TENANT_DIRECTORY_SCHEMA_UNSUPPORTED", "Tenant Directory schema version is unsupported.");
     }
 
@@ -2145,9 +2393,11 @@ export class TenantDirectory extends DurableObject {
     applyTenantDirectoryRegistrySchemaMigrationV17(this.ctx);
     applyTenantDirectoryRegistrySchemaMigrationV18(this.ctx);
     applyTenantDirectoryRegistrySchemaMigrationV19(this.ctx);
+    applyTenantDirectoryRegistrySchemaMigrationV20(this.ctx);
 
     const schemaVersionAfterRegistryMigration = Number(sql.exec("SELECT MAX(version) AS version FROM tenant_directory_schema_migrations").one().version ?? 0);
     const reservationSnapshotIntegrity = registryAdmissionReservationSnapshotIntegrityValid(sql);
+    const registryScopeLockLifecycleIntegrity = registryScopeLockLifecycleIntegrityValid(sql);
     const registryOutboxColumns = sql.exec(
       "PRAGMA table_info(tenant_directory_registry_operation_outbox)"
     ).toArray().map(column => column.name);
@@ -2197,7 +2447,7 @@ export class TenantDirectory extends DurableObject {
           "WHERE o.delivery_state='LEASED' AND (" + registryOutboxActiveClaimInvalidSql("o") + ")"
         ).one().count)
       : 1;
-    if (schemaVersionAfterRegistryMigration !== 19 || !reservationSnapshotIntegrity ||
+    if (schemaVersionAfterRegistryMigration !== 20 || !reservationSnapshotIntegrity || !registryScopeLockLifecycleIntegrity ||
         !hasRequiredV15OutboxColumns || !hasRequiredV15EventColumns ||
         invalidRegistryClaimEvents !== 0 || invalidRegistryClaimProvenance !== 0 || invalidActiveRegistryClaims !== 0 ||
         !hasClaimEventTable || registryClaimEventTriggers.length !== 4 ||
@@ -2285,12 +2535,13 @@ export class TenantDirectory extends DurableObject {
           root?.audit_event_id ?? "",
         ).toArray()[0] ?? null;
         const scopeLock = sql.exec(
-          "SELECT tenant_id, environment, operation_type, scheduler_namespace, operation_id, accepted_at " +
-          "FROM tenant_directory_registry_operation_scope_locks " +
-          "WHERE tenant_id=? AND operation_type=? AND scheduler_namespace=?",
+          "SELECT tenant_id, environment, operation_type, scheduler_namespace, operation_id, created_at AS accepted_at " +
+          "FROM tenant_directory_registry_operation_scope_lock_events " +
+          "WHERE tenant_id=? AND operation_type=? AND scheduler_namespace=? AND operation_id=? AND event_type='ACQUIRED'",
           verified.tenantId,
           verified.operationType,
           verified.schedulerNamespace,
+          verified.operationId,
         ).toArray()[0] ?? null;
         const expectedAuditDetails = {
           operationId: verified.operationId,
@@ -2395,7 +2646,7 @@ export class TenantDirectory extends DurableObject {
         throw fail("TENANT_DIRECTORY_REGISTRY_OPERATION_CONFLICT", "The operation root already exists without the supplied accepted permit JTI.");
       }
       const existingLock = sql.exec(
-        "SELECT operation_id FROM tenant_directory_registry_operation_scope_locks " +
+        "SELECT operation_id FROM tenant_directory_registry_active_operation_scope_locks " +
         "WHERE tenant_id=? AND operation_type=? AND scheduler_namespace=?",
         verified.tenantId,
         verified.operationType,
@@ -2509,16 +2760,25 @@ export class TenantDirectory extends DurableObject {
         acceptanceId,
         outboxId,
       );
+      const scopeRevision = Number(sql.exec(
+        "SELECT COALESCE(MAX(revision),0) AS revision FROM tenant_directory_registry_operation_scope_lock_events " +
+        "WHERE tenant_id=? AND operation_type=? AND scheduler_namespace=?",
+        verified.tenantId, verified.operationType, verified.schedulerNamespace,
+      ).one().revision) + 1;
+      const scopeLockEventId = "td-registry-scope-event-" + crypto.randomUUID();
       sql.exec(
-        "INSERT INTO tenant_directory_registry_operation_scope_locks(" +
-        "tenant_id, environment, operation_type, scheduler_namespace, operation_id, accepted_at) " +
-        "VALUES(?, ?, ?, ?, ?, ?)",
-        verified.tenantId,
-        verified.environment,
-        verified.operationType,
-        verified.schedulerNamespace,
-        verified.operationId,
-        nowMs,
+        "INSERT INTO tenant_directory_registry_operation_scope_lock_events(" +
+        "event_id,tenant_id,environment,operation_type,scheduler_namespace,operation_id,revision,event_type,resolution_receipt_digest,created_at) " +
+        "VALUES(?,?,?,?,?,?,?,'ACQUIRED',NULL,?)",
+        scopeLockEventId, verified.tenantId, verified.environment, verified.operationType,
+        verified.schedulerNamespace, verified.operationId, scopeRevision, nowMs,
+      );
+      sql.exec(
+        "INSERT INTO tenant_directory_registry_active_operation_scope_locks(" +
+        "tenant_id,environment,operation_type,scheduler_namespace,operation_id,revision,acquired_at) " +
+        "VALUES(?,?,?,?,?,?,?)",
+        verified.tenantId, verified.environment, verified.operationType, verified.schedulerNamespace,
+        verified.operationId, scopeRevision, nowMs,
       );
 
       const persistedRoot = sql.exec(
@@ -2534,14 +2794,26 @@ export class TenantDirectory extends DurableObject {
         verified.operationId,
         verified.attemptNumber,
       ).toArray()[0];
-      if (!persistedRoot || !persistedJti || !persistedOutbox ||
+      const persistedScopeEvent = sql.exec(
+        "SELECT event_id, revision, event_type FROM tenant_directory_registry_operation_scope_lock_events WHERE operation_id=? AND event_type='ACQUIRED'",
+        verified.operationId,
+      ).toArray()[0];
+      const persistedActiveScope = sql.exec(
+        "SELECT operation_id, revision FROM tenant_directory_registry_active_operation_scope_locks WHERE operation_id=?",
+        verified.operationId,
+      ).toArray()[0];
+      if (!persistedRoot || !persistedJti || !persistedOutbox || !persistedScopeEvent || !persistedActiveScope ||
           persistedRoot.acceptance_id !== acceptanceId ||
           persistedRoot.audit_event_id !== auditEventId ||
           persistedJti.operation_id !== verified.operationId ||
           persistedJti.permit_id !== verified.permitId ||
           persistedJti.request_digest !== verified.requestDigest ||
           persistedOutbox.outbox_id !== outboxId ||
-          persistedOutbox.delivery_state !== "READY") {
+          persistedOutbox.delivery_state !== "READY" ||
+          persistedScopeEvent.event_type !== "ACQUIRED" ||
+          Number(persistedScopeEvent.revision) !== scopeRevision ||
+          persistedActiveScope.operation_id !== verified.operationId ||
+          Number(persistedActiveScope.revision) !== scopeRevision) {
         throw fail("TENANT_DIRECTORY_REGISTRY_STATE_CORRUPT", "Registry operation acceptance did not persist atomically.");
       }
       result = {
@@ -3037,8 +3309,9 @@ export class TenantDirectory extends DurableObject {
       row.operation_id,
     ).toArray()[0] ?? null;
     const scopeLock = root ? sql.exec(
-      "SELECT operation_id FROM tenant_directory_registry_operation_scope_locks WHERE tenant_id=? AND operation_type=? AND scheduler_namespace=?",
-      tenantId, root.operation_type, root.scheduler_namespace,
+      "SELECT operation_id, revision, created_at FROM tenant_directory_registry_operation_scope_lock_events " +
+      "WHERE tenant_id=? AND environment=? AND operation_type=? AND scheduler_namespace=? AND operation_id=? AND event_type='ACQUIRED'",
+      tenantId, root.environment, root.operation_type, root.scheduler_namespace, row.operation_id,
     ).toArray()[0] ?? null : null;
     const auditEvent = root?.audit_event_id ? sql.exec(
       "SELECT event_id, tenant_id, project_id, actor_id, operation, target_digest, before_version, after_version, details_json, created_at " +
@@ -3528,8 +3801,9 @@ export class TenantDirectory extends DurableObject {
       operationId,
     ).toArray()[0] ?? null;
     const scopeLock = sql.exec(
-      "SELECT operation_id FROM tenant_directory_registry_operation_scope_locks WHERE tenant_id=? AND operation_type=? AND scheduler_namespace=?",
-      tenantId, root.operation_type, root.scheduler_namespace,
+      "SELECT operation_id, revision, created_at FROM tenant_directory_registry_operation_scope_lock_events " +
+      "WHERE tenant_id=? AND environment=? AND operation_type=? AND scheduler_namespace=? AND operation_id=? AND event_type='ACQUIRED'",
+      tenantId, root.environment, root.operation_type, root.scheduler_namespace, operationId,
     ).toArray()[0] ?? null;
     const auditEvent = sql.exec(
       "SELECT event_id, tenant_id, project_id, actor_id, operation, target_digest, before_version, after_version, details_json, created_at FROM tenant_directory_audit_events WHERE event_id=?",
@@ -3643,7 +3917,7 @@ export class TenantDirectory extends DurableObject {
     if (requireSchedulerNamespace) queryParameters.push(schedulerNamespace);
     const matches = sql.exec(
       "SELECT root.operation_id, root.request_digest FROM tenant_directory_registry_operations AS root " +
-      "INNER JOIN tenant_directory_registry_operation_scope_locks AS scope " +
+      "INNER JOIN tenant_directory_registry_active_operation_scope_locks AS scope " +
       "ON scope.operation_id=root.operation_id AND scope.tenant_id=root.tenant_id " +
       "AND scope.environment=root.environment AND scope.operation_type=root.operation_type " +
       "AND scope.scheduler_namespace=root.scheduler_namespace " +
@@ -3752,6 +4026,7 @@ export class TenantDirectory extends DurableObject {
     const registryOperationTables = TENANT_DIRECTORY_REGISTRY_TABLES;
     const registryOperationTriggers = TENANT_DIRECTORY_REGISTRY_TRIGGERS;
     const reservationSnapshotIntegrity = registryAdmissionReservationSnapshotIntegrityValid(sql);
+    const registryScopeLockLifecycleIntegrity = registryScopeLockLifecycleIntegrityValid(sql);
     const registryOperationStorageIntegrity =
       sql.exec("PRAGMA table_info(tenant_directory_registry_operation_outbox)").toArray().some(column => column.name === "claim_request_id") &&
       sql.exec("PRAGMA table_info(tenant_directory_registry_operation_outbox)").toArray().some(column => column.name === "claim_principal") &&
@@ -3762,13 +4037,13 @@ export class TenantDirectory extends DurableObject {
       sql.exec("PRAGMA table_info(tenant_directory_registry_operation_claim_events)").toArray().some(column => column.name === "provenance_status") &&
       Number(sql.exec("SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_claim_events e WHERE " +
         registryClaimEventProvenanceInvalidSql("e")).one().count) === 0 &&
-      registryAdmissionReservationTriggersValid(sql) && reservationSnapshotIntegrity &&
+      registryAdmissionReservationTriggersValid(sql) && reservationSnapshotIntegrity && registryScopeLockLifecycleIntegrity &&
       registryOperationTables.every(name =>
         sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name=?", name).toArray().length === 1) &&
       registryOperationTriggers.every(name =>
         sql.exec("SELECT 1 AS present FROM sqlite_master WHERE type='trigger' AND name=?", name).toArray().length === 1);
     return {
-      ok: Number(row.version) === 19 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
+      ok: Number(row.version) === 20 && Boolean(reservationTable) && Boolean(signingKeyTable) &&
         Boolean(rotationTable) && verifyGraceColumn && Boolean(rewrapTable) &&
         Boolean(emergencyTable) && membershipRevocationIntegrity &&
         membershipRevocationFinalizationIntegrity && leaseRenewalReservationIntegrity &&
@@ -3777,6 +4052,7 @@ export class TenantDirectory extends DurableObject {
       membershipRevocationIntegrity,
       membershipRevocationFinalizationIntegrity,
       leaseRenewalReservationIntegrity,
+      registryScopeLockLifecycleIntegrity,
     };
   }
   async #verifyAdmin(assertion, operation, tenantId, projectId, target, now) {

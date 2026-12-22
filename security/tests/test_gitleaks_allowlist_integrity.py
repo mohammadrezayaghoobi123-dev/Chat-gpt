@@ -256,9 +256,26 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             ("Computed scheduler idempotency identifier line 277 (2729a325).", "2729a325991c989cbab182967135aa76f864ac29", "cloud-engineering-connector/worker.js", 277),
             ("Public Staging OAuth KV namespace ID in historical contract test line 147 (1523614e).", "1523614ee89cf99fc31a6731b57eeed6fbf25bc2", "cloud-engineering-connector/test/staging-release-contract.test.js", 147),
             ("Public Staging OAuth KV namespace ID in historical release contract line 192 (e06a5cc6).", "e06a5cc6de17c3538916b687939899aa3e0b7915", "cloud-engineering-connector/staging-release-contract.js", 192),
+            ("Historical scanner regex-digest assertion line 315 (8d00c96d).", "8d00c96d0817be5aa6437be9cf10cc05c7314575", "security/tests/test_full_history_scan_orchestration.py", 315),
+            ("Historical scanner regex-digest assertion line 315 (a0eacc02).", "a0eacc025682d4f5dc174a8f1344e3bb67974d23", "security/tests/test_full_history_scan_orchestration.py", 315),
+            ("Historical scanner regex-digest assertion line 315 (fb79e2eb).", "fb79e2eb4ca471356b41a4e605149bc906b7d47f", "security/tests/test_full_history_scan_orchestration.py", 315),
+            ("Historical Gitleaks validator regex fingerprint line 458 (6cb32e78).", "6cb32e784ead2c2e7604093a8490e4d2cede46c0", "security/validate_gitleaks_allowlists.py", 458),
+            ("Synthetic IntentQueue idempotency fixture line 546 (49fac6b5)", "49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js", 546),
+            ("Synthetic IntentQueue idempotency fixture line 567 (49fac6b5)", "49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js", 567),
+            ("Synthetic Gitleaks shell behavior fixture line 11 (3c54bb9e)", "3c54bb9e2c7e211c70dfaa1597ad7372e73186c1", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
+            ("Synthetic Gitleaks shell behavior fixture line 11 (61b8d4cb)", "61b8d4cbab25414695f51fc1569b9e7f2155f003", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
+            ("Tenant Directory signer claim-key selector line 222 (95910c4e)", "95910c4e8fce4906359eda2593573464c79f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
+            ("Historical Backend auth middleware Git blob metadata line 112 (3694e1ad)", "3694e1ada1f02acead5eba2e3343153489c00f60", "docs/project-state/LIVE_REVALIDATION_2026-12-07.md", 112),
+            ("Synthetic Scheduler idempotency allowlist metadata line 259 (b5715086)", "b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 259),
+            ("Synthetic Scheduler idempotency allowlist metadata line 260 (b5715086)", "b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 260),
+            ("Synthetic Scheduler idempotency allowlist metadata line 261 (b5715086)", "b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 261),
+            ("Synthetic platform scheduler idempotency test line 118 (da274eb8)", "da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 118),
+            ("Synthetic platform scheduler idempotency test line 160 (da274eb8)", "da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 160),
+            ("Synthetic platform scheduler idempotency test line 181 (da274eb8)", "da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
+            ("Historical Worker OAuth commit reference line 155 (84fb168a).", "1614dc26851bcf39385309d4883f990a44d75fcd", "docs/security/2026-12-18-worker-access-oidc-integration-execution-ledger.md", 155),
         ]
         entries = {entry.get("description"): entry for entry in self.config.get("allowlists", [])}
-        self.assertEqual(len(self.config.get("allowlists", [])), 32)
+        self.assertEqual(len(self.config.get("allowlists", [])), 49)
         self.assertEqual(len(specs), len({description for description, *_ in specs}))
         for description, commit, path, line_number in specs:
             with self.subTest(description=description):

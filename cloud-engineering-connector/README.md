@@ -14,8 +14,9 @@ A cloud-hosted MCP connector for rigorous software engineering: repository inspe
 
 ## MCP tools
 
-- `project_inspect`: repository metadata, latest branch commit, and a capped file listing.
-- `read_project_file`: read a text file at a ref.
+- `project_inspect`: repository metadata, latest branch commit, and a capped file listing. Requires `tenant_id` and `project_id`; `project.read` authorization is checked by Tenant Directory before GitHub is called.
+- `read_project_file`: read a text file at a ref. Requires `tenant_id` and `project_id`; the same fail-closed `project.read` authorization is evaluated against a resource descriptor containing repository, path, and ref before GitHub is called.
+- These reads currently authenticate through the configured shared bearer, which resolves to the service principal. This is not human Actor authentication; OIDC-backed Actor identity and delegation remain separate work.
 - `architecture_review`: review rubric for requirements, architecture, correctness, security, operations, testing, and evidence.
 - `engineering_standards`: mandatory operating rules and a quality gate for evidence, testing, safety, and reporting.
 - `create_change_pr`: create a new `assistant/*` branch and draft PR; never merge.

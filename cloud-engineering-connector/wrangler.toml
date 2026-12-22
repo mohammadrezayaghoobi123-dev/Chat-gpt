@@ -4,6 +4,11 @@ compatibility_date = "2026-10-23"
 compatibility_flags = ["global_fetch_strictly_public"]
 workers_dev = true
 
+# Registry Evidence Gateway requires these per-environment Worker variables:
+# REGISTRY_EVIDENCE_ACCESS_ISSUER=https://<team>.cloudflareaccess.com
+# REGISTRY_EVIDENCE_ACCESS_AUDIENCE=<Access application AUD tag>
+# REGISTRY_EVIDENCE_ACCESS_SERVICE_TOKEN_CLIENT_ID=<dedicated service-token Client ID>
+# Missing configuration fails closed (503); invalid assertions fail closed (401).
 [vars]
 SERVICE_MODE = "cloud"
 OAUTH_ISSUER = "https://chat-gpt111.mohammadrezayaghoobi123.workers.dev"
@@ -53,6 +58,9 @@ storage = "sqlite"
 type = "durable-object"
 storage = "sqlite"
 
+# Configure REGISTRY_EVIDENCE_ACCESS_ISSUER, REGISTRY_EVIDENCE_ACCESS_AUDIENCE,
+# and REGISTRY_EVIDENCE_ACCESS_SERVICE_TOKEN_CLIENT_ID separately for Staging.
+# Use a Staging-specific Access application AUD and dedicated service-token Client ID.
 [env.staging.vars]
 SERVICE_MODE = "cloud"
 OAUTH_ISSUER = "https://chat-gpt111-staging.mohammadrezayaghoobi123.workers.dev"

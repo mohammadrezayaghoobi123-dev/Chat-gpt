@@ -469,8 +469,10 @@ describe("persistent Tenant Directory", () => {
 
     const migrated = await runInDurableObject(stub, instance => {
       const sql = instance.ctx.storage.sql;
-      // The constructor has initialized the current v2 schema. Rewind only this
+      // The constructor has initialized the current schema. Rewind only this
       // isolated test DO to the persisted v1 shape to model an upgrade from legacy data.
+      rewindRegistryTerminalAckV21(sql);
+      rewindRegistryScopeLifecycleV20(sql);
       sql.exec("DROP TABLE tenant_policy_scope_epochs");
       sql.exec("DELETE FROM tenant_directory_schema_migrations WHERE version > 1");
       sql.exec(
@@ -511,7 +513,7 @@ describe("persistent Tenant Directory", () => {
     });
 
     expect(migrated).toEqual({
-      schema: { ok: true, schemaVersion: 20, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true, leaseRenewalReservationIntegrity: true },
+      schema: { ok: true, schemaVersion: 20, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true, leaseRenewalReservationIntegrity: true, registryScopeLockLifecycleIntegrity: true },
       epochTablePresent: true,
       initialEpoch: 1,
       preservedEpoch: 7,
@@ -561,7 +563,7 @@ describe("persistent Tenant Directory", () => {
     expect(outcome).toEqual({
       errorCode: "TENANT_DIRECTORY_SCHEMA_CORRUPT",
       epochCount: 0,
-      schema: { ok: true, schemaVersion: 20, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true, leaseRenewalReservationIntegrity: true },
+      schema: { ok: true, schemaVersion: 20, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true, leaseRenewalReservationIntegrity: true, registryScopeLockLifecycleIntegrity: true },
     });
   });
 
@@ -940,7 +942,7 @@ describe("persistent Tenant Directory", () => {
         tenantId, "project-migration", principalId, "project.read",
       ).one().epoch),
     }));
-    expect(state.ping).toMatchObject({ ok: true, schemaVersion: 20, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true, leaseRenewalReservationIntegrity: true });
+    expect(state.ping).toMatchObject({ ok: true, schemaVersion: 20, membershipRevocationIntegrity: true, membershipRevocationFinalizationIntegrity: true, leaseRenewalReservationIntegrity: true, registryScopeLockLifecycleIntegrity: true });
     expect(state.epoch).toBe(1);
 
     await runInDurableObject(stub, instance => {

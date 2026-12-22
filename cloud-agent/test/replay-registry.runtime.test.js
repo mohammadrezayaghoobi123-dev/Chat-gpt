@@ -356,6 +356,7 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
     const response = await consume(payload(), AUTH, { REPLAY_REGISTRY_AUTH_TOKEN: AUTH });
     expect(response.status).toBe(503);
   });
+});
 
 describe("Cloudflare Workers runtime: isolated Replay Registry staging entrypoint", () => {
   async function stagingRequest(path, method = "POST", token = AUTH, body = payload(), runtimeEnv = testEnv) {

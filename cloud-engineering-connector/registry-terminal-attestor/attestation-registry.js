@@ -11,15 +11,19 @@ const REQUIRED_TABLES = [
   "registry_terminal_attestor_issuance",
   "registry_terminal_attestor_events",
 ];
-const REQUIRED_TRIGGERS = [
-  "registry_terminal_attestor_issuance_no_delete",
-  "registry_terminal_attestor_issuance_no_replace",
-  "registry_terminal_attestor_issuance_update_guard",
-  "registry_terminal_attestor_events_no_update",
-  "registry_terminal_attestor_events_no_delete",
-  "registry_terminal_attestor_events_no_replace",
-  "registry_terminal_attestor_events_sequence_guard",
-];
+const REQUIRED_TRIGGER_SQL = {
+  registry_terminal_attestor_issuance_no_delete: "CREATE TRIGGER registry_terminal_attestor_issuance_no_delete BEFORE DELETE ON registry_terminal_attestor_issuance BEGIN SELECT RAISE(ABORT, 'registry terminal attestor issuance is append-only'); END",
+  registry_terminal_attestor_issuance_no_replace: "CREATE TRIGGER registry_terminal_attestor_issuance_no_replace BEFORE INSERT ON registry_terminal_attestor_issuance WHEN EXISTS(SELECT 1 FROM registry_terminal_attestor_issuance WHERE operation_id=NEW.operation_id OR jti=NEW.jti) BEGIN SELECT RAISE(ABORT, 'registry terminal attestor issuance replacement is forbidden'); END",
+  registry_terminal_attestor_issuance_update_guard: "CREATE TRIGGER registry_terminal_attestor_issuance_update_guard BEFORE UPDATE ON registry_terminal_attestor_issuance WHEN OLD.operation_id<>NEW.operation_id OR OLD.evidence_digest<>NEW.evidence_digest OR OLD.created_at<>NEW.created_at OR NOT ((OLD.generation=NEW.generation AND OLD.jti=NEW.jti AND OLD.issued_at=NEW.issued_at AND OLD.expires_at=NEW.expires_at AND OLD.assertion IS NULL AND NEW.assertion IS NOT NULL AND OLD.assertion_digest IS NULL AND NEW.assertion_digest IS NOT NULL AND NEW.updated_at>=OLD.updated_at) OR (NEW.generation=OLD.generation+1 AND OLD.expires_at<=NEW.issued_at AND NEW.jti<>OLD.jti AND NEW.assertion IS NULL AND NEW.assertion_digest IS NULL AND NEW.updated_at>=OLD.updated_at)) BEGIN SELECT RAISE(ABORT, 'registry terminal attestor issuance transition invalid'); END",
+  registry_terminal_attestor_events_no_update: "CREATE TRIGGER registry_terminal_attestor_events_no_update BEFORE UPDATE ON registry_terminal_attestor_events BEGIN SELECT RAISE(ABORT, 'registry terminal attestor events are append-only'); END",
+  registry_terminal_attestor_events_no_delete: "CREATE TRIGGER registry_terminal_attestor_events_no_delete BEFORE DELETE ON registry_terminal_attestor_events BEGIN SELECT RAISE(ABORT, 'registry terminal attestor events are append-only'); END",
+  registry_terminal_attestor_events_no_replace: "CREATE TRIGGER registry_terminal_attestor_events_no_replace BEFORE INSERT ON registry_terminal_attestor_events WHEN EXISTS(SELECT 1 FROM registry_terminal_attestor_events WHERE event_id=NEW.event_id OR (operation_id=NEW.operation_id AND generation=NEW.generation AND event_type=NEW.event_type)) BEGIN SELECT RAISE(ABORT, 'registry terminal attestor event replacement is forbidden'); END",
+  registry_terminal_attestor_events_sequence_guard: "CREATE TRIGGER registry_terminal_attestor_events_sequence_guard BEFORE INSERT ON registry_terminal_attestor_events WHEN NOT EXISTS(SELECT 1 FROM registry_terminal_attestor_issuance i WHERE i.operation_id=NEW.operation_id AND i.generation=NEW.generation AND i.evidence_digest=NEW.evidence_digest AND i.jti=NEW.jti) OR (NEW.event_type='ISSUED' AND NOT EXISTS(SELECT 1 FROM registry_terminal_attestor_events e WHERE e.operation_id=NEW.operation_id AND e.generation=NEW.generation AND e.event_type='RESERVED')) BEGIN SELECT RAISE(ABORT, 'registry terminal attestor event sequence invalid'); END",
+};
+const REQUIRED_TRIGGERS = Object.keys(REQUIRED_TRIGGER_SQL);
+function normalizeSql(value) {
+  return typeof value === "string" ? value.replace(/\s+/g, " ").trim().replace(/;$/, "") : "";
+}
 
 function fail(code) {
   return Object.assign(new Error("Registry Terminal Attestor issuance registry rejected the operation."), { code });
@@ -171,21 +175,32 @@ export class RegistryTerminalAttestationRegistry extends DurableObject {
   inspectIntegritySync() {
     const sql = this.ctx.storage.sql;
     const objects = sql.exec(
-      "SELECT type, name FROM sqlite_master WHERE type IN ('table','trigger')",
+      "SELECT type, name, sql FROM sqlite_master WHERE type IN ('table','trigger')",
     ).toArray();
     const tables = new Set(objects.filter(x => x.type === "table").map(x => x.name));
-    const triggers = new Set(objects.filter(x => x.type === "trigger").map(x => x.name));
+    const triggers = new Map(objects.filter(x => x.type === "trigger").map(x => [x.name, x.sql]));
     const version = Number(sql.exec(
       "SELECT MAX(version) AS version FROM registry_terminal_attestor_schema_migrations",
     ).one().version ?? 0);
     const missingTables = REQUIRED_TABLES.filter(name => !tables.has(name));
     const missingTriggers = REQUIRED_TRIGGERS.filter(name => !triggers.has(name));
+    const invalidTriggers = REQUIRED_TRIGGERS.filter(name =>
+      triggers.has(name) && normalizeSql(triggers.get(name)) !== normalizeSql(REQUIRED_TRIGGER_SQL[name]),
+    );
     return {
-      ready: version === SCHEMA_VERSION && missingTables.length === 0 && missingTriggers.length === 0,
+      ready: version === SCHEMA_VERSION && missingTables.length === 0 &&
+        missingTriggers.length === 0 && invalidTriggers.length === 0,
       version,
       missingTables,
       missingTriggers,
+      invalidTriggers,
     };
+  }
+
+  assertIntegritySync() {
+    const integrity = this.inspectIntegritySync();
+    if (!integrity.ready) throw fail("REGISTRY_TERMINAL_ATTESTOR_SCHEMA_CORRUPT");
+    return integrity;
   }
 
   reserveIssuance({ operationId, evidenceDigest, nowMs, ttlSeconds = TTL_SECONDS } = {}) {
@@ -193,6 +208,7 @@ export class RegistryTerminalAttestationRegistry extends DurableObject {
     const sql = this.ctx.storage.sql;
     let result;
     this.ctx.storage.transactionSync(() => {
+      this.assertIntegritySync();
       const current = sql.exec(
         "SELECT operation_id, evidence_digest, generation, jti, issued_at, expires_at, " +
         "assertion, assertion_digest, created_at, updated_at " +
@@ -268,6 +284,7 @@ export class RegistryTerminalAttestationRegistry extends DurableObject {
     const sql = this.ctx.storage.sql;
     let result;
     this.ctx.storage.transactionSync(() => {
+      this.assertIntegritySync();
       const current = sql.exec(
         "SELECT operation_id, evidence_digest, generation, jti, issued_at, expires_at, assertion, assertion_digest, updated_at " +
         "FROM registry_terminal_attestor_issuance WHERE operation_id=?",
@@ -335,6 +352,7 @@ export class RegistryTerminalAttestationRegistry extends DurableObject {
   }
 
   getIssuance({ operationId } = {}) {
+    this.assertIntegritySync();
     if (typeof operationId !== "string" || !/^op-[a-f0-9]{64}$/.test(operationId)) {
       throw fail("REGISTRY_TERMINAL_ATTESTOR_INPUT_INVALID");
     }

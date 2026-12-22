@@ -3,6 +3,10 @@ main = "worker.js"
 compatibility_date = "2026-10-23"
 workers_dev = false
 
+# Required per-environment Access Service Auth verifier configuration:
+# REGISTRY_TERMINAL_ATTESTOR_ACCESS_ISSUER=https://<team>.cloudflareaccess.com
+# REGISTRY_TERMINAL_ATTESTOR_ACCESS_AUDIENCE=<Attestor Access application AUD>
+# REGISTRY_TERMINAL_ATTESTOR_ACCESS_SERVICE_TOKEN_CLIENT_ID=<TenantRegistry service-token Client ID>
 [vars]
 REGISTRY_TERMINAL_ATTESTOR_KEY_ID = "terminalA"
 TENANT_REGISTRY_ENVIRONMENT = "production"
@@ -19,6 +23,7 @@ new_sqlite_classes = ["RegistryTerminalAttestationRegistry"]
 name = "chat-gpt111-staging-registry-terminal-attestor"
 workers_dev = false
 
+# Set Staging-specific Access issuer, AUD, and TenantRegistry service-token Client ID.
 [env.staging.vars]
 REGISTRY_TERMINAL_ATTESTOR_KEY_ID = "terminalA"
 TENANT_REGISTRY_ENVIRONMENT = "staging"

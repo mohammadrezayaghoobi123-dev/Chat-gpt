@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../worker.js";
+import { createCloudflareAccessJwtFixture } from "../test/cloudflare-access-jwt-fixtures.js";
 
 const scope = {
   tenantId: "tenant-gateway-001",
@@ -10,46 +11,17 @@ const scope = {
 const accessIssuer = "https://masterbrain-test.cloudflareaccess.com";
 const accessAudience = "registry-evidence-gateway-test-audience";
 const accessServiceTokenClientId = "registry-evidence-gateway-test-client";
-const accessSigningKeys = await crypto.subtle.generateKey(
-  { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: Uint8Array.of(1, 0, 1), hash: "SHA-256" },
-  true,
-  ["sign", "verify"],
-);
-const accessPublicJwk = {
-  ...(await crypto.subtle.exportKey("jwk", accessSigningKeys.publicKey)),
+const accessFixture = await createCloudflareAccessJwtFixture({
+  issuer: accessIssuer,
+  audience: accessAudience,
+  clientId: accessServiceTokenClientId,
   kid: "registry-gateway-test-key",
-  alg: "RS256",
-  use: "sig",
-};
-function base64Url(value) {
-  const bytes = typeof value === "string" ? new TextEncoder().encode(value) : new Uint8Array(value);
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
-}
-async function createAccessToken(overrides = {}) {
-  const header = base64Url(JSON.stringify({ alg: "RS256", typ: "JWT", kid: accessPublicJwk.kid }));
-  const now = Math.floor(Date.now() / 1000);
-  const payload = base64Url(JSON.stringify({
-    iss: accessIssuer,
-    aud: [accessAudience],
-    exp: now + 300,
-    iat: now,
-    nbf: now - 5,
-    type: "app",
-    common_name: accessServiceTokenClientId,
-    sub: "",
-    ...overrides,
-  }));
-  const signingInput = header + "." + payload;
-  const signature = await crypto.subtle.sign(
-    "RSASSA-PKCS1-v1_5",
-    accessSigningKeys.privateKey,
-    new TextEncoder().encode(signingInput),
-  );
-  return signingInput + "." + base64Url(signature);
-}
-const validAccessToken = await createAccessToken();
+});
+const {
+  publicJwk: accessPublicJwk,
+  createToken: createAccessToken,
+  validToken: validAccessToken,
+} = accessFixture;
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (input) => {
     const url = String(input);

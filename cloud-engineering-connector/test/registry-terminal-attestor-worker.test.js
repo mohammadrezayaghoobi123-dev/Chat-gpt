@@ -379,6 +379,25 @@ function makeEnv(evidence, attestorKey, overrides = {}) {
   };
 }
 
+async function withAttestorTestSetup(overrides, run) {
+  const evidence = await makeEvidence();
+  const attestorKey = await makeAttestorKey();
+  const setup = makeEnv(evidence, attestorKey, overrides);
+  try {
+    return await run({ evidence, setup });
+  } finally {
+    setup.restore();
+  }
+}
+
+function makeScopedRequest(evidence, options = {}) {
+  return makeRequest({
+    tenantId: evidence.scope.tenantId,
+    projectId: evidence.scope.projectId,
+    taskId: evidence.scope.taskId,
+  }, options);
+}
+
 test("rejects a non-JSON content type before fetching evidence", async () => {
   const evidence = await makeEvidence();
   const attestorKey = await makeAttestorKey();
@@ -449,22 +468,13 @@ test("bounds streaming request reads and cancels an oversized body without conte
 });
 
 test("fails closed on Evidence Gateway redirects", async () => {
-  const evidence = await makeEvidence();
-  const attestorKey = await makeAttestorKey();
-  const setup = makeEnv(evidence, attestorKey, {
+  await withAttestorTestSetup({
     gatewayResponse: { status: 302, body: { location: "https://attacker.example.test/" } },
-  });
-  try {
-    const response = await worker.fetch(makeRequest({
-      tenantId: evidence.scope.tenantId,
-      projectId: evidence.scope.projectId,
-      taskId: evidence.scope.taskId,
-    }), setup.env);
+  }, async ({ evidence, setup }) => {
+    const response = await worker.fetch(makeScopedRequest(evidence), setup.env);
     assert.equal(response.status, 503);
     assert.deepEqual(await response.json(), { error: "evidence_unavailable" });
-  } finally {
-    setup.restore();
-  }
+  });
 });
 
 test("rejects oversized Evidence Gateway responses before parsing or signing", async () => {
@@ -548,37 +558,28 @@ test("attests only server-fetched valid Ledger and Directory evidence and return
 });
 
 test("rejects a persisted attestation whose digest is valid but whose signature is invalid", async () => {
-  const evidence = await makeEvidence();
-  const attestorKey = await makeAttestorKey();
-  const setup = makeEnv(evidence, attestorKey);
-  const invalidAssertion = "rta1.terminalA.invalid.invalid";
-  const invalidDigest = await sha256Canonical({ assertion: invalidAssertion });
-  setup.env.REGISTRY_TERMINAL_ATTESTATIONS = {
-    idFromName: value => value,
-    get: () => ({
-      reserveIssuance: async () => ({
-        found: true,
-        existing: true,
-        generation: 1,
-        jti: "rta-corrupt-record",
-        issuedAt: Date.now(),
-        expiresAt: Date.now() + 900_000,
-        assertion: invalidAssertion,
-        assertionDigest: invalidDigest,
+  await withAttestorTestSetup({}, async ({ evidence, setup }) => {
+    const invalidAssertion = "rta1.terminalA.invalid.invalid";
+    const invalidDigest = await sha256Canonical({ assertion: invalidAssertion });
+    setup.env.REGISTRY_TERMINAL_ATTESTATIONS = {
+      idFromName: value => value,
+      get: () => ({
+        reserveIssuance: async () => ({
+          found: true,
+          existing: true,
+          generation: 1,
+          jti: "rta-corrupt-record",
+          issuedAt: Date.now(),
+          expiresAt: Date.now() + 900_000,
+          assertion: invalidAssertion,
+          assertionDigest: invalidDigest,
+        }),
       }),
-    }),
-  };
-  try {
-    const response = await worker.fetch(makeRequest({
-      tenantId: evidence.scope.tenantId,
-      projectId: evidence.scope.projectId,
-      taskId: evidence.scope.taskId,
-    }), setup.env);
+    };
+    const response = await worker.fetch(makeScopedRequest(evidence), setup.env);
     assert.equal(response.status, 503);
     assert.deepEqual(await response.json(), { error: "attestor_registry_unavailable" });
-  } finally {
-    setup.restore();
-  }
+  });
 });
 
 test("rejects unauthenticated and extra-field requests before reading the evidence Gateway", async () => {
@@ -623,49 +624,31 @@ test("rejects a forged non-JWT Access assertion before fetching evidence", async
 });
 
 test("rejects a correctly signed Access JWT with the wrong audience or service principal", async () => {
-  const evidence = await makeEvidence();
-  const attestorKey = await makeAttestorKey();
-  const setup = makeEnv(evidence, attestorKey);
-  try {
+  await withAttestorTestSetup({}, async ({ evidence, setup }) => {
     for (const token of [
       await createAccessJwt({ aud: ["different-application-audience"] }),
       await createAccessJwt({ common_name: "attacker-controlled-client-id" }),
       await createAccessJwt({ iss: "https://attacker.cloudflareaccess.com" }),
     ]) {
-      const response = await worker.fetch(makeRequest({
-        tenantId: evidence.scope.tenantId,
-        projectId: evidence.scope.projectId,
-        taskId: evidence.scope.taskId,
-      }, { accessJwt: token }), setup.env);
+      const response = await worker.fetch(makeScopedRequest(evidence, { accessJwt: token }), setup.env);
       assert.equal(response.status, 401);
     }
     assert.equal(setup.calls.length, 0);
-  } finally {
-    setup.restore();
-  }
+  });
 });
 
 test("rejects expired and signature-tampered Access JWTs", async () => {
-  const evidence = await makeEvidence();
-  const attestorKey = await makeAttestorKey();
-  const setup = makeEnv(evidence, attestorKey);
-  try {
+  await withAttestorTestSetup({}, async ({ evidence, setup }) => {
     const now = Math.floor(Date.now() / 1000);
     const expired = await createAccessJwt({ iat: now - 600, nbf: now - 600, exp: now - 120 });
     const parts = validAccessJwt.split(".");
     parts[2] = (parts[2][0] === "A" ? "B" : "A") + parts[2].slice(1);
     for (const token of [expired, parts.join(".")]) {
-      const response = await worker.fetch(makeRequest({
-        tenantId: evidence.scope.tenantId,
-        projectId: evidence.scope.projectId,
-        taskId: evidence.scope.taskId,
-      }, { accessJwt: token }), setup.env);
+      const response = await worker.fetch(makeScopedRequest(evidence, { accessJwt: token }), setup.env);
       assert.equal(response.status, 401);
     }
     assert.equal(setup.calls.length, 0);
-  } finally {
-    setup.restore();
-  }
+  });
 });
 
 test("fails closed when Access verifier configuration or signing keys are unavailable", async () => {

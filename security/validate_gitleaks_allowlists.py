@@ -49,13 +49,13 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Synthetic Gitleaks shell behavior fixture line 11 (61b8d4cb)": ("61b8d4cbab25414695f51fc1569b9e7f2155f003", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
     "Tenant Directory signer claim-key selector line 222 (95910c4e)": ("95910c4e8fce4906359eda2593573464c79f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
     "Historical Backend auth middleware Git blob metadata line 112 (3694e1ad)": ("3694e1ada1f02acead5eba2e3343153489c00f60", "docs/project-state/LIVE_REVALIDATION_2026-12-07.md", 112),
+    "Historical Worker OAuth commit reference line 155 (84fb168a).": ("1614dc26851bcf39385309d4883f990a44d75fcd", "docs/security/2026-12-18-worker-access-oidc-integration-execution-ledger.md", 155),
     "Synthetic Scheduler idempotency allowlist metadata line 259 (b5715086)": ("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 259),
     "Synthetic Scheduler idempotency allowlist metadata line 260 (b5715086)": ("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 260),
     "Synthetic Scheduler idempotency allowlist metadata line 261 (b5715086)": ("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 261),
     "Synthetic platform scheduler idempotency test line 118 (da274eb8)": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 118),
     "Synthetic platform scheduler idempotency test line 160 (da274eb8)": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 160),
     "Synthetic platform scheduler idempotency test line 181 (da274eb8)": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
-    "Historical Worker OAuth commit reference line 155 (84fb168a).": ("1614dc26851bcf39385309d4883f990a44d75fcd", "docs/security/2026-12-18-worker-access-oidc-integration-execution-ledger.md", 155),
 }
 EXPECTED_ALLOWLIST_COUNT = 49
 TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"

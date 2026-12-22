@@ -457,6 +457,7 @@ paths = ["^cloud-engineering-connector/test/platform-admission-scheduler\\.test\
 regexTarget = "line"
 regexes = ["^\\s*const idempotencyKey = \"scheduler-forged-idem-0001\";$"]
 
+
 [[allowlists]]
 description = "Historical Worker OAuth commit reference line 155 (84fb168a)."
 targetRules = ["generic-api-key"]

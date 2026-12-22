@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import worker from "../src/worker.js";
+import stagingWorker from "../src/replay-registry-staging.js";
 import { ReplayRegistry, replayRegistryObjectName, TRUSTED_REPLAY_IDENTITY } from "../src/replay-registry.js";
 
 const BASE = "https://agent-replay.test";
@@ -354,5 +355,47 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
   it("keeps registry storage inaccessible when the binding is absent", async () => {
     const response = await consume(payload(), AUTH, { REPLAY_REGISTRY_AUTH_TOKEN: AUTH });
     expect(response.status).toBe(503);
+  });
+
+describe("Cloudflare Workers runtime: isolated Replay Registry staging entrypoint", () => {
+  async function stagingRequest(path, method = "POST", token = AUTH, body = payload(), runtimeEnv = testEnv) {
+    return stagingWorker.fetch(new Request(BASE + path, {
+      method,
+      headers: {
+        "content-type": "application/json",
+        ...(token === null ? {} : { authorization: "Bearer " + token })
+      },
+      body: method === "GET" ? undefined : JSON.stringify(body)
+    }), runtimeEnv);
+  }
+
+  it("does not expose routes other than the exact consume endpoint", async () => {
+    expect((await stagingRequest("/other")).status).toBe(404);
+    expect((await stagingRequest("/internal/replay-registry/consume/", "POST")).status).toBe(404);
+  });
+
+  it("requires POST and fails closed when the staging credential is unavailable", async () => {
+    const methodResponse = await stagingRequest("/internal/replay-registry/consume", "GET");
+    expect(methodResponse.status).toBe(405);
+    expect(methodResponse.headers.get("allow")).toBe("POST");
+    const unavailable = await stagingRequest(
+      "/internal/replay-registry/consume",
+      "POST",
+      AUTH,
+      payload(),
+      { REPLAY_REGISTRY: env.REPLAY_REGISTRY }
+    );
+    expect(unavailable.status).toBe(503);
+  });
+
+  it("rejects incorrect credentials and consumes a valid identity exactly once", async () => {
+    const value = payload();
+    expect((await stagingRequest("/internal/replay-registry/consume", "POST", "wrong-token", value)).status).toBe(401);
+    const first = await stagingRequest("/internal/replay-registry/consume", "POST", AUTH, value);
+    expect(first.status).toBe(201);
+    expect((await first.json()).status).toBe("CONSUMED");
+    const replay = await stagingRequest("/internal/replay-registry/consume", "POST", AUTH, value);
+    expect(replay.status).toBe(409);
+    expect((await replay.json()).status).toBe("REPLAY");
   });
 });

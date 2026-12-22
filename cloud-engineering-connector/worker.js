@@ -1,7 +1,7 @@
 import { authorizeProjectAction, resolvePrincipal, resolveTenantContext } from "./identity/tenant-context.js";
 import { createTenantDirectoryAdapters } from "./identity/tenant-directory-adapter.js";
 import { createTenantDirectoryAdminAssertion } from "./identity/tenant-directory-assertion.js";
-import { canonicalJson } from "./orchestrator-protocol.js";
+import { canonicalJson, compareCanonicalStrings } from "./orchestrator-protocol.js";
 import { taskAdmissionDigest } from "./orchestrator-admission.js";
 import { verifyCloudflareAccessServiceToken } from "./identity/cloudflare-access-jwt.js";
 const VERSION = "0.1.0";
@@ -516,7 +516,7 @@ async function handleRegistryEvidenceGateway(request, env) {
  const expectedKeys = ["projectId","taskId","tenantId"];
  if (!body || typeof body !== "object" || Array.isArray(body) ||
      Object.getPrototypeOf(body) !== Object.prototype ||
-     Object.keys(body).sort().join(",") !== expectedKeys.join(",") ||
+     Object.keys(body).sort(compareCanonicalStrings).join(",") !== expectedKeys.join(",") ||
      !REGISTRY_EVIDENCE_IDENTIFIER.test(body.tenantId ?? "") ||
      !REGISTRY_EVIDENCE_IDENTIFIER.test(body.projectId ?? "") ||
      !REGISTRY_EVIDENCE_IDENTIFIER.test(body.taskId ?? "")) {

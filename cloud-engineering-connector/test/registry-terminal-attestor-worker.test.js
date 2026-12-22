@@ -8,49 +8,24 @@ import {
 } from "../identity/registry-terminal-attestation.js";
 import { registryTerminalReceiptPayload } from "../cloudflare-test/registry-terminal-receipt-test-helpers.js";
 import { sha256Canonical } from "../orchestrator-protocol.js";
+import { createCloudflareAccessJwtFixture } from "./cloudflare-access-jwt-fixtures.js";
 
 const accessClientId = "test-attestor-client-id-0123456789";
 const accessClientSecret = "test-attestor-client-secret-0123456789";
 
 const accessIssuer = "https://masterbrain-attestor-test.cloudflareaccess.com";
 const accessAudience = "registry-terminal-attestor-test-audience";
-const accessSigningKeys = await crypto.subtle.generateKey(
-  { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: Uint8Array.of(1, 0, 1), hash: "SHA-256" },
-  true,
-  ["sign", "verify"],
-);
-const accessPublicJwk = {
-  ...(await crypto.subtle.exportKey("jwk", accessSigningKeys.publicKey)),
+const accessFixture = await createCloudflareAccessJwtFixture({
+  issuer: accessIssuer,
+  audience: accessAudience,
+  clientId: accessClientId,
   kid: "registry-attestor-test-key",
-  alg: "RS256",
-  use: "sig",
-};
-function encodeAccessSegment(value) {
-  return encodeBase64Url(new TextEncoder().encode(JSON.stringify(value)));
-}
-async function createAccessJwt(overrides = {}) {
-  const header = encodeAccessSegment({ alg: "RS256", typ: "JWT", kid: accessPublicJwk.kid });
-  const now = Math.floor(Date.now() / 1000);
-  const payload = encodeAccessSegment({
-    iss: accessIssuer,
-    aud: [accessAudience],
-    exp: now + 300,
-    iat: now,
-    nbf: now - 5,
-    type: "app",
-    common_name: accessClientId,
-    sub: "",
-    ...overrides,
-  });
-  const signingInput = header + "." + payload;
-  const signature = await crypto.subtle.sign(
-    "RSASSA-PKCS1-v1_5",
-    accessSigningKeys.privateKey,
-    new TextEncoder().encode(signingInput),
-  );
-  return signingInput + "." + encodeBase64Url(new Uint8Array(signature));
-}
-const validAccessJwt = await createAccessJwt();
+});
+const {
+  publicJwk: accessPublicJwk,
+  createToken: createAccessJwt,
+  validToken: validAccessJwt,
+} = accessFixture;
 
 function encodeBase64Url(bytes) {
   let binary = "";

@@ -39,7 +39,7 @@ async function prepareDirectory(tenantId) {
   return { stub, privateJwk };
 }
 
-async function prepareClaim(stub, tenantId, leaseMs = 120_000) {
+async function prepareClaim(stub, tenantId, leaseMs = 120_000, scheduledWindow = "window-reservation", suffix = "001") {
   const permitKeys = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   const publicRaw = new Uint8Array(await crypto.subtle.exportKey("raw", permitKeys.publicKey));
   const publicKeySet = JSON.stringify({ registryA: encodeBase64Url(publicRaw) });
@@ -50,7 +50,7 @@ async function prepareClaim(stub, tenantId, leaseMs = 120_000) {
     taskId: "task-reservation-001",
     operationType: "execution_start",
     schedulerNamespace: "scheduler-reservation",
-    scheduledWindow: "window-reservation",
+    scheduledWindow,
   };
   const requestDigest = await sha256Canonical(operationPayload);
   const identity = {
@@ -65,9 +65,9 @@ async function prepareClaim(stub, tenantId, leaseMs = 120_000) {
     op: "acceptRegistryOperation", env: "staging", tenantId, projectId: operationPayload.projectId,
     taskId: operationPayload.taskId, operationType: operationPayload.operationType,
     schedulerNamespace: operationPayload.schedulerNamespace, scheduledWindow: operationPayload.scheduledWindow,
-    operationId, permitId: "permit-reservation-001", attemptNumber: 1, tenantRevision: 1,
+    operationId, permitId: "permit-reservation-" + suffix, attemptNumber: 1, tenantRevision: 1,
     pauseEpoch: 0, policyVersion: "policy-v1", permitKeyPolicyRevision: 1,
-    requestDigest, iat: issuedAt, exp: issuedAt + 30, jti: "trp-jti-reservation-001",
+    requestDigest, iat: issuedAt, exp: issuedAt + 30, jti: "trp-jti-reservation-" + suffix,
   };
   const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
   const signingInput = "trp1.registryA." + payload;
@@ -84,7 +84,7 @@ async function prepareClaim(stub, tenantId, leaseMs = 120_000) {
     permit: signingInput + "." + encodeBase64Url(signature),
     operationPayload,
   });
-  const claimRequestId = "claim-reservation-001";
+  const claimRequestId = "claim-reservation-" + suffix;
   const scope = {
     subject: "orchestrator-ledger", operation: "claimRegistryOperationOutbox",
     tenantId, projectId: operationPayload.projectId, taskId: operationPayload.taskId,
@@ -107,6 +107,35 @@ async function prepareClaim(stub, tenantId, leaseMs = 120_000) {
     claimRequestId, claimPrincipal: "orchestrator-ledger", claimGeneration: claim.claimGeneration,
     claimAssertionJti, claimLeaseUntil: claim.leaseUntil,
   };
+}
+
+
+async function releaseScopeForTest(stub, claim) {
+  return runInDurableObject(stub, instance => {
+    const sql = instance.ctx.storage.sql;
+    const root = sql.exec(
+      "SELECT * FROM tenant_directory_registry_operations WHERE operation_id=? AND tenant_id=?",
+      claim.operationId, claim.tenantId,
+    ).one();
+    const latest = Number(sql.exec(
+      "SELECT COALESCE(MAX(revision),0) AS revision FROM tenant_directory_registry_operation_scope_lock_events WHERE tenant_id=? AND operation_type=? AND scheduler_namespace=?",
+      claim.tenantId, root.operation_type, root.scheduler_namespace,
+    ).one().revision);
+    const revision = latest + 1;
+    sql.exec(
+      "INSERT INTO tenant_directory_registry_operation_scope_lock_events(" +
+      "event_id,tenant_id,environment,operation_type,scheduler_namespace,operation_id,revision,event_type,resolution_receipt_digest,created_at) " +
+      "VALUES(?,?,?,?,?,?,?,'RELEASED',?,?)",
+      "test-reservation-release-" + claim.operationId, claim.tenantId, root.environment,
+      root.operation_type, root.scheduler_namespace, claim.operationId, revision,
+      "e".repeat(64), Date.now(),
+    );
+    sql.exec(
+      "DELETE FROM tenant_directory_registry_active_operation_scope_locks WHERE tenant_id=? AND operation_type=? AND scheduler_namespace=? AND operation_id=?",
+      claim.tenantId, root.operation_type, root.scheduler_namespace, claim.operationId,
+    );
+    return revision;
+  });
 }
 
 async function registryLinkageDigestForClaim(claim) {
@@ -519,4 +548,36 @@ it("exposes historical reservations through the tenant-bound Ledger adapter", as
     admissionId: "admission-reservation-001",
     tenantId: "another-tenant",
   })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCOPE_MISMATCH" });
+});
+
+it("keeps historical reservation proof valid after scope release and later reacquisition", async () => {
+  const tenantId = "tenant-registry-reservation-after-scope-reacquire";
+  const { stub, privateJwk } = await prepareDirectory(tenantId);
+  const originalClaim = await prepareClaim(stub, tenantId);
+  const assertion = await makeReservationAssertion(privateJwk, originalClaim);
+  await reserve(stub, assertion, originalClaim);
+
+  const releaseRevision = await releaseScopeForTest(stub, originalClaim);
+  expect(releaseRevision).toBe(2);
+
+  const laterClaim = await prepareClaim(stub, tenantId, 120_000, "window-reservation-002", "002");
+  expect(laterClaim.operationId).not.toBe(originalClaim.operationId);
+
+  const active = await runInDurableObject(stub, instance => instance.ctx.storage.sql.exec(
+    "SELECT operation_id, revision FROM tenant_directory_registry_active_operation_scope_locks WHERE tenant_id=?",
+    tenantId,
+  ).toArray());
+  expect(active).toEqual([{ operation_id: laterClaim.operationId, revision: 3 }]);
+
+  const historical = await stub.getHistoricalRegistryAdmissionReservation({
+    admissionId: "admission-reservation-001",
+    tenantId,
+  });
+  expect(historical).toMatchObject({
+    found: true,
+    valid: true,
+    admissionId: "admission-reservation-001",
+    operationId: originalClaim.operationId,
+    reservationAssertion: assertion,
+  });
 });

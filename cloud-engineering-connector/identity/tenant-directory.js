@@ -1388,6 +1388,18 @@ function registryScopeLockLifecycleGuardStatements() {
   ];
 }
 
+function registryScopeLockLifecycleTriggersValid(sql) {
+  return registryScopeLockLifecycleGuardStatements().every(statement => {
+    const match = statement.match(/^CREATE TRIGGER ([A-Za-z0-9_]+)/);
+    if (!match) return false;
+    const actual = sql.exec(
+      "SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?",
+      match[1],
+    ).toArray()[0]?.sql;
+    return normalizeRegistrySqlDefinition(actual) === normalizeRegistrySqlDefinition(statement);
+  });
+}
+
 function registryScopeLockLifecycleIntegrityValid(sql) {
   try {
     const requiredEventColumns = [
@@ -1406,6 +1418,14 @@ function registryScopeLockLifecycleIntegrityValid(sql) {
     ).toArray().map(row => row.name);
     if (!requiredEventColumns.every(name => eventColumns.includes(name)) ||
         !requiredActiveColumns.every(name => activeColumns.includes(name))) return false;
+    const eventTableSql = sql.exec(
+      "SELECT sql FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_operation_scope_lock_events'",
+    ).toArray()[0]?.sql;
+    const activeTableSql = sql.exec(
+      "SELECT sql FROM sqlite_master WHERE type='table' AND name='tenant_directory_registry_active_operation_scope_locks'",
+    ).toArray()[0]?.sql;
+    if (normalizeRegistrySqlDefinition(eventTableSql) !== normalizeRegistrySqlDefinition(registryOperationScopeLockEventsTableSql()) ||
+        normalizeRegistrySqlDefinition(activeTableSql) !== normalizeRegistrySqlDefinition(registryActiveOperationScopeLocksTableSql())) return false;
     const triggerNames = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
       "'tenant_directory_registry_operation_scope_lock_events_no_update'," +
@@ -1417,7 +1437,7 @@ function registryScopeLockLifecycleIntegrityValid(sql) {
       "'tenant_directory_registry_active_operation_scope_locks_insert_guard'," +
       "'tenant_directory_registry_active_operation_scope_locks_delete_guard')",
     ).toArray();
-    if (triggerNames.length !== 8) return false;
+    if (triggerNames.length !== 8 || !registryScopeLockLifecycleTriggersValid(sql)) return false;
 
     const invalidEvents = Number(sql.exec(
       "SELECT COUNT(*) AS count FROM tenant_directory_registry_operation_scope_lock_events e " +

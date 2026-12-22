@@ -74,3 +74,40 @@ Workspace branch: `integration/registry-historical-proof-terminal-v2-20261220`
 - Removed source-account Ledger and Directory Durable Object bindings from the separate Attestor Worker Wrangler config. Only the Attestor's own issuance registry remains bound.
 - Exact-head verification after the rework is pending on current PR HEAD; Task 2 remains incomplete until focused Worker tests, the issuance-registry tests without unhandled errors, full connector tests, syntax/Wrangler checks, and exact-head CI pass.
 
+
+
+## Live infrastructure evidence update — 2026-12-21
+
+This section records a read-only inspection of the Cloudflare account exposed by the connected Cloudflare API integration and the linked Windows workstation. It is a point-in-time inventory of that access path, not proof about accounts or resources outside the identity's visibility.
+
+### Cloudflare account inventory
+
+- The connected Cloudflare API identity enumerated one accessible account in this session. No second account was returned by the account inventory available to the connector.
+- The account's Worker inventory contains exactly these scripts: `chat-gpt111`, `chat-gpt111-staging`, and `master-brain-cloud-agent`.
+- The account's Durable Object namespace inventory contains only `master-brain-cloud-agent_AgentBudget`, `master-brain-cloud-agent_AgentSession`, and `chat-gpt111-staging_WriteControl`.
+- No deployed Registry Terminal Attestor Worker or Attestor issuance-registry namespace appears in that inventory.
+- Cloudflare Access application inventory is unavailable because the account API returns `access.api.error.not_enabled` (HTTP 403 / error 9999). Do not infer an Access policy exists from source comments or JWT verification code.
+- R2 bucket inventory is unavailable because the account API returns error 10042: R2 must be enabled through the account dashboard. No R2 bucket or immutable Artifact store is therefore evidenced by this inspection.
+- Worker script settings show observability configuration only; no Access application or cross-account trust boundary was evidenced. Existing Workers' presence does not establish that the Attestor is deployed or independently administered.
+
+### Linked workstation credential check
+
+- Remote Arc reached the linked Windows workstation and inspected the PR #760 local worktree.
+- Running the repository-local Wrangler CLI's `whoami` returned: `You are not authenticated. Please run wrangler login.`
+- No Wrangler deployment or login was attempted. No credential values were read or printed.
+
+### G0 / G1 disposition
+
+- **G0 — independent Terminal Attestor: NOT ESTABLISHED.** The source code describes a separate-account design, but the currently accessible Cloudflare account inventory contains no deployed Attestor Worker, no Attestor Durable Object namespace, and no enabled Access application. A separate account and distinct administrative identity/key custody are not evidenced through the available connection.
+- **G1 — independent Artifact Verifier: NOT ESTABLISHED.** No Artifact Verifier Worker, R2 bucket, immutable artifact store, Task-bound manifest, or signed verifier receipt is evidenced by the current inventory.
+- These are hard infrastructure/evidence blockers, not code-test failures. Green CI cannot satisfy them. Do not advance to G2–G6, issue Directory ACK, release Scope Locks, deploy, or claim end-to-end integration until G0 and G1 are independently established.
+- No Cloudflare resource, Access policy, secret, key, Worker, Durable Object, bucket, deployment, or production setting was created or modified during this inspection.
+
+### Required machine-verifiable evidence to clear the blockers
+
+1. A distinct Attestor Cloudflare account must be visible to an authenticated API identity, with its account ID demonstrably different from the source connector account.
+2. The Attestor account must expose its deployed Worker, dedicated SQLite issuance registry, and active Access Service Auth policy. Account ownership/admin identity and signing-key custody must be independently evidenced; a second account under the same administrator is not sufficient for the administrative-independence claim.
+3. The source account must expose the narrowly scoped Evidence Gateway protected by its own Access Service Auth policy; the Attestor account must call it using a different Service Token from the one TenantRegistry uses to call the Attestor.
+4. G1 must have a separately administered immutable artifact store, an Artifact Verifier identity/key, Task-bound manifest validation, and a persisted signed verification receipt. A bare content digest or an R2 bucket alone is insufficient.
+5. Capture read-after-write evidence, tamper/replay/expiry rejection tests, key rotation/revocation/recovery evidence, and cross-account end-to-end smoke results before considering G0/G1 accepted.
+

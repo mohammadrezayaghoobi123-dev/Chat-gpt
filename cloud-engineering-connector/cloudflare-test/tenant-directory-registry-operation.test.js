@@ -557,7 +557,7 @@ describe("TenantDirectory Registry operation acceptance", () => {
       };
     });
     expect(attempted.deleteMessage).toContain("TENANT_DIRECTORY_ACTIVE_SCOPE_LOCK_RELEASE_EVENT_REQUIRED");
-    expect(attempted.invalidReleaseMessage).toContain("CHECK constraint failed");
+    expect(attempted.invalidReleaseMessage).toContain("TENANT_DIRECTORY_SCOPE_LOCK_EVENT_INVALID");
     expect(attempted.active).toEqual([{ operation_id: prepared.operationId, revision: 1 }]);
     expect(attempted.events).toEqual([{ revision: 1, event_type: "ACQUIRED" }]);
     expect(attempted.ping).toMatchObject({ ok: true, schemaVersion: 20, registryScopeLockLifecycleIntegrity: true });

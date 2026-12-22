@@ -6,6 +6,7 @@ import {
   verifyRegistryTerminalAttestation,
 } from "../identity/registry-terminal-attestation.js";
 import { compareCanonicalStrings, sha256Canonical } from "../orchestrator-protocol.js";
+import { verifyCloudflareAccessServiceToken } from "../identity/cloudflare-access-jwt.js";
 
 export { RegistryTerminalAttestationRegistry } from "./attestation-registry.js";
 
@@ -317,6 +318,17 @@ async function attest(request, env) {
   // workers.dev is disabled for this Worker and the exact host is checked here.
   const accessAssertion = request.headers.get("cf-access-jwt-assertion") ?? "";
   if (!accessAssertion || accessAssertion.length > 16_384) {
+    return response(401, { error: "unauthorized" });
+  }
+  const accessVerification = await verifyCloudflareAccessServiceToken(accessAssertion, {
+    issuer: env.REGISTRY_TERMINAL_ATTESTOR_ACCESS_ISSUER,
+    audience: env.REGISTRY_TERMINAL_ATTESTOR_ACCESS_AUDIENCE,
+    serviceTokenClientId: env.REGISTRY_TERMINAL_ATTESTOR_ACCESS_SERVICE_TOKEN_CLIENT_ID,
+  });
+  if (accessVerification === "unavailable") {
+    return response(503, { error: "access_authentication_unavailable" });
+  }
+  if (accessVerification !== "valid") {
     return response(401, { error: "unauthorized" });
   }
 

@@ -70,7 +70,7 @@ describe("private Orchestrator Runtime Worker", () => {
     expect(calls).toBe(0);
   });
 
-  it("mints a Task-scoped v3 capability and calls only the matching Ledger operation", async () => {
+  it("mints a Task-scoped v3 capability and reuses the authenticated caller JTI", async () => {
     let received;
     const ledger = {
       async claimTask(input) {
@@ -78,7 +78,8 @@ describe("private Orchestrator Runtime Worker", () => {
         return { claimed: true, taskId: "task-42" };
       },
     };
-    const response = await runtime.fetch(await signedRequest({
+    const env = makeEnv(ledger);
+    const body = {
       operation: "claimTask",
       input: {
         tenantId: "tenant-alpha",
@@ -86,13 +87,28 @@ describe("private Orchestrator Runtime Worker", () => {
         workerId: "agent-alpha",
         leaseMs: 5_000,
       },
-    }, makeEnv(ledger), "agent", "agent-alpha"), makeEnv(ledger));
+    };
+    const nowMs = Date.now();
+    const requestSha256 = await runtimeRequestDigest(body);
+    const callerAssertion = await createRuntimeCallerAssertion(CALLER_KEYS, "test", {
+      principalId: "agent-alpha",
+      role: "agent",
+      operation: body.operation,
+      requestSha256,
+      nowMs,
+    });
+    const caller = await verifyRuntimeCallerAssertion(CALLER_KEYS, callerAssertion, {
+      operation: body.operation,
+      requestSha256,
+      nowMs,
+    });
+    const response = await runtime.fetch(request(body, "/internal/v1/ledger", callerAssertion), env);
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ result: { claimed: true, taskId: "task-42" } });
     expect(received.workerId).toBe("agent-alpha");
     expect(received.now).toEqual(expect.any(Number));
-    await expect(verifyWorkerAssertion(KEY_SET, received.workerAssertion, {
+    const ledgerAssertion = await verifyWorkerAssertion(KEY_SET, received.workerAssertion, {
       subject: "orchestrator-runtime",
       role: "orchestrator",
       operation: "claimTask",
@@ -101,7 +117,60 @@ describe("private Orchestrator Runtime Worker", () => {
       taskId: null,
       actorId: "agent-alpha",
       nowMs: Date.now(),
-    })).resolves.toMatchObject({ actorId: "agent-alpha" });
+    });
+    expect(ledgerAssertion).toMatchObject({ actorId: "agent-alpha", jti: caller.jti });
+  });
+
+  it("rejects an Agent identity that differs from the signed caller principal", async () => {
+    let calls = 0;
+    const ledger = {
+      async claimTask() {
+        calls += 1;
+        return { claimed: true };
+      },
+    };
+    const env = makeEnv(ledger);
+    const body = {
+      operation: "claimTask",
+      input: { tenantId: "tenant-alpha", projectId: "project-red", workerId: "agent-victim" },
+    };
+    const response = await runtime.fetch(
+      await signedRequest(body, env, "agent", "agent-authenticated"),
+      env,
+    );
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: "orchestrator_runtime_failed" });
+    expect(calls).toBe(0);
+  });
+
+  it("binds caller assertions to the exact canonical request body", async () => {
+    let calls = 0;
+    const ledger = {
+      async claimTask() {
+        calls += 1;
+        return { claimed: true };
+      },
+    };
+    const env = makeEnv(ledger);
+    const original = {
+      operation: "claimTask",
+      input: { tenantId: "tenant-alpha", projectId: "project-red", workerId: "agent-alpha" },
+    };
+    const assertion = await createRuntimeCallerAssertion(CALLER_KEYS, "test", {
+      principalId: "agent-alpha",
+      role: "agent",
+      operation: original.operation,
+      requestSha256: await runtimeRequestDigest(original),
+      nowMs: Date.now(),
+    });
+    const modified = {
+      ...original,
+      input: { ...original.input, projectId: "project-blue" },
+    };
+    const response = await runtime.fetch(request(modified, "/internal/v1/ledger", assertion), env);
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: "caller_authentication_required" });
+    expect(calls).toBe(0);
   });
 
   it("requires and verifies a signed Tenant Directory Task Admission grant before creating a Task", async () => {

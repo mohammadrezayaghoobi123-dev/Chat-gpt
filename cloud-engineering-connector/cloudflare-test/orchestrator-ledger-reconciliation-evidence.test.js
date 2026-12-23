@@ -1,10 +1,10 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
-import {
-  createAgentWorkerAssertion,
-  createScheduledWorkerAssertion,
-} from "../orchestrator-worker-identity.js";
+
+import { createLedgerWorkerAssertion, createOrchestratorTaskCreationAssertion, createScheduledTaskRecord,
+  TEST_ORCHESTRATOR_PUBLIC_KEYS
+} from "./orchestrator-ledger-test-helpers.js";
 import { canonicalJson } from "../orchestrator-protocol.js";
 import { validateReconciliationEvidenceConfig } from "../orchestrator-reconciliation-evidence.js";
 
@@ -83,39 +83,22 @@ async function makeEvidence({
 }
 
 async function workerAssertion(operation, nowMs, taskId) {
-  return createAgentWorkerAssertion(WORKER_KEYS, "worker", {
-    subject: WORKER_ID,
-    operation,
-    tenantId: TENANT_ID,
-    projectId: PROJECT_ID,
-    taskId,
-    nowMs,
+  return createLedgerWorkerAssertion(WORKER_KEYS, "worker", {
+    subject: WORKER_ID, operation, tenantId: TENANT_ID, projectId: PROJECT_ID, taskId, nowMs,
   });
 }
 
 async function createScheduledTask(instance, taskId) {
   const { keySet } = await evidenceKeyMaterial();
-  instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+  instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
   instance.env.LEDGER_RECONCILIATION_EVIDENCE_KEYS = keySet;
   instance.env.LEDGER_RECONCILIATION_EVIDENCE_ISSUERS = ALLOWED_ISSUERS;
-  const assertion = await createScheduledWorkerAssertion(WORKER_KEYS, "worker", {
-    subject: "orchestrator-scheduler",
-    role: "system",
-    operation: "createTask",
-    nowMs: NOW,
+  const task = createScheduledTaskRecord({
+    taskId, tenantId: TENANT_ID, projectId: PROJECT_ID, executorId: WORKER_ID, now: NOW,
   });
+  const assertion = await createOrchestratorTaskCreationAssertion(WORKER_KEYS, "worker", task, NOW);
   const result = await instance.createTask({
-    task: {
-      taskId,
-      tenantId: TENANT_ID,
-      projectId: PROJECT_ID,
-      executorId: WORKER_ID,
-      state: "SCHEDULED",
-      version: 1,
-      createdAt: NOW,
-      updatedAt: NOW,
-      agentRound: 0,
-    },
+    task,
     idempotencyKey: "create-" + taskId,
     inputHash: "c".repeat(64),
     now: NOW,

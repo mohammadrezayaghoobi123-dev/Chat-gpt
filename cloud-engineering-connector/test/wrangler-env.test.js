@@ -6,6 +6,9 @@ const config = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8"
 const indexSource = readFileSync(new URL("../index.js", import.meta.url), "utf8");
 const workerSource = readFileSync(new URL("../worker.js", import.meta.url), "utf8");
 const writeControlSource = readFileSync(new URL("../write-control.js", import.meta.url), "utf8");
+const runtimeConfig = readFileSync(new URL("../orchestrator-runtime/wrangler.toml", import.meta.url), "utf8");
+const runtimeWorkerSource = readFileSync(new URL("../orchestrator-runtime/worker.js", import.meta.url), "utf8");
+const testConfig = readFileSync(new URL("../wrangler.test.toml", import.meta.url), "utf8");
 const stagingStart = config.search(/^\[env\.staging\.vars\]/m);
 const production = stagingStart >= 0 ? config.slice(0, stagingStart) : "";
 const staging = stagingStart >= 0 ? config.slice(stagingStart) : "";
@@ -62,7 +65,8 @@ const productionContracts = [
   { binding: "TENANT_DIRECTORY", className: "TenantDirectory" },
 ];
 const stagingContracts = [
-  ...productionContracts,
+  { binding: "KNOWLEDGE_STORE", className: "KnowledgeStore" },
+  { binding: "TENANT_DIRECTORY", className: "TenantDirectory" },
   { binding: "WRITE_CONTROL", className: "WriteControl" },
 ];
 
@@ -106,7 +110,7 @@ test("Production declares exactly the three application Durable Object bindings"
   assert.equal(tableBlock(production, "exports.WriteControl"), null);
 });
 
-test("Staging independently declares all application Durable Objects and preserves WriteControl", () => {
+test("Staging declares only non-Ledger Durable Objects for the public MCP Worker", () => {
   const bindings = arrayTableBlocks(staging, "[[env.staging.durable_objects.bindings]]");
   assert.equal(bindings.length, stagingContracts.length);
   for (const contract of stagingContracts) {
@@ -121,6 +125,43 @@ test("Staging independently declares all application Durable Objects and preserv
   }
 });
 
+test("Vitest Wrangler config cannot publish a public Worker or bind live Cloudflare resources", () => {
+  assert.match(testConfig, /^name\s*=\s*"chat-gpt111-test-only"$/m);
+  assert.match(testConfig, /^workers_dev\s*=\s*false$/m);
+  assert.match(testConfig, /^preview_urls\s*=\s*false$/m);
+  assert.match(testConfig, /https:\/\/test\.invalid/);
+  assert.doesNotMatch(testConfig, /workers\.dev/);
+  assert.doesNotMatch(testConfig, /3cc3207de5754d7cb968be0df9604cac|4a2b689d12f34f3e8348720c0637589d|78294163|78294164/);
+});
+
+test("Staging MCP Worker has no direct Ledger binding and reaches Runtime only through Service Binding", () => {
+  assert.doesNotMatch(staging, /name\s*=\s*"ORCHESTRATOR_LEDGER"/);
+  assert.match(staging, /binding\s*=\s*"ORCHESTRATOR_RUNTIME"/);
+  assert.match(staging, /service\s*=\s*"chat-gpt111-orchestrator-runtime-staging"/);
+  assert.ok(hasExport(staging, "env.staging.exports", "OrchestratorLedger"));
+  assert.doesNotMatch(workerSource, /ORCHESTRATOR_LEDGER|ORCHESTRATOR_LEDGER_SIGNING_PRIVATE_KEYS|LEDGER_WORKER_ASSERTION_KEYS/);
+});
+
+test("Private Runtime has no public Worker URL and binds the Staging-owned Ledger cross-script", () => {
+  assert.match(runtimeConfig, /^workers_dev\s*=\s*false$/m);
+  assert.match(runtimeConfig, /^preview_urls\s*=\s*false$/m);
+  assert.match(runtimeConfig, /^name\s*=\s*"chat-gpt111-orchestrator-runtime-staging"$/m);
+  assert.match(runtimeConfig, /^name\s*=\s*"ORCHESTRATOR_LEDGER"$/m);
+  assert.match(runtimeConfig, /^class_name\s*=\s*"OrchestratorLedger"$/m);
+  assert.match(runtimeConfig, /^script_name\s*=\s*"chat-gpt111-staging"$/m);
+  assert.match(runtimeWorkerSource, /createOrchestratorWorkerAssertion/);
+  assert.match(runtimeWorkerSource, /ORCHESTRATOR_LEDGER/);
+  assert.match(runtimeConfig, /Required secret: ORCHESTRATOR_CALLER_ASSERTION_KEYS/);
+  assert.match(runtimeConfig, /Required secret: ORCHESTRATOR_LEDGER_SIGNING_PRIVATE_KEYS/);
+  assert.match(runtimeConfig, /TASK_ADMISSION_PUBLIC_KEYS/);
+  assert.match(runtimeConfig, /ORCHESTRATOR_LEDGER_SIGNING_ACTIVE_KID/);
+  assert.match(staging, /Required non-secret variable: ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS/);
+});
+
+test("OrchestratorLedger remains exported for the private cross-script binding", () => {
+  assert.match(indexSource, /export\s*\{\s*OrchestratorLedger\s*\}\s*from/);
+});
+
 test("Worker uses declarative exports and does not mix in legacy Durable Object migrations", () => {
   assert.doesNotMatch(config, /^\s*\[\[(?:env\.staging\.)?migrations\]\]/m);
   assert.match(config, /^\[exports\.KnowledgeStore\]$/m);
@@ -131,7 +172,7 @@ test("Worker entrypoint exports every configured Durable Object class", () => {
   for (const { className } of stagingContracts) {
     assert.match(
       indexSource,
-      new RegExp(`export\\s*\\{\\s*${className}\\s*\\}\\s*from\\s*["']`),
+      new RegExp(`export\\s*\\{\\s*${className}\\s*\\}\\s*from`),
       `index.js must export ${className}`,
     );
   }

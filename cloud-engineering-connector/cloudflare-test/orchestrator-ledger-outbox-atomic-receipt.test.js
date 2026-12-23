@@ -2,6 +2,9 @@ import { env } from "cloudflare:workers";
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createOrchestratorOutboxPublisherAssertion, createOrchestratorOutboxReceiptAssertion,
+  TEST_ORCHESTRATOR_PUBLIC_KEYS
+} from "./orchestrator-ledger-test-helpers.js";
 
 const NOW = Date.now();
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
@@ -40,8 +43,14 @@ function receiptScope(event, leaseGeneration, envelopeSha256 = "c".repeat(64)) {
 }
 
 async function receiptAssertion(event, leaseGeneration, now, envelopeSha256 = "c".repeat(64)) {
-  return assertionFor(CONSUMER_ID, "consumer", "recordOutboxReceipt", now,
-    receiptScope(event, leaseGeneration, envelopeSha256));
+  return createOrchestratorOutboxReceiptAssertion(
+    KEY_SET,
+    "test",
+    { ...event, tenantId: event.tenantId ?? TENANT_ID, projectId: event.projectId ?? PROJECT_ID },
+    leaseGeneration,
+    now,
+    envelopeSha256,
+  );
 }
 
 function insertTaskAndOutbox(instance, { taskId, eventId, createdAt }) {
@@ -95,10 +104,10 @@ function receiptCount(instance, eventId) {
 }
 
 async function claimEvent(instance, event, now, leaseMs = 5_000) {
-  instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+  instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
   return instance.claimOutbox({
     workerId: PUBLISHER_ID,
-    workerAssertion: await assertionFor(PUBLISHER_ID, "publisher", "claimOutbox", now),
+    workerAssertion: await createOrchestratorOutboxPublisherAssertion(KEY_SET, "test", "claimOutbox", now),
     leaseMs,
     now,
   });
@@ -112,7 +121,7 @@ async function recordReceipt(instance, event, leaseGeneration, now, workerAssert
     schemaVersion: 1,
     envelopeSha256,
     consumerId: CONSUMER_ID,
-    workerAssertion: workerAssertion ?? await receiptAssertion(event, leaseGeneration, now, envelopeSha256),
+    workerAssertion: workerAssertion ?? await createOrchestratorOutboxReceiptAssertion(KEY_SET, "test", { ...event, tenantId: event.tenantId ?? TENANT_ID, projectId: event.projectId ?? PROJECT_ID }, leaseGeneration, now, envelopeSha256),
     leaseGeneration,
     now,
   });
@@ -137,12 +146,99 @@ function providerSink({ idempotent }) {
 }
 
 describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous delivery", () => {
+  it("rejects a legacy Publisher assertion before claiming or leasing an Outbox event", async () => {
+    const ledger = ledgerFor("outbox-publisher-direct-write-denied");
+    await runInDurableObject(ledger, async instance => {
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
+      const event = insertTaskAndOutbox(instance, {
+        taskId: "outbox-publisher-denial-task",
+        eventId: "outbox-publisher-denial-event",
+        createdAt: NOW,
+      });
+      const legacyAssertion = await assertionFor(PUBLISHER_ID, "publisher", "claimOutbox", NOW);
+      const result = await instance.claimOutbox({
+        workerId: PUBLISHER_ID,
+        workerAssertion: legacyAssertion,
+        leaseMs: 5_000,
+        now: NOW,
+      });
+      expect(result).toEqual({ claimed: false, reason: "ORCHESTRATOR_REQUIRED" });
+      expect(storedOutbox(instance, event.eventId)).toMatchObject({
+        status: "PENDING",
+        attempts: 0,
+        lease_worker_id: null,
+        lease_generation: 0,
+      });
+    });
+  });
+
+  it("rejects a legacy Publisher assertion from failing an Outbox lease", async () => {
+    const ledger = ledgerFor("outbox-publisher-fail-direct-write-denied");
+    await runInDurableObject(ledger, async instance => {
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
+      const event = insertTaskAndOutbox(instance, {
+        taskId: "outbox-fail-denial-task",
+        eventId: "outbox-fail-denial-event",
+        createdAt: NOW,
+      });
+      const claimed = await claimEvent(instance, event, NOW + 1);
+      expect(claimed).toMatchObject({ claimed: true, leaseGeneration: 1 });
+      const legacyAssertion = await assertionFor(PUBLISHER_ID, "publisher", "failOutbox", NOW + 2);
+      const result = await instance.failOutbox({
+        eventId: event.eventId,
+        workerId: PUBLISHER_ID,
+        workerAssertion: legacyAssertion,
+        leaseGeneration: 1,
+        retryable: true,
+        errorCode: "TRANSIENT_FAILURE",
+        now: NOW + 2,
+      });
+      expect(result).toEqual({ failed: false, reason: "ORCHESTRATOR_REQUIRED" });
+      expect(storedOutbox(instance, event.eventId)).toMatchObject({
+        status: "IN_PROGRESS",
+        attempts: 1,
+        lease_worker_id: PUBLISHER_ID,
+        lease_generation: 1,
+      });
+    });
+  });
+
+  it("rejects a legacy Publisher assertion from completing an Outbox lease", async () => {
+    const ledger = ledgerFor("outbox-publisher-complete-direct-write-denied");
+    await runInDurableObject(ledger, async instance => {
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
+      const event = insertTaskAndOutbox(instance, {
+        taskId: "outbox-complete-denial-task",
+        eventId: "outbox-complete-denial-event",
+        createdAt: NOW,
+      });
+      const claimed = await claimEvent(instance, event, NOW + 1);
+      expect(claimed).toMatchObject({ claimed: true, leaseGeneration: 1 });
+      const legacyAssertion = await assertionFor(PUBLISHER_ID, "publisher", "completeOutbox", NOW + 2);
+      const result = await instance.completeOutbox({
+        eventId: event.eventId,
+        workerId: PUBLISHER_ID,
+        workerAssertion: legacyAssertion,
+        leaseGeneration: 1,
+        now: NOW + 2,
+      });
+      expect(result).toEqual({ completed: false, reason: "ORCHESTRATOR_REQUIRED" });
+      expect(storedOutbox(instance, event.eventId)).toMatchObject({
+        status: "IN_PROGRESS",
+        attempts: 1,
+        lease_worker_id: PUBLISHER_ID,
+        lease_generation: 1,
+      });
+      expect(receiptCount(instance, event.eventId)).toBe(0);
+    });
+  });
+
   it("rejects a Receipt assertion presented for a different Outbox event", async () => {
     const ledger = ledgerFor("outbox-receipt-assertion-event-substitution");
     const createdAt = NOW + 350;
 
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       const eventA = insertTaskAndOutbox(instance, {
         taskId: "receipt-assertion-task-a",
         eventId: "receipt-assertion-event-a",
@@ -181,7 +277,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
 
       expect(substituted).toMatchObject({
         recorded: false,
-        reason: "AUTHENTICATED_WORKER_REQUIRED",
+        reason: "ORCHESTRATOR_REQUIRED",
       });
       expect(storedOutbox(instance, eventB.eventId)).toMatchObject({
         status: "IN_PROGRESS",
@@ -199,7 +295,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
     const claimNow = NOW + 20;
 
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
       expect(await claimEvent(instance, { eventId }, claimNow))
         .toMatchObject({ claimed: true, leaseGeneration: 1 });
@@ -207,7 +303,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
       const result = await instance.completeOutbox({
         eventId,
         workerId: PUBLISHER_ID,
-        workerAssertion: await assertionFor(PUBLISHER_ID, "publisher", "completeOutbox", claimNow + 1),
+        workerAssertion: await createOrchestratorOutboxPublisherAssertion(KEY_SET, "test", "completeOutbox", claimNow + 1),
         leaseGeneration: 1,
         now: claimNow + 1,
       });
@@ -232,7 +328,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
     const claimNow = createdAt + 10;
 
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
       expect(await claimEvent(instance, { eventId }, claimNow))
         .toMatchObject({ claimed: true, leaseGeneration: 1 });
@@ -250,7 +346,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
       const result = await instance.completeOutbox({
         eventId,
         workerId: PUBLISHER_ID,
-        workerAssertion: await assertionFor(PUBLISHER_ID, "publisher", "completeOutbox", claimNow + 2),
+        workerAssertion: await createOrchestratorOutboxPublisherAssertion(KEY_SET, "test", "completeOutbox", claimNow + 2),
         leaseGeneration: 1,
         now: claimNow + 2,
       });
@@ -271,7 +367,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
     const receiptNow = claimNow + 1;
 
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       const event = insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
       expect(await claimEvent(instance, event, claimNow))
         .toMatchObject({ claimed: true, leaseGeneration: 1 });
@@ -297,7 +393,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
       const completion = await instance.completeOutbox({
         eventId,
         workerId: PUBLISHER_ID,
-        workerAssertion: await assertionFor(PUBLISHER_ID, "publisher", "completeOutbox", receiptNow + 1),
+        workerAssertion: await createOrchestratorOutboxPublisherAssertion(KEY_SET, "test", "completeOutbox", receiptNow + 1),
         leaseGeneration: 1,
         now: receiptNow + 1,
       });
@@ -326,7 +422,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
     let event;
 
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       event = insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
       consumerAssertion = await receiptAssertion(event, 1, receiptNow);
       const claimed = await claimEvent(instance, event, claimNow);
@@ -353,7 +449,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
     await evictDurableObject(ledger);
 
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       expect(storedOutbox(instance, eventId)).toMatchObject({
         status: "IN_PROGRESS",
         lease_generation: 1,
@@ -382,7 +478,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
 
     await evictDurableObject(ledger);
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       const replay = await recordReceipt(
         instance,
         event,
@@ -426,7 +522,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
       let event;
 
       await runInDurableObject(ledger, async instance => {
-        instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+        instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
         event = insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
         const first = await claimEvent(instance, event, firstClaimAt, firstLeaseMs);
         expect(first).toMatchObject({ claimed: true, leaseGeneration: 1 });
@@ -436,7 +532,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
       await evictDurableObject(ledger);
       const reclaimedAt = firstClaimAt + firstLeaseMs + 1;
       await runInDurableObject(ledger, async instance => {
-        instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+        instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
         const expiredReceipt = await recordReceipt(
           instance,
           event,

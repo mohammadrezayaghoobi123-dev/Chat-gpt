@@ -1,8 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import {
   createAgentWorkerAssertion,
+  createOrchestratorWorkerAssertion,
   createScheduledWorkerAssertion,
   verifyWorkerAssertion,
+  verifyOrchestratorWorkerAssertion,
 } from "../orchestrator-worker-identity.js";
 
 describe("task-scoped agent worker assertions", () => {
@@ -60,6 +62,59 @@ describe("task-scoped agent worker assertions", () => {
       operation: "transitionTask",
       taskId: null,
     })).rejects.toMatchObject({ code: "AUTHENTICATED_WORKER_REQUIRED" });
+  });
+});
+
+
+let orchestratorPrivateKeys;
+let orchestratorPublicKeys;
+beforeAll(async () => {
+  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  orchestratorPrivateKeys = JSON.stringify({ test: await crypto.subtle.exportKey("jwk", pair.privateKey) });
+  orchestratorPublicKeys = JSON.stringify({ test: await crypto.subtle.exportKey("jwk", pair.publicKey) });
+});
+
+describe("Orchestrator Runtime delegated-actor assertions", () => {
+  const base = {
+    subject: "orchestrator-runtime",
+    operation: "recordMessage",
+    tenantId: "tenant-alpha",
+    projectId: "project-red",
+    taskId: "task-42",
+    actorId: "agent-alpha",
+    nowMs: 1_800_000_000_000,
+  };
+
+  it("mints a v3 assertion bound to the exact delegated actor", async () => {
+    const token = await createOrchestratorWorkerAssertion(orchestratorPrivateKeys, "test", base);
+    expect(token.startsWith("v4.")).toBe(true);
+    await expect(verifyOrchestratorWorkerAssertion(orchestratorPublicKeys, token, {
+      ...base,
+      role: "orchestrator",
+    })).resolves.toMatchObject({
+      subject: "orchestrator-runtime",
+      role: "orchestrator",
+      operation: "recordMessage",
+      actorId: "agent-alpha",
+      tenantId: "tenant-alpha",
+      projectId: "project-red",
+      taskId: "task-42",
+    });
+  });
+
+  it("rejects the same signed capability when a different actor is supplied", async () => {
+    const token = await createOrchestratorWorkerAssertion(orchestratorPrivateKeys, "test", base);
+    await expect(verifyOrchestratorWorkerAssertion(orchestratorPublicKeys, token, {
+      ...base,
+      role: "orchestrator",
+      actorId: "agent-beta",
+    })).rejects.toMatchObject({ code: "AUTHENTICATED_WORKER_REQUIRED" });
+  });
+
+  it("refuses to mint an Orchestrator capability without an explicit delegated actor", async () => {
+    const { actorId: _actorId, ...withoutActor } = base;
+    await expect(createOrchestratorWorkerAssertion(orchestratorPrivateKeys, "test", withoutActor))
+      .rejects.toMatchObject({ code: "AUTHENTICATED_WORKER_REQUIRED" });
   });
 });
 

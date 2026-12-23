@@ -1,10 +1,10 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
-import {
-  createAgentWorkerAssertion,
-  createScheduledWorkerAssertion,
-} from "../orchestrator-worker-identity.js";
+
+import { createLedgerWorkerAssertion, createOrchestratorTaskCreationAssertion, createScheduledTaskRecord,
+  TEST_ORCHESTRATOR_PUBLIC_KEYS
+} from "./orchestrator-ledger-test-helpers.js";
 
 const NOW = Date.now();
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
@@ -18,25 +18,13 @@ function ledgerFor(name) {
 }
 
 async function createScheduledTask(instance, taskId) {
-  instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
-  const workerAssertion = await createScheduledWorkerAssertion(KEY_SET, "test", {
-    subject: SCHEDULER_ID,
-    role: "system",
-    operation: "createTask",
-    nowMs: NOW,
+  instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
+  const task = createScheduledTaskRecord({
+    taskId, tenantId: TENANT_ID, projectId: PROJECT_ID, executorId: WORKER_ID, now: NOW,
   });
+  const workerAssertion = await createOrchestratorTaskCreationAssertion(KEY_SET, "test", task, NOW, SCHEDULER_ID);
   return instance.createTask({
-    task: {
-      taskId,
-      tenantId: TENANT_ID,
-      projectId: PROJECT_ID,
-      state: "SCHEDULED",
-      version: 1,
-      createdAt: NOW,
-      updatedAt: NOW,
-      executorId: WORKER_ID,
-      agentRound: 0,
-    },
+    task,
     idempotencyKey: "idempotency-" + taskId,
     inputHash: "e".repeat(64),
     now: NOW,
@@ -46,13 +34,8 @@ async function createScheduledTask(instance, taskId) {
 }
 
 async function assertionFor(operation, taskId, now) {
-  return createAgentWorkerAssertion(KEY_SET, "test", {
-    subject: WORKER_ID,
-    operation,
-    tenantId: TENANT_ID,
-    projectId: PROJECT_ID,
-    taskId,
-    nowMs: now,
+  return createLedgerWorkerAssertion(KEY_SET, "test", {
+    subject: WORKER_ID, operation, tenantId: TENANT_ID, projectId: PROJECT_ID, taskId, nowMs: now,
   });
 }
 

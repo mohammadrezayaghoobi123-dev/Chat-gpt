@@ -1,7 +1,10 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+
+import { createOrchestratorOutboxPublisherAssertion, createOrchestratorOutboxReceiptAssertion,
+  TEST_ORCHESTRATOR_PUBLIC_KEYS
+} from "./orchestrator-ledger-test-helpers.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -10,6 +13,9 @@ function ledgerFor(name) {
 const PUBLISHER = "orchestrator-outbox-publisher";
 
 async function assertion(keySet, operation, nowMs) {
+  if (["claimOutbox", "failOutbox", "completeOutbox"].includes(operation)) {
+    return createOrchestratorOutboxPublisherAssertion(keySet, "test", operation, nowMs);
+  }
   return createScheduledWorkerAssertion(keySet, "test", {
     subject: PUBLISHER,
     role: "publisher",
@@ -19,22 +25,9 @@ async function assertion(keySet, operation, nowMs) {
 }
 
 async function consumerAssertion(keySet, event, leaseGeneration, envelopeSha256, nowMs) {
-  return createScheduledWorkerAssertion(keySet, "test", {
-    subject: "orchestrator-outbox-consumer",
-    role: "consumer",
-    operation: "recordOutboxReceipt",
-    nowMs,
-    eventId: event.eventId,
-    eventType: event.eventType,
-    idempotencyKey: event.idempotencyKey,
-    taskId: event.taskId,
-    tenantId: event.tenantId,
-    projectId: event.projectId,
-    leaseGeneration,
-    createdAt: event.createdAt,
-    schemaVersion: 1,
-    envelopeSha256,
-  });
+  return createOrchestratorOutboxReceiptAssertion(
+    keySet, "test", event, leaseGeneration, nowMs, envelopeSha256,
+  );
 }
 
 describe("OrchestratorLedger outbox tenant attribution and lease fencing", () => {
@@ -43,7 +36,7 @@ describe("OrchestratorLedger outbox tenant attribution and lease fencing", () =>
     await runInDurableObject(ledger, async instance => {
       const now = 1_800_000_000_000;
       const keySet = JSON.stringify({ test: "9".repeat(64) });
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       const sql = instance.ctx.storage.sql;
       const task = {
         taskId: "outbox-fenced-task",

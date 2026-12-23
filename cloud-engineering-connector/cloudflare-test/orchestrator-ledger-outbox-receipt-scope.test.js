@@ -1,7 +1,10 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+
+import { createOrchestratorOutboxPublisherAssertion, createOrchestratorOutboxReceiptAssertion,
+  TEST_ORCHESTRATOR_PUBLIC_KEYS
+} from "./orchestrator-ledger-test-helpers.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -13,29 +16,19 @@ describe("OrchestratorLedger outbox receipt tenant/project binding", () => {
     await runInDurableObject(ledger, async instance => {
       const now = 1_800_000_000_000;
       const keySet = JSON.stringify({ test: "a".repeat(64) });
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
-      const publisherAssertion = await createScheduledWorkerAssertion(keySet, "test", {
-        subject: "orchestrator-outbox-publisher",
-        role: "publisher",
-        operation: "claimOutbox",
-        nowMs: now,
-      });
-      const assertion = await createScheduledWorkerAssertion(keySet, "test", {
-        subject: "orchestrator-outbox-consumer",
-        role: "consumer",
-        operation: "recordOutboxReceipt",
-        nowMs: now,
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
+      const publisherAssertion = await createOrchestratorOutboxPublisherAssertion(
+        keySet, "test", "claimOutbox", now,
+      );
+      const assertion = await createOrchestratorOutboxReceiptAssertion(keySet, "test", {
         eventId: "receipt-scope-event",
         eventType: "task.created",
         idempotencyKey: "receipt-scope-idem",
         taskId: "receipt-scope-task",
         tenantId: "tenant-beta",
         projectId: "project-blue",
-        leaseGeneration: 1,
         createdAt: now - 4,
-        schemaVersion: 1,
-        envelopeSha256: "b".repeat(64),
-      });
+      }, 1, now, "b".repeat(64));
       const sql = instance.ctx.storage.sql;
       const task = {
         taskId: "receipt-scope-task",

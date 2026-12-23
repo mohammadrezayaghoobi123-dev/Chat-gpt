@@ -1,10 +1,11 @@
 import { env } from "cloudflare:workers";
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
-import {
-  createAgentWorkerAssertion,
-  createScheduledWorkerAssertion,
-} from "../orchestrator-worker-identity.js";
+
+
+import { createLedgerWorkerAssertion, createOrchestratorOutboxPublisherAssertion, createOrchestratorTaskCreationAssertion, createScheduledTaskRecord,
+  TEST_ORCHESTRATOR_PUBLIC_KEYS
+} from "./orchestrator-ledger-test-helpers.js";
 
 const NOW = Date.now();
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
@@ -19,25 +20,13 @@ function ledgerFor(name) {
 }
 
 async function createScheduledTask(instance, taskId) {
-  instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
-  const workerAssertion = await createScheduledWorkerAssertion(KEY_SET, "test", {
-    subject: SCHEDULER_ID,
-    role: "system",
-    operation: "createTask",
-    nowMs: NOW,
+  instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
+  const task = createScheduledTaskRecord({
+    taskId, tenantId: TENANT_ID, projectId: PROJECT_ID, executorId: WORKER_ID, now: NOW,
   });
+  const workerAssertion = await createOrchestratorTaskCreationAssertion(KEY_SET, "test", task, NOW, SCHEDULER_ID);
   return instance.createTask({
-    task: {
-      taskId,
-      tenantId: TENANT_ID,
-      projectId: PROJECT_ID,
-      state: "SCHEDULED",
-      version: 1,
-      createdAt: NOW,
-      updatedAt: NOW,
-      executorId: WORKER_ID,
-      agentRound: 0,
-    },
+    task,
     idempotencyKey: "idempotency-" + taskId,
     inputHash: "e".repeat(64),
     now: NOW,
@@ -47,23 +36,13 @@ async function createScheduledTask(instance, taskId) {
 }
 
 async function assertionFor(operation, taskId, now) {
-  return createAgentWorkerAssertion(KEY_SET, "test", {
-    subject: WORKER_ID,
-    operation,
-    tenantId: TENANT_ID,
-    projectId: PROJECT_ID,
-    taskId,
-    nowMs: now,
+  return createLedgerWorkerAssertion(KEY_SET, "test", {
+    subject: WORKER_ID, operation, tenantId: TENANT_ID, projectId: PROJECT_ID, taskId, nowMs: now,
   });
 }
 
 async function publisherAssertion(operation, now) {
-  return createScheduledWorkerAssertion(KEY_SET, "test", {
-    subject: PUBLISHER_ID,
-    role: "publisher",
-    operation,
-    nowMs: now,
-  });
+  return createOrchestratorOutboxPublisherAssertion(KEY_SET, "test", operation, now);
 }
 
 async function claimTask(instance, taskId, now, workerAssertion) {
@@ -148,7 +127,7 @@ describe("OrchestratorLedger Durable Object eviction and recovery invariants", (
     let expectedLeaseUntil;
 
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       const { runningNow } = await prepareRunningTask(instance, taskId, 41);
       const renewNow = runningNow + 1;
       consumedRenewalAssertion = await assertionFor("renewLease", taskId, renewNow);
@@ -179,7 +158,7 @@ describe("OrchestratorLedger Durable Object eviction and recovery invariants", (
     await evictDurableObject(ledger);
 
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       expect(instance).not.toBe(originalInstance);
       expect(instance.__testEvictionSentinel).toBeUndefined();
 
@@ -237,7 +216,7 @@ describe("OrchestratorLedger Durable Object eviction and recovery invariants", (
     const secondClaimNow = firstClaimNow + 5_001;
 
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       await createScheduledTask(instance, taskId);
       expect(candidateRows(instance, taskId)).toEqual([{
         task_id: taskId,
@@ -271,7 +250,7 @@ describe("OrchestratorLedger Durable Object eviction and recovery invariants", (
     await evictDurableObject(ledger);
 
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       expect(instance.getTask({ taskId, tenantId: TENANT_ID, projectId: PROJECT_ID }))
         .toMatchObject({ taskId, state: "SCHEDULED", version: 1 });
       expect(candidateRows(instance, taskId)).toHaveLength(1);
@@ -318,7 +297,7 @@ describe("OrchestratorLedger Durable Object eviction and recovery invariants", (
     await evictDurableObject(ledger);
 
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       expect(instance.getTask({ taskId, tenantId: TENANT_ID, projectId: PROJECT_ID }))
         .toMatchObject({ taskId, state: "SCHEDULED", version: 1 });
       expect(leaseRow(instance, taskId)).toMatchObject({

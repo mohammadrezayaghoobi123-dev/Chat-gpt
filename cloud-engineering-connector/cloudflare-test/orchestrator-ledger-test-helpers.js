@@ -1,0 +1,134 @@
+import {
+  createAgentWorkerAssertion,
+  createOrchestratorWorkerAssertion,
+} from "../orchestrator-worker-identity.js";
+
+const testKeyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+const testPrivateJwk = await crypto.subtle.exportKey("jwk", testKeyPair.privateKey);
+const testPublicJwk = await crypto.subtle.exportKey("jwk", testKeyPair.publicKey);
+export const TEST_ORCHESTRATOR_PRIVATE_KEYS = JSON.stringify({ test: testPrivateJwk, worker: testPrivateJwk });
+export const TEST_ORCHESTRATOR_PUBLIC_KEYS = JSON.stringify({ test: testPublicJwk, worker: testPublicJwk });
+
+export function createLedgerWorkerAssertion(keySet, activeKid, expected) {
+  if (["claimGitHubDelivery", "createTask", "transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "claimOutbox", "failOutbox", "completeOutbox", "recordOutboxReceipt", "appendAuditEvent"].includes(expected.operation)) {
+    return createOrchestratorWorkerAssertion(TEST_ORCHESTRATOR_PRIVATE_KEYS, activeKid, {
+      ...expected,
+      subject: "orchestrator-runtime",
+      actorId: expected.actorId ?? expected.subject,
+    });
+  }
+  return createAgentWorkerAssertion(keySet, activeKid, expected);
+}
+
+export function createOrchestratorOutboxDeadLetterAssertion(keySet, activeKid, nowMs, actorId = "orchestrator-outbox-dlq-archiver") {
+  return createOrchestratorWorkerAssertion(TEST_ORCHESTRATOR_PRIVATE_KEYS, activeKid, {
+    subject: "orchestrator-runtime",
+    operation: "recordOutboxDeadLetter",
+    tenantId: "platform",
+    projectId: "outbox-dlq-archiver",
+    taskId: null,
+    actorId,
+    nowMs,
+  });
+}
+
+export function createOrchestratorOutboxReceiptAssertion(keySet, activeKid, event, leaseGeneration, nowMs, envelopeSha256 = "c".repeat(64), actorId = "orchestrator-outbox-consumer") {
+  return createOrchestratorWorkerAssertion(TEST_ORCHESTRATOR_PRIVATE_KEYS, activeKid, {
+    subject: "orchestrator-runtime",
+    operation: "recordOutboxReceipt",
+    tenantId: event.tenantId,
+    projectId: event.projectId,
+    taskId: event.taskId,
+    actorId,
+    eventId: event.eventId,
+    eventType: event.eventType,
+    idempotencyKey: event.idempotencyKey,
+    leaseGeneration,
+    createdAt: event.createdAt,
+    schemaVersion: 1,
+    envelopeSha256,
+    nowMs,
+  });
+}
+
+export function createOrchestratorOutboxPublisherAssertion(keySet, activeKid, operation, nowMs, actorId = "orchestrator-outbox-publisher") {
+  return createOrchestratorWorkerAssertion(TEST_ORCHESTRATOR_PRIVATE_KEYS, activeKid, {
+    subject: "orchestrator-runtime",
+    operation,
+    tenantId: "platform",
+    projectId: "outbox-publisher",
+    taskId: null,
+    actorId,
+    nowMs,
+  });
+}
+
+export function createOrchestratorTaskCreationAssertion(keySet, activeKid, task, nowMs, actorId = "orchestrator-scheduler") {
+  return createOrchestratorWorkerAssertion(TEST_ORCHESTRATOR_PRIVATE_KEYS, activeKid, {
+    subject: "orchestrator-runtime",
+    actorId,
+    operation: "createTask",
+    tenantId: task.tenantId,
+    projectId: task.projectId,
+    taskId: task.taskId,
+    nowMs,
+  });
+}
+
+export async function createScheduledLedgerTask(instance, {
+  keySet, activeKid, task, idempotencyKey, inputHash, now, workerId = "orchestrator-scheduler",
+}) {
+  const workerAssertion = await createOrchestratorTaskCreationAssertion(
+    keySet, activeKid, task, now, workerId,
+  );
+  return instance.createTask({ task, idempotencyKey, inputHash, now, workerId, workerAssertion });
+}
+
+export function claimLedgerTask(instance, { task, workerId, workerAssertion, leaseMs, now }) {
+  return instance.claimTask({
+    taskId: task.taskId,
+    tenantId: task.tenantId,
+    projectId: task.projectId,
+    workerId,
+    workerAssertion,
+    leaseMs,
+    now,
+  });
+}
+
+export function createLedgerTaskRecord({
+  taskId, tenantId = "tenant-alpha", projectId = "project-red", state = "SCHEDULED",
+  version = 1, createdAt, updatedAt = createdAt, executorId, agentRound = 0,
+}) {
+  return {
+    taskId,
+    tenantId,
+    projectId,
+    ...(executorId === undefined ? {} : { executorId }),
+    state,
+    version,
+    createdAt,
+    updatedAt,
+    agentRound,
+  };
+}
+
+export function createScheduledTaskRecord({
+  taskId, tenantId = "tenant-alpha", projectId = "project-red", executorId, now,
+}) {
+  return createLedgerTaskRecord({
+    taskId, tenantId, projectId, executorId, state: "SCHEDULED",
+    version: 1, createdAt: now, updatedAt: now, agentRound: 0,
+  });
+}
+
+export function createTaskLedgerAssertion(keySet, activeKid, task, operation, nowMs) {
+  return createLedgerWorkerAssertion(keySet, activeKid, {
+    subject: "worker-a",
+    operation,
+    tenantId: task.tenantId,
+    projectId: task.projectId,
+    taskId: task.taskId,
+    nowMs,
+  });
+}

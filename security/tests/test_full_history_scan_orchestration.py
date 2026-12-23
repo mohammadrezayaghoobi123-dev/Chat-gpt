@@ -43,6 +43,7 @@ for argument in "$@"; do
 done
 if [[ "$*" == *"--config .gitleaks.toml"* ]]; then
   echo gitleaks-baseline >> "$CALL_LOG"
+  echo "3 commits scanned."
   status="${BASELINE_STATUS:-0}"
   content="${BASELINE_REPORT_CONTENT:-[]}"
   mode="${BASELINE_REPORT_MODE:-normal}"
@@ -79,6 +80,14 @@ case "${1:-}" in
   --necessity-report)
     echo validator-necessity >> "$CALL_LOG"
     exit "${NECESSITY_VALIDATOR_STATUS:-0}"
+    ;;
+  --gitleaks-count)
+    if [[ ! "${2:-}" =~ ^[0-9]+$ || -n "${3:-}" ]]; then
+      echo "unexpected commit-tree audit arguments" >&2
+      exit 90
+    fi
+    echo commit-tree-audit >> "$CALL_LOG"
+    exit "${COMMIT_TREE_AUDIT_STATUS:-0}"
     ;;
   *)
     echo "unexpected validator arguments" >&2
@@ -209,11 +218,21 @@ esac
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("NECESSITY_NOT_RUN", result.stdout)
         self.assertIn("UNKNOWN", result.stdout)
-        self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-baseline"])
+        self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-baseline", "commit-tree-audit"])
         arguments = self.args_log.read_text(encoding="utf-8").splitlines()
         self.assertEqual(arguments.count("--log-opts=--all"), 1, arguments)
         self.assertNotIn("--necessity-report", arguments)
         self.assertNotIn("--necessity-config", arguments)
+        self.assert_temp_workspace_cleaned()
+
+    def test_commit_tree_coverage_mismatch_stops_before_baseline_pass(self):
+        result = self.run_orchestrator(COMMIT_TREE_AUDIT_STATUS=1)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn("full-history baseline: PASS", result.stdout)
+        self.assertEqual(
+            self.calls(),
+            ["gitleaks-baseline", "validator-baseline", "commit-tree-audit"],
+        )
         self.assert_temp_workspace_cleaned()
 
     def test_successful_baseline_scan_does_not_claim_necessity_proof(self):
@@ -223,7 +242,7 @@ esac
         self.assertIn("NECESSITY_NOT_RUN", result.stdout)
         self.assertEqual(
             self.calls(),
-            ["gitleaks-baseline", "validator-baseline"],
+            ["gitleaks-baseline", "validator-baseline", "commit-tree-audit"],
         )
         self.assert_temp_workspace_cleaned()
 
@@ -235,13 +254,13 @@ class GitleaksNecessityContractTests(unittest.TestCase):
         self.assertTrue(verify_baseline_report({}))
         self.assertTrue(verify_baseline_report(None))
 
-    def test_necessity_config_removes_only_the_exact_thirteen_line_exceptions(self):
+    def test_necessity_config_removes_only_the_exact_thirty_two_line_exceptions(self):
         with (ROOT / ".gitleaks.toml").open("rb") as handle:
             config = tomllib.load(handle)
         reduced = build_necessity_config(config)
         original = config["allowlists"]
         remaining = reduced["allowlists"]
-        self.assertEqual(len(original), 32)
+        self.assertEqual(len(original), 49)
         self.assertEqual(len(remaining), 17)
         removed = {
             entry["description"] for entry in original
@@ -255,7 +274,7 @@ class GitleaksNecessityContractTests(unittest.TestCase):
             reparsed = tomllib.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(reparsed, reduced)
 
-    def test_necessity_report_requires_exactly_thirteen_unique_full_coordinate_findings(self):
+    def test_necessity_report_requires_exactly_thirty_two_unique_full_coordinate_findings(self):
         manifest = [
             {
                 "Commit": commit,

@@ -5,13 +5,17 @@ const AUDIENCE = "orchestrator-ledger";
 const MAX_LIFETIME_SECONDS = 60;
 const CLOCK_SKEW_SECONDS = 5;
 const BASE_CLAIM_KEYS = ["aud", "exp", "iat", "iss", "jti", "op", "role", "sub", "v"];
-const AGENT_CLAIM_KEYS = [...BASE_CLAIM_KEYS, "projectId", "taskId", "tenantId"].sort();
+const AGENT_CLAIM_KEYS = [...BASE_CLAIM_KEYS, "projectId", "taskId", "tenantId"];
+const ORCHESTRATOR_CLAIM_KEYS = [...AGENT_CLAIM_KEYS, "actorId"];
+const ORCHESTRATOR_OUTBOX_RECEIPT_CLAIM_KEYS = [...ORCHESTRATOR_CLAIM_KEYS, "createdAt", "envelopeSha256", "eventId", "eventType", "idempotencyKey", "leaseGeneration", "schemaVersion"];
 const OUTBOX_RECEIPT_CLAIM_KEYS = [
   ...BASE_CLAIM_KEYS,
   "createdAt", "envelopeSha256", "eventId", "eventType", "idempotencyKey",
   "leaseGeneration", "projectId", "schemaVersion", "taskId", "tenantId",
-].sort();
+];
 const AGENT_OPERATIONS = Object.freeze(["transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "appendAuditEvent"]);
+const ORCHESTRATOR_SUBJECT = "orchestrator-runtime";
+const ORCHESTRATOR_OPERATIONS = Object.freeze(["claimGitHubDelivery", "createTask", "transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "claimOutbox", "failOutbox", "completeOutbox", "recordOutboxReceipt", "recordOutboxDeadLetter", "executeOwnerCommand", "appendAuditEvent"]);
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const KID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
@@ -73,22 +77,35 @@ function outboxReceiptScope(value) {
 function validClaims(claims, expected) {
   if (!claims || typeof claims !== "object" || Array.isArray(claims)) throw reject();
   const isOutboxReceipt = claims.role === "consumer" && claims.op === "recordOutboxReceipt";
-  const keys = Object.keys(claims).sort();
-  const requiredKeys = claims.role === "agent"
-    ? AGENT_CLAIM_KEYS
-    : isOutboxReceipt ? OUTBOX_RECEIPT_CLAIM_KEYS : BASE_CLAIM_KEYS;
-  if (keys.length !== requiredKeys.length || keys.some((key, index) => key !== requiredKeys[index])) throw reject();
-  if (claims.v !== (claims.role === "agent" || isOutboxReceipt ? 2 : 1) ||
+  const isOrchestratorOutboxReceipt = claims.role === "orchestrator" && claims.op === "recordOutboxReceipt";
+  const keys = Object.keys(claims);
+  const requiredKeys = isOrchestratorOutboxReceipt
+    ? ORCHESTRATOR_OUTBOX_RECEIPT_CLAIM_KEYS
+    : claims.role === "orchestrator" ? ORCHESTRATOR_CLAIM_KEYS
+    : claims.role === "agent" ? AGENT_CLAIM_KEYS
+      : isOutboxReceipt ? OUTBOX_RECEIPT_CLAIM_KEYS : BASE_CLAIM_KEYS;
+  if (keys.length !== requiredKeys.length ||
+      requiredKeys.some(key => !Object.prototype.hasOwnProperty.call(claims, key))) throw reject();
+  if (claims.v !== (claims.role === "orchestrator" ? 4 : claims.role === "agent" || isOutboxReceipt ? 2 : 1) ||
       claims.iss !== ISSUER || claims.aud !== AUDIENCE ||
       claims.sub !== expected.subject || claims.role !== expected.role ||
       claims.op !== expected.operation || !ID.test(claims.sub) ||
       !ID.test(claims.jti) || claims.jti.length < 22 ||
       !Number.isSafeInteger(claims.iat) || !Number.isSafeInteger(claims.exp)) throw reject();
-  if (claims.role === "agent") {
+  if (claims.role === "agent" || claims.role === "orchestrator") {
+    if (claims.role === "orchestrator" &&
+        (!ID.test(claims.actorId) || claims.actorId !== expected.actorId)) throw reject();
     if (!ID.test(claims.tenantId) || !ID.test(claims.projectId) ||
         !(claims.taskId === null || (typeof claims.taskId === "string" && ID.test(claims.taskId))) ||
         claims.tenantId !== expected.tenantId || claims.projectId !== expected.projectId ||
         claims.taskId !== expected.taskId) throw reject();
+    if (isOrchestratorOutboxReceipt) {
+      const actualScope = outboxReceiptScope(claims);
+      const expectedScope = outboxReceiptScope(expected);
+      for (const [field, value] of Object.entries(actualScope)) {
+        if (value !== expectedScope[field]) throw reject();
+      }
+    }
   } else if (isOutboxReceipt) {
     const actualScope = outboxReceiptScope(claims);
     const expectedScope = outboxReceiptScope(expected);
@@ -116,12 +133,13 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
         !expected || !ID.test(expected.subject) || !ID.test(expected.operation) ||
         !["agent", "publisher", "system", "consumer"].includes(expected.role) ||
         !Number.isSafeInteger(expected.nowMs)) throw reject();
-    if (expected.role === "agent" &&
+    if ((expected.role === "agent" || expected.role === "orchestrator") &&
         (!ID.test(expected.tenantId) || !ID.test(expected.projectId) ||
          !(expected.taskId === null || (typeof expected.taskId === "string" && ID.test(expected.taskId))))) throw reject();
     const isOutboxReceipt = expected.role === "consumer" && expected.operation === "recordOutboxReceipt";
-    if (isOutboxReceipt) outboxReceiptScope(expected);
-    const expectedVersion = expected.role === "agent" || isOutboxReceipt ? "v2" : "v1";
+    const isOrchestratorOutboxReceipt = expected.role === "orchestrator" && expected.operation === "recordOutboxReceipt";
+    if (isOutboxReceipt || isOrchestratorOutboxReceipt) outboxReceiptScope(expected);
+    const expectedVersion = expected.role === "orchestrator" ? "v3" : expected.role === "agent" || isOutboxReceipt ? "v2" : "v1";
     const parts = token.split(".");
     if (parts.length !== 4 || parts[0] !== expectedVersion || !KID.test(parts[1])) throw reject();
     const key = loadKey(keySet, parts[1]);
@@ -136,8 +154,9 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
     return Object.freeze({
       jti: claims.jti, subject: claims.sub, role: claims.role, operation: claims.op,
       kid: parts[1], issuedAt: claims.iat, expiresAt: claims.exp,
-      ...(claims.role === "agent" ? { tenantId: claims.tenantId, projectId: claims.projectId, taskId: claims.taskId } : {}),
-      ...(isOutboxReceipt ? outboxReceiptScope(claims) : {}),
+      ...(claims.role === "agent" || claims.role === "orchestrator" ? { tenantId: claims.tenantId, projectId: claims.projectId, taskId: claims.taskId } : {}),
+      ...(claims.role === "orchestrator" ? { actorId: claims.actorId } : {}),
+      ...(isOutboxReceipt || isOrchestratorOutboxReceipt ? outboxReceiptScope(claims) : {}),
     });
   } catch {
     throw reject();
@@ -148,27 +167,162 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
  * Mint a short-lived agent capability bound to a tenant/project and, except
  * for candidate discovery, one task. Invoke only after server-side policy checks.
  */
+async function createScopedWorkerAssertion(keySet, activeKid, expected) {
+  const keyBytes = loadKey(keySet, activeKid);
+  const claims = createWorkerAssertionClaims({
+    subject: expected.subject,
+    role: expected.role,
+    operation: expected.operation,
+    nowMs: expected.nowMs,
+    version: expected.role === "orchestrator" ? 3 : 2,
+    scope: {
+      tenantId: expected.tenantId,
+      projectId: expected.projectId,
+      taskId: expected.taskId,
+      ...(expected.role === "orchestrator" ? { actorId: expected.actorId } : {}),
+      ...(expected.role === "orchestrator" && expected.operation === "recordOutboxReceipt" ? outboxReceiptScope(expected) : {}),
+    },
+    jti: expected.jti,
+  });
+  return signWorkerAssertion(keyBytes, activeKid, claims);
+}
+
+async function createTaskScopedWorkerAssertion(keySet, activeKid, expected, identity) {
+  if (!Number.isSafeInteger(expected.nowMs) || expected.nowMs < 1 ||
+      !ID.test(expected.tenantId) || !ID.test(expected.projectId) || !KID.test(activeKid) ||
+      (identity.role === "orchestrator" && !ID.test(expected.actorId))) throw reject();
+  const taskId = expected.taskId ?? null;
+  if (!(taskId === null || (typeof taskId === "string" && ID.test(taskId))) ||
+      (taskId === null && !["claimTask", "claimGitHubDelivery", "claimOutbox", "failOutbox", "completeOutbox", "recordOutboxDeadLetter"].includes(expected.operation))) throw reject();
+  return createScopedWorkerAssertion(keySet, activeKid, {
+    subject: identity.subject,
+    role: identity.role,
+    operation: expected.operation,
+    tenantId: expected.tenantId,
+    projectId: expected.projectId,
+    taskId,
+    ...(identity.role === "orchestrator" ? { actorId: expected.actorId } : {}),
+    ...(identity.role === "orchestrator" && expected.operation === "recordOutboxReceipt" ? outboxReceiptScope(expected) : {}),
+    jti: expected.jti,
+    nowMs: expected.nowMs,
+  });
+}
+
 export async function createAgentWorkerAssertion(keySet, activeKid, expected) {
   try {
-    if (!expected || !Number.isSafeInteger(expected.nowMs) || expected.nowMs < 1 ||
-        !ID.test(expected.subject) || !AGENT_OPERATIONS.includes(expected.operation) ||
-        !ID.test(expected.tenantId) || !ID.test(expected.projectId) || !KID.test(activeKid)) throw reject();
-    const taskId = expected.taskId ?? null;
-    if (!(taskId === null || (typeof taskId === "string" && ID.test(taskId))) ||
-        (taskId === null && expected.operation !== "claimTask")) throw reject();
-    const keyBytes = loadKey(keySet, activeKid);
-    const issuedAt = Math.floor(expected.nowMs / 1000);
-    const claims = {
-      v: 2, iss: ISSUER, aud: AUDIENCE, sub: expected.subject, role: "agent",
-      op: expected.operation, iat: issuedAt, exp: issuedAt + MAX_LIFETIME_SECONDS,
-      jti: "jti-" + encodeBase64Url(crypto.getRandomValues(new Uint8Array(16))),
-      tenantId: expected.tenantId, projectId: expected.projectId, taskId,
-    };
+    if (!expected || !ID.test(expected.subject) || !AGENT_OPERATIONS.includes(expected.operation)) throw reject();
+    return await createTaskScopedWorkerAssertion(keySet, activeKid, expected, {
+      subject: expected.subject,
+      role: "agent",
+    });
+  } catch {
+    throw reject();
+  }
+}
+
+/**
+ * Mint a task-scoped assertion for the private Orchestrator Runtime only.
+ * The signer is deliberately restricted to the explicitly enabled operation set.
+ */
+function loadEd25519KeySet(keySet, kid, usage) {
+  if (typeof keySet !== "string" || new TextEncoder().encode(keySet).byteLength > 4096 ||
+      !KID.test(kid) || !["sign", "verify"].includes(usage)) throw reject();
+  let parsed;
+  try { parsed = JSON.parse(keySet); } catch { throw reject(); }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
+      Object.keys(parsed).length < 1 || Object.keys(parsed).length > 2 ||
+      Object.keys(parsed).some(key => !KID.test(key))) throw reject();
+  const jwk = parsed[kid];
+  const allowedFields = new Set(["kty", "crv", "x", "d", "key_ops", "ext", "alg", "use"]);
+  if (!jwk || typeof jwk !== "object" || Array.isArray(jwk) ||
+      Object.keys(jwk).some(key => !allowedFields.has(key)) ||
+      jwk.kty !== "OKP" || jwk.crv !== "Ed25519" ||
+      typeof jwk.x !== "string" || !BASE64URL.test(jwk.x) || jwk.x.length !== 43 ||
+      (usage === "sign" && (typeof jwk.d !== "string" || !BASE64URL.test(jwk.d) || jwk.d.length !== 43)) ||
+      (usage === "verify" && Object.prototype.hasOwnProperty.call(jwk, "d")) ||
+      (jwk.key_ops !== undefined && (!Array.isArray(jwk.key_ops) || jwk.key_ops.length !== 1 || jwk.key_ops[0] !== usage)) ||
+      (jwk.alg !== undefined && jwk.alg !== "EdDSA") ||
+      (jwk.use !== undefined && jwk.use !== "sig") ||
+      (jwk.ext !== undefined && jwk.ext !== true)) throw reject();
+  return jwk;
+}
+
+export async function createOrchestratorWorkerAssertion(privateKeySet, activeKid, expected) {
+  try {
+    const taskId = expected?.taskId ?? null;
+    if (!expected || expected.subject !== ORCHESTRATOR_SUBJECT ||
+        !ID.test(expected.actorId) || !ORCHESTRATOR_OPERATIONS.includes(expected.operation) ||
+        !Number.isSafeInteger(expected.nowMs) || expected.nowMs < 1 ||
+        !ID.test(expected.tenantId) || !ID.test(expected.projectId) ||
+        !(taskId === null || (typeof taskId === "string" && ID.test(taskId))) ||
+        (taskId === null && !["claimTask", "claimGitHubDelivery", "claimOutbox", "failOutbox", "completeOutbox", "recordOutboxDeadLetter"].includes(expected.operation)) ||
+        (expected.jti !== undefined && (!ID.test(expected.jti) || expected.jti.length < 22))) throw reject();
+    const eventScope = expected.operation === "recordOutboxReceipt" ? outboxReceiptScope({ ...expected, taskId }) : {};
+    const claims = createWorkerAssertionClaims({
+      subject: ORCHESTRATOR_SUBJECT,
+      role: "orchestrator",
+      operation: expected.operation,
+      nowMs: expected.nowMs,
+      version: 4,
+      scope: {
+        tenantId: expected.tenantId,
+        projectId: expected.projectId,
+        taskId,
+        actorId: expected.actorId,
+        ...eventScope,
+      },
+      jti: expected.jti,
+    });
+    const jwk = loadEd25519KeySet(privateKeySet, activeKid, "sign");
+    const privateKey = await crypto.subtle.importKey("jwk", jwk, { name: "Ed25519" }, false, ["sign"]);
     const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
-    const signingInput = "v2." + activeKid + "." + payload;
-    const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-    const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(signingInput)));
+    const signingInput = "v4." + activeKid + "." + payload;
+    const signature = new Uint8Array(await crypto.subtle.sign(
+      { name: "Ed25519" }, privateKey, new TextEncoder().encode(signingInput),
+    ));
     return signingInput + "." + encodeBase64Url(signature);
+  } catch {
+    throw reject();
+  }
+}
+
+export async function verifyOrchestratorWorkerAssertion(publicKeySet, token, expected) {
+  try {
+    if (!expected || expected.subject !== ORCHESTRATOR_SUBJECT ||
+        expected.role !== "orchestrator" || !ORCHESTRATOR_OPERATIONS.includes(expected.operation) ||
+        !Number.isSafeInteger(expected.nowMs) || expected.nowMs < 1 ||
+        !ID.test(expected.actorId) || !ID.test(expected.tenantId) || !ID.test(expected.projectId) ||
+        !(expected.taskId === null || (typeof expected.taskId === "string" && ID.test(expected.taskId))) ||
+        (expected.taskId === null && !["claimTask", "claimGitHubDelivery", "claimOutbox", "failOutbox", "completeOutbox", "recordOutboxDeadLetter"].includes(expected.operation)) ||
+        typeof token !== "string" || new TextEncoder().encode(token).byteLength > 4096) throw reject();
+    const parts = token.split(".");
+    if (parts.length !== 4 || parts[0] !== "v4" || !KID.test(parts[1])) throw reject();
+    const jwk = loadEd25519KeySet(publicKeySet, parts[1], "verify");
+    const publicKey = await crypto.subtle.importKey("jwk", jwk, { name: "Ed25519" }, false, ["verify"]);
+    const payloadBytes = decodeBase64Url(parts[2]);
+    if (payloadBytes.byteLength > 2048) throw reject();
+    const payloadText = new TextDecoder("utf-8", { fatal: true }).decode(payloadBytes);
+    const claims = JSON.parse(payloadText);
+    if (canonicalJson(claims) !== payloadText) throw reject();
+    validClaims(claims, expected);
+    const signature = decodeBase64Url(parts[3]);
+    if (signature.byteLength !== 64 || !(await crypto.subtle.verify(
+      { name: "Ed25519" }, publicKey, signature, new TextEncoder().encode(parts.slice(0, 3).join(".")),
+    ))) throw reject();
+    return Object.freeze({
+      jti: claims.jti,
+      subject: claims.sub,
+      role: claims.role,
+      operation: claims.op,
+      kid: parts[1],
+      issuedAt: claims.iat,
+      expiresAt: claims.exp,
+      tenantId: claims.tenantId,
+      projectId: claims.projectId,
+      taskId: claims.taskId,
+      actorId: claims.actorId,
+      ...(claims.op === "recordOutboxReceipt" ? outboxReceiptScope(claims) : {}),
+    });
   } catch {
     throw reject();
   }
@@ -193,6 +347,30 @@ function encodeBase64Url(bytes) {
   return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
+function createWorkerAssertionClaims({ subject, role, operation, nowMs, version, scope = {}, jti }) {
+  const issuedAt = Math.floor(nowMs / 1000);
+  return {
+    v: version,
+    iss: ISSUER,
+    aud: AUDIENCE,
+    sub: subject,
+    role,
+    op: operation,
+    iat: issuedAt,
+    exp: issuedAt + MAX_LIFETIME_SECONDS,
+    jti: jti ?? ("jti-" + encodeBase64Url(crypto.getRandomValues(new Uint8Array(16)))),
+    ...scope,
+  };
+}
+
+async function signWorkerAssertion(keyBytes, activeKid, claims) {
+  const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
+  const signingInput = "v" + claims.v + "." + activeKid + "." + payload;
+  const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(signingInput)));
+  return signingInput + "." + encodeBase64Url(signature);
+}
+
 /**
  * Mint assertions only for fixed principals whose authority comes from the
  * Cloudflare scheduled-event execution path. This deliberately cannot mint
@@ -207,26 +385,17 @@ export async function createScheduledWorkerAssertion(keySet, activeKid, expected
     const permittedOperations = SCHEDULED_SIGNER_POLICY[expected.subject]?.[expected.role];
     if (!permittedOperations || !permittedOperations.includes(expected.operation)) throw reject();
     const keyBytes = loadKey(keySet, activeKid);
-    const issuedAt = Math.floor(expected.nowMs / 1000);
     const isOutboxReceipt = expected.role === "consumer" && expected.operation === "recordOutboxReceipt";
     const receiptScope = isOutboxReceipt ? outboxReceiptScope(expected) : {};
-    const claims = {
-      v: isOutboxReceipt ? 2 : 1,
-      iss: ISSUER,
-      aud: AUDIENCE,
-      sub: expected.subject,
+    const claims = createWorkerAssertionClaims({
+      subject: expected.subject,
       role: expected.role,
-      op: expected.operation,
-      iat: issuedAt,
-      exp: issuedAt + MAX_LIFETIME_SECONDS,
-      jti: "jti-" + encodeBase64Url(crypto.getRandomValues(new Uint8Array(16))),
-      ...receiptScope,
-    };
-    const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
-    const signingInput = "v" + claims.v + "." + activeKid + "." + payload;
-    const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-    const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(signingInput)));
-    return signingInput + "." + encodeBase64Url(signature);
+      operation: expected.operation,
+      nowMs: expected.nowMs,
+      version: isOutboxReceipt ? 2 : 1,
+      scope: receiptScope,
+    });
+    return signWorkerAssertion(keyBytes, activeKid, claims);
   } catch {
     throw reject();
   }

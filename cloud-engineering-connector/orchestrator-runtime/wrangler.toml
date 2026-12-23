@@ -1,0 +1,30 @@
+# Staging-only private Runtime. Do not add workers.dev, preview URLs, routes, or public custom domains.
+name = "chat-gpt111-orchestrator-runtime-staging"
+main = "worker.js"
+compatibility_date = "2026-10-23"
+compatibility_flags = ["global_fetch_strictly_public"]
+workers_dev = false
+preview_urls = false
+
+[vars]
+ORCHESTRATOR_LEDGER_SIGNING_ACTIVE_KID = "active"
+ORCHESTRATOR_LEDGER_ID = "orchestrator-ledger-v1"
+
+# Required secret: ORCHESTRATOR_CALLER_ASSERTION_KEYS. Runtime key ring must contain distinct role-scoped keys; each caller receives only its own role key, never the full ring. Never expose keys to browser/client code.
+# Required secret: ORCHESTRATOR_LEDGER_SIGNING_PRIVATE_KEYS. It contains Ed25519 private JWKs; bind only to this private Runtime.
+# Required non-secret verification configuration: TASK_ADMISSION_PUBLIC_KEYS (trusted public JWK set).
+# ORCHESTRATOR_LEDGER_SIGNING_ACTIVE_KID must name a private JWK in ORCHESTRATOR_LEDGER_SIGNING_PRIVATE_KEYS.
+# Missing or invalid values intentionally make the affected operation fail closed; do not add placeholder keys.
+# The Ledger class remains owned/exported by the Staging MCP Worker.
+# This cross-script binding is the Runtime's only Ledger connection.
+[[durable_objects.bindings]]
+name = "ORCHESTRATOR_LEDGER"
+class_name = "OrchestratorLedger"
+script_name = "chat-gpt111-staging"
+
+# Revalidate current membership and task.create policy immediately before Ledger admission.
+# This is a separate Durable Object; no cross-DO atomic transaction is claimed.
+[[durable_objects.bindings]]
+name = "TENANT_DIRECTORY"
+class_name = "TenantDirectory"
+script_name = "chat-gpt111-staging"

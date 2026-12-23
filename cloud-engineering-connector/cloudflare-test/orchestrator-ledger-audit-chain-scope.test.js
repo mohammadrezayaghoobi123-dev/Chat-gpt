@@ -1,8 +1,12 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createLedgerWorkerAssertion,
+  TEST_ORCHESTRATOR_PUBLIC_KEYS,
+  TEST_ORCHESTRATOR_PRIVATE_KEYS
+} from "./orchestrator-ledger-test-helpers.js";
 import { createOwnerAssertion } from "../orchestrator-owner-assertion.js";
+import { createOrchestratorWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { canonicalJson } from "../orchestrator-protocol.js";
 
 function ledgerFor(name) {
@@ -15,7 +19,7 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
     await runInDurableObject(ledger, async instance => {
       const now = 1_800_000_000_000;
       const keySet = JSON.stringify({ test: "5".repeat(64) });
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       const sql = instance.ctx.storage.sql;
       const tasks = [
         { taskId: "audit-task-alpha", tenantId: "tenant-alpha", projectId: "project-red" },
@@ -36,7 +40,7 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
         "tenant-alpha", "project-red",
       );
 
-      const workerAssertion = await createAgentWorkerAssertion(keySet, "test", {
+      const workerAssertion = await createLedgerWorkerAssertion(keySet, "test", {
         subject: "worker-b",
         operation: "appendAuditEvent",
         tenantId: "tenant-beta",
@@ -81,6 +85,7 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
       const now = 1_800_000_000_000;
       const keySet = JSON.stringify({ test: "4".repeat(64) });
       instance.env.LEDGER_OWNER_ASSERTION_KEYS = keySet;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       instance.env.GITHUB_WEBHOOK_OWNER_ID = "42";
       instance.env.GITHUB_WEBHOOK_REPOSITORY_ID = "123";
       instance.env.GITHUB_WEBHOOK_REPOSITORY = "org/repo";
@@ -127,9 +132,19 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
         commandHash,
       };
       const assertion = await createOwnerAssertion(keySet, "test", assertionContext, now);
+      const workerAssertion = await createOrchestratorWorkerAssertion(TEST_ORCHESTRATOR_PRIVATE_KEYS, "test", {
+        subject: "orchestrator-runtime",
+        operation: "executeOwnerCommand",
+        tenantId: "tenant-beta",
+        projectId: "project-blue",
+        taskId: command.taskId,
+        actorId: assertionContext.actorId,
+        nowMs: now,
+      });
       const result = await instance.executeOwnerCommand({
         assertion,
         assertionContext,
+        workerAssertion,
         command,
         bodySha256: "f".repeat(64),
         provenance: {

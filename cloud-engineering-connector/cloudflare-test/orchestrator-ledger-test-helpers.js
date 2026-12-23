@@ -3,9 +3,15 @@ import {
   createOrchestratorWorkerAssertion,
 } from "../orchestrator-worker-identity.js";
 
+const testKeyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+const testPrivateJwk = await crypto.subtle.exportKey("jwk", testKeyPair.privateKey);
+const testPublicJwk = await crypto.subtle.exportKey("jwk", testKeyPair.publicKey);
+export const TEST_ORCHESTRATOR_PRIVATE_KEYS = JSON.stringify({ test: testPrivateJwk, worker: testPrivateJwk });
+export const TEST_ORCHESTRATOR_PUBLIC_KEYS = JSON.stringify({ test: testPublicJwk, worker: testPublicJwk });
+
 export function createLedgerWorkerAssertion(keySet, activeKid, expected) {
   if (["claimGitHubDelivery", "createTask", "transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "claimOutbox", "failOutbox", "completeOutbox", "recordOutboxReceipt", "appendAuditEvent"].includes(expected.operation)) {
-    return createOrchestratorWorkerAssertion(keySet, activeKid, {
+    return createOrchestratorWorkerAssertion(TEST_ORCHESTRATOR_PRIVATE_KEYS, activeKid, {
       ...expected,
       subject: "orchestrator-runtime",
       actorId: expected.actorId ?? expected.subject,
@@ -15,7 +21,7 @@ export function createLedgerWorkerAssertion(keySet, activeKid, expected) {
 }
 
 export function createOrchestratorOutboxDeadLetterAssertion(keySet, activeKid, nowMs, actorId = "orchestrator-outbox-dlq-archiver") {
-  return createOrchestratorWorkerAssertion(keySet, activeKid, {
+  return createOrchestratorWorkerAssertion(TEST_ORCHESTRATOR_PRIVATE_KEYS, activeKid, {
     subject: "orchestrator-runtime",
     operation: "recordOutboxDeadLetter",
     tenantId: "platform",
@@ -27,7 +33,7 @@ export function createOrchestratorOutboxDeadLetterAssertion(keySet, activeKid, n
 }
 
 export function createOrchestratorOutboxReceiptAssertion(keySet, activeKid, event, leaseGeneration, nowMs, envelopeSha256 = "c".repeat(64), actorId = "orchestrator-outbox-consumer") {
-  return createOrchestratorWorkerAssertion(keySet, activeKid, {
+  return createOrchestratorWorkerAssertion(TEST_ORCHESTRATOR_PRIVATE_KEYS, activeKid, {
     subject: "orchestrator-runtime",
     operation: "recordOutboxReceipt",
     tenantId: event.tenantId,
@@ -46,7 +52,7 @@ export function createOrchestratorOutboxReceiptAssertion(keySet, activeKid, even
 }
 
 export function createOrchestratorOutboxPublisherAssertion(keySet, activeKid, operation, nowMs, actorId = "orchestrator-outbox-publisher") {
-  return createOrchestratorWorkerAssertion(keySet, activeKid, {
+  return createOrchestratorWorkerAssertion(TEST_ORCHESTRATOR_PRIVATE_KEYS, activeKid, {
     subject: "orchestrator-runtime",
     operation,
     tenantId: "platform",
@@ -58,7 +64,7 @@ export function createOrchestratorOutboxPublisherAssertion(keySet, activeKid, op
 }
 
 export function createOrchestratorTaskCreationAssertion(keySet, activeKid, task, nowMs, actorId = "orchestrator-scheduler") {
-  return createOrchestratorWorkerAssertion(keySet, activeKid, {
+  return createOrchestratorWorkerAssertion(TEST_ORCHESTRATOR_PRIVATE_KEYS, activeKid, {
     subject: "orchestrator-runtime",
     actorId,
     operation: "createTask",

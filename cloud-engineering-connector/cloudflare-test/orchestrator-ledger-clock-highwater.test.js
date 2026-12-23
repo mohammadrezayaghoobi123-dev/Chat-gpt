@@ -122,7 +122,7 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
       ).one().count).toBe(0);
       expect(sql.exec(
         "SELECT last_seen_ms FROM orchestrator_ledger_clock WHERE clock_domain = ?",
-        "worker:orchestrator-scheduler",
+        "worker:orchestrator-runtime",
       ).one().last_seen_ms).toBe(forwardNow);
     });
   });

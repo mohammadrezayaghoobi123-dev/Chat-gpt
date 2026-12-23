@@ -108,7 +108,12 @@ if [ ! -s "$full_report" ]; then
   exit 1
 fi
 "$PYTHON_BIN" "$VALIDATOR_SCRIPT" --baseline-report "$full_report"
-"$PYTHON_BIN" security/commit_tree_coverage_audit.py --repo . --gitleaks-log "$gitleaks_log"
+gitleaks_scanned="$(grep -Eo '[0-9]+ commits scanned\\.' "$gitleaks_log" | awk '{print $1}' || true)"
+if [[ ! "$gitleaks_scanned" =~ ^[0-9]+$ ]]; then
+  echo "Full-history Gitleaks commit count is missing or ambiguous" >&2
+  exit 1
+fi
+"$PYTHON_BIN" security/commit_tree_coverage_audit.py --gitleaks-count "$gitleaks_scanned"
 
 echo "full-history baseline: PASS"
 echo "NECESSITY_NOT_RUN: UNKNOWN — independent full-coordinate oracle and the reviewed 16-scan legacy allowlist matrix are not implemented. No allowlist necessity PASS is claimed."

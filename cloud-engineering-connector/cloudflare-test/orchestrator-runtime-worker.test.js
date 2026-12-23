@@ -209,7 +209,7 @@ describe("private Orchestrator Runtime Worker", () => {
       operation: "claimTask",
       input: { tenantId: "tenant-alpha", projectId: "project-red", workerId: "agent-alpha" },
     };
-    const assertion = await createRuntimeCallerAssertion(CALLER_KEYS, "test", {
+    const assertion = await createRuntimeCallerAssertion(CALLER_KEYS, "agent", {
       principalId: "agent-alpha",
       role: "agent",
       operation: original.operation,

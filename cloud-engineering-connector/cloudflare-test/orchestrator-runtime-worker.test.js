@@ -47,6 +47,29 @@ function makeEnv(ledgerStub, overrides = {}) {
         return ledgerStub;
       },
     },
+    TENANT_DIRECTORY: {
+      idFromName(name) { return name; },
+      get(id) {
+        return {
+          authorizeProjectAction(input) {
+            return {
+              principalId: input.principalId,
+              tenantId: input.tenantId,
+              projectId: input.projectId,
+              action: input.action,
+              resourceDigest: input.resourceDigest,
+              membershipId: "membership-42",
+              membershipVersion: input.expectedMembershipVersion,
+              policyScopeEpoch: 0,
+              effect: "allow",
+              decisionId: "policy-decision-42",
+              policyVersion: "task-create-policy-v1",
+              policyRuleVersion: 1,
+            };
+          },
+        };
+      },
+    },
     ...overrides,
   };
 }

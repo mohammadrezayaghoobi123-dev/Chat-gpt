@@ -198,7 +198,7 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
       ).one().count).toBe(0);
       expect(instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ?",
-        "worker-b",
+        "orchestrator-runtime",
       ).one().count).toBe(1);
     });
   });

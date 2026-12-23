@@ -402,7 +402,7 @@ describe("private Orchestrator Runtime Worker", () => {
 
     const missingBinding = await runtime.fetch(await signedRequest(body, makeEnv(ledger), "outbox_publisher", "orchestrator-outbox-publisher"), {
       ORCHESTRATOR_LEDGER_SIGNING_PRIVATE_KEYS: LEDGER_PRIVATE_KEYS,
-      LEDGER_WORKER_ASSERTION_ACTIVE_KID: "test",
+      ORCHESTRATOR_LEDGER_SIGNING_ACTIVE_KID: "test",
       ORCHESTRATOR_CALLER_ASSERTION_KEYS: CALLER_KEYS,
     });
     expect(missingBinding.status).toBe(503);

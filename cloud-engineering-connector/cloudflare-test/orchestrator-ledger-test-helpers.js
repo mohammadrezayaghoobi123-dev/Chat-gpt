@@ -1,3 +1,5 @@
+import { admissionTextDigest, taskAdmissionDigest } from "../orchestrator-admission.js";
+import { sha256Canonical } from "../orchestrator-protocol.js";
 import {
   createAgentWorkerAssertion,
   createOrchestratorWorkerAssertion,
@@ -63,7 +65,38 @@ export function createOrchestratorOutboxPublisherAssertion(keySet, activeKid, op
   });
 }
 
-export function createOrchestratorTaskCreationAssertion(keySet, activeKid, task, nowMs, actorId = "orchestrator-scheduler") {
+export async function createOrchestratorTaskCreationAssertion(
+  keySet, activeKid, task, nowMs, actorId = "orchestrator-scheduler", { idempotencyKey, inputHash } = {},
+) {
+  if (typeof idempotencyKey !== "string" || typeof inputHash !== "string" || !/^[a-f0-9]{64}$/.test(inputHash)) {
+    throw new TypeError("Task Admission test fixture requires the exact idempotency key and input hash.");
+  }
+  const fixtureDigest = await sha256Canonical({ tenantId: task.tenantId, projectId: task.projectId, taskId: task.taskId, idempotencyKey, inputHash });
+  const policyDecisionId = "policy-decision-" + fixtureDigest.slice(0, 32);
+  const admissionEvidence = Object.freeze({
+    issuer: "tenant-directory",
+    keyId: activeKid,
+    jti: "admission-jti-" + fixtureDigest.slice(0, 32),
+    admissionId: "admission-" + fixtureDigest.slice(0, 32),
+    grantSha256: await sha256Canonical({ fixtureDigest, purpose: "test-admission-grant" }),
+    principalId: "principal-test",
+    tenantId: task.tenantId,
+    projectId: task.projectId,
+    taskId: task.taskId,
+    taskDigest: await taskAdmissionDigest(task),
+    idempotencyKeyDigest: await admissionTextDigest(idempotencyKey),
+    inputHash,
+    membershipId: "membership-test",
+    membershipVersion: 1,
+    policyScopeEpoch: 0,
+    policyRuleVersion: 1,
+    policyRuleResourceDigest: "*",
+    policyDecisionId,
+    recheckedAt: nowMs,
+    recheckDecisionId: policyDecisionId,
+    issuedAt: Math.floor(nowMs / 1000) - 1,
+    expiresAt: Math.floor(nowMs / 1000) + 60,
+  });
   return createOrchestratorWorkerAssertion(TEST_ORCHESTRATOR_PRIVATE_KEYS, activeKid, {
     subject: "orchestrator-runtime",
     actorId,
@@ -71,6 +104,7 @@ export function createOrchestratorTaskCreationAssertion(keySet, activeKid, task,
     tenantId: task.tenantId,
     projectId: task.projectId,
     taskId: task.taskId,
+    admissionEvidence,
     nowMs,
   });
 }
@@ -79,7 +113,7 @@ export async function createScheduledLedgerTask(instance, {
   keySet, activeKid, task, idempotencyKey, inputHash, now, workerId = "orchestrator-scheduler",
 }) {
   const workerAssertion = await createOrchestratorTaskCreationAssertion(
-    keySet, activeKid, task, now, workerId,
+    keySet, activeKid, task, now, workerId, { idempotencyKey, inputHash },
   );
   return instance.createTask({ task, idempotencyKey, inputHash, now, workerId, workerAssertion });
 }

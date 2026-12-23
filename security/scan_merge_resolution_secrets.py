@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
 from git_observation_adapter import GitObservationError, observe_repository
@@ -34,6 +35,7 @@ def scan_one_merge(
     merge_sha: str,
     workspace: pathlib.Path,
     diff_mode: str = "remerge",
+    timeout_seconds: int = 30,
 ) -> dict[str, Any]:
     if diff_mode == "remerge":
         transformed, adjusted_allowlists = build_remerge_config(base_config, merge_sha)
@@ -81,7 +83,7 @@ def scan_one_merge(
             capture_output=True,
             check=False,
             env=safe_environment,
-            timeout=120,
+            timeout=timeout_seconds,
         )
     except subprocess.TimeoutExpired as exc:
         raise ScanError(f"Gitleaks timed out for merge {merge_sha}") from exc
@@ -119,7 +121,14 @@ def scan_one_merge(
     }
 
 
-def scan_repository(repo: pathlib.Path, gitleaks_bin: str, config_path: pathlib.Path) -> dict[str, Any]:
+def scan_repository(
+    repo: pathlib.Path,
+    gitleaks_bin: str,
+    config_path: pathlib.Path,
+    *,
+    max_workers: int = 6,
+    timeout_seconds: int = 30,
+) -> dict[str, Any]:
     initial_observation = observe_repository(
         repo,
         timeout_seconds=60.0,
@@ -146,32 +155,46 @@ def scan_repository(repo: pathlib.Path, gitleaks_bin: str, config_path: pathlib.
     merges = initial["merges"]
     eligible = [item for item in merges if item["status"] == "eligible_unscanned"]
     octopus = [item for item in merges if item["status"] == "unsupported_parent_count"]
-    scans: list[dict[str, Any]] = []
+    if type(max_workers) is not int or not 1 <= max_workers <= 8:
+        raise ScanError("merge scan worker count must be between 1 and 8")
+    if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 120:
+        raise ScanError("per-merge scan timeout must be between 1 and 120 seconds")
+    scan_items = [
+        (item, "remerge") for item in eligible
+    ] + [
+        (item, "first-parent") for item in octopus
+    ]
+    scans_by_sha: dict[str, dict[str, Any]] = []
+
+    def execute(item: dict[str, Any], mode: str, workspace: pathlib.Path) -> dict[str, Any]:
+        return scan_one_merge(
+            repo=repo,
+            gitleaks_bin=gitleaks_bin,
+            base_config=base_config,
+            merge_sha=item["sha"],
+            workspace=workspace,
+            diff_mode=mode,
+            timeout_seconds=timeout_seconds,
+        )
 
     with tempfile.TemporaryDirectory(prefix="gitleaks-merge-resolution-") as temporary:
         workspace = pathlib.Path(temporary)
-        for item in eligible:
-            scans.append(
-                scan_one_merge(
-                    repo=repo,
-                    gitleaks_bin=gitleaks_bin,
-                    base_config=base_config,
-                    merge_sha=item["sha"],
-                    workspace=workspace,
-                    diff_mode="remerge",
-                )
-            )
-        for item in octopus:
-            scans.append(
-                scan_one_merge(
-                    repo=repo,
-                    gitleaks_bin=gitleaks_bin,
-                    base_config=base_config,
-                    merge_sha=item["sha"],
-                    workspace=workspace,
-                    diff_mode="first-parent",
-                )
-            )
+        if scan_items:
+            with ThreadPoolExecutor(max_workers=min(max_workers, len(scan_items))) as executor:
+                futures = {
+                    executor.submit(execute, item, mode, workspace): item["sha"]
+                    for item, mode in scan_items
+                }
+                try:
+                    for future in as_completed(futures):
+                        result = future.result()
+                        scans_by_sha[result["merge_sha"]] = result
+                except Exception:
+                    for future in futures:
+                        future.cancel()
+                    raise
+
+    scans = [scans_by_sha[item["sha"]] for item, _mode in scan_items if item["sha"] in scans_by_sha]
 
     final_observation = observe_repository(
         repo,
@@ -211,13 +234,21 @@ def main() -> int:
     parser.add_argument("--config", default=".gitleaks.toml")
     parser.add_argument("--gitleaks-bin", default=os.environ.get("GITLEAKS_BIN", "/tmp/gitleaks-8.30.1/gitleaks"))
     parser.add_argument("--summary", default=None)
+    parser.add_argument("--jobs", type=int, default=6, help="bounded parallel merge scans (1-8)")
+    parser.add_argument("--timeout-seconds", type=int, default=30, help="per-merge Gitleaks timeout (1-120)")
     args = parser.parse_args()
     repo = pathlib.Path(args.repo).resolve()
     config_path = pathlib.Path(args.config)
     if not config_path.is_absolute():
         config_path = (repo / config_path).resolve()
     try:
-        summary = scan_repository(repo, args.gitleaks_bin, config_path)
+        summary = scan_repository(
+            repo,
+            args.gitleaks_bin,
+            config_path,
+            max_workers=args.jobs,
+            timeout_seconds=args.timeout_seconds,
+        )
     except (OSError, ScanError, GitObservationError, ValueError) as exc:
         print(f"FAIL: merge-resolution scan stopped safely: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1

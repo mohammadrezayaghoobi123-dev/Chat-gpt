@@ -48,7 +48,7 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
       });
       expect(result).toMatchObject({
         renewed: false,
-        reason: "AUTHENTICATED_WORKER_REQUIRED",
+        reason: "ORCHESTRATOR_REQUIRED",
       });
       expect(instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_execution_leases",
@@ -75,12 +75,17 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
       };
       const sql = seedTaskAndLease(instance, task, now, "tenant-alpha-idem");
 
-      const assertion = async operation => createAgentWorkerAssertion(
-        JSON.stringify({ test: keyHex }), "test", {
+      const assertion = async operation => {
+        const expected = {
           subject: "worker-a", operation, tenantId: "tenant-beta",
           projectId: "project-blue", taskId: task.taskId, nowMs: now,
-        },
-      );
+        };
+        return operation === "renewLease"
+          ? createOrchestratorWorkerAssertion(JSON.stringify({ test: keyHex }), "test", {
+              ...expected, subject: "orchestrator-runtime",
+            })
+          : createAgentWorkerAssertion(JSON.stringify({ test: keyHex }), "test", expected);
+      };
       const messageInputHash = "e".repeat(64);
       const messageId = "foreign-scope-message";
       const messageEnvelope = {

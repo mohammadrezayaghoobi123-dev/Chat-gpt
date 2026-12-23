@@ -80,8 +80,8 @@ case "${1:-}" in
     echo validator-necessity >> "$CALL_LOG"
     exit "${NECESSITY_VALIDATOR_STATUS:-0}"
     ;;
-  --repo)
-    if [[ "${2:-}" != "." || "${3:-}" != "--gitleaks-log" || -z "${4:-}" ]]; then
+  --gitleaks-count)
+    if [[ ! "${2:-}" =~ ^[0-9]+$ || -n "${3:-}" ]]; then
       echo "unexpected commit-tree audit arguments" >&2
       exit 90
     fi

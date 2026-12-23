@@ -164,7 +164,7 @@ def scan_repository(
     ] + [
         (item, "first-parent") for item in octopus
     ]
-    scans_by_sha: dict[str, dict[str, Any]] = []
+    scans_by_sha: dict[str, dict[str, Any]] = {}
 
     def execute(item: dict[str, Any], mode: str, workspace: pathlib.Path) -> dict[str, Any]:
         return scan_one_merge(

@@ -60,6 +60,7 @@ async function verifyOrchestratorTaskAssertion(env, workerAssertion, operation, 
       tenantId: scope.tenantId,
       projectId: scope.projectId,
       taskId: scope.taskId ?? null,
+      actorId: scope.actorId,
       nowMs: scope.now,
     });
   } catch {
@@ -974,14 +975,10 @@ export class OrchestratorLedger extends DurableObject {
     }
     identifier(taskId, "taskId");
     timestamp(now);
-    let verifiedAssertion;
-    try {
-      verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
-        subject: workerId, role: "agent", operation: "transitionTask", tenantId, projectId, taskId, nowMs: now,
-      });
-    } catch {
-      return { updated: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
-    }
+    const verifiedAssertion = await verifyOrchestratorTaskAssertion(this.env, workerAssertion, "transitionTask", {
+      tenantId, projectId, taskId, actorId: workerId, now,
+    });
+    if (!verifiedAssertion) return { updated: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
     let normalizedOutboxInput = null;
     let outboxRejectionReason = null;
     if (outboxEvent !== undefined) {
@@ -1008,7 +1005,7 @@ export class OrchestratorLedger extends DurableObject {
       // Every transition is lease-fenced. Never let a caller bypass fencing by
       // changing the self-declared actor role from "agent" to "owner"/"system".
       if (actor?.role !== "agent" || typeof workerId !== "string" ||
-          workerId !== actor?.id ||
+          workerId !== actor?.id || workerId !== verifiedAssertion.actorId ||
           !Number.isSafeInteger(leaseGeneration) || leaseGeneration < 1) {
         return { updated: false, reason: "LEASE_FENCE_MISMATCH" };
       }
@@ -1094,14 +1091,10 @@ export class OrchestratorLedger extends DurableObject {
       return { accepted: false, reason: "AUTHENTICATED_SENDER_REQUIRED" };
     }
     identifier(workerId, "workerId");
-    let verifiedAssertion;
-    try {
-      verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
-        subject: workerId, role: "agent", operation: "recordMessage", tenantId, projectId, taskId, nowMs: now,
-      });
-    } catch {
-      return { accepted: false, reason: "AUTHENTICATED_SENDER_REQUIRED" };
-    }
+    const verifiedAssertion = await verifyOrchestratorTaskAssertion(this.env, workerAssertion, "recordMessage", {
+      tenantId, projectId, taskId, actorId: workerId, now,
+    });
+    if (!verifiedAssertion) return { accepted: false, reason: "AUTHENTICATED_SENDER_REQUIRED" };
     // Authenticate the sender before inspecting the untrusted message envelope.
     // Time-dependent envelope validation uses the issuer's effective high-water time.
     const sql = this.ctx.storage.sql;
@@ -1119,7 +1112,7 @@ export class OrchestratorLedger extends DurableObject {
         payloadRejectionReason = typeof error?.code === "string" ? error.code : "INVALID_MESSAGE";
       }
       if (!payloadRejectionReason) {
-        const authenticatedSender = { id: verifiedAssertion.subject, authenticated: true, identityVerified: true };
+        const authenticatedSender = { id: verifiedAssertion.actorId, authenticated: true, identityVerified: true };
         if (!envelope || typeof envelope !== "object" || envelope.senderId !== authenticatedSender.id) {
           payloadRejectionReason = "SENDER_IDENTITY_MISMATCH";
         } else if (envelope.messageId !== messageId || envelope.taskId !== taskId) {
@@ -1188,7 +1181,7 @@ export class OrchestratorLedger extends DurableObject {
     validLeaseMs(leaseMs);
     timestamp(now);
     const verifiedAssertion = await verifyOrchestratorTaskAssertion(this.env, workerAssertion, "claimTask", {
-      tenantId, projectId, taskId, now,
+      tenantId, projectId, taskId, actorId: workerId, now,
     });
     if (!verifiedAssertion) return { claimed: false, reason: "ORCHESTRATOR_REQUIRED" };
     const sql = this.ctx.storage.sql;
@@ -1374,7 +1367,7 @@ export class OrchestratorLedger extends DurableObject {
     identifier(workerId, "workerId");
     timestamp(now);
     const verifiedAssertion = await verifyOrchestratorTaskAssertion(this.env, workerAssertion, "advanceAgentRound", {
-      tenantId, projectId, taskId, now,
+      tenantId, projectId, taskId, actorId: workerId, now,
     });
     if (!verifiedAssertion) return { advanced: false, reason: "ORCHESTRATOR_REQUIRED" };
     if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1 ||
@@ -1453,7 +1446,7 @@ export class OrchestratorLedger extends DurableObject {
     validLeaseMs(leaseMs);
     timestamp(now);
     const verifiedAssertion = await verifyOrchestratorTaskAssertion(this.env, workerAssertion, "renewLease", {
-      tenantId, projectId, taskId, now,
+      tenantId, projectId, taskId, actorId: workerId, now,
     });
     if (!verifiedAssertion) return { renewed: false, reason: "ORCHESTRATOR_REQUIRED" };
     return this.ctx.storage.transactionSync(() => {
@@ -1504,7 +1497,7 @@ export class OrchestratorLedger extends DurableObject {
     if (!Number.isSafeInteger(leaseGeneration) || leaseGeneration < 1) throw fail("leaseGeneration must be positive.");
     timestamp(now);
     const verifiedAssertion = await verifyOrchestratorTaskAssertion(this.env, workerAssertion, "releaseLease", {
-      tenantId, projectId, taskId, now,
+      tenantId, projectId, taskId, actorId: workerId, now,
     });
     if (!verifiedAssertion) return { released: false, reason: "ORCHESTRATOR_REQUIRED" };
     return this.ctx.storage.transactionSync(() => {
@@ -1556,7 +1549,7 @@ export class OrchestratorLedger extends DurableObject {
     }
     identifier(input.workerId, "workerId");
     const verifiedAssertion = await verifyOrchestratorTaskAssertion(this.env, input.workerAssertion, "enqueueOutbox", {
-      tenantId: input.tenantId, projectId: input.projectId, taskId: input.taskId, now,
+      tenantId: input.tenantId, projectId: input.projectId, taskId: input.taskId, actorId: input.workerId, now,
     });
     if (!verifiedAssertion) return { enqueued: false, reason: "ORCHESTRATOR_REQUIRED" };
     // Validate and serialize the untrusted payload only after worker authentication.
@@ -2352,19 +2345,15 @@ export class OrchestratorLedger extends DurableObject {
     identifier(workerId, "workerId");
     identifier(eventType, "eventType");
     timestamp(now);
-    let verifiedAssertion;
-    try {
-      verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
-        subject: workerId, role: "agent", operation: "appendAuditEvent", tenantId, projectId, taskId, nowMs: now,
-      });
-    } catch {
+    const verifiedAssertion = await verifyOrchestratorTaskAssertion(this.env, workerAssertion, "appendAuditEvent", {
+      tenantId, projectId, taskId, actorId: workerId, now,
+    });
+    if (!verifiedAssertion || !actor || typeof actor !== "object" ||
+        actor.id !== verifiedAssertion.actorId || actor.role !== "agent") {
       return { appended: false, reason: "AUTHENTICATED_ACTOR_REQUIRED" };
     }
-    if (!actor || typeof actor !== "object" || actor.id !== verifiedAssertion.subject || actor.role !== verifiedAssertion.role) {
-      return { appended: false, reason: "AUTHENTICATED_ACTOR_REQUIRED" };
-    }
-    const actorId = verifiedAssertion.subject;
-    const actorRole = verifiedAssertion.role;
+    const actorId = verifiedAssertion.actorId;
+    const actorRole = actor.role;
     let detailsJson;
     let detailsRejectionReason = null;
     try {

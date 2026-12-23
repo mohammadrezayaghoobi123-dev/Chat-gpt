@@ -63,9 +63,9 @@ RETIRED_REDUNDANT_ALLOWLISTS = {
         "targetRules": ["generic-api-key"],
         "condition": "AND",
         "commits": ["916436f86dc076916bc5588a61b92e710a6680f9"],
-        "paths": [r"^cloud-engineering-connector/cloudflare-test/orchestrator-ledger\\.test\\.js$"],
+        "paths": [r"^cloud-engineering-connector/cloudflare-test/orchestrator-ledger\.test\.js$"],
         "regexTarget": "line",
-        "regexes": [r'''apiKey\\s*:\\s*["']must-not-persist["']'''],
+        "regexes": [r'''apiKey\s*:\s*["']must-not-persist["']'''],
     },
 }
 TRUSTED_BASELINE_COMMIT = "919b19ca3d" "3887352cde" "f06b03c668" "ead04fbce7"

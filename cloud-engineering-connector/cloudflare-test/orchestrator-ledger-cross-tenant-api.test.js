@@ -388,4 +388,67 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
     });
   });
 
+
+  it("denies Agent authority from transitioning a Task", async () => {
+    const ledger = ledgerFor("agent-cannot-transition-ledger-task");
+    await runInDurableObject(ledger, async instance => {
+      const { now, task, sql, agentAssertion } = await createAgentMutationFixture(instance, {
+        taskId: "transition-authority-task", keyCharacter: "d", operation: "transitionTask",
+      });
+      const result = await instance.transitionTask({
+        taskId: task.taskId, tenantId: task.tenantId, projectId: task.projectId,
+        expectedVersion: 1, expectedState: "RUNNING", nextState: "VERIFYING",
+        actor: { id: "worker-a", role: "agent" }, workerId: "worker-a",
+        workerAssertion: agentAssertion, leaseGeneration: 1, now,
+      });
+      expect(result).toEqual({ updated: false, reason: "AUTHENTICATED_WORKER_REQUIRED" });
+      expect(sql.exec("SELECT state, version FROM orchestrator_tasks WHERE task_id = ?", task.taskId).one())
+        .toEqual({ state: "RUNNING", version: 1 });
+      expect(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_audit_events").one().count).toBe(0);
+    });
+  });
+
+  it("denies Agent authority from recording a Task message", async () => {
+    const ledger = ledgerFor("agent-cannot-record-ledger-message");
+    await runInDurableObject(ledger, async instance => {
+      const { now, task, sql, agentAssertion } = await createAgentMutationFixture(instance, {
+        taskId: "message-authority-task", keyCharacter: "e", operation: "recordMessage",
+      });
+      const messageId = "agent-message-authority-denial";
+      const inputHash = "a".repeat(64);
+      const envelope = {
+        protocolVersion: 1, messageId, taskId: task.taskId,
+        correlationId: "message-authority-correlation", senderId: "worker-a",
+        recipientId: "worker-b", type: "PROGRESS",
+        createdAt: now - 20, expiresAt: now + 5_000,
+        scopeRef: { repository: "org/repo", baseBranch: "main", targetBranch: "feature/agent-denied", allowedPaths: ["src/**"] },
+        inputHash, evidenceRefs: [], payload: { progress: "must not be recorded" },
+      };
+      const result = await instance.recordMessage({
+        messageId, taskId: task.taskId, tenantId: task.tenantId, projectId: task.projectId,
+        inputHash, envelope, workerId: "worker-a", workerAssertion: agentAssertion, now,
+      });
+      expect(result).toEqual({ accepted: false, reason: "AUTHENTICATED_SENDER_REQUIRED" });
+      expect(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_processed_messages").one().count).toBe(0);
+    });
+  });
+
+  it("denies Agent authority from appending a Task audit event", async () => {
+    const ledger = ledgerFor("agent-cannot-append-ledger-audit");
+    await runInDurableObject(ledger, async instance => {
+      const { now, task, sql, agentAssertion } = await createAgentMutationFixture(instance, {
+        taskId: "audit-authority-task", keyCharacter: "f", operation: "appendAuditEvent",
+      });
+      const result = await instance.appendAuditEvent({
+        eventId: "agent-audit-authority-denial", taskId: task.taskId,
+        tenantId: task.tenantId, projectId: task.projectId,
+        actor: { id: "worker-a", role: "agent" }, workerId: "worker-a",
+        workerAssertion: agentAssertion, eventType: "TASK_NOTE",
+        details: { note: "must not be appended" }, now,
+      });
+      expect(result).toEqual({ appended: false, reason: "AUTHENTICATED_ACTOR_REQUIRED" });
+      expect(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_audit_events").one().count).toBe(0);
+    });
+  });
+
 });

@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createOrchestratorOutboxPublisherAssertion } from "./orchestrator-ledger-test-helpers.js";
 
 const NOW = Date.now();
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
@@ -98,7 +99,7 @@ async function claimEvent(instance, event, now, leaseMs = 5_000) {
   instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
   return instance.claimOutbox({
     workerId: PUBLISHER_ID,
-    workerAssertion: await assertionFor(PUBLISHER_ID, "publisher", "claimOutbox", now),
+    workerAssertion: await createOrchestratorOutboxPublisherAssertion(KEY_SET, "test", "claimOutbox", now),
     leaseMs,
     now,
   });

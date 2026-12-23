@@ -13,7 +13,7 @@ const OUTBOX_RECEIPT_CLAIM_KEYS = [
 ].sort();
 const AGENT_OPERATIONS = Object.freeze(["transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "appendAuditEvent"]);
 const ORCHESTRATOR_SUBJECT = "orchestrator-runtime";
-const ORCHESTRATOR_OPERATIONS = Object.freeze(["claimTask", "renewLease"]);
+const ORCHESTRATOR_OPERATIONS = Object.freeze(["claimTask", "renewLease", "releaseLease"]);
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const KID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
 const BASE64URL = /^[A-Za-z0-9_-]+$/;

@@ -1507,14 +1507,10 @@ export class OrchestratorLedger extends DurableObject {
     identifier(workerId, "workerId");
     if (!Number.isSafeInteger(leaseGeneration) || leaseGeneration < 1) throw fail("leaseGeneration must be positive.");
     timestamp(now);
-    let verifiedAssertion;
-    try {
-      verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
-        subject: workerId, role: "agent", operation: "releaseLease", tenantId, projectId, taskId, nowMs: now,
-      });
-    } catch {
-      return { released: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
-    }
+    const verifiedAssertion = await verifyOrchestratorTaskAssertion(this.env, workerAssertion, "releaseLease", {
+      tenantId, projectId, taskId, now,
+    });
+    if (!verifiedAssertion) return { released: false, reason: "ORCHESTRATOR_REQUIRED" };
     return this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
       const effectiveNowMs = advanceLedgerClock(sql, now, "worker:" + workerId);

@@ -440,6 +440,74 @@ def verify_single_exception_necessity_report(
         return ["causal necessity finding does not match the pinned commit/path/rule/line"]
     return []
 
+
+def build_single_legacy_allowlist_necessity_config(config: dict, description: str) -> dict:
+    """Remove exactly one trusted legacy allowlist, preserving all other policy entries."""
+    if not isinstance(config, dict):
+        raise ValueError("legacy necessity config must be a TOML table")
+    allowlists = config.get("allowlists")
+    if not isinstance(allowlists, list) or any(not isinstance(item, dict) for item in allowlists):
+        raise ValueError("legacy necessity allowlists must be an array of tables")
+    descriptions = [item.get("description") for item in allowlists]
+    if len(descriptions) != len(set(descriptions)):
+        raise ValueError("legacy necessity config contains duplicate descriptions")
+    if len(allowlists) != EXPECTED_ALLOWLIST_COUNT:
+        raise ValueError("legacy necessity policy inventory count changed")
+    excluded = set(EXPECTED_FIXTURES) | set(EXPECTED_LINE_EXCEPTIONS)
+    legacy = [item for item in allowlists if item.get("description") not in excluded]
+    if len(legacy) != 15:
+        raise ValueError("legacy necessity inventory must contain exactly the 15 trusted baseline entries")
+    if description not in {item.get("description") for item in legacy}:
+        raise ValueError("requested entry is not one of the trusted legacy allowlists")
+    reduced = copy.deepcopy(config)
+    reduced["allowlists"] = [
+        item for item in reduced["allowlists"]
+        if item.get("description") != description
+    ]
+    if len(reduced["allowlists"]) != EXPECTED_ALLOWLIST_COUNT - 1:
+        raise ValueError("legacy necessity config must remove exactly one allowlist")
+    return reduced
+
+
+def verify_legacy_allowlist_necessity_report(
+    report: object, *, commit: str, entry: object
+) -> list[str]:
+    """Require one or more findings attributable only to the removed legacy entry's scope."""
+    if not isinstance(entry, dict):
+        return ["legacy necessity policy entry is malformed"]
+    commits = entry.get("commits")
+    paths = entry.get("paths")
+    rules = entry.get("targetRules")
+    if (
+        not isinstance(commits, list) or commit not in commits
+        or not isinstance(paths, list) or not paths
+        or not isinstance(rules, list) or not rules
+    ):
+        return ["legacy necessity scope is malformed or does not include the scanned commit"]
+    if not isinstance(report, list) or not report:
+        return ["legacy necessity scan did not expose a finding for the removed entry"]
+    from collections import Counter
+    observed: Counter = Counter()
+    for finding in report:
+        identity = canonical_finding_identity(finding)
+        if identity is None:
+            return ["legacy necessity report contains malformed full-coordinate findings"]
+        found_commit, found_path, found_rule, _line, _start_col, _end_line, _end_col = identity
+        if found_commit != commit:
+            return ["legacy necessity report contains a finding from another commit"]
+        if found_rule not in rules:
+            return ["legacy necessity report contains a finding outside the entry's rule scope"]
+        try:
+            path_matches = any(re.fullmatch(pattern, found_path) for pattern in paths)
+        except (TypeError, re.error):
+            return ["legacy necessity entry contains an invalid path expression"]
+        if not path_matches:
+            return ["legacy necessity report contains a finding outside the entry's path scope"]
+        observed[identity] += 1
+    if any(count != 1 for count in observed.values()):
+        return ["legacy necessity report contains duplicate full-coordinate findings"]
+    return []
+
 def verify_baseline_report(report: object) -> list[str]:
     """Require a valid, empty Gitleaks JSON array before downstream diagnostics."""
     if not isinstance(report, list):

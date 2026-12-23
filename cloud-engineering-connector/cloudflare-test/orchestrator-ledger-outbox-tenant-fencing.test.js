@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+
 import { createOrchestratorOutboxPublisherAssertion } from "./orchestrator-ledger-test-helpers.js";
 
 function ledgerFor(name) {
@@ -23,22 +23,9 @@ async function assertion(keySet, operation, nowMs) {
 }
 
 async function consumerAssertion(keySet, event, leaseGeneration, envelopeSha256, nowMs) {
-  return createScheduledWorkerAssertion(keySet, "test", {
-    subject: "orchestrator-outbox-consumer",
-    role: "consumer",
-    operation: "recordOutboxReceipt",
-    nowMs,
-    eventId: event.eventId,
-    eventType: event.eventType,
-    idempotencyKey: event.idempotencyKey,
-    taskId: event.taskId,
-    tenantId: event.tenantId,
-    projectId: event.projectId,
-    leaseGeneration,
-    createdAt: event.createdAt,
-    schemaVersion: 1,
-    envelopeSha256,
-  });
+  return createOrchestratorOutboxReceiptAssertion(
+    keySet, "test", event, leaseGeneration, nowMs, envelopeSha256,
+  );
 }
 
 describe("OrchestratorLedger outbox tenant attribution and lease fencing", () => {

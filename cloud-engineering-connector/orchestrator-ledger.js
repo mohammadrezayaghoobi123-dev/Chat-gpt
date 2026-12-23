@@ -809,7 +809,10 @@ export class OrchestratorLedger extends DurableObject {
     };
   }
 
-  claimGitHubDelivery({ deliveryId, bodySha256, eventName, receivedAt, idempotencyKey, inputHash } = {}) {
+  async claimGitHubDelivery({
+    deliveryId, bodySha256, eventName, receivedAt, idempotencyKey, inputHash,
+    workerAssertion, now = Date.now(),
+  } = {}) {
     const validDeliveryId = typeof deliveryId === "string" &&
       /^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/.test(deliveryId);
     const validDigest = typeof bodySha256 === "string" && SHA256.test(bodySha256);
@@ -822,18 +825,32 @@ export class OrchestratorLedger extends DurableObject {
         !Number.isSafeInteger(receivedAt) || receivedAt < 1) {
       return { claimed: false, replay: false, reason: "INVALID_DELIVERY" };
     }
+    timestamp(now);
+    const verifiedAssertion = await verifyOrchestratorTaskAssertion(this.env, workerAssertion, "claimGitHubDelivery", {
+      tenantId: "platform",
+      projectId: "github-webhook-ingress",
+      taskId: null,
+      actorId: "github-webhook-ingress",
+      now,
+    });
+    if (!verifiedAssertion) {
+      return { claimed: false, replay: false, reason: "ORCHESTRATOR_REQUIRED" };
+    }
 
     const sql = this.ctx.storage.sql;
-    const now = Date.now();
-    const expiresAt = now + 30 * 24 * 60 * 60 * 1000;
     return this.ctx.storage.transactionSync(() => {
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      if (consumedNowMs === null) {
+        return { claimed: false, replay: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
+      const expiresAt = consumedNowMs + 30 * 24 * 60 * 60 * 1000;
       sql.exec(
         "DELETE FROM orchestrator_github_webhook_deliveries WHERE delivery_id IN (SELECT delivery_id FROM orchestrator_github_webhook_deliveries WHERE expires_at <= ? ORDER BY expires_at LIMIT 500)",
-        now,
+        consumedNowMs,
       );
       sql.exec(
         "DELETE FROM orchestrator_github_business_idempotency WHERE idempotency_key IN (SELECT idempotency_key FROM orchestrator_github_business_idempotency WHERE expires_at <= ? ORDER BY expires_at LIMIT 500)",
-        now,
+        consumedNowMs,
       );
       const existingDelivery = sql.exec(
         "SELECT * FROM orchestrator_github_webhook_deliveries WHERE delivery_id = ?",

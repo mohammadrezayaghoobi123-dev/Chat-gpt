@@ -131,7 +131,7 @@ def run_legacy_necessity_matrix(
                 return 1, []
 
             errors = verify_legacy_allowlist_necessity_report(
-                report, commit=commit, entry=entry
+                report, commit=commit, entry=entry, repo_root=repo_root
             )
             if errors:
                 print(f"FAIL: legacy scan {scan_index}/{total_scans}: {errors[0]}", file=sys.stderr)

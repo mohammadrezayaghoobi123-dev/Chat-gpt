@@ -6,6 +6,7 @@ GITLEAKS_BIN="${GITLEAKS_BIN:-/tmp/gitleaks-8.30.1/gitleaks}"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 VALIDATOR_SCRIPT="${VALIDATOR_SCRIPT:-security/validate_gitleaks_allowlists.py}"
 NECESSITY_RUNNER_SCRIPT="${NECESSITY_RUNNER_SCRIPT:-security/run_gitleaks_line_necessity.py}"
+LEGACY_NECESSITY_RUNNER_SCRIPT="${LEGACY_NECESSITY_RUNNER_SCRIPT:-security/run_gitleaks_legacy_necessity.py}"
 TEMP_ROOT="${TMPDIR:-${RUNNER_TEMP:-/tmp}}"
 workspace="$(mktemp -d "${TEMP_ROOT%/}/gitleaks-history.XXXXXXXX")"
 full_report="$workspace/full-history-redacted.json"
@@ -110,5 +111,13 @@ mkdir -m 700 "$necessity_workspace"
   --config .gitleaks.toml \
   --repo-root . \
   --workspace "$necessity_workspace"
+
+legacy_necessity_workspace="$workspace/legacy-necessity"
+mkdir -m 700 "$legacy_necessity_workspace"
+"$PYTHON_BIN" "$LEGACY_NECESSITY_RUNNER_SCRIPT" \
+  --gitleaks-bin "$GITLEAKS_BIN" \
+  --config .gitleaks.toml \
+  --repo-root . \
+  --workspace "$legacy_necessity_workspace"
 
 echo "full-history baseline: PASS"

@@ -221,6 +221,8 @@ esac
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("full-history baseline: PASS", result.stdout)
         self.assertIn("NECESSITY_NOT_RUN", result.stdout)
+        self.assertIn("claim-evidence-derived", result.stdout)
+        self.assertNotIn("16-scan", result.stdout)
         self.assertEqual(
             self.calls(),
             ["gitleaks-baseline", "validator-baseline"],

@@ -137,6 +137,32 @@ function providerSink({ idempotent }) {
 }
 
 describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous delivery", () => {
+  it("rejects a legacy Publisher assertion before claiming or leasing an Outbox event", async () => {
+    const ledger = ledgerFor("outbox-publisher-direct-write-denied");
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      const event = insertTaskAndOutbox(instance, {
+        taskId: "outbox-publisher-denial-task",
+        eventId: "outbox-publisher-denial-event",
+        createdAt: NOW,
+      });
+      const legacyAssertion = await assertionFor(PUBLISHER_ID, "publisher", "claimOutbox", NOW);
+      const result = await instance.claimOutbox({
+        workerId: PUBLISHER_ID,
+        workerAssertion: legacyAssertion,
+        leaseMs: 5_000,
+        now: NOW,
+      });
+      expect(result).toEqual({ claimed: false, reason: "ORCHESTRATOR_REQUIRED" });
+      expect(storedOutbox(instance, event.eventId)).toMatchObject({
+        status: "PENDING",
+        attempts: 0,
+        lease_worker_id: null,
+        lease_generation: 0,
+      });
+    });
+  });
+
   it("rejects a Receipt assertion presented for a different Outbox event", async () => {
     const ledger = ledgerFor("outbox-receipt-assertion-event-substitution");
     const createdAt = NOW + 350;

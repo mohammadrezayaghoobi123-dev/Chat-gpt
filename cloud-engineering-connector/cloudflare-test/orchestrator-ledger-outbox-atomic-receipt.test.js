@@ -295,7 +295,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
       const result = await instance.completeOutbox({
         eventId,
         workerId: PUBLISHER_ID,
-        workerAssertion: await assertionFor(PUBLISHER_ID, "publisher", "completeOutbox", claimNow + 1),
+        workerAssertion: await createOrchestratorOutboxPublisherAssertion(KEY_SET, "test", "completeOutbox", claimNow + 1),
         leaseGeneration: 1,
         now: claimNow + 1,
       });
@@ -338,7 +338,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
       const result = await instance.completeOutbox({
         eventId,
         workerId: PUBLISHER_ID,
-        workerAssertion: await assertionFor(PUBLISHER_ID, "publisher", "completeOutbox", claimNow + 2),
+        workerAssertion: await createOrchestratorOutboxPublisherAssertion(KEY_SET, "test", "completeOutbox", claimNow + 2),
         leaseGeneration: 1,
         now: claimNow + 2,
       });
@@ -385,7 +385,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
       const completion = await instance.completeOutbox({
         eventId,
         workerId: PUBLISHER_ID,
-        workerAssertion: await assertionFor(PUBLISHER_ID, "publisher", "completeOutbox", receiptNow + 1),
+        workerAssertion: await createOrchestratorOutboxPublisherAssertion(KEY_SET, "test", "completeOutbox", receiptNow + 1),
         leaseGeneration: 1,
         now: receiptNow + 1,
       });

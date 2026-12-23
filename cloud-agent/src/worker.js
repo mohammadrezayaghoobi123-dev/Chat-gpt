@@ -1,7 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { AgentBudget, DAILY_NEURON_BUDGET } from "./budget.js";
+import { ReplayRegistry, handleReplayRegistryConsume as handleReplayRegistryRequest } from "./replay-registry.js";
 
-export { AgentBudget };
+export { AgentBudget, ReplayRegistry };
 import {
   MAX_FILE_BYTES,
   MAX_HISTORY_MESSAGES,
@@ -614,8 +615,15 @@ function applySecurityHeaders(request, response) {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
+async function handleReplayRegistryConsume(request, env) {
+  return handleReplayRegistryRequest(request, env, json);
+}
+
 async function handleFetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/internal/replay-registry/consume") {
+      return handleReplayRegistryConsume(request, env);
+    }
     if (url.pathname === "/healthz" && request.method === "GET") {
       return json({ ok: true, service: "master-brain-cloud-agent", version: VERSION, model: MODEL, mode: "read-only" });
     }

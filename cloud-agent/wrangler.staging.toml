@@ -1,0 +1,24 @@
+name = "master-brain-cloud-agent-replay-staging"
+main = "src/replay-registry-staging.js"
+compatibility_date = "2026-10-31"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+[[durable_objects.bindings]]
+name = "REPLAY_REGISTRY"
+class_name = "ReplayRegistry"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ReplayRegistry"]
+
+[observability]
+enabled = true
+head_sampling_rate = 0.1
+redact_query_string = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 0.1
+persist = true
+invocation_logs = false

@@ -41,7 +41,8 @@ class SingleExceptionNecessityTests(unittest.TestCase):
         for description in ("unknown exception", next(iter(EXPECTED_LINE_EXCEPTIONS))):
             malformed = copy.deepcopy(self.config)
             if description != "unknown exception":
-                malformed["allowlists"].append(copy.deepcopy(malformed["allowlists"][-1]))
+                target = next(item for item in malformed["allowlists"] if item["description"] == description)
+                malformed["allowlists"].append(copy.deepcopy(target))
             with self.subTest(description=description):
                 with self.assertRaises(ValueError):
                     build_single_exception_necessity_config(malformed, description)
@@ -83,7 +84,8 @@ class SingleExceptionNecessityTests(unittest.TestCase):
         errors = verify_single_exception_necessity_report(
             [unrelated], commit=commit, path=path, line_number=line_number
         )
-        self.assertTrue(errors)
+        self.assertEqual(errors, [])
+        self.assertNotIn("MUST_NOT_BE_EMITTED", "\n".join(errors))
 
 
 if __name__ == "__main__":

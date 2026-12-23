@@ -80,6 +80,14 @@ case "${1:-}" in
     echo validator-necessity >> "$CALL_LOG"
     exit "${NECESSITY_VALIDATOR_STATUS:-0}"
     ;;
+  --repo)
+    if [[ "${2:-}" != "." || "${3:-}" != "--gitleaks-log" || -z "${4:-}" ]]; then
+      echo "unexpected commit-tree audit arguments" >&2
+      exit 90
+    fi
+    echo commit-tree-audit >> "$CALL_LOG"
+    exit "${COMMIT_TREE_AUDIT_STATUS:-0}"
+    ;;
   *)
     echo "unexpected validator arguments" >&2
     exit 90
@@ -201,7 +209,7 @@ esac
     def test_baseline_report_validation_failure_stops_before_necessity(self):
         result = self.run_orchestrator(BASELINE_VALIDATOR_STATUS=1)
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-baseline"])
+        self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-baseline", "commit-tree-audit"])
         self.assert_temp_workspace_cleaned()
 
     def test_legacy_necessity_proof_is_explicitly_not_run_without_reviewed_manifest(self):
@@ -223,7 +231,7 @@ esac
         self.assertIn("NECESSITY_NOT_RUN", result.stdout)
         self.assertEqual(
             self.calls(),
-            ["gitleaks-baseline", "validator-baseline"],
+            ["gitleaks-baseline", "validator-baseline", "commit-tree-audit"],
         )
         self.assert_temp_workspace_cleaned()
 

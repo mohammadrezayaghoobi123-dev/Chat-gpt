@@ -415,8 +415,10 @@ export async function createTaskAdmissionGrant(privateKeySet, activeKid, expecte
     const token = signingInput + "." + encodeBase64Url(signature);
     if (token.length > MAX_GRANT_BYTES) throw reject();
     return token;
-  } catch {
-    throw reject();
+  } catch (error) {
+    const rejected = reject();
+    rejected.causeCode = typeof error?.code === "string" ? error.code : "ADMISSION_GRANT_INTERNAL";
+    throw rejected;
   }
 }
 

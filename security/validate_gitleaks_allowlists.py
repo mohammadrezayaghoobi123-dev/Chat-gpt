@@ -57,7 +57,17 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Historical generic-api-key rule pattern assertion line 315 (8d00c96d).": ("8d00c96d08" "17be5aa643" "7be9cf10cc" "05c7314575", "security/tests/test_full_history_scan_orchestration.py", 315),
     "Pinned generic-api-key rule digest constant line 458 (6cb32e78).": ("6cb32e784e" "ad2c2e7604" "093a8490e4" "d2cede46c0", "security/validate_gitleaks_allowlists.py", 458),
 }
-EXPECTED_ALLOWLIST_COUNT = 49
+EXPECTED_ALLOWLIST_COUNT = 48
+RETIRED_REDUNDANT_ALLOWLISTS = {
+    "Synthetic apiKey field value used only to assert sensitive-field rejection in one historical Durable Object test; exact commit, path, rule, and literal line only.": {
+        "targetRules": ["generic-api-key"],
+        "condition": "AND",
+        "commits": ["916436f86dc076916bc5588a61b92e710a6680f9"],
+        "paths": [r"^cloud-engineering-connector/cloudflare-test/orchestrator-ledger\\.test\\.js$"],
+        "regexTarget": "line",
+        "regexes": [r'''apiKey\\s*:\\s*["']must-not-persist["']'''],
+    },
+}
 TRUSTED_BASELINE_COMMIT = "919b19ca3d" "3887352cde" "f06b03c668" "ead04fbce7"
 
 
@@ -130,13 +140,32 @@ def validate_config(config: dict, repo_root: pathlib.Path) -> list[str]:
         entry for entry in baseline_allowlists
         if entry.get("description") not in EXPECTED_FIXTURES
     ]
+    retired_descriptions = set(RETIRED_REDUNDANT_ALLOWLISTS)
+    current_descriptions = [entry.get("description") for entry in allowlists]
+    if retired_descriptions & set(current_descriptions):
+        errors.append("a reviewed redundant allowlist is still active")
+        return errors
+    for description, expected_entry in RETIRED_REDUNDANT_ALLOWLISTS.items():
+        matches = [entry for entry in baseline_legacy if entry.get("description") == description]
+        if len(matches) != 1:
+            errors.append("retired allowlist is not uniquely present in the immutable baseline")
+            return errors
+        actual = {key: value for key, value in matches[0].items() if key != "description"}
+        if actual != expected_entry:
+            errors.append("retired allowlist baseline scope differs from the reviewed retirement record")
+            return errors
     current_legacy = [
         entry for entry in allowlists
         if entry.get("description") not in EXPECTED_FIXTURES
         and entry.get("description") not in EXPECTED_LINE_EXCEPTIONS
+        and entry.get("description") not in retired_descriptions
     ]
-    if len(baseline_legacy) != 15 or current_legacy != baseline_legacy:
-        errors.append("legacy main allowlists changed; baseline exceptions are immutable in this change")
+    expected_current_legacy = [
+        entry for entry in baseline_legacy
+        if entry.get("description") not in retired_descriptions
+    ]
+    if len(baseline_legacy) != 15 or len(current_legacy) != 14 or current_legacy != expected_current_legacy:
+        errors.append("legacy main allowlists changed beyond the exact reviewed redundant retirement")
         return errors
 
     descriptions = [entry.get("description") for entry in allowlists]
@@ -384,8 +413,8 @@ def build_necessity_config(config: dict) -> dict:
     ]
     if len(reduced_allowlists) - len(reduced["allowlists"]) != len(expected):
         raise ValueError(f"necessity config must remove exactly {len(expected)} pinned line exceptions")
-    if len(reduced["allowlists"]) != 17:
-        raise ValueError("necessity config must retain 15 baseline entries and 2 synthetic fixtures")
+    if len(reduced["allowlists"]) != 16:
+        raise ValueError("necessity config must retain 14 baseline entries, 2 synthetic fixtures, and no retired entry")
     return reduced
 
 
@@ -455,8 +484,8 @@ def build_single_legacy_allowlist_necessity_config(config: dict, description: st
         raise ValueError("legacy necessity policy inventory count changed")
     excluded = set(EXPECTED_FIXTURES) | set(EXPECTED_LINE_EXCEPTIONS)
     legacy = [item for item in allowlists if item.get("description") not in excluded]
-    if len(legacy) != 15:
-        raise ValueError("legacy necessity inventory must contain exactly the 15 trusted baseline entries")
+    if len(legacy) != 14:
+        raise ValueError("legacy necessity inventory must contain exactly the 14 active trusted baseline entries")
     if description not in {item.get("description") for item in legacy}:
         raise ValueError("requested entry is not one of the trusted legacy allowlists")
     reduced = copy.deepcopy(config)
@@ -1019,7 +1048,7 @@ def main() -> int:
         except (OSError, ValueError) as exc:
             print(f"Necessity config generation failed: {type(exc).__name__}")
             return 2
-        print(f"PASS: diagnostic config preserves 15 baseline entries and 2 fixtures; removes exactly {len(EXPECTED_LINE_EXCEPTIONS)} pinned exceptions.")
+        print(f"PASS: diagnostic config preserves 14 active baseline entries and 2 fixtures; removes exactly {len(EXPECTED_LINE_EXCEPTIONS)} pinned exceptions.")
     if args.necessity_report or args.necessity_manifest:
         if not args.necessity_report or not args.necessity_manifest:
             print("Necessity verification requires both --necessity-report and --necessity-manifest.")

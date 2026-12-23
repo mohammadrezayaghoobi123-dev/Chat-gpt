@@ -66,6 +66,10 @@ exit "$status"
 set -euo pipefail
 validator="$1"
 shift
+if [[ "$validator" == *"legacy"* ]]; then
+  echo legacy-necessity-runner >> "$CALL_LOG"
+  exit "${LEGACY_NECESSITY_RUNNER_STATUS:-0}"
+fi
 case "${1:-}" in
   --baseline-report)
     echo validator-baseline >> "$CALL_LOG"
@@ -215,7 +219,7 @@ esac
         self.assertNotIn("NECESSITY_NOT_RUN", result.stdout)
         self.assertEqual(
             self.calls(),
-            ["gitleaks-baseline", "validator-baseline", "necessity-runner"],
+            ["gitleaks-baseline", "validator-baseline", "necessity-runner", "legacy-necessity-runner"],
         )
         self.assert_temp_workspace_cleaned()
 
@@ -224,7 +228,17 @@ esac
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(
             self.calls(),
-            ["gitleaks-baseline", "validator-baseline", "necessity-runner"],
+            ["gitleaks-baseline", "validator-baseline", "necessity-runner", "legacy-necessity-runner"],
+        )
+        self.assertNotIn("full-history baseline: PASS", result.stdout)
+        self.assert_temp_workspace_cleaned()
+
+    def test_legacy_necessity_failure_fails_the_full_history_gate_closed(self):
+        result = self.run_orchestrator(LEGACY_NECESSITY_RUNNER_STATUS=1)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(
+            self.calls(),
+            ["gitleaks-baseline", "validator-baseline", "necessity-runner", "legacy-necessity-runner"],
         )
         self.assertNotIn("full-history baseline: PASS", result.stdout)
         self.assert_temp_workspace_cleaned()

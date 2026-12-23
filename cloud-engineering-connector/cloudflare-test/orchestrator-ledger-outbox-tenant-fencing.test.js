@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-import { createOrchestratorOutboxPublisherAssertion } from "./orchestrator-ledger-test-helpers.js";
+import { createOrchestratorOutboxPublisherAssertion, createOrchestratorOutboxReceiptAssertion } from "./orchestrator-ledger-test-helpers.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));

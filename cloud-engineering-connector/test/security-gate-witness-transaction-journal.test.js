@@ -149,15 +149,14 @@ test("Durable Object journal satisfies the primary-witness orchestrator contract
 });
 
 
-test("witness failure leaves a durable pending state that retry finalizes without re-accepting primary", async () => {
-  const storage = new FakeDurableObjectStorage();
+async function assertWitnessFailureResume(storage, errorMessage) {
   const journal = createDurableObjectWitnessTransactionJournal(storage, scope);
   let primaryCalls = 0;
   const primaryStore = {
     async acceptRevision() { primaryCalls += 1; return { outcome: "ACCEPTED" }; },
   };
   const failingWitness = {
-    async compareAndAdvance() { throw new Error("witness unavailable"); },
+    async compareAndAdvance() { throw new Error(errorMessage); },
   };
   const healthyWitness = {
     async compareAndAdvance() { return { outcome: "ADVANCED", checkpoint }; },
@@ -173,18 +172,21 @@ test("witness failure leaves a durable pending state that retry finalizes withou
 
   await assert.rejects(
     commitMonotonicRevisionWithWitness({ ...base, witness: failingWitness }),
-    /witness unavailable/,
+    new RegExp(errorMessage),
   );
   assert.equal((await journal.begin(candidate)).state, "PRIMARY_COMMITTED_WITNESS_PENDING");
 
-  const reopenedJournal = createDurableObjectWitnessTransactionJournal(storage, scope);
   const recovered = await commitMonotonicRevisionWithWitness({
     ...base,
     witness: healthyWitness,
-    journal: reopenedJournal,
+    journal: createDurableObjectWitnessTransactionJournal(storage, scope),
   });
   assert.equal(recovered.state, "BOTH_COMMITTED");
   assert.equal(primaryCalls, 1);
+}
+
+test("witness failure leaves a durable pending state that retry finalizes without re-accepting primary", async () => {
+  await assertWitnessFailureResume(new FakeDurableObjectStorage(), "witness unavailable");
 });
 
 test("checkpoint verification failure persists witness-pending state", async () => {
@@ -220,40 +222,8 @@ test("uses transactionSync and synchronous KV methods for SQLite-backed Durable 
 
 
 test("SQLite Durable Object journal resumes after witness failure without re-advancing primary", async () => {
-  const storage = new FakeSQLiteDurableObjectStorage();
-  const journal = createDurableObjectWitnessTransactionJournal(storage, scope);
-  let primaryCalls = 0;
-  const primaryStore = {
-    async acceptRevision() { primaryCalls += 1; return { outcome: "ACCEPTED" }; },
-  };
-  const failingWitness = {
-    async compareAndAdvance() { throw new Error("witness offline"); },
-  };
-  const healthyWitness = {
-    async compareAndAdvance() { return { outcome: "ADVANCED", checkpoint }; },
-  };
-  const base = {
-    candidate,
-    trustedScope: scope,
-    primaryStore,
-    journal,
-    verifyCheckpoint: async value =>
-      value.sequence === checkpoint.sequence && value.digest === checkpoint.digest,
-  };
-  await assert.rejects(
-    commitMonotonicRevisionWithWitness({ ...base, witness: failingWitness }),
-    /witness offline/,
-  );
-  assert.equal((await journal.begin(candidate)).state, "PRIMARY_COMMITTED_WITNESS_PENDING");
-  const recovered = await commitMonotonicRevisionWithWitness({
-    ...base,
-    witness: healthyWitness,
-    journal: createDurableObjectWitnessTransactionJournal(storage, scope),
-  });
-  assert.equal(recovered.state, "BOTH_COMMITTED");
-  assert.equal(primaryCalls, 1);
+  await assertWitnessFailureResume(new FakeSQLiteDurableObjectStorage(), "witness offline");
 });
-
 
 test("serializes the transaction candidate with the same canonical key order as the Python journal", async () => {
   const storage = new FakeSQLiteDurableObjectStorage();

@@ -88,6 +88,27 @@ function snapshot(record) {
   });
 }
 
+function canonicalTransactionJson(value) {
+  if (value === null) return "null";
+  if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "number") {
+    if (!Number.isSafeInteger(value)) {
+      throw new TypeError("transaction numbers must be safe integers.");
+    }
+    return String(value);
+  }
+  if (Array.isArray(value)) {
+    return "[" + value.map(canonicalTransactionJson).join(",") + "]";
+  }
+  if (value && typeof value === "object" &&
+      (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)) {
+    return "{" + Object.keys(value).sort().map(key =>
+      JSON.stringify(key) + ":" + canonicalTransactionJson(value[key])
+    ).join(",") + "}";
+  }
+  throw new TypeError("transaction contains an unsupported canonical JSON value.");
+}
+
 function applyOperation(record, candidate, candidateJson, operationName, checkpointInput) {
   if (!record) {
     if (operationName !== "begin") {
@@ -167,7 +188,7 @@ export function createDurableObjectWitnessTransactionJournal(storage, inputScope
 
   async function withRecord(candidateInput, operationName, checkpointInput) {
     const candidate = validateCandidate(candidateInput, trustedScope);
-    const candidateJson = JSON.stringify(candidate);
+    const candidateJson = canonicalTransactionJson(candidate);
     const key = transactionKey(candidate);
 
     if (hasSyncTransaction) {

@@ -108,7 +108,7 @@ if [ ! -s "$full_report" ]; then
   exit 1
 fi
 "$PYTHON_BIN" "$VALIDATOR_SCRIPT" --baseline-report "$full_report"
-gitleaks_scanned="$(grep -Eo '[0-9]+ commits scanned\\.' "$gitleaks_log" | awk '{print $1}' || true)"
+gitleaks_scanned="$(grep -Eo '[0-9]+ commits scanned\.' "$gitleaks_log" | awk '{print $1}' || true)"
 if [[ ! "$gitleaks_scanned" =~ ^[0-9]+$ ]]; then
   echo "Full-history Gitleaks commit count is missing or ambiguous" >&2
   exit 1

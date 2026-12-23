@@ -247,3 +247,13 @@ test("SQLite Durable Object journal resumes after witness failure without re-adv
   assert.equal(recovered.state, "BOTH_COMMITTED");
   assert.equal(primaryCalls, 1);
 });
+
+
+test("serializes the transaction candidate with the same canonical key order as the Python journal", async () => {
+  const storage = new FakeSQLiteDurableObjectStorage();
+  const journal = createDurableObjectWitnessTransactionJournal(storage, scope);
+  await journal.begin(candidate);
+  const record = [...storage.data.values()][0];
+  assert.equal(record.candidateJson,
+    '{"payloadDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","policyId":"policy-v1","predecessorCheckpointDigest":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","predecessorWitnessSequence":6,"protocol":"MBREG1","registryId":"registry-a","requestId":"req-0007","revision":7,"rootKeyId":"root-2026","trustDomain":"security-gate"}');
+});

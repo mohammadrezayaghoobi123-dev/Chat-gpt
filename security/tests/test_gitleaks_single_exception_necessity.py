@@ -67,10 +67,8 @@ class SingleExceptionNecessityTests(unittest.TestCase):
             description = next(iter(removed))
             commit, path, line_number = EXPECTED_LINE_EXCEPTIONS[description]
             log_option = next(item for item in command if item.startswith("--log-opts="))
-            self.assertEqual(
-                log_option,
-                f"--log-opts={commit}^..{commit} -- {path}",
-            )
+            self.assertEqual(log_option, f"--log-opts={commit}^..{commit}")
+            self.assertNotIn(" -- ", log_option)
             report_path = pathlib.Path(command[command.index("--report-path") + 1])
             report_path.write_text(
                 json.dumps([{

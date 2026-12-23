@@ -1,8 +1,8 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { createLedgerWorkerAssertion } from "./orchestrator-ledger-test-helpers.js";
-import { createScheduledWorkerAssertion, verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createLedgerWorkerAssertion, createOrchestratorTaskCreationAssertion } from "./orchestrator-ledger-test-helpers.js";
+import { verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -147,16 +147,15 @@ describe("OrchestratorLedger globally unique identifiers across tenant scopes", 
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
       const taskId = "global-task-id-owner";
       const create = async ({ tenantId, projectId, idempotencyKey, inputHash }) => {
-        const workerAssertion = await createScheduledWorkerAssertion(keySet, "test", {
-          subject: "orchestrator-scheduler", role: "system", operation: "createTask", nowMs: now,
-        });
+        const task = { taskId, tenantId, projectId, state: "SCHEDULED", version: 1,
+          createdAt: now, updatedAt: now, executorId: "worker-a", agentRound: 0 };
+        const workerAssertion = await createOrchestratorTaskCreationAssertion(keySet, "test", task, now);
         const verified = await verifyWorkerAssertion(keySet, workerAssertion, {
-          subject: "orchestrator-scheduler", role: "system", operation: "createTask", nowMs: now,
+          subject: "orchestrator-runtime", role: "orchestrator", operation: "createTask",
+          tenantId, projectId, taskId, actorId: "orchestrator-scheduler", nowMs: now,
         });
         const outcome = await instance.createTask({
-          task: { taskId, tenantId, projectId, state: "SCHEDULED", version: 1,
-            createdAt: now, updatedAt: now, executorId: "worker-a", agentRound: 0 },
-          idempotencyKey, inputHash, now, workerId: "orchestrator-scheduler", workerAssertion,
+          task, idempotencyKey, inputHash, now, workerId: "orchestrator-scheduler", workerAssertion,
         }).then(
           result => ({ threw: false, result }),
           error => ({ threw: true, errorName: error?.name ?? "UnknownError" }),

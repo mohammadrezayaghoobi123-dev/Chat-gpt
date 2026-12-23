@@ -88,11 +88,11 @@ describe("private Orchestrator Runtime Worker", () => {
     expect(calls).toBe(0);
   });
 
-  it("mints a Task-scoped v3 capability and reuses the authenticated caller JTI", async () => {
-    let received;
+  it("fails closed for Agent mutations until individual identity proof is integrated", async () => {
+    let calls = 0;
     const ledger = {
-      async claimTask(input) {
-        received = input;
+      async claimTask() {
+        calls += 1;
         return { claimed: true, taskId: "task-42" };
       },
     };
@@ -106,37 +106,13 @@ describe("private Orchestrator Runtime Worker", () => {
         leaseMs: 5_000,
       },
     };
-    const nowMs = Date.now();
-    const requestSha256 = await runtimeRequestDigest(body);
-    const callerAssertion = await createRuntimeCallerAssertion(CALLER_KEYS, "agent", {
-      principalId: "agent-alpha",
-      role: "agent",
-      operation: body.operation,
-      requestSha256,
-      nowMs,
-    });
-    const caller = await verifyRuntimeCallerAssertion(CALLER_KEYS, callerAssertion, {
-      operation: body.operation,
-      requestSha256,
-      nowMs,
-    });
-    const response = await runtime.fetch(request(body, "/internal/v1/ledger", callerAssertion), env);
-
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ result: { claimed: true, taskId: "task-42" } });
-    expect(received.workerId).toBe("agent-alpha");
-    expect(received.now).toEqual(expect.any(Number));
-    const ledgerAssertion = await verifyWorkerAssertion(KEY_SET, received.workerAssertion, {
-      subject: "orchestrator-runtime",
-      role: "orchestrator",
-      operation: "claimTask",
-      tenantId: "tenant-alpha",
-      projectId: "project-red",
-      taskId: null,
-      actorId: "agent-alpha",
-      nowMs: Date.now(),
-    });
-    expect(ledgerAssertion).toMatchObject({ actorId: "agent-alpha", jti: caller.jti });
+    const response = await runtime.fetch(
+      await signedRequest(body, env, "agent", "agent-alpha"),
+      env,
+    );
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: "agent_identity_provider_unavailable" });
+    expect(calls).toBe(0);
   });
 
   it("does not treat a shared Agent gateway key as proof of an individual Agent identity", async () => {
@@ -177,8 +153,8 @@ describe("private Orchestrator Runtime Worker", () => {
       await signedRequest(body, env, "agent", "agent-authenticated"),
       env,
     );
-    expect(response.status).toBe(403);
-    expect(await response.json()).toEqual({ error: "caller_not_authorized" });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: "agent_identity_provider_unavailable" });
     expect(calls).toBe(0);
   });
 
@@ -220,26 +196,26 @@ describe("private Orchestrator Runtime Worker", () => {
   it("binds caller assertions to the exact canonical request body", async () => {
     let calls = 0;
     const ledger = {
-      async claimTask() {
+      async claimOutbox() {
         calls += 1;
         return { claimed: true };
       },
     };
     const env = makeEnv(ledger);
     const original = {
-      operation: "claimTask",
-      input: { tenantId: "tenant-alpha", projectId: "project-red", workerId: "agent-alpha" },
+      operation: "claimOutbox",
+      input: { leaseMs: 5_000 },
     };
-    const assertion = await createRuntimeCallerAssertion(CALLER_KEYS, "agent", {
-      principalId: "agent-alpha",
-      role: "agent",
+    const assertion = await createRuntimeCallerAssertion(CALLER_KEYS, "publisher", {
+      principalId: "orchestrator-outbox-publisher",
+      role: "outbox_publisher",
       operation: original.operation,
       requestSha256: await runtimeRequestDigest(original),
       nowMs: Date.now(),
     });
     const modified = {
       ...original,
-      input: { ...original.input, projectId: "project-blue" },
+      input: { ...original.input, leaseMs: 10_000 },
     };
     const response = await runtime.fetch(request(modified, "/internal/v1/ledger", assertion), env);
     expect(response.status).toBe(401);
@@ -458,18 +434,15 @@ describe("private Orchestrator Runtime Worker", () => {
   });
 
   it("fails closed when signing secrets or the Ledger binding are unavailable", async () => {
-    const ledger = { async claimTask() { return { claimed: true }; } };
-    const body = {
-      operation: "claimTask",
-      input: { tenantId: "tenant-alpha", projectId: "project-red", workerId: "agent-alpha" },
-    };
-    const missingSecret = await runtime.fetch(await signedRequest(body, makeEnv(ledger), "agent", "agent-alpha"), makeEnv(ledger, {
+    const ledger = { async claimOutbox() { return { claimed: true }; } };
+    const body = { operation: "claimOutbox", input: { leaseMs: 5_000 } };
+    const missingSecret = await runtime.fetch(await signedRequest(body, makeEnv(ledger), "outbox_publisher", "orchestrator-outbox-publisher"), makeEnv(ledger, {
       LEDGER_WORKER_ASSERTION_KEYS: undefined,
     }));
     expect(missingSecret.status).toBe(503);
     expect(await missingSecret.json()).toEqual({ error: "runtime_signing_not_configured" });
 
-    const missingBinding = await runtime.fetch(await signedRequest(body, makeEnv(ledger), "agent", "agent-alpha"), {
+    const missingBinding = await runtime.fetch(await signedRequest(body, makeEnv(ledger), "outbox_publisher", "orchestrator-outbox-publisher"), {
       LEDGER_WORKER_ASSERTION_KEYS: KEY_SET,
       LEDGER_WORKER_ASSERTION_ACTIVE_KID: "test",
       ORCHESTRATOR_CALLER_ASSERTION_KEYS: CALLER_KEYS,

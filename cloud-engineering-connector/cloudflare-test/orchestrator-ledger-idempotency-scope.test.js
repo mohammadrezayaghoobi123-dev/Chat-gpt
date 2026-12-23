@@ -1,7 +1,9 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { createOrchestratorTaskCreationAssertion } from "./orchestrator-ledger-test-helpers.js";
+import { createOrchestratorTaskCreationAssertion,
+  TEST_ORCHESTRATOR_PUBLIC_KEYS
+} from "./orchestrator-ledger-test-helpers.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -13,7 +15,7 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
     await runInDurableObject(ledger, async instance => {
       const now = 1_800_000_000_000;
       const keySet = JSON.stringify({ test: "f".repeat(64) });
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       const create = async ({ taskId, tenantId, projectId, inputHash }) => {
         const task = {
           taskId, tenantId, projectId, state: "SCHEDULED", version: 1,
@@ -154,7 +156,7 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
     await runInDurableObject(ledger, async instance => {
       const now = 1_800_000_000_000;
       const keySet = JSON.stringify({ test: "f".repeat(64) });
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       const create = async taskId => {
         const task = {
           taskId,

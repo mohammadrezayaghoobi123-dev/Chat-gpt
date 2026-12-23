@@ -100,6 +100,49 @@ async function signedRequest(body, env, role, principalId, path = "/internal/v1/
   return request(body, path, assertion);
 }
 
+
+async function makeTaskAdmissionFixture({ taskId, idempotencyKey, inputHash, admissionId, jti }) {
+  const keyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const privateJwk = await crypto.subtle.exportKey("jwk", keyPair.privateKey);
+  const publicJwk = await crypto.subtle.exportKey("jwk", keyPair.publicKey);
+  const privateKeySet = JSON.stringify({ test: privateJwk });
+  const publicKeySet = JSON.stringify({ test: publicJwk });
+  const now = Date.now();
+  const task = {
+    taskId,
+    tenantId: "tenant-alpha",
+    projectId: "project-red",
+    state: "SCHEDULED",
+    version: 1,
+    createdAt: now - 100,
+    updatedAt: now - 50,
+    executorId: "worker-a",
+    agentRound: 0,
+  };
+  const taskDigest = await taskAdmissionDigest(task);
+  const grant = await createTaskAdmissionGrant(privateKeySet, "test", {
+    principalId: "principal-42",
+    tenantId: task.tenantId,
+    projectId: task.projectId,
+    taskId: task.taskId,
+    taskDigest,
+    idempotencyKeyDigest: await admissionTextDigest(idempotencyKey),
+    inputHash,
+    membershipId: "membership-42",
+    membershipVersion: 1,
+    policyScopeEpoch: 0,
+    policyRuleVersion: 1,
+    policyRuleResourceDigest: taskDigest,
+    policyDecisionId: "policy-decision-42",
+    admissionId,
+    jti,
+    issuedAt: Math.floor(now / 1000) - 1,
+    expiresAt: Math.floor(now / 1000) + 60,
+    nowMs: now,
+  });
+  return { task, taskDigest, idempotencyKey, inputHash, grant, publicKeySet };
+}
+
 describe("private Orchestrator Runtime Worker", () => {
   it("rejects Ledger operations without an authenticated internal caller assertion", async () => {
     let calls = 0;
@@ -243,45 +286,14 @@ describe("private Orchestrator Runtime Worker", () => {
   });
 
   it("requires and verifies a signed Tenant Directory Task Admission grant before creating a Task", async () => {
-    const keyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
-    const privateJwk = await crypto.subtle.exportKey("jwk", keyPair.privateKey);
-    const publicJwk = await crypto.subtle.exportKey("jwk", keyPair.publicKey);
-    const privateKeySet = JSON.stringify({ test: privateJwk });
-    const publicKeySet = JSON.stringify({ test: publicJwk });
-    const now = Date.now();
-    const task = {
-      taskId: "task-admission-42",
-      tenantId: "tenant-alpha",
-      projectId: "project-red",
-      state: "SCHEDULED",
-      version: 1,
-      createdAt: now - 100,
-      updatedAt: now - 50,
-      executorId: "worker-a",
-      agentRound: 0,
-    };
-    const idempotencyKey = "task-admission-idem-42";
-    const inputHash = "d".repeat(64);
-    const grant = await createTaskAdmissionGrant(privateKeySet, "test", {
-      principalId: "principal-42",
-      tenantId: task.tenantId,
-      projectId: task.projectId,
-      taskId: task.taskId,
-      taskDigest: await taskAdmissionDigest(task),
-      idempotencyKeyDigest: await admissionTextDigest(idempotencyKey),
-      inputHash,
-      membershipId: "membership-42",
-      membershipVersion: 1,
-      policyScopeEpoch: 0,
-      policyRuleVersion: 1,
-      policyRuleResourceDigest: await taskAdmissionDigest(task),
-      policyDecisionId: "policy-decision-42",
-      admissionId: "admission-42",
-      jti: "admission-jti-000001",
-      issuedAt: Math.floor(now / 1000) - 1,
-      expiresAt: Math.floor(now / 1000) + 60,
-      nowMs: now,
-    });
+    const { task, idempotencyKey, inputHash, grant, publicKeySet } =
+      await makeTaskAdmissionFixture({
+        taskId: "task-admission-42",
+        idempotencyKey: "task-admission-idem-42",
+        inputHash: "d".repeat(64),
+        admissionId: "admission-42",
+        jti: "admission-jti-000001",
+      });
     let received;
     const ledger = {
       async createTask(input) {
@@ -556,46 +568,14 @@ describe("private Orchestrator Runtime Worker", () => {
   });
 
   it("rechecks current Tenant Directory membership and task.create policy before Ledger admission", async () => {
-    const keyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
-    const privateJwk = await crypto.subtle.exportKey("jwk", keyPair.privateKey);
-    const publicJwk = await crypto.subtle.exportKey("jwk", keyPair.publicKey);
-    const privateKeySet = JSON.stringify({ test: privateJwk });
-    const publicKeySet = JSON.stringify({ test: publicJwk });
-    const now = Date.now();
-    const task = {
-      taskId: "task-directory-recheck",
-      tenantId: "tenant-alpha",
-      projectId: "project-red",
-      state: "SCHEDULED",
-      version: 1,
-      createdAt: now - 100,
-      updatedAt: now - 50,
-      executorId: "worker-a",
-      agentRound: 0,
-    };
-    const taskDigest = await taskAdmissionDigest(task);
-    const idempotencyKey = "task-directory-recheck-idem";
-    const inputHash = "a".repeat(64);
-    const grant = await createTaskAdmissionGrant(privateKeySet, "test", {
-      principalId: "principal-42",
-      tenantId: task.tenantId,
-      projectId: task.projectId,
-      taskId: task.taskId,
-      taskDigest,
-      idempotencyKeyDigest: await admissionTextDigest(idempotencyKey),
-      inputHash,
-      membershipId: "membership-42",
-      membershipVersion: 1,
-      policyScopeEpoch: 0,
-      policyRuleVersion: 1,
-      policyRuleResourceDigest: taskDigest,
-      policyDecisionId: "policy-decision-42",
-      admissionId: "admission-directory-recheck",
-      jti: "admission-jti-directory-0001",
-      issuedAt: Math.floor(now / 1000) - 1,
-      expiresAt: Math.floor(now / 1000) + 60,
-      nowMs: now,
-    });
+    const { task, taskDigest, idempotencyKey, inputHash, grant, publicKeySet } =
+      await makeTaskAdmissionFixture({
+        taskId: "task-directory-recheck",
+        idempotencyKey: "task-directory-recheck-idem",
+        inputHash: "a".repeat(64),
+        admissionId: "admission-directory-recheck",
+        jti: "admission-jti-directory-0001",
+      });
     let ledgerCalls = 0;
     let directoryRequest;
     const ledger = {

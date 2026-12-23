@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createLedgerWorkerAssertion } from "./orchestrator-ledger-test-helpers.js";
 import { createOwnerAssertion } from "../orchestrator-owner-assertion.js";
 import { canonicalJson } from "../orchestrator-protocol.js";
 
@@ -36,7 +36,7 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
         "tenant-alpha", "project-red",
       );
 
-      const workerAssertion = await createAgentWorkerAssertion(keySet, "test", {
+      const workerAssertion = await createLedgerWorkerAssertion(keySet, "test", {
         subject: "worker-b",
         operation: "appendAuditEvent",
         tenantId: "tenant-beta",

@@ -45,8 +45,8 @@ function tableBlock(source, header) {
 
 function hasNameAndClass(blocks, name, className) {
   return blocks.some(block =>
-    new RegExp(`^name\\s*=\\s*"${name}"\\s*$`, "m").test(block) &&
-    new RegExp(`^class_name\\s*=\\s*"${className}"\\s*$`, "m").test(block),
+    new RegExp(`^name\s*=\s*"${name}"\s*$`, "m").test(block) &&
+    new RegExp(`^class_name\s*=\s*"${className}"\s*$`, "m").test(block),
   );
 }
 
@@ -126,10 +126,10 @@ test("Staging declares only non-Ledger Durable Objects for the public MCP Worker
 });
 
 test("Vitest Wrangler config cannot publish a public Worker or bind live Cloudflare resources", () => {
-  assert.match(testConfig, /^name\\s*=\\s*"chat-gpt111-test-only"$/m);
-  assert.match(testConfig, /^workers_dev\\s*=\\s*false$/m);
-  assert.match(testConfig, /^preview_urls\\s*=\\s*false$/m);
-  assert.match(testConfig, /https:\\/\\/test\\.invalid/);
+  assert.match(testConfig, /^name\s*=\s*"chat-gpt111-test-only"$/m);
+  assert.match(testConfig, /^workers_dev\s*=\s*false$/m);
+  assert.match(testConfig, /^preview_urls\s*=\s*false$/m);
+  assert.match(testConfig, /https:\/\/test\.invalid/);
   assert.doesNotMatch(testConfig, /workers\\.dev/);
   assert.doesNotMatch(testConfig, /3cc3207de5754d7cb968be0df9604cac|4a2b689d12f34f3e8348720c0637589d|78294163|78294164/);
 });
@@ -166,7 +166,7 @@ test("Worker entrypoint exports every configured Durable Object class", () => {
   for (const { className } of stagingContracts) {
     assert.match(
       indexSource,
-      new RegExp(`export\\s*\\{\\s*${className}\\s*\\}\\s*from`),
+      new RegExp(`export\s*\\{\s*${className}\s*\\}\s*from`),
       `index.js must export ${className}`,
     );
   }

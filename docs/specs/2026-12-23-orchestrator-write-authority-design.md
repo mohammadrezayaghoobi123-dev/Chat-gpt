@@ -90,6 +90,9 @@ The Ledger must reject missing, malformed, expired, wrong-audience, wrong-operat
 
 The final encoding, signature algorithm, key custody, rotation, revocation, and recovery model remain design decisions requiring threat-model review. Do not select or deploy a key scheme by assumption.
 
+**Candidate implementation finding (PR #781, not yet approved for deployment):** the initial shared-HMAC Runtime-to-Ledger design is unsuitable while the Durable Object remains owned by the public MCP Worker, because the DO receives the owner Worker's environment and HMAC uses the same key for signing and verification. The current draft implementation therefore tests Ed25519 v4 capabilities: the private signing JWK is intended to exist only in the private Runtime, while the Ledger owner Worker receives only public verification JWKs. This is a candidate correction for threat-model review, not a final deployment authorization. No signing or verification keys have been provisioned, and no Worker has been deployed. Owner-command proof still uses a separate HMAC path and remains disabled pending independent key custody.
+
+
 ## 5. Operation authority matrix
 
 This matrix is the target authority policy. The complete operation inventory must be discovered from source, tests, bindings, workflows, and runtime callers before implementation.

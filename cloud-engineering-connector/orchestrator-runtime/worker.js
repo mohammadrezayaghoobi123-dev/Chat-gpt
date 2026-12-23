@@ -275,7 +275,7 @@ async function dispatch(request, env) {
   }
 
   const body = await readJsonLimited(request);
-  if (!isRecord(body) || Object.keys(body).some(key => !["operation", "input", "scope"].includes(key))) {
+  if (!isRecord(body) || Object.keys(body).some(key => !["operation", "input"].includes(key))) {
     return json({ error: "invalid_request_envelope" }, 400);
   }
   const operation = body.operation;
@@ -284,10 +284,6 @@ async function dispatch(request, env) {
   }
   const input = requireRecord(body.input, "input");
   assertNoCallerMintedCapability(input);
-  if (operation !== "executeOwnerCommand" && body.scope !== undefined) {
-    return json({ error: "unexpected_scope" }, 400);
-  }
-
   const keySet = env.LEDGER_WORKER_ASSERTION_KEYS;
   const activeKid = env.LEDGER_WORKER_ASSERTION_ACTIVE_KID;
   if (typeof keySet !== "string" || keySet.length < 1 ||
@@ -299,11 +295,33 @@ async function dispatch(request, env) {
     return json({ error: "ledger_binding_unavailable" }, 503);
   }
 
+  const objectName = typeof env.ORCHESTRATOR_LEDGER_ID === "string" &&
+    IDENTIFIER.test(env.ORCHESTRATOR_LEDGER_ID)
+    ? env.ORCHESTRATOR_LEDGER_ID
+    : LEDGER_OBJECT_NAME;
+  const ledgerId = env.ORCHESTRATOR_LEDGER.idFromName(objectName);
+  const ledger = env.ORCHESTRATOR_LEDGER.get(ledgerId);
+  if (!ledger || typeof ledger[operation] !== "function") {
+    return json({ error: "ledger_operation_unavailable" }, 503);
+  }
+
   const now = Date.now();
   const dispatchInput = operation === "createTask"
     ? await validateTaskAdmission(input, env, now)
     : input;
-  const scope = buildCapability(operation, dispatchInput, body.scope);
+  let ownerScope;
+  if (operation === "executeOwnerCommand") {
+    const command = requireRecord(dispatchInput.command, "input.command");
+    const taskId = requireIdentifier(command.taskId, "command.taskId");
+    if (typeof ledger.getTaskScope !== "function") {
+      return json({ error: "ledger_scope_resolver_unavailable" }, 503);
+    }
+    const resolved = ledger.getTaskScope({ taskId });
+    ownerScope = resolved
+      ? { ...resolved, taskId }
+      : { tenantId: "platform", projectId: "owner-command", taskId };
+  }
+  const scope = buildCapability(operation, dispatchInput, ownerScope);
   const workerAssertion = await createOrchestratorWorkerAssertion(keySet, activeKid, {
     subject: "orchestrator-runtime",
     operation,
@@ -314,16 +332,6 @@ async function dispatch(request, env) {
     ...scope.eventScope,
     nowMs: now,
   });
-
-  const objectName = typeof env.ORCHESTRATOR_LEDGER_ID === "string" &&
-    IDENTIFIER.test(env.ORCHESTRATOR_LEDGER_ID)
-    ? env.ORCHESTRATOR_LEDGER_ID
-    : LEDGER_OBJECT_NAME;
-  const ledgerId = env.ORCHESTRATOR_LEDGER.idFromName(objectName);
-  const ledger = env.ORCHESTRATOR_LEDGER.get(ledgerId);
-  if (!ledger || typeof ledger[operation] !== "function") {
-    return json({ error: "ledger_operation_unavailable" }, 503);
-  }
 
   const ledgerInput = ledgerInputFor(operation, dispatchInput, scope.actorId, workerAssertion, now);
   const result = await ledger[operation](ledgerInput);

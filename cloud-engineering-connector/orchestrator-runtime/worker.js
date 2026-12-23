@@ -334,6 +334,9 @@ async function dispatch(request, env) {
   if (AGENT_OPERATIONS.has(operation)) {
     return json({ error: "agent_identity_provider_unavailable" }, 503);
   }
+  if (operation === "executeOwnerCommand") {
+    return json({ error: "owner_proof_provider_unavailable" }, 503);
+  }
   let actorId;
   try {
     actorId = authorizeCaller(operation, input, caller);

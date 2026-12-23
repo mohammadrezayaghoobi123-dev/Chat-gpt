@@ -68,6 +68,17 @@ test("derives the exact canonical request ID shared with Python", async () => {
   assert.equal(await deriveRequestId(candidate), candidate.requestId);
 });
 
+test("rejects unpaired surrogates in trusted transaction scope before store mutation", async () => {
+  const h = harness({
+    candidate: Object.freeze({ ...candidate, registryId: "\\ud800" }),
+  });
+  await assert.rejects(
+    commitMonotonicRevisionWithWitness(h.deps),
+    /registryId and trustDomain/,
+  );
+  assert.deepEqual(h.calls, []);
+});
+
 test("authorizes only after primary and independently verified witness commits", async () => {
   const h = harness();
   const result = await commitMonotonicRevisionWithWitness(h.deps);

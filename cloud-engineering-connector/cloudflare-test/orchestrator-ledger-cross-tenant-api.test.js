@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
-import { claimLedgerTask, createLedgerTaskRecord, createLedgerWorkerAssertion, createScheduledLedgerTask, createScheduledTaskRecord } from "./orchestrator-ledger-test-helpers.js";
+import { claimLedgerTask, createLedgerTaskRecord, createLedgerWorkerAssertion, createScheduledLedgerTask, createScheduledTaskRecord, createTaskLedgerAssertion } from "./orchestrator-ledger-test-helpers.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -249,14 +249,7 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
         lease_generation: 1,
         lease_until: now + 10_000,
       });
-      const orchestratorAssertion = await createLedgerWorkerAssertion(keySet, "test", {
-        subject: "worker-a",
-        operation: "renewLease",
-        tenantId: task.tenantId,
-        projectId: task.projectId,
-        taskId: task.taskId,
-        nowMs: now,
-      });
+      const orchestratorAssertion = await createTaskLedgerAssertion(keySet, "test", task, "renewLease", now);
       const renewed = await instance.renewLease({
         taskId: task.taskId,
         tenantId: task.tenantId,
@@ -317,14 +310,7 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
         "SELECT COUNT(*) AS count FROM orchestrator_claim_candidates WHERE task_id = ?",
         task.taskId,
       ).one().count).toBe(1);
-      const orchestratorAssertion = await createLedgerWorkerAssertion(keySet, "test", {
-        subject: "worker-a",
-        operation: "claimTask",
-        tenantId: task.tenantId,
-        projectId: task.projectId,
-        taskId: task.taskId,
-        nowMs: now + 2,
-      });
+      const orchestratorAssertion = await createTaskLedgerAssertion(keySet, "test", task, "claimTask", now + 2);
       const claimed = await claimLedgerTask(instance, {
         task,
         workerId: "worker-a",

@@ -63,3 +63,14 @@ export function createScheduledTaskRecord({
     version: 1, createdAt: now, updatedAt: now, agentRound: 0,
   });
 }
+
+export function createTaskLedgerAssertion(keySet, activeKid, task, operation, nowMs) {
+  return createLedgerWorkerAssertion(keySet, activeKid, {
+    subject: "worker-a",
+    operation,
+    tenantId: task.tenantId,
+    projectId: task.projectId,
+    taskId: task.taskId,
+    nowMs,
+  });
+}

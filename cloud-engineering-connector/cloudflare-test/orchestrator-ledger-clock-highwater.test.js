@@ -4,8 +4,11 @@ import { describe, expect, it } from "vitest";
 
 import { createLedgerWorkerAssertion, createOrchestratorTaskCreationAssertion } from "./orchestrator-ledger-test-helpers.js";
 import { createOwnerAssertion } from "../orchestrator-owner-assertion.js";
+import { createOrchestratorWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { sha256Canonical } from "../orchestrator-protocol.js";
 import { createScheduledTaskRecord } from "./orchestrator-ledger-test-helpers.js";
+
+const WORKER_KEYS = JSON.stringify({ test: "f".repeat(64) });
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -47,10 +50,20 @@ async function ownerInput(keySet, { taskId, now, operation, eventId, deliveryId,
     commentId,
     commandHash,
   };
+  const workerAssertion = await createOrchestratorWorkerAssertion(WORKER_KEYS, "test", {
+    subject: "orchestrator-runtime",
+    operation: "executeOwnerCommand",
+    tenantId: "tenant-alpha",
+    projectId: "project-red",
+    taskId,
+    actorId: assertionContext.actorId,
+    nowMs: now,
+  });
   return {
     assertion: await createOwnerAssertion(keySet, "test", assertionContext, now),
     assertionContext,
     command,
+    workerAssertion,
     bodySha256: "b".repeat(64),
     provenance: {
       eventName: "issue_comment.created",
@@ -236,7 +249,7 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
       instance.env.GITHUB_WEBHOOK_OWNER_ID = "42";
       instance.env.GITHUB_WEBHOOK_REPOSITORY_ID = "123";
       instance.env.GITHUB_WEBHOOK_REPOSITORY = "org/repo";
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = JSON.stringify({ test: "f".repeat(64) });
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
 
       await createScheduledTask(instance, instance.env.LEDGER_WORKER_ASSERTION_KEYS, {
         taskId: "owner-clock-task",
@@ -282,7 +295,7 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
       }));
       expect(rolledBack).toMatchObject({
         applied: false,
-        reason: "LEDGER_CLOCK_ROLLBACK",
+        reason: "AUTHENTICATED_WORKER_REQUIRED",
       });
       expect(instance.getTask({ taskId: "owner-clock-task", tenantId: "tenant-alpha", projectId: "project-red" }))
         .toMatchObject({ state: "QUARANTINED", version: 2 });

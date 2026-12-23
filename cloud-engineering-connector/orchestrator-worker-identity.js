@@ -249,14 +249,15 @@ function loadEd25519KeySet(keySet, kid, usage) {
 
 export async function createOrchestratorWorkerAssertion(privateKeySet, activeKid, expected) {
   try {
+    const taskId = expected?.taskId ?? null;
     if (!expected || expected.subject !== ORCHESTRATOR_SUBJECT ||
         !ID.test(expected.actorId) || !ORCHESTRATOR_OPERATIONS.includes(expected.operation) ||
         !Number.isSafeInteger(expected.nowMs) || expected.nowMs < 1 ||
         !ID.test(expected.tenantId) || !ID.test(expected.projectId) ||
-        !(expected.taskId === null || (typeof expected.taskId === "string" && ID.test(expected.taskId))) ||
-        (expected.taskId === null && !["claimTask", "claimGitHubDelivery", "claimOutbox", "failOutbox", "completeOutbox", "recordOutboxDeadLetter"].includes(expected.operation)) ||
+        !(taskId === null || (typeof taskId === "string" && ID.test(taskId))) ||
+        (taskId === null && !["claimTask", "claimGitHubDelivery", "claimOutbox", "failOutbox", "completeOutbox", "recordOutboxDeadLetter"].includes(expected.operation)) ||
         (expected.jti !== undefined && (!ID.test(expected.jti) || expected.jti.length < 22))) throw reject();
-    const eventScope = expected.operation === "recordOutboxReceipt" ? outboxReceiptScope(expected) : {};
+    const eventScope = expected.operation === "recordOutboxReceipt" ? outboxReceiptScope({ ...expected, taskId }) : {};
     const claims = createWorkerAssertionClaims({
       subject: ORCHESTRATOR_SUBJECT,
       role: "orchestrator",
@@ -266,7 +267,7 @@ export async function createOrchestratorWorkerAssertion(privateKeySet, activeKid
       scope: {
         tenantId: expected.tenantId,
         projectId: expected.projectId,
-        taskId: expected.taskId,
+        taskId,
         actorId: expected.actorId,
         ...eventScope,
       },

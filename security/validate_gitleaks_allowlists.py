@@ -499,9 +499,10 @@ def build_single_legacy_allowlist_necessity_config(config: dict, description: st
 
 
 def verify_legacy_allowlist_necessity_report(
-    report: object, *, commit: str, entry: object
+    report: object, *, commit: str, entry: object,
+    repo_root: pathlib.Path | None = None,
 ) -> list[str]:
-    """Require one or more findings attributable only to the removed legacy entry's scope."""
+    """Require findings to match the removed entry's commit, path, rule, and literal source predicate."""
     if not isinstance(entry, dict):
         return ["legacy necessity policy entry is malformed"]
     commits = entry.get("commits")
@@ -515,27 +516,74 @@ def verify_legacy_allowlist_necessity_report(
         return ["legacy necessity scope is malformed or does not include the scanned commit"]
     if not isinstance(report, list) or not report:
         return ["legacy necessity scan did not expose a finding for the removed entry"]
+    regex_target = entry.get("regexTarget")
+    regexes = entry.get("regexes")
+    if repo_root is not None:
+        if regex_target != "line" or not isinstance(regexes, list) or not regexes:
+            return ["legacy necessity requires a non-empty line-scoped regex predicate"]
+        if any(not isinstance(pattern, str) or not pattern for pattern in regexes):
+            return ["legacy necessity regex predicate is malformed"]
+        try:
+            for pattern in regexes:
+                re.compile(pattern)
+        except re.error:
+            return ["legacy necessity regex predicate is invalid"]
+
     from collections import Counter
     observed: Counter = Counter()
+    source_cache: dict[tuple[str, str], list[str]] = {}
     for finding in report:
         identity = canonical_finding_identity(finding)
         if identity is None:
             return ["legacy necessity report contains malformed full-coordinate findings"]
-        found_commit, found_path, found_rule, _line, _start_col, _end_line, _end_col = identity
+        found_commit, found_path, found_rule, start_line, _start_col, end_line, _end_col = identity
         if found_commit != commit:
             return ["legacy necessity report contains a finding from another commit"]
         if found_rule not in rules:
             return ["legacy necessity report contains a finding outside the entry's rule scope"]
+        if (
+            found_path.startswith("/")
+            or "\\" in found_path
+            or any(part in {"", ".", ".."} for part in found_path.split("/"))
+            or any(ord(char) < 32 or ord(char) == 127 for char in found_path)
+        ):
+            return ["legacy necessity report contains an unsafe repository path"]
         try:
             path_matches = any(re.fullmatch(pattern, found_path) for pattern in paths)
         except (TypeError, re.error):
             return ["legacy necessity entry contains an invalid path expression"]
         if not path_matches:
             return ["legacy necessity report contains a finding outside the entry's path scope"]
+        if repo_root is not None:
+            if regex_target != "line" or end_line != start_line:
+                return ["legacy necessity finding is not confined to one source line"]
+            source_key = (found_commit, found_path)
+            if source_key not in source_cache:
+                source = subprocess.run(
+                    ["git", "show", f"{found_commit}:{found_path}"],
+                    cwd=repo_root,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if source.returncode != 0:
+                    return ["legacy necessity source object could not be read"]
+                source_cache[source_key] = source.stdout.splitlines()
+            source_lines = source_cache[source_key]
+            if start_line < 1 or start_line > len(source_lines):
+                return ["legacy necessity finding line is outside the pinned source object"]
+            source_line = source_lines[start_line - 1]
+            try:
+                predicate_matches = any(re.search(pattern, source_line) for pattern in regexes)
+            except re.error:
+                return ["legacy necessity regex predicate is invalid"]
+            if not predicate_matches:
+                return ["legacy necessity finding does not match the removed entry's exact source-line predicate"]
         observed[identity] += 1
     if any(count != 1 for count in observed.values()):
         return ["legacy necessity report contains duplicate full-coordinate findings"]
     return []
+
 
 def verify_baseline_report(report: object) -> list[str]:
     """Require a valid, empty Gitleaks JSON array before downstream diagnostics."""

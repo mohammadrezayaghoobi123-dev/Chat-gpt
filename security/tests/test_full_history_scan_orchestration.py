@@ -234,7 +234,7 @@ esac
         )
         self.assert_temp_workspace_cleaned()
 
-  def test_successful_baseline_scan_does_not_claim_necessity_proof(self):
+    def test_successful_baseline_scan_does_not_claim_necessity_proof(self):
         result = self.run_orchestrator()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("full-history baseline: PASS", result.stdout)

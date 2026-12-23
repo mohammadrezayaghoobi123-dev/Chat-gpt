@@ -1,9 +1,9 @@
 import { env } from "cloudflare:workers";
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
-import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
 
-import { createLedgerWorkerAssertion, createOrchestratorTaskCreationAssertion, createScheduledTaskRecord } from "./orchestrator-ledger-test-helpers.js";
+
+import { createLedgerWorkerAssertion, createOrchestratorOutboxPublisherAssertion, createOrchestratorTaskCreationAssertion, createScheduledTaskRecord } from "./orchestrator-ledger-test-helpers.js";
 
 const NOW = Date.now();
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
@@ -40,12 +40,7 @@ async function assertionFor(operation, taskId, now) {
 }
 
 async function publisherAssertion(operation, now) {
-  return createScheduledWorkerAssertion(KEY_SET, "test", {
-    subject: PUBLISHER_ID,
-    role: "publisher",
-    operation,
-    nowMs: now,
-  });
+  return createOrchestratorOutboxPublisherAssertion(KEY_SET, "test", operation, now);
 }
 
 async function claimTask(instance, taskId, now, workerAssertion) {

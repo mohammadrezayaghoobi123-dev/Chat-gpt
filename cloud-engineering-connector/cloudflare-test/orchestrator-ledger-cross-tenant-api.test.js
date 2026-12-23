@@ -252,6 +252,48 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
     });
   });
 
+  it("denies an Agent assertion from enqueuing an Outbox event", async () => {
+    const ledger = ledgerFor("agent-cannot-enqueue-outbox-event");
+    await runInDurableObject(ledger, async instance => {
+      const now = Date.now();
+      const keySet = JSON.stringify({ test: "b".repeat(64) });
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+      const task = createLedgerTaskRecord({
+        taskId: "outbox-authority-task",
+        tenantId: "tenant-alpha",
+        projectId: "project-red",
+        executorId: "worker-a",
+        state: "SCHEDULED",
+        version: 1,
+        createdAt: now - 100,
+        updatedAt: now - 50,
+      });
+      const sql = seedTaskAndLease(instance, task, now, "outbox-authority-task-idem");
+      const agentAssertion = await createAgentWorkerAssertion(keySet, "test", {
+        subject: "worker-a",
+        operation: "enqueueOutbox",
+        tenantId: task.tenantId,
+        projectId: task.projectId,
+        taskId: task.taskId,
+        nowMs: now,
+      });
+      const result = await instance.enqueueOutbox({
+        eventId: "agent-created-outbox-event",
+        idempotencyKey: "agent-created-outbox-idem",
+        taskId: task.taskId,
+        tenantId: task.tenantId,
+        projectId: task.projectId,
+        eventType: "task.created",
+        payload: { taskId: task.taskId, version: 1 },
+        workerId: "worker-a",
+        workerAssertion: agentAssertion,
+        now,
+      });
+      expect(result).toEqual({ enqueued: false, reason: "ORCHESTRATOR_REQUIRED" });
+      expect(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_outbox_events").one().count).toBe(0);
+    });
+  });
+
   it("denies an Agent assertion from advancing the Task agent round", async () => {
     const ledger = ledgerFor("agent-cannot-advance-task-round");
     await runInDurableObject(ledger, async instance => {

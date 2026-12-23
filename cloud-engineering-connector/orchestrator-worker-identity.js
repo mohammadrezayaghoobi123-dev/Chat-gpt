@@ -163,17 +163,29 @@ async function createScopedWorkerAssertion(keySet, activeKid, expected) {
   return signWorkerAssertion(keyBytes, activeKid, claims);
 }
 
+async function createTaskScopedWorkerAssertion(keySet, activeKid, expected, identity) {
+  if (!Number.isSafeInteger(expected.nowMs) || expected.nowMs < 1 ||
+      !ID.test(expected.tenantId) || !ID.test(expected.projectId) || !KID.test(activeKid)) throw reject();
+  const taskId = expected.taskId ?? null;
+  if (!(taskId === null || (typeof taskId === "string" && ID.test(taskId))) ||
+      (taskId === null && expected.operation !== "claimTask")) throw reject();
+  return createScopedWorkerAssertion(keySet, activeKid, {
+    subject: identity.subject,
+    role: identity.role,
+    operation: expected.operation,
+    tenantId: expected.tenantId,
+    projectId: expected.projectId,
+    taskId,
+    nowMs: expected.nowMs,
+  });
+}
+
 export async function createAgentWorkerAssertion(keySet, activeKid, expected) {
   try {
-    if (!expected || !Number.isSafeInteger(expected.nowMs) || expected.nowMs < 1 ||
-        !ID.test(expected.subject) || !AGENT_OPERATIONS.includes(expected.operation) ||
-        !ID.test(expected.tenantId) || !ID.test(expected.projectId) || !KID.test(activeKid)) throw reject();
-    const taskId = expected.taskId ?? null;
-    if (!(taskId === null || (typeof taskId === "string" && ID.test(taskId))) ||
-        (taskId === null && expected.operation !== "claimTask")) throw reject();
-    return await createScopedWorkerAssertion(keySet, activeKid, {
-      subject: expected.subject, role: "agent", operation: expected.operation,
-      tenantId: expected.tenantId, projectId: expected.projectId, taskId, nowMs: expected.nowMs,
+    if (!expected || !ID.test(expected.subject) || !AGENT_OPERATIONS.includes(expected.operation)) throw reject();
+    return await createTaskScopedWorkerAssertion(keySet, activeKid, expected, {
+      subject: expected.subject,
+      role: "agent",
     });
   } catch {
     throw reject();
@@ -186,16 +198,11 @@ export async function createAgentWorkerAssertion(keySet, activeKid, expected) {
  */
 export async function createOrchestratorWorkerAssertion(keySet, activeKid, expected) {
   try {
-    if (!expected || !Number.isSafeInteger(expected.nowMs) || expected.nowMs < 1 ||
-        expected.subject !== ORCHESTRATOR_SUBJECT ||
-        !ORCHESTRATOR_OPERATIONS.includes(expected.operation) ||
-        !ID.test(expected.tenantId) || !ID.test(expected.projectId) || !KID.test(activeKid)) throw reject();
-    const taskId = expected.taskId ?? null;
-    if (!(taskId === null || (typeof taskId === "string" && ID.test(taskId))) ||
-        (taskId === null && expected.operation !== "claimTask")) throw reject();
-    return await createScopedWorkerAssertion(keySet, activeKid, {
-      subject: ORCHESTRATOR_SUBJECT, role: "orchestrator", operation: expected.operation,
-      tenantId: expected.tenantId, projectId: expected.projectId, taskId, nowMs: expected.nowMs,
+    if (!expected || expected.subject !== ORCHESTRATOR_SUBJECT ||
+        !ORCHESTRATOR_OPERATIONS.includes(expected.operation)) throw reject();
+    return await createTaskScopedWorkerAssertion(keySet, activeKid, expected, {
+      subject: ORCHESTRATOR_SUBJECT,
+      role: "orchestrator",
     });
   } catch {
     throw reject();

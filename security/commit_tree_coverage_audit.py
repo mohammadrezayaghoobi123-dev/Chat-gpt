@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Reconcile Gitleaks' non-merge scan count with the reachable Git object graph.
 
-Gitleaks scans added patch content, not every commit whose resulting tree differs.
-Deletion-only commits therefore have a tree delta but no added fragment to scan.
-Merge revisions are scanned separately by scan_merge_resolution_secrets.py.
-This read-only audit independently inventories added text lines and separately
-reports binary-only commits, which the pinned Gitleaks git scan does not count.
+Gitleaks counts commits that yield at least one non-deleted text or archive
+fragment. Text deletion hunks can still yield empty added-side fragments, while
+whole-file deletions and non-archive binary files are skipped. Merge revisions
+are scanned separately by scan_merge_resolution_secrets.py.
 """
 from __future__ import annotations
 
@@ -15,6 +14,8 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import re
+from typing import Any
 
 
 _OID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
@@ -65,75 +66,74 @@ def _ref_snapshot(repo: Path) -> str:
     return _git(repo, ["for-each-ref", "--format=%(refname)%00%(objectname)"])
 
 
+def _git_bytes(repo: Path, args: list[str]) -> bytes:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(repo), *args],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+            env=_env(),
+            timeout=180,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise AuditError("Git patch inventory command failed or timed out") from exc
+    if result.returncode != 0:
+        raise AuditError("Git patch inventory command returned a non-zero status")
+    return result.stdout
+
+
 def _count_gitleaks_visible_commits(repo: Path, oid_length: int) -> tuple[int, int, list[str]]:
-    """Mirror Gitleaks v8.30.1 commit accounting for non-merge git-log fragments.
+    """Count commits that yield at least one Gitleaks-visible non-merge fragment.
 
-    Gitleaks records a commit whenever at least one non-deleted text fragment is
-    yielded. A text fragment can have zero added lines (deletion-only edits in a
-    file that remains present). Whole-file deletions and non-archive binary files
-    are skipped. Binary-only additions are therefore unknown until archive
-    classification is independently established, and fail closed.
+    Gitleaks v8.30.1 adds a commit to its scan counter when a fragment with a
+    commit SHA is yielded. Deleted files and non-archive binary files are skipped;
+    text fragments are yielded even when their added side is empty. Binary-only
+    commits require archive classification and therefore fail closed here.
     """
-    common = ["log", "--all", "--root", "--no-merges", "--no-renames", "--format=%H"]
-    status_raw = _git(repo, [*common, "--name-status"])
-    numstat_raw = _git(repo, [*common, "--numstat"])
-
-    statuses: dict[str, dict[str, str]] = {}
-    numstats: dict[str, dict[str, tuple[str, str]]] = {}
-
-    def parse_records(raw: str, target: dict[str, dict[str, Any]], mode: str) -> None:
-        current_sha: str | None = None
-        for line in raw.splitlines():
-            if _OID.fullmatch(line):
-                if len(line) != oid_length:
-                    raise AuditError("file-change inventory contains a malformed commit ID")
-                current_sha = line
-                target.setdefault(current_sha, {})
-                continue
-            if not line:
-                continue
-            if current_sha is None:
-                raise AuditError("file-change record appeared before its commit ID")
-            fields = line.split("\t", 2)
-            if mode == "status":
-                if len(fields) != 2 or not fields[0] or not fields[1]:
-                    raise AuditError("malformed Git name-status record")
-                path = fields[1]
-                if path in target[current_sha]:
-                    raise AuditError("duplicate path in Git name-status record")
-                target[current_sha][path] = fields[0]
-            else:
-                if len(fields) != 3 or not fields[2]:
-                    raise AuditError("malformed Git numstat record")
-                added, deleted, path = fields
-                if (added != "-" and not added.isdigit()) or (deleted != "-" and not deleted.isdigit()):
-                    raise AuditError("malformed Git numstat line counts")
-                if path in target[current_sha]:
-                    raise AuditError("duplicate path in Git numstat record")
-                target[current_sha][path] = (added, deleted)
-
-    parse_records(status_raw, statuses, "status")
-    parse_records(numstat_raw, numstats, "numstat")
-    if set(statuses) != set(numstats):
-        raise AuditError("Git name-status and numstat commit inventories disagree")
+    raw = _git_bytes(repo, ["log", "-p", "-U0", "--all", "--format=%H%x00"])
+    tokens = raw.split(b"\x00")
+    if len(tokens) < 2:
+        raise AuditError("Git patch inventory is empty or malformed")
 
     eligible = 0
     binary_only: list[str] = []
-    for sha, files in statuses.items():
-        has_visible_text_fragment = False
+    seen: set[str] = set()
+    index = 0
+    while index + 1 < len(tokens):
+        sha_bytes = tokens[index].strip()
+        patch = tokens[index + 1]
+        index += 2
+        if not sha_bytes and not patch.strip():
+            continue
+        if not re.fullmatch(rb"(?:[0-9a-f]{40}|[0-9a-f]{64})", sha_bytes):
+            raise AuditError("Git patch inventory contains a malformed commit ID")
+        if len(sha_bytes) != oid_length:
+            raise AuditError("Git patch inventory commit ID length does not match object format")
+        sha = sha_bytes.decode("ascii")
+        if sha in seen:
+            raise AuditError("duplicate commit in Gitleaks patch inventory")
+        seen.add(sha)
+
+        sections = re.split(rb"(?m)(?=^diff --git )", patch)
+        has_text_fragment = False
         has_binary_fragment = False
-        for path, status in files.items():
-            if status == "D":
+        for section in sections:
+            if not section.startswith(b"diff --git "):
                 continue
-            if path not in numstats[sha]:
-                raise AuditError("Git name-status path is missing from numstat inventory")
-            added, _deleted = numstats[sha][path]
-            if added == "-":
+            deleted = (
+                b"deleted file mode " in section
+                or re.search(rb"(?m)^\+\+\+ /dev/null(?:\s|$)", section) is not None
+            )
+            if deleted:
+                continue
+            if b"Binary files " in section or b"GIT binary patch" in section:
                 has_binary_fragment = True
-            else:
-                # Gitleaks yields text fragments even when the added side is empty.
-                has_visible_text_fragment = True
-        if has_visible_text_fragment:
+                continue
+            if re.search(rb"(?m)^@@ ", section):
+                has_text_fragment = True
+
+        if has_text_fragment:
             eligible += 1
         elif has_binary_fragment:
             binary_only.append(sha)
@@ -203,7 +203,7 @@ def audit(repo: Path, gitleaks_scanned: int) -> dict[str, int]:
         raise AuditError("Gitleaks scanned count must be a non-negative integer")
     if binary_only:
         raise AuditError(
-            "binary-only non-merge commits require independent archive classification: "
+            "binary-only commits require independent archive classification: "
             f"binary_only={binary_only} binary_commit_ids={','.join(binary_commits)}"
         )
     expected_scans = gitleaks_eligible

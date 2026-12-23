@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-import { createLedgerTaskRecord } from "./orchestrator-ledger-test-helpers.js";
+import { createLedgerTaskRecord, createOrchestratorTaskCreationAssertion } from "./orchestrator-ledger-test-helpers.js";
 const NOW = 1_800_000_000_000;
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
 const WORKER_ID = "orchestrator-scheduler";

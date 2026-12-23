@@ -156,7 +156,11 @@ describe("OrchestratorLedger atomic Task Admission receipts", () => {
     await runInDurableObject(ledger, async instance => {
       const task = makeTask("admission-replay-task");
       const first = await createTask(instance, { task, idempotencyKey: "admission-replay-key" });
-      const second = await createTask(instance, { task, idempotencyKey: "admission-replay-key" });
+      const second = await createTask(instance, {
+        task,
+        idempotencyKey: "admission-replay-key",
+        evidenceOverrides: { recheckedAt: NOW + 1_000 },
+      });
       expect(first.result.created).toBe(true);
       expect(second.result).toMatchObject({ created: false, replay: true, task: { taskId: task.taskId } });
       const sql = instance.ctx.storage.sql;
@@ -166,6 +170,7 @@ describe("OrchestratorLedger atomic Task Admission receipts", () => {
       expect(count(sql, "orchestrator_consumed_assertions")).toBe(2);
       expect(first.workerAssertion).not.toBe(second.workerAssertion);
       expect(first.evidence.jti).toBe(second.evidence.jti);
+      expect(first.evidence.recheckedAt).not.toBe(second.evidence.recheckedAt);
     });
   });
 

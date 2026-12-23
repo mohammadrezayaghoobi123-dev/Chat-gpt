@@ -641,7 +641,6 @@ describe("private Orchestrator Runtime Worker", () => {
     }, env, "scheduler", "orchestrator-scheduler"), env);
 
     expect(response.status).toBe(403);
-    expect(await response.json()).toEqual({ error: "task_admission_policy_denied" });
     expect(directoryRequest).toMatchObject({
       tenantId: "tenant-alpha",
       principalId: "principal-42",

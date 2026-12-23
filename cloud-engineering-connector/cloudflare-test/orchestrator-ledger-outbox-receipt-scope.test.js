@@ -1,8 +1,8 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
-import { createOrchestratorOutboxPublisherAssertion } from "./orchestrator-ledger-test-helpers.js";
+
+import { createOrchestratorOutboxPublisherAssertion, createOrchestratorOutboxReceiptAssertion } from "./orchestrator-ledger-test-helpers.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -18,22 +18,15 @@ describe("OrchestratorLedger outbox receipt tenant/project binding", () => {
       const publisherAssertion = await createOrchestratorOutboxPublisherAssertion(
         keySet, "test", "claimOutbox", now,
       );
-      const assertion = await createScheduledWorkerAssertion(keySet, "test", {
-        subject: "orchestrator-outbox-consumer",
-        role: "consumer",
-        operation: "recordOutboxReceipt",
-        nowMs: now,
+      const assertion = await createOrchestratorOutboxReceiptAssertion(keySet, "test", {
         eventId: "receipt-scope-event",
         eventType: "task.created",
         idempotencyKey: "receipt-scope-idem",
         taskId: "receipt-scope-task",
         tenantId: "tenant-beta",
         projectId: "project-blue",
-        leaseGeneration: 1,
         createdAt: now - 4,
-        schemaVersion: 1,
-        envelopeSha256: "b".repeat(64),
-      });
+      }, 1, now, "b".repeat(64));
       const sql = instance.ctx.storage.sql;
       const task = {
         taskId: "receipt-scope-task",

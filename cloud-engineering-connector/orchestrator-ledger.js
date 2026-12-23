@@ -1555,14 +1555,10 @@ export class OrchestratorLedger extends DurableObject {
       return { enqueued: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
     }
     identifier(input.workerId, "workerId");
-    let verifiedAssertion;
-    try {
-      verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, input.workerAssertion, {
-        subject: input.workerId, role: "agent", operation: "enqueueOutbox", tenantId: input.tenantId, projectId: input.projectId, taskId: input.taskId, nowMs: now,
-      });
-    } catch {
-      return { enqueued: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
-    }
+    const verifiedAssertion = await verifyOrchestratorTaskAssertion(this.env, input.workerAssertion, "enqueueOutbox", {
+      tenantId: input.tenantId, projectId: input.projectId, taskId: input.taskId, now,
+    });
+    if (!verifiedAssertion) return { enqueued: false, reason: "ORCHESTRATOR_REQUIRED" };
     // Validate and serialize the untrusted payload only after worker authentication.
     let normalized;
     let payloadRejectionReason = null;

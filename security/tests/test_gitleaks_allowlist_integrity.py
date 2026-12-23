@@ -275,7 +275,6 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             ("Pinned generic-api-key rule digest constant line 458 (6cb32e78).", "6cb32e784e" "ad2c2e7604" "093a8490e4" "d2cede46c0", "security/validate_gitleaks_allowlists.py", 458),
         ]
         entries = {entry.get("description"): entry for entry in self.config.get("allowlists", [])}
-        self.assertEqual(len(self.config.get("allowlists", [])), 49)
         self.assertEqual(len(specs), len({description for description, *_ in specs}))
         for description, commit, path, line_number in specs:
             with self.subTest(description=description):
@@ -301,6 +300,7 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
                 self.assertTrue(pattern.fullmatch(line), description)
                 self.assertTrue(pattern.fullmatch("\n" + line), description)
                 self.assertIsNone(pattern.fullmatch(line + "x"), description)
+        self.assertEqual(len(self.config.get("allowlists", [])), 49)
 
 
     def test_validator_rejects_non_literal_line_pattern(self):

@@ -76,7 +76,11 @@ def run_necessity_matrix(
             print(f"FAIL: necessity {index}/{total}: exact policy reduction failed", file=sys.stderr)
             return 1, []
 
-        log_options = f"{commit}^..{commit} -- {path}"
+        # Gitleaks parses --log-opts as space-separated git-log arguments.
+        # Avoid pathspecs: Gitleaks' git-diff parser has historically returned
+        # zero commits when a pathspec is supplied. Scan the exact commit and
+        # validate the resulting Finding's path in the independent verifier.
+        log_options = f"{commit}^..{commit}"
         command = [
             gitleaks_bin, "git",
             "--config", str(diagnostic_config),

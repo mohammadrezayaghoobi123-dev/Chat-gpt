@@ -400,20 +400,15 @@ async function importPublicKey(jwk) {
 }
 
 export async function createTaskAdmissionGrant(privateKeySet, activeKid, expected) {
-  let stage = "key_id";
   try {
     if (typeof activeKid !== "string" || !KEY_ID.test(activeKid)) throw reject();
-    stage = "key_ring";
     const keyRing = parseKeyRing(privateKeySet, true);
     const keyJwk = Object.prototype.hasOwnProperty.call(keyRing, activeKid) ? keyRing[activeKid] : null;
     if (!keyJwk) throw reject();
-    stage = "claims";
     const claims = claimsForSigning(expected);
     const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
     const signingInput = "ad1." + activeKid + "." + payload;
-    stage = "key_import";
     const key = await importPrivateKey(keyJwk);
-    stage = "signature";
     const signature = new Uint8Array(await crypto.subtle.sign(
       { name: "Ed25519" }, key, new TextEncoder().encode(signingInput),
     ));
@@ -421,9 +416,7 @@ export async function createTaskAdmissionGrant(privateKeySet, activeKid, expecte
     if (token.length > MAX_GRANT_BYTES) throw reject();
     return token;
   } catch {
-    const rejected = reject();
-    rejected.causeCode = stage;
-    throw rejected;
+    throw reject();
   }
 }
 

@@ -5,6 +5,7 @@ import { canonicalJson, sha256Canonical, validateMessageEnvelope } from "./orche
 import { verifyOrchestratorWorkerAssertion } from "./orchestrator-worker-identity.js";
 import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } from "./orchestrator-reconciliation-evidence.js";
 import { verifyOwnerAssertion } from "./orchestrator-owner-assertion.js";
+import { admissionTextDigest, taskAdmissionDigest } from "./orchestrator-admission.js";
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
@@ -780,6 +781,99 @@ export class OrchestratorLedger extends DurableObject {
       );
     });
 
+    // Schema v15: one-time Task Admission consumption and immutable decision evidence.
+    // The receipt is linked to both the Task and its hash-chained audit event.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 15",
+      ).toArray()[0];
+      const table = sql.exec(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'orchestrator_task_admission_receipts'",
+      ).toArray()[0];
+      const triggerNames = [
+        "orchestrator_task_admission_receipts_no_update",
+        "orchestrator_task_admission_receipts_no_delete",
+      ];
+      const triggers = sql.exec(
+        "SELECT name, tbl_name FROM sqlite_master WHERE type = 'trigger' AND name IN (?, ?)",
+        ...triggerNames,
+      ).toArray();
+
+      if (applied) {
+        const columns = new Set(sql.exec(
+          "PRAGMA table_info(orchestrator_task_admission_receipts)",
+        ).toArray().map(column => column.name));
+        const requiredColumns = [
+          "receipt_id", "issuer", "key_id", "admission_jti", "grant_sha256", "admission_id",
+          "principal_id", "tenant_id", "project_id", "task_id", "task_digest",
+          "idempotency_key_digest", "input_hash", "membership_id", "membership_version",
+          "policy_scope_epoch", "policy_rule_version", "policy_rule_resource_digest",
+          "policy_decision_id", "rechecked_at", "recheck_decision_id", "issued_at",
+          "expires_at", "consumed_at", "evidence_json", "evidence_sha256", "audit_event_id",
+        ];
+        if (!table || requiredColumns.some(column => !columns.has(column)) ||
+            triggers.length !== 2 || triggers.some(trigger =>
+              !triggerNames.includes(trigger.name) || trigger.tbl_name !== "orchestrator_task_admission_receipts")) {
+          throw fail("Task Admission receipt schema v15 is incomplete or was altered.", "SCHEMA_MIGRATION_INVALID");
+        }
+        return;
+      }
+
+      if (table || triggers.length > 0) {
+        throw fail("Task Admission receipt schema objects exist without migration v15.", "SCHEMA_MIGRATION_CONFLICT");
+      }
+      sql.exec(`
+        CREATE TABLE orchestrator_task_admission_receipts (
+          receipt_id TEXT PRIMARY KEY,
+          issuer TEXT NOT NULL,
+          key_id TEXT NOT NULL,
+          admission_jti TEXT NOT NULL,
+          grant_sha256 TEXT NOT NULL CHECK(length(grant_sha256) = 64),
+          admission_id TEXT NOT NULL,
+          principal_id TEXT NOT NULL,
+          tenant_id TEXT NOT NULL,
+          project_id TEXT NOT NULL,
+          task_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT,
+          task_digest TEXT NOT NULL CHECK(length(task_digest) = 64),
+          idempotency_key_digest TEXT NOT NULL CHECK(length(idempotency_key_digest) = 64),
+          input_hash TEXT NOT NULL CHECK(length(input_hash) = 64),
+          membership_id TEXT NOT NULL,
+          membership_version INTEGER NOT NULL CHECK(membership_version > 0),
+          policy_scope_epoch INTEGER NOT NULL CHECK(policy_scope_epoch >= 0),
+          policy_rule_version INTEGER NOT NULL CHECK(policy_rule_version > 0),
+          policy_rule_resource_digest TEXT NOT NULL,
+          policy_decision_id TEXT NOT NULL,
+          rechecked_at INTEGER NOT NULL CHECK(rechecked_at > 0),
+          recheck_decision_id TEXT NOT NULL,
+          issued_at INTEGER NOT NULL CHECK(issued_at > 0),
+          expires_at INTEGER NOT NULL CHECK(expires_at > issued_at),
+          consumed_at INTEGER NOT NULL CHECK(consumed_at > 0),
+          evidence_json TEXT NOT NULL CHECK(json_valid(evidence_json)),
+          evidence_sha256 TEXT NOT NULL CHECK(length(evidence_sha256) = 64),
+          audit_event_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_audit_events(event_id) ON DELETE RESTRICT,
+          UNIQUE(issuer, admission_jti)
+        )
+      `);
+      sql.exec(
+        "CREATE INDEX orchestrator_task_admission_receipts_by_scope ON orchestrator_task_admission_receipts(tenant_id, project_id, task_id)",
+      );
+      sql.exec(`
+        CREATE TRIGGER orchestrator_task_admission_receipts_no_update
+        BEFORE UPDATE ON orchestrator_task_admission_receipts
+        BEGIN SELECT RAISE(ABORT, 'Task Admission receipts are immutable'); END
+      `);
+      sql.exec(`
+        CREATE TRIGGER orchestrator_task_admission_receipts_no_delete
+        BEFORE DELETE ON orchestrator_task_admission_receipts
+        BEGIN SELECT RAISE(ABORT, 'Task Admission receipts are immutable'); END
+      `);
+      sql.exec(
+        "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (15, ?, ?)",
+        Date.now(),
+        "Persist issuer-scoped one-time Task Admission receipts linked atomically to Task and audit evidence",
+      );
+    });
+
   }
 
   ping() {
@@ -795,10 +889,11 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_audit_events",
       "orchestrator_owner_command_receipts",
       "orchestrator_ledger_clock",
+      "orchestrator_task_admission_receipts",
     ].every(name => tableNames.has(name));
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk,
-      schemaVersion: 14,
+      schemaVersion: 15,
       storage: {
         requiredTables: requiredTablesOk,
       },
@@ -925,12 +1020,12 @@ export class OrchestratorLedger extends DurableObject {
       actorId: workerId,
       now,
     });
-    if (!verifiedAssertion) {
+    if (!verifiedAssertion?.admissionEvidence) {
       return { created: false, reason: "ORCHESTRATOR_REQUIRED" };
     }
+
     let normalizedTask;
     let taskJson;
-    let taskRejectionReason = null;
     try {
       if (!task || typeof task !== "object" || Array.isArray(task)) throw fail("task must be an object.");
       identifier(task.taskId, "taskId");
@@ -945,41 +1040,314 @@ export class OrchestratorLedger extends DurableObject {
       }
       taskJson = serializeBounded(normalizedTask, "task");
     } catch (error) {
-      taskRejectionReason = typeof error?.code === "string" ? error.code : "INVALID_TASK";
+      return { created: false, reason: typeof error?.code === "string" ? error.code : "INVALID_TASK" };
     }
+
+    const evidence = verifiedAssertion.admissionEvidence;
+    const scopedIdempotencyKey = tenantProjectIdempotencyKey(
+      normalizedTask.tenantId, normalizedTask.projectId, idempotencyKey,
+    );
+    let taskDigest;
+    let idempotencyKeyDigest;
+    let evidenceJson;
+    let evidenceSha256;
+    let receiptId;
+    let auditEventId;
+    let auditDetailsJson;
+    try {
+      [taskDigest, idempotencyKeyDigest] = await Promise.all([
+        taskAdmissionDigest(normalizedTask),
+        admissionTextDigest(idempotencyKey),
+      ]);
+      if (evidence.issuer !== "tenant-directory" ||
+          evidence.tenantId !== normalizedTask.tenantId ||
+          evidence.projectId !== normalizedTask.projectId ||
+          evidence.taskId !== normalizedTask.taskId ||
+          evidence.taskDigest !== taskDigest ||
+          evidence.idempotencyKeyDigest !== idempotencyKeyDigest ||
+          evidence.inputHash !== inputHash ||
+          evidence.recheckDecisionId !== evidence.policyDecisionId) {
+        return { created: false, reason: "ADMISSION_EVIDENCE_MISMATCH" };
+      }
+      evidenceJson = canonicalJson(evidence);
+      evidenceSha256 = await sha256Canonical(evidence);
+      receiptId = "admission-receipt-" + evidence.grantSha256;
+      auditEventId = "task-admission-" + evidence.grantSha256;
+      auditDetailsJson = serializeBounded({
+        receiptId,
+        issuer: evidence.issuer,
+        keyId: evidence.keyId,
+        admissionJti: evidence.jti,
+        grantSha256: evidence.grantSha256,
+        admissionId: evidence.admissionId,
+        principalId: evidence.principalId,
+        tenantId: evidence.tenantId,
+        projectId: evidence.projectId,
+        taskId: evidence.taskId,
+        taskDigest,
+        idempotencyKeyDigest,
+        inputHash,
+        membershipId: evidence.membershipId,
+        membershipVersion: evidence.membershipVersion,
+        policyScopeEpoch: evidence.policyScopeEpoch,
+        policyRuleVersion: evidence.policyRuleVersion,
+        policyRuleResourceDigest: evidence.policyRuleResourceDigest,
+        policyDecisionId: evidence.policyDecisionId,
+        recheckedAt: evidence.recheckedAt,
+        recheckDecisionId: evidence.recheckDecisionId,
+        evidenceSha256,
+      }, "Task Admission audit details");
+    } catch (error) {
+      return { created: false, reason: typeof error?.code === "string" ? error.code : "INVALID_ADMISSION_EVIDENCE" };
+    }
+
     const sql = this.ctx.storage.sql;
-    return this.ctx.storage.transactionSync(() => {
-      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
-      if (consumedNowMs === null) {
+    const clockDomain = "worker:" + verifiedAssertion.subject;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const clockRow = sql.exec(
+        "SELECT last_seen_ms FROM orchestrator_ledger_clock WHERE clock_domain = ?",
+        clockDomain,
+      ).toArray()[0];
+      const lastSeenMs = clockRow?.last_seen_ms ?? now;
+      if (now < lastSeenMs - LEDGER_CLOCK_BACKWARD_TOLERANCE_MS) {
         return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
-      now = consumedNowMs;
-      if (taskRejectionReason) {
-        return { created: false, reason: taskRejectionReason };
+      const effectiveNowMs = Math.max(now, lastSeenMs);
+      const effectiveNowSeconds = Math.floor(effectiveNowMs / 1000);
+      if (evidence.recheckedAt < evidence.issuedAt * 1000 - CLOCK_SKEW_SECONDS * 1000 ||
+          evidence.recheckedAt >= evidence.expiresAt * 1000 ||
+          evidence.recheckedAt > effectiveNowMs + CLOCK_SKEW_SECONDS * 1000 ||
+          evidence.issuedAt > effectiveNowSeconds + CLOCK_SKEW_SECONDS) {
+        return { created: false, reason: "ADMISSION_EVIDENCE_MISMATCH" };
       }
-      const scopedIdempotencyKey = tenantProjectIdempotencyKey(
-        normalizedTask.tenantId, normalizedTask.projectId, idempotencyKey,
-      );
-      const existing = sql.exec(
-        "SELECT * FROM orchestrator_tasks WHERE idempotency_key = ? AND tenant_id = ? AND project_id = ?",
-        scopedIdempotencyKey, normalizedTask.tenantId, normalizedTask.projectId,
+
+      const previousAudit = sql.exec(
+        "SELECT event_hash FROM orchestrator_audit_events WHERE tenant_id = ? AND project_id = ? ORDER BY sequence DESC LIMIT 1",
+        normalizedTask.tenantId,
+        normalizedTask.projectId,
       ).toArray()[0];
-      if (existing) {
-        if (existing.input_hash !== inputHash || existing.task_id !== normalizedTask.taskId) {
-          return { created: false, conflict: true, reason: "IDEMPOTENCY_CONFLICT" };
+      const previousHash = previousAudit?.event_hash ?? null;
+      const auditDetails = JSON.parse(auditDetailsJson);
+      const eventHash = await sha256Canonical({
+        eventId: auditEventId,
+        taskId: normalizedTask.taskId,
+        actorId: evidence.principalId,
+        actorRole: "principal",
+        eventType: "TASK_ADMISSION_ACCEPTED",
+        details: auditDetails,
+        occurredAt: effectiveNowMs,
+        previousHash,
+      });
+
+      const transactionResult = this.ctx.storage.transactionSync(() => {
+        const advancedNowMs = advanceLedgerClock(sql, now, clockDomain);
+        if (advancedNowMs === null) {
+          return { result: { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" } };
         }
-        return { created: false, replay: true, task: taskFromRow(existing) };
-      }
-      const taskIdExisting = sql.exec("SELECT task_id FROM orchestrator_tasks WHERE task_id = ?", normalizedTask.taskId).toArray()[0];
-      if (taskIdExisting) return { created: false, conflict: true, reason: "TASK_ID_CONFLICT" };
-      sql.exec(
-        "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        normalizedTask.taskId, scopedIdempotencyKey, inputHash, normalizedTask.state, normalizedTask.version, taskJson,
-        normalizedTask.createdAt, normalizedTask.updatedAt, normalizedTask.tenantId, normalizedTask.projectId,
-      );
-      syncClaimCandidateInTransaction(sql, normalizedTask.taskId);
-      return { created: true, task: normalizedTask };
-    });
+        if (advancedNowMs !== effectiveNowMs) return { retry: true };
+
+        const existingReceipt = sql.exec(
+          "SELECT * FROM orchestrator_task_admission_receipts WHERE issuer = ? AND admission_jti = ?",
+          evidence.issuer,
+          evidence.jti,
+        ).toArray()[0];
+        if (existingReceipt) {
+          const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, advancedNowMs);
+          if (consumedNowMs === null) {
+            return { result: { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" } };
+          }
+          const existingTask = sql.exec(
+            "SELECT * FROM orchestrator_tasks WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+            existingReceipt.task_id,
+            evidence.tenantId,
+            evidence.projectId,
+          ).toArray()[0];
+          const existingAudit = sql.exec(
+            "SELECT * FROM orchestrator_audit_events WHERE event_id = ?",
+            existingReceipt.audit_event_id,
+          ).toArray()[0];
+          const exactReceipt = existingReceipt.receipt_id === receiptId &&
+            existingReceipt.grant_sha256 === evidence.grantSha256 &&
+            existingReceipt.admission_id === evidence.admissionId &&
+            existingReceipt.principal_id === evidence.principalId &&
+            existingReceipt.tenant_id === evidence.tenantId &&
+            existingReceipt.project_id === evidence.projectId &&
+            existingReceipt.task_id === evidence.taskId &&
+            existingReceipt.task_digest === taskDigest &&
+            existingReceipt.idempotency_key_digest === idempotencyKeyDigest &&
+            existingReceipt.input_hash === inputHash &&
+            existingReceipt.evidence_json === evidenceJson &&
+            existingReceipt.evidence_sha256 === evidenceSha256;
+          const exactTask = existingTask &&
+            existingTask.input_hash === inputHash &&
+            existingTask.idempotency_key === scopedIdempotencyKey;
+          const exactAudit = existingAudit &&
+            existingAudit.task_id === evidence.taskId &&
+            existingAudit.actor_id === evidence.principalId &&
+            existingAudit.actor_role === "principal" &&
+            existingAudit.event_type === "TASK_ADMISSION_ACCEPTED" &&
+            existingAudit.tenant_id === evidence.tenantId &&
+            existingAudit.project_id === evidence.projectId &&
+            parseJson(existingAudit.details_json, "Task Admission audit details").evidenceSha256 === evidenceSha256;
+          if (!exactReceipt) {
+            return { result: { created: false, conflict: true, reason: "ADMISSION_JTI_REPLAY_CONFLICT" } };
+          }
+          if (!exactTask || !exactAudit) {
+            return { result: { created: false, conflict: true, reason: "ADMISSION_RECEIPT_INTEGRITY_FAILURE" } };
+          }
+          return { result: { created: false, replay: true, task: taskFromRow(existingTask) } };
+        }
+
+        if (evidence.expiresAt <= effectiveNowSeconds) {
+          const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, advancedNowMs);
+          if (consumedNowMs === null) {
+            return { result: { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" } };
+          }
+          return { result: { created: false, reason: "ADMISSION_GRANT_EXPIRED" } };
+        }
+
+        const taskIdExisting = sql.exec(
+          "SELECT * FROM orchestrator_tasks WHERE task_id = ?",
+          normalizedTask.taskId,
+        ).toArray()[0];
+        if (taskIdExisting) {
+          const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, advancedNowMs);
+          if (consumedNowMs === null) {
+            return { result: { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" } };
+          }
+          if (taskIdExisting.tenant_id !== normalizedTask.tenantId ||
+              taskIdExisting.project_id !== normalizedTask.projectId) {
+            return { result: { created: false, conflict: true, reason: "TASK_ID_CONFLICT" } };
+          }
+          const taskReceipt = sql.exec(
+            "SELECT receipt_id FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+            normalizedTask.taskId,
+          ).toArray()[0];
+          if (taskReceipt) {
+            return { result: { created: false, conflict: true, reason: "ADMISSION_REAUTHORIZATION_REQUIRED" } };
+          }
+          if (taskIdExisting.idempotency_key === scopedIdempotencyKey &&
+              taskIdExisting.input_hash === inputHash) {
+            return { result: { created: false, conflict: true, reason: "LEGACY_TASK_ADMISSION_UNVERIFIED" } };
+          }
+          return { result: { created: false, conflict: true, reason: "TASK_ID_CONFLICT" } };
+        }
+
+        const existingByIdempotency = sql.exec(
+          "SELECT * FROM orchestrator_tasks WHERE idempotency_key = ? AND tenant_id = ? AND project_id = ?",
+          scopedIdempotencyKey,
+          normalizedTask.tenantId,
+          normalizedTask.projectId,
+        ).toArray()[0];
+        if (existingByIdempotency) {
+          const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, advancedNowMs);
+          if (consumedNowMs === null) {
+            return { result: { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" } };
+          }
+          return {
+            result: {
+              created: false,
+              conflict: true,
+              reason: existingByIdempotency.task_id === normalizedTask.taskId &&
+                existingByIdempotency.input_hash === inputHash
+                ? "LEGACY_TASK_ADMISSION_UNVERIFIED"
+                : "IDEMPOTENCY_CONFLICT",
+            },
+          };
+        }
+
+        const taskReceipt = sql.exec(
+          "SELECT receipt_id FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+          normalizedTask.taskId,
+        ).toArray()[0];
+        if (taskReceipt) {
+          const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, advancedNowMs);
+          if (consumedNowMs === null) {
+            return { result: { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" } };
+          }
+          return { result: { created: false, conflict: true, reason: "ADMISSION_REAUTHORIZATION_REQUIRED" } };
+        }
+
+        const latestAudit = sql.exec(
+          "SELECT event_hash FROM orchestrator_audit_events WHERE tenant_id = ? AND project_id = ? ORDER BY sequence DESC LIMIT 1",
+          normalizedTask.tenantId,
+          normalizedTask.projectId,
+        ).toArray()[0];
+        if ((latestAudit?.event_hash ?? null) !== previousHash) return { retry: true };
+        const duplicateAuditEvent = sql.exec(
+          "SELECT event_id FROM orchestrator_audit_events WHERE event_id = ?",
+          auditEventId,
+        ).toArray()[0];
+        if (duplicateAuditEvent) {
+          return { result: { created: false, conflict: true, reason: "ADMISSION_RECEIPT_INTEGRITY_FAILURE" } };
+        }
+
+        const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, advancedNowMs);
+        if (consumedNowMs === null) {
+          return { result: { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" } };
+        }
+        sql.exec(
+          "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          normalizedTask.taskId,
+          scopedIdempotencyKey,
+          inputHash,
+          normalizedTask.state,
+          normalizedTask.version,
+          taskJson,
+          normalizedTask.createdAt,
+          normalizedTask.updatedAt,
+          normalizedTask.tenantId,
+          normalizedTask.projectId,
+        );
+        syncClaimCandidateInTransaction(sql, normalizedTask.taskId);
+        sql.exec(
+          "INSERT INTO orchestrator_audit_events (event_id, task_id, actor_id, actor_role, event_type, details_json, previous_hash, event_hash, created_at, tenant_id, project_id) VALUES (?, ?, ?, 'principal', 'TASK_ADMISSION_ACCEPTED', ?, ?, ?, ?, ?, ?)",
+          auditEventId,
+          normalizedTask.taskId,
+          evidence.principalId,
+          auditDetailsJson,
+          previousHash,
+          eventHash,
+          consumedNowMs,
+          normalizedTask.tenantId,
+          normalizedTask.projectId,
+        );
+        sql.exec(
+          "INSERT INTO orchestrator_task_admission_receipts (receipt_id, issuer, key_id, admission_jti, grant_sha256, admission_id, principal_id, tenant_id, project_id, task_id, task_digest, idempotency_key_digest, input_hash, membership_id, membership_version, policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, rechecked_at, recheck_decision_id, issued_at, expires_at, consumed_at, evidence_json, evidence_sha256, audit_event_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          receiptId,
+          evidence.issuer,
+          evidence.keyId,
+          evidence.jti,
+          evidence.grantSha256,
+          evidence.admissionId,
+          evidence.principalId,
+          evidence.tenantId,
+          evidence.projectId,
+          evidence.taskId,
+          taskDigest,
+          idempotencyKeyDigest,
+          inputHash,
+          evidence.membershipId,
+          evidence.membershipVersion,
+          evidence.policyScopeEpoch,
+          evidence.policyRuleVersion,
+          evidence.policyRuleResourceDigest,
+          evidence.policyDecisionId,
+          evidence.recheckedAt,
+          evidence.recheckDecisionId,
+          evidence.issuedAt,
+          evidence.expiresAt,
+          Math.floor(consumedNowMs / 1000),
+          evidenceJson,
+          evidenceSha256,
+          auditEventId,
+        );
+        return { result: { created: true, task: normalizedTask } };
+      });
+      if (transactionResult.retry) continue;
+      return transactionResult.result;
+    }
+    return { created: false, reason: "AUDIT_CHAIN_CONTENTION" };
   }
 
   getTask({ taskId, tenantId, projectId } = {}) {

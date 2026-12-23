@@ -300,7 +300,7 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
                 self.assertTrue(pattern.fullmatch(line), description)
                 self.assertTrue(pattern.fullmatch("\n" + line), description)
                 self.assertIsNone(pattern.fullmatch(line + "x"), description)
-        self.assertEqual(len(self.config.get("allowlists", [])), 49)
+        self.assertEqual(len(self.config.get("allowlists", [])), 48)
 
     def test_proven_redundant_api_key_allowlist_is_retired_exactly(self):
         retired = "Synthetic apiKey field value used only to assert sensitive-field rejection in one historical Durable Object test; exact commit, path, rule, and literal line only."

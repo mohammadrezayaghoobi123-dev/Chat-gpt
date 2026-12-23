@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import runtime from "../orchestrator-runtime/worker.js";
 import { verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createTaskAdmissionGrant, admissionTextDigest, taskAdmissionDigest } from "../orchestrator-admission.js";
 
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
 
@@ -67,6 +68,106 @@ describe("private Orchestrator Runtime Worker", () => {
       actorId: "agent-alpha",
       nowMs: Date.now(),
     })).resolves.toMatchObject({ actorId: "agent-alpha" });
+  });
+
+  it("requires and verifies a signed Tenant Directory Task Admission grant before creating a Task", async () => {
+    const keyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+    const privateJwk = await crypto.subtle.exportKey("jwk", keyPair.privateKey);
+    const publicJwk = await crypto.subtle.exportKey("jwk", keyPair.publicKey);
+    const privateKeySet = JSON.stringify({ test: privateJwk });
+    const publicKeySet = JSON.stringify({ test: publicJwk });
+    const now = Date.now();
+    const task = {
+      taskId: "task-admission-42",
+      tenantId: "tenant-alpha",
+      projectId: "project-red",
+      state: "SCHEDULED",
+      version: 1,
+      createdAt: now - 100,
+      updatedAt: now - 50,
+      executorId: "worker-a",
+      agentRound: 0,
+    };
+    const idempotencyKey = "task-admission-idem-42";
+    const inputHash = "d".repeat(64);
+    const grant = await createTaskAdmissionGrant(privateKeySet, "test", {
+      principalId: "principal-42",
+      tenantId: task.tenantId,
+      projectId: task.projectId,
+      taskId: task.taskId,
+      taskDigest: await taskAdmissionDigest(task),
+      idempotencyKeyDigest: await admissionTextDigest(idempotencyKey),
+      inputHash,
+      membershipId: "membership-42",
+      membershipVersion: 1,
+      policyScopeEpoch: 0,
+      policyRuleVersion: 1,
+      policyRuleResourceDigest: await taskAdmissionDigest(task),
+      policyDecisionId: "policy-decision-42",
+      admissionId: "admission-42",
+      jti: "admission-jti-000001",
+      issuedAt: Math.floor(now / 1000) - 1,
+      expiresAt: Math.floor(now / 1000) + 60,
+      nowMs: now,
+    });
+    let received;
+    const ledger = {
+      async createTask(input) {
+        received = input;
+        return { created: true, taskId: task.taskId };
+      },
+    };
+    const response = await runtime.fetch(request({
+      operation: "createTask",
+      input: { task, idempotencyKey, inputHash, principalId: "principal-42", admissionGrant: grant },
+    }), makeEnv(ledger, { TASK_ADMISSION_PUBLIC_KEYS: publicKeySet }));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ result: { created: true, taskId: task.taskId } });
+    expect(received.workerId).toBe("orchestrator-scheduler");
+    expect(received.task).toEqual(task);
+    expect(received).not.toHaveProperty("admissionGrant");
+    expect(received).not.toHaveProperty("principalId");
+    await expect(verifyWorkerAssertion(KEY_SET, received.workerAssertion, {
+      subject: "orchestrator-runtime",
+      role: "orchestrator",
+      operation: "createTask",
+      tenantId: task.tenantId,
+      projectId: task.projectId,
+      taskId: task.taskId,
+      actorId: "orchestrator-scheduler",
+      nowMs: Date.now(),
+    })).resolves.toMatchObject({ actorId: "orchestrator-scheduler" });
+  });
+
+  it("fails closed when Task Admission is missing or does not match the Task", async () => {
+    let calls = 0;
+    const ledger = { async createTask() { calls += 1; return { created: true }; } };
+    const task = {
+      taskId: "task-admission-denied",
+      tenantId: "tenant-alpha",
+      projectId: "project-red",
+      state: "SCHEDULED",
+      version: 1,
+      createdAt: Date.now() - 100,
+      updatedAt: Date.now() - 50,
+      executorId: "worker-a",
+      agentRound: 0,
+    };
+    const base = {
+      operation: "createTask",
+      input: {
+        task,
+        idempotencyKey: "task-admission-denied-idem",
+        inputHash: "e".repeat(64),
+        principalId: "principal-42",
+      },
+    };
+    const missingGrant = await runtime.fetch(request(base), makeEnv(ledger, {
+      TASK_ADMISSION_PUBLIC_KEYS: KEY_SET,
+    }));
+    expect(missingGrant.status).toBe(403);
+    expect(calls).toBe(0);
   });
 
   it("uses a fixed system principal and reserved scope for Outbox Publisher operations", async () => {

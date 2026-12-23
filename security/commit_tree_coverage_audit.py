@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Reconcile Gitleaks' non-merge commit count with the reachable Git object graph.
+"""Reconcile Gitleaks' non-merge scan count with the reachable Git object graph.
 
-Gitleaks reports commits that contribute a diff. Empty non-merge commits have no
-content delta; merge revisions are scanned separately by scan_merge_resolution_secrets.py.
-This read-only audit proves the count relationship instead of assuming it.
+Gitleaks scans added patch content, not every commit whose resulting tree differs.
+Deletion-only commits therefore have a tree delta but no added fragment to scan.
+Merge revisions are scanned separately by scan_merge_resolution_secrets.py.
+This read-only audit independently inventories additions and fails closed on
+binary-only commits whose Gitleaks archive eligibility cannot be inferred here.
 """
 from __future__ import annotations
 
@@ -15,7 +17,7 @@ import subprocess
 import sys
 
 
-_OID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
+_OID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\\Z")
 
 
 class AuditError(RuntimeError):
@@ -63,6 +65,54 @@ def _ref_snapshot(repo: Path) -> str:
     return _git(repo, ["for-each-ref", "--format=%(refname)%00%(objectname)"])
 
 
+def _count_added_content_commits(repo: Path, oid_length: int) -> tuple[int, int]:
+    """Count non-merge commits with added text lines; reject opaque binary-only commits."""
+    raw = _git(repo, [
+        "log", "--all", "--root", "--no-merges", "--no-renames",
+        "--format=%H", "--numstat",
+    ])
+    eligible = 0
+    binary_only = 0
+    current_sha: str | None = None
+    has_text_addition = False
+    has_binary_change = False
+
+    def finish_commit() -> None:
+        nonlocal eligible, binary_only
+        if current_sha is None:
+            return
+        if has_text_addition:
+            eligible += 1
+        elif has_binary_change:
+            binary_only += 1
+
+    for line in raw.splitlines():
+        if _OID.fullmatch(line):
+            if len(line) != oid_length:
+                raise AuditError("numstat inventory contains a malformed commit ID")
+            finish_commit()
+            current_sha = line
+            has_text_addition = False
+            has_binary_change = False
+            continue
+        if not line:
+            continue
+        fields = line.split("\\t", 2)
+        if len(fields) != 3 or current_sha is None:
+            raise AuditError("malformed Git numstat record")
+        added, _deleted, _path = fields
+        if added == "-":
+            has_binary_change = True
+        elif added.isdigit():
+            if int(added) > 0:
+                has_text_addition = True
+        else:
+            raise AuditError("malformed added-line count in Git numstat record")
+
+    finish_commit()
+    return eligible, binary_only
+
+
 def audit(repo: Path, gitleaks_scanned: int) -> dict[str, int]:
     repo = repo.resolve()
     if not repo.is_dir():
@@ -80,7 +130,7 @@ def audit(repo: Path, gitleaks_scanned: int) -> dict[str, int]:
     for line in raw.splitlines():
         if not line:
             continue
-        fields = line.split("\x00")
+        fields = line.split("\\x00")
         if len(fields) != 3:
             raise AuditError("malformed commit-tree record")
         sha, tree, parent_text = fields
@@ -107,7 +157,7 @@ def audit(repo: Path, gitleaks_scanned: int) -> dict[str, int]:
     merges = 0
     nonmerge = 0
     empty_nonmerge = 0
-    for sha, (tree, parents) in records.items():
+    for _sha, (tree, parents) in records.items():
         if len(parents) > 1:
             merges += 1
             continue
@@ -115,21 +165,24 @@ def audit(repo: Path, gitleaks_scanned: int) -> dict[str, int]:
         if not parents:
             if tree == empty_tree:
                 empty_nonmerge += 1
-        else:
-            parent_tree = records[parents[0]][0]
-            if tree == parent_tree:
-                empty_nonmerge += 1
+        elif tree == records[parents[0]][0]:
+            empty_nonmerge += 1
 
     if merges != merge_reported:
         raise AuditError("merge count does not reconcile with Git's merge inventory")
-    nonempty_nonmerge = nonmerge - empty_nonmerge
 
+    gitleaks_eligible, binary_only = _count_added_content_commits(repo, oid_length)
+    if binary_only:
+        raise AuditError(
+            f"binary-only non-merge commits require explicit Gitleaks archive classification: "
+            f"binary_only={binary_only}"
+        )
     if not isinstance(gitleaks_scanned, int) or gitleaks_scanned < 0:
         raise AuditError("Gitleaks scanned count must be a non-negative integer")
-    if gitleaks_scanned != nonempty_nonmerge:
+    if gitleaks_scanned != gitleaks_eligible:
         raise AuditError(
-            f"Gitleaks scan count does not match non-empty non-merge commit diffs: "
-            f"gitleaks_scanned={gitleaks_scanned} nonempty_nonmerge={nonempty_nonmerge} "
+            f"Gitleaks scan count does not match non-merge commits with added text: "
+            f"gitleaks_scanned={gitleaks_scanned} eligible_added_content={gitleaks_eligible} "
             f"reachable={len(records)} merges={merges} nonmerge={nonmerge} "
             f"empty_nonmerge={empty_nonmerge}"
         )
@@ -143,13 +196,13 @@ def audit(repo: Path, gitleaks_scanned: int) -> dict[str, int]:
         "merge_commits": merges,
         "nonmerge_commits": nonmerge,
         "empty_nonmerge_commits": empty_nonmerge,
-        "nonempty_nonmerge_commits": nonempty_nonmerge,
+        "gitleaks_eligible_added_content_commits": gitleaks_eligible,
         "gitleaks_commits_scanned": gitleaks_scanned,
     }
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Reconcile Gitleaks commit counts with Git commit trees.")
+    parser = argparse.ArgumentParser(description="Reconcile Gitleaks commit counts with Git commit additions.")
     parser.add_argument("--gitleaks-count", required=True, type=int)
     args = parser.parse_args()
     try:

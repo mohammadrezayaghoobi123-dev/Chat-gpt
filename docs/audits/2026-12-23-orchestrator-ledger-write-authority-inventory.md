@@ -1,7 +1,7 @@
 # Orchestrator Ledger Write-Authority Inventory
 
-**Status:** Initial source inventory; not yet exhaustive across all deployed environments  
-**Prepared:** 2026-12-23  
+**Status:** Initial source inventory; not yet exhaustive across all deployed environments
+**Prepared:** 2026-12-23
 **Purpose:** Establish the actual Ledger mutation surface before implementing the approved Orchestrator-only write boundary.
 
 ## 1. Revision pins and evidence scope

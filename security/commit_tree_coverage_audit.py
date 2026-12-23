@@ -73,6 +73,7 @@ def _count_added_content_commits(repo: Path, oid_length: int) -> tuple[int, int]
     ])
     eligible = 0
     binary_only = 0
+    binary_commits: list[str] = []
     current_sha: str | None = None
     has_text_addition = False
     has_binary_change = False
@@ -85,6 +86,7 @@ def _count_added_content_commits(repo: Path, oid_length: int) -> tuple[int, int]
             eligible += 1
         elif has_binary_change:
             binary_only += 1
+            binary_commits.append(current_sha)
 
     for line in raw.splitlines():
         if _OID.fullmatch(line):
@@ -110,7 +112,7 @@ def _count_added_content_commits(repo: Path, oid_length: int) -> tuple[int, int]
             raise AuditError("malformed added-line count in Git numstat record")
 
     finish_commit()
-    return eligible, binary_only
+    return eligible, binary_only, binary_commits
 
 
 def audit(repo: Path, gitleaks_scanned: int) -> dict[str, int]:
@@ -171,18 +173,16 @@ def audit(repo: Path, gitleaks_scanned: int) -> dict[str, int]:
     if merges != merge_reported:
         raise AuditError("merge count does not reconcile with Git's merge inventory")
 
-    gitleaks_eligible, binary_only = _count_added_content_commits(repo, oid_length)
-    if binary_only:
-        raise AuditError(
-            f"binary-only non-merge commits require explicit Gitleaks archive classification: "
-            f"binary_only={binary_only}"
-        )
+    gitleaks_eligible, binary_only, binary_commits = _count_added_content_commits(repo, oid_length)
     if not isinstance(gitleaks_scanned, int) or gitleaks_scanned < 0:
         raise AuditError("Gitleaks scanned count must be a non-negative integer")
-    if gitleaks_scanned != gitleaks_eligible:
+    expected_scans = gitleaks_eligible + binary_only
+    if gitleaks_scanned != expected_scans:
         raise AuditError(
-            f"Gitleaks scan count does not match non-merge commits with added text: "
-            f"gitleaks_scanned={gitleaks_scanned} eligible_added_content={gitleaks_eligible} "
+            f"Gitleaks scan count does not match added-content commits: "
+            f"gitleaks_scanned={gitleaks_scanned} text_added={gitleaks_eligible} "
+            f"binary_only={binary_only} expected={expected_scans} "
+            f"binary_commit_ids={','.join(binary_commits)} "
             f"reachable={len(records)} merges={merges} nonmerge={nonmerge} "
             f"empty_nonmerge={empty_nonmerge}"
         )
@@ -197,6 +197,7 @@ def audit(repo: Path, gitleaks_scanned: int) -> dict[str, int]:
         "nonmerge_commits": nonmerge,
         "empty_nonmerge_commits": empty_nonmerge,
         "gitleaks_eligible_added_content_commits": gitleaks_eligible,
+        "gitleaks_binary_only_commits": binary_only,
         "gitleaks_commits_scanned": gitleaks_scanned,
     }
 

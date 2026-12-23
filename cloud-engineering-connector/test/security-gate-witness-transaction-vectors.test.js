@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { commitMonotonicRevisionWithWitness } from "../security-gate-witness-transaction.js";
+import { commitMonotonicRevisionWithWitness, deriveRequestId } from "../security-gate-witness-transaction.js";
 
 const FIXTURE = JSON.parse(readFileSync(new URL("./fixtures/mbreg1-witness-transaction-v2.json", import.meta.url), "utf8"));
 const EXECUTABLE = new Set([
@@ -62,7 +62,7 @@ function verifyCheckpointIndependently(checkpoint, candidate) {
   return checkpoint.digest === digest(canonical);
 }
 
-function makeHarness(scenario) {
+async function makeHarness(scenario) {
   const initialPrimary = scenario.initial.primary;
   const initialWitness = scenario.initial.witness;
   const primaryState = {
@@ -90,17 +90,21 @@ function makeHarness(scenario) {
   const witnessInput = witnessOps[0]?.candidate ?? {};
   const identity = FIXTURE.defaultIdentity;
   const predecessor = witnessInput.expectedPreviousCheckpointDigest;
-  const candidate = Object.freeze({
+  const candidateInput = {
     protocol: identity.protocol,
     registryId: identity.registryId,
     trustDomain: identity.trustDomain,
     revision: primaryInput.revision,
     payloadDigest: normalizeLabel(primaryInput.payloadDigest),
-    requestId: witnessInput.requestId ?? `vector-${scenario.id}`,
+    requestId: witnessInput.requestId ?? "pending",
     predecessorCheckpointDigest: predecessor == null || predecessor === "GENESIS" ? null : normalizeLabel(predecessor),
     predecessorWitnessSequence: witnessInput.predecessorWitnessSequence ?? 0,
     rootKeyId: primaryInput.rootKeyId ?? FIXTURE.defaultRootKeyId,
     policyId: primaryInput.policyId ?? FIXTURE.defaultPolicyId,
+  };
+  const candidate = Object.freeze({
+    ...candidateInput,
+    requestId: witnessInput.requestId ?? await deriveRequestId(candidateInput),
   });
   if (
     witnessState.revision === candidate.revision &&
@@ -212,6 +216,30 @@ function makeHarness(scenario) {
   };
 }
 
+test("all shared witness request IDs are derived from canonical transaction tuples", async () => {
+  for (const scenario of FIXTURE.scenarios) {
+    for (const operation of scenario.operations) {
+      if (operation.store !== "witness" || operation.operation !== "advance") continue;
+      const value = operation.candidate;
+      if (!value.requestId) continue;
+      const predecessor = value.expectedPreviousCheckpointDigest;
+      const candidate = {
+        protocol: FIXTURE.defaultIdentity.protocol,
+        registryId: FIXTURE.defaultIdentity.registryId,
+        trustDomain: FIXTURE.defaultIdentity.trustDomain,
+        revision: value.revision,
+        payloadDigest: normalizeLabel(value.payloadDigest),
+        requestId: value.requestId,
+        predecessorCheckpointDigest: predecessor == null || predecessor === "GENESIS" ? null : normalizeLabel(predecessor),
+        predecessorWitnessSequence: value.predecessorWitnessSequence ?? 0,
+        rootKeyId: value.rootKeyId ?? FIXTURE.defaultRootKeyId,
+        policyId: value.policyId ?? FIXTURE.defaultPolicyId,
+      };
+      assert.equal(candidate.requestId, await deriveRequestId(candidate), `${scenario.id} step ${operation.step}`);
+    }
+  }
+});
+
 test("shared fixture partition matches all twelve scenario ids", () => {
   const ids = new Set(FIXTURE.scenarios.map(scenario => scenario.id));
   assert.equal(ids.size, 12);
@@ -222,7 +250,7 @@ test("shared fixture partition matches all twelve scenario ids", () => {
 for (const scenarioId of [...EXECUTABLE].filter(id => id !== "concurrent-advance-rebase-stale-predecessor").sort()) {
   test(`shared vector executes against real B orchestrator: ${scenarioId}`, async () => {
     const scenario = FIXTURE.scenarios.find(item => item.id === scenarioId);
-    const harness = makeHarness(scenario);
+    const harness = await makeHarness(scenario);
     const expected = scenario.expected;
     let result = null;
 
@@ -298,7 +326,7 @@ for (const scenarioId of [...DEFERRED].sort()) {
   });
 }
 
-test("independent checkpoint verifier rejects tampered digest and wrong sequence", () => {
+test("independent checkpoint verifier rejects tampered digest and wrong sequence", async () => {
   const scenario = FIXTURE.scenarios.find(item => item.id === "first-advance");
   const harness = makeHarness(scenario);
   const valid = { sequence: 1, digest: checkpointDigest(harness.candidate, 1) };
@@ -315,16 +343,20 @@ test("stale predecessor sequence is consumed even when checkpoint digest matches
   const staleInput = scenario.operations.filter(op => op.store === "witness")[1].candidate;
   assert.equal(staleInput.predecessorWitnessSequence, 9);
   assert.equal(harness.witnessState.sequence, 10);
-  const staleCandidate = {
+  const staleCandidateInput = {
     ...harness.candidate,
+    requestId: "pending",
     revision: staleInput.revision,
     payloadDigest: normalizeLabel(staleInput.payloadDigest),
-    requestId: staleInput.requestId,
     predecessorCheckpointDigest: harness.witnessState.checkpointDigest,
     predecessorWitnessSequence: staleInput.predecessorWitnessSequence,
     rootKeyId: staleInput.rootKeyId,
     policyId: staleInput.policyId,
   };
+  const staleCandidate = Object.freeze({
+    ...staleCandidateInput,
+    requestId: await deriveRequestId(staleCandidateInput),
+  });
   const stale = await harness.witness.compareAndAdvance(staleCandidate);
   assert.equal(stale.outcome, "PREDECESSOR_STALE");
 });
@@ -408,7 +440,7 @@ test("concurrent advance, stale predecessor rejection, and exact rebase vector",
     verifyCheckpoint: async value => verifyCheckpointIndependently(value, candidateJ10),
   });
   assert.equal(first.state, "BOTH_COMMITTED");
-  assert.equal(records.get("req-J10").state, "BOTH_COMMITTED");
+  assert.equal(records.get(candidateJ10.requestId).state, "BOTH_COMMITTED");
 
   const candidateK11Old = makeCandidate(primaryOps[1], witnessOps[1]);
   await assert.rejects(
@@ -419,29 +451,24 @@ test("concurrent advance, stale predecessor rejection, and exact rebase vector",
     }),
     /PREDECESSOR_STALE/,
   );
-  assert.equal(records.get("req-K11-old").state, "PRIMARY_COMMITTED_WITNESS_PENDING");
+  assert.equal(records.get(candidateK11Old.requestId).state, "PRIMARY_COMMITTED_WITNESS_PENDING");
   assert.equal(records.get("req-K11-old").checkpoint, null);
 
   const rebasedInput = witnessOps[2].candidate;
   assert.equal(rebasedInput.predecessorWitnessSequence, 10);
   assert.equal(harness.witnessState.sequence, 10);
-  const declaredPredecessor = rebasedInput.expectedPreviousCheckpointDigest;
-  const checkpointAliases = new Map([
-    ["checkpoint-J10", records.get("req-J10").checkpoint.digest],
-  ]);
-  if (!checkpointAliases.has(declaredPredecessor)) {
-    throw new Error(`unresolved fixture predecessor alias: ${declaredPredecessor}`);
-  }
-  const candidateK11Rebased = makeCandidate(
-    primaryOps[1], witnessOps[2], checkpointAliases.get(declaredPredecessor),
+  assert.equal(
+    rebasedInput.expectedPreviousCheckpointDigest,
+    records.get(candidateJ10.requestId).checkpoint.digest,
   );
+  const candidateK11Rebased = makeCandidate(primaryOps[1], witnessOps[2]);
   const final = await commitMonotonicRevisionWithWitness({
     ...base,
     candidate: candidateK11Rebased,
     verifyCheckpoint: async value => verifyCheckpointIndependently(value, candidateK11Rebased),
   });
   assert.equal(final.state, "BOTH_COMMITTED");
-  assert.equal(records.get("req-K11-rebased").state, "BOTH_COMMITTED");
+  assert.equal(records.get(candidateK11Rebased.requestId).state, "BOTH_COMMITTED");
   assert.deepEqual(primaryCalls, ["ACCEPTED", "ACCEPTED", "IDEMPOTENT"]);
   assert.equal(harness.witnessCalls, 3);
   assert.equal(harness.primaryState.revision, scenario.expected.expectedPrimaryState.revision);

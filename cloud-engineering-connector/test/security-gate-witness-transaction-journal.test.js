@@ -62,6 +62,16 @@ class FakeDurableObjectStorage {
   }
 }
 
+test("rejects caller-chosen requestId before durable storage mutation", async () => {
+  const storage = new FakeDurableObjectStorage();
+  const journal = createDurableObjectWitnessTransactionJournal(storage, scope);
+  await assert.rejects(
+    journal.begin({ ...candidate, requestId: "caller-chosen-id" }),
+    /requestId must be derived/,
+  );
+  assert.equal(storage.data.size, 0);
+});
+
 test("persists exact transaction state through durable storage transactions", async () => {
   const storage = new FakeDurableObjectStorage();
   const journal = createDurableObjectWitnessTransactionJournal(storage, scope);

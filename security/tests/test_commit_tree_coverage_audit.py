@@ -67,7 +67,7 @@ class CommitTreeCoverageAuditTests(unittest.TestCase):
             "nonmerge_commits": 4,
             "empty_nonmerge_commits": 1,
             "gitleaks_eligible_added_content_commits": 3,
-            "gitleaks_binary_only_commits": 0,
+            "gitleaks_binary_only_commits_not_scanned": 0,
             "gitleaks_commits_scanned": 3,
         })
 
@@ -112,12 +112,12 @@ class CommitTreeCoverageAuditTests(unittest.TestCase):
         match = re.search(r"(\d+) commits scanned\.", result.stdout + result.stderr)
         self.assertIsNotNone(match, result.stdout + result.stderr)
         scanned = int(match.group(1))
-        self.assertEqual(scanned, 2, result.stdout + result.stderr)
+        self.assertEqual(scanned, 1, result.stdout + result.stderr)
 
         audited = audit(self.repo, scanned)
         self.assertEqual(audited["gitleaks_eligible_added_content_commits"], 1)
-        self.assertEqual(audited["gitleaks_binary_only_commits"], 1)
-        self.assertEqual(audited["gitleaks_commits_scanned"], 2)
+        self.assertEqual(audited["gitleaks_binary_only_commits_not_scanned"], 1)
+        self.assertEqual(audited["gitleaks_commits_scanned"], 1)
 
     def test_fails_when_gitleaks_count_does_not_match_added_content_commits(self):
         self.commit_file("root.txt", "root")

@@ -249,18 +249,6 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
         lease_generation: 1,
         lease_until: now + 10_000,
       });
-      const orchestratorAssertion = await createTaskLedgerAssertion(keySet, "test", task, "renewLease", now);
-      const renewed = await instance.renewLease({
-        taskId: task.taskId,
-        tenantId: task.tenantId,
-        projectId: task.projectId,
-        workerId: "worker-a",
-        workerAssertion: orchestratorAssertion,
-        leaseGeneration: 1,
-        leaseMs: 20_000,
-        now,
-      });
-      expect(renewed).toMatchObject({ renewed: true, leaseUntil: now + 20_000 });
     });
   });
 

@@ -62,7 +62,7 @@ describe("OrchestratorLedger GitHub delivery receipt authority", () => {
     const ledger = ledgerFor("github-delivery-runtime-assertion");
     await runInDurableObject(ledger, async instance => {
       const wrongActor = await ingressAssertion(instance, { actorId: "agent-alpha" });
-      const denied = await instance.claimGitHubDelivery(delivery(), wrongActor);
+      const denied = await instance.claimGitHubDelivery({ ...delivery(), workerAssertion: wrongActor });
       expect(denied).toEqual({
         claimed: false,
         replay: false,

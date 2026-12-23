@@ -293,6 +293,7 @@ export async function verifyOrchestratorWorkerAssertion(publicKeySet, token, exp
         !Number.isSafeInteger(expected.nowMs) || expected.nowMs < 1 ||
         !ID.test(expected.actorId) || !ID.test(expected.tenantId) || !ID.test(expected.projectId) ||
         !(expected.taskId === null || (typeof expected.taskId === "string" && ID.test(expected.taskId))) ||
+        (expected.taskId === null && !["claimTask", "claimGitHubDelivery", "claimOutbox", "failOutbox", "completeOutbox", "recordOutboxDeadLetter"].includes(expected.operation)) ||
         typeof token !== "string" || new TextEncoder().encode(token).byteLength > 4096) throw reject();
     const parts = token.split(".");
     if (parts.length !== 4 || parts[0] !== "v4" || !KID.test(parts[1])) throw reject();

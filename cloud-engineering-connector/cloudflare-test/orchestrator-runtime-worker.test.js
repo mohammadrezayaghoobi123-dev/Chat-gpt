@@ -531,4 +531,103 @@ describe("private Orchestrator Runtime Worker", () => {
     }, "/"), env);
     expect(wrongPath.status).toBe(404);
   });
+
+  it("rechecks current Tenant Directory membership and task.create policy before Ledger admission", async () => {
+    const keyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+    const privateJwk = await crypto.subtle.exportKey("jwk", keyPair.privateKey);
+    const publicJwk = await crypto.subtle.exportKey("jwk", keyPair.publicKey);
+    const privateKeySet = JSON.stringify({ test: privateJwk });
+    const publicKeySet = JSON.stringify({ test: publicJwk });
+    const now = Date.now();
+    const task = {
+      taskId: "task-directory-recheck",
+      tenantId: "tenant-alpha",
+      projectId: "project-red",
+      state: "SCHEDULED",
+      version: 1,
+      createdAt: now - 100,
+      updatedAt: now - 50,
+      executorId: "worker-a",
+      agentRound: 0,
+    };
+    const taskDigest = await taskAdmissionDigest(task);
+    const idempotencyKey = "task-directory-recheck-idem";
+    const inputHash = "a".repeat(64);
+    const grant = await createTaskAdmissionGrant(privateKeySet, "test", {
+      principalId: "principal-42",
+      tenantId: task.tenantId,
+      projectId: task.projectId,
+      taskId: task.taskId,
+      taskDigest,
+      idempotencyKeyDigest: await admissionTextDigest(idempotencyKey),
+      inputHash,
+      membershipId: "membership-42",
+      membershipVersion: 1,
+      policyScopeEpoch: 0,
+      policyRuleVersion: 1,
+      policyRuleResourceDigest: taskDigest,
+      policyDecisionId: "policy-decision-42",
+      admissionId: "admission-directory-recheck",
+      jti: "admission-jti-directory-0001",
+      issuedAt: Math.floor(now / 1000) - 1,
+      expiresAt: Math.floor(now / 1000) + 60,
+      nowMs: now,
+    });
+    let ledgerCalls = 0;
+    let directoryRequest;
+    const ledger = {
+      async createTask() {
+        ledgerCalls += 1;
+        return { created: true };
+      },
+    };
+    const env = makeEnv(ledger, {
+      TASK_ADMISSION_PUBLIC_KEYS: publicKeySet,
+      TENANT_DIRECTORY: {
+        idFromName(name) {
+          expect(name).toBe("tenant-alpha");
+          return name;
+        },
+        get(id) {
+          expect(id).toBe("tenant-alpha");
+          return {
+            authorizeProjectAction(input) {
+              directoryRequest = input;
+              return {
+                principalId: "principal-42",
+                tenantId: "tenant-alpha",
+                projectId: "project-red",
+                action: "task.create",
+                resourceDigest: taskDigest,
+                membershipId: "membership-42",
+                membershipVersion: 1,
+                policyScopeEpoch: 0,
+                effect: "deny",
+                decisionId: "default-deny-current-policy",
+                policyVersion: "default-deny-v1",
+                policyRuleVersion: null,
+              };
+            },
+          };
+        },
+      },
+    });
+    const response = await runtime.fetch(await signedRequest({
+      operation: "createTask",
+      input: { task, idempotencyKey, inputHash, principalId: "principal-42", admissionGrant: grant },
+    }, env, "scheduler", "orchestrator-scheduler"), env);
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: "task_admission_policy_denied" });
+    expect(directoryRequest).toMatchObject({
+      tenantId: "tenant-alpha",
+      principalId: "principal-42",
+      projectId: "project-red",
+      action: "task.create",
+      resourceDigest: taskDigest,
+      expectedMembershipVersion: 1,
+    });
+    expect(ledgerCalls).toBe(0);
+  });
+
 });

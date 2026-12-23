@@ -36,6 +36,23 @@ function request(body, path = "/internal/v1/ledger") {
 }
 
 describe("private Orchestrator Runtime Worker", () => {
+  it("rejects Ledger operations without an authenticated internal caller assertion", async () => {
+    let calls = 0;
+    const ledger = {
+      async claimTask() {
+        calls += 1;
+        return { claimed: true };
+      },
+    };
+    const response = await runtime.fetch(request({
+      operation: "claimTask",
+      input: { tenantId: "tenant-alpha", projectId: "project-red", workerId: "agent-alpha" },
+    }), makeEnv(ledger));
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: "caller_authentication_required" });
+    expect(calls).toBe(0);
+  });
+
   it("mints a Task-scoped v3 capability and calls only the matching Ledger operation", async () => {
     let received;
     const ledger = {

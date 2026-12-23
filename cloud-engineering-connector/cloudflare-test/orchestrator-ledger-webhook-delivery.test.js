@@ -1,3 +1,4 @@
+import { TEST_ORCHESTRATOR_PUBLIC_KEYS, TEST_ORCHESTRATOR_PRIVATE_KEYS } from "./orchestrator-ledger-test-helpers.js";
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
@@ -27,8 +28,8 @@ function delivery(overrides = {}) {
 }
 
 async function ingressAssertion(instance, overrides = {}) {
-  instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
-  return createOrchestratorWorkerAssertion(KEY_SET, "test", {
+  instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
+  return createOrchestratorWorkerAssertion(TEST_ORCHESTRATOR_PRIVATE_KEYS, "test", {
     subject: "orchestrator-runtime",
     operation: "claimGitHubDelivery",
     ...SCOPE,
@@ -42,7 +43,7 @@ describe("OrchestratorLedger GitHub delivery receipt authority", () => {
   it("rejects an unauthenticated direct receipt claim without writing or pruning rows", async () => {
     const ledger = ledgerFor("github-delivery-requires-orchestrator");
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       const result = await instance.claimGitHubDelivery(delivery());
       expect(result).toEqual({
         claimed: false,

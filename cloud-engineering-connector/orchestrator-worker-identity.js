@@ -152,13 +152,14 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
  */
 async function createScopedWorkerAssertion(keySet, activeKid, expected) {
   const keyBytes = loadKey(keySet, activeKid);
-  const issuedAt = Math.floor(expected.nowMs / 1000);
-  const claims = {
-    v: 2, iss: ISSUER, aud: AUDIENCE, sub: expected.subject, role: expected.role,
-    op: expected.operation, iat: issuedAt, exp: issuedAt + MAX_LIFETIME_SECONDS,
-    jti: "jti-" + encodeBase64Url(crypto.getRandomValues(new Uint8Array(16))),
-    tenantId: expected.tenantId, projectId: expected.projectId, taskId: expected.taskId,
-  };
+  const claims = createWorkerAssertionClaims({
+    subject: expected.subject,
+    role: expected.role,
+    operation: expected.operation,
+    nowMs: expected.nowMs,
+    version: 2,
+    scope: { tenantId: expected.tenantId, projectId: expected.projectId, taskId: expected.taskId },
+  });
   return signWorkerAssertion(keyBytes, activeKid, claims);
 }
 
@@ -220,6 +221,22 @@ function encodeBase64Url(bytes) {
   return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
+function createWorkerAssertionClaims({ subject, role, operation, nowMs, version, scope = {} }) {
+  const issuedAt = Math.floor(nowMs / 1000);
+  return {
+    v: version,
+    iss: ISSUER,
+    aud: AUDIENCE,
+    sub: subject,
+    role,
+    op: operation,
+    iat: issuedAt,
+    exp: issuedAt + MAX_LIFETIME_SECONDS,
+    jti: "jti-" + encodeBase64Url(crypto.getRandomValues(new Uint8Array(16))),
+    ...scope,
+  };
+}
+
 async function signWorkerAssertion(keyBytes, activeKid, claims) {
   const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
   const signingInput = "v" + claims.v + "." + activeKid + "." + payload;
@@ -242,21 +259,16 @@ export async function createScheduledWorkerAssertion(keySet, activeKid, expected
     const permittedOperations = SCHEDULED_SIGNER_POLICY[expected.subject]?.[expected.role];
     if (!permittedOperations || !permittedOperations.includes(expected.operation)) throw reject();
     const keyBytes = loadKey(keySet, activeKid);
-    const issuedAt = Math.floor(expected.nowMs / 1000);
     const isOutboxReceipt = expected.role === "consumer" && expected.operation === "recordOutboxReceipt";
     const receiptScope = isOutboxReceipt ? outboxReceiptScope(expected) : {};
-    const claims = {
-      v: isOutboxReceipt ? 2 : 1,
-      iss: ISSUER,
-      aud: AUDIENCE,
-      sub: expected.subject,
+    const claims = createWorkerAssertionClaims({
+      subject: expected.subject,
       role: expected.role,
-      op: expected.operation,
-      iat: issuedAt,
-      exp: issuedAt + MAX_LIFETIME_SECONDS,
-      jti: "jti-" + encodeBase64Url(crypto.getRandomValues(new Uint8Array(16))),
-      ...receiptScope,
-    };
+      operation: expected.operation,
+      nowMs: expected.nowMs,
+      version: isOutboxReceipt ? 2 : 1,
+      scope: receiptScope,
+    });
     return signWorkerAssertion(keyBytes, activeKid, claims);
   } catch {
     throw reject();

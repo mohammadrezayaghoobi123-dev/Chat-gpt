@@ -115,12 +115,15 @@ def _count_gitleaks_visible_commits(repo: Path, oid_length: int) -> tuple[int, i
             if not section.startswith(b"diff --git "):
                 continue
             deleted = (
-                b"deleted file mode " in section
+                re.search(rb"(?m)^deleted file mode ", section) is not None
                 or re.search(rb"(?m)^\+\+\+ /dev/null(?:\s|$)", section) is not None
             )
             if deleted:
                 continue
-            if b"Binary files " in section or b"GIT binary patch" in section:
+            if (
+                re.search(rb"(?m)^Binary files ", section) is not None
+                or re.search(rb"(?m)^GIT binary patch$", section) is not None
+            ):
                 has_binary_fragment = True
                 continue
             if re.search(rb"(?m)^@@ ", section):

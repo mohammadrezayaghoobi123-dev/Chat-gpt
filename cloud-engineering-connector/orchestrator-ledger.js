@@ -1174,10 +1174,10 @@ export class OrchestratorLedger extends DurableObject {
     let verifiedAssertion;
     try {
       verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
-        subject: workerId, role: "agent", operation: "claimTask", tenantId, projectId, taskId: taskId ?? null, nowMs: now,
+        subject: "orchestrator-runtime", role: "orchestrator", operation: "claimTask", tenantId, projectId, taskId: taskId ?? null, nowMs: now,
       });
     } catch {
-      return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      return { claimed: false, reason: "ORCHESTRATOR_REQUIRED" };
     }
     const sql = this.ctx.storage.sql;
     if (taskId !== undefined) identifier(taskId, "taskId");

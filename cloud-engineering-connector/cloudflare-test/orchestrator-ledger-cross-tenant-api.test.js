@@ -1,8 +1,8 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { createAgentWorkerAssertion, createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
-import { createLedgerWorkerAssertion } from "./orchestrator-ledger-test-helpers.js";
+import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { claimLedgerTask, createLedgerWorkerAssertion, createScheduledLedgerTask } from "./orchestrator-ledger-test-helpers.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -288,19 +288,13 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
         createdAt: now,
         updatedAt: now,
       };
-      const schedulerAssertion = await createScheduledWorkerAssertion(keySet, "test", {
-        subject: "orchestrator-scheduler",
-        role: "system",
-        operation: "createTask",
-        nowMs: now,
-      });
-      expect(await instance.createTask({
+      expect(await createScheduledLedgerTask(instance, {
+        keySet,
+        activeKid: "test",
         task,
         idempotencyKey: "claim-authority-idem",
         inputHash: "e".repeat(64),
         now,
-        workerId: "orchestrator-scheduler",
-        workerAssertion: schedulerAssertion,
       })).toMatchObject({ created: true });
 
       const agentAssertion = await createAgentWorkerAssertion(keySet, "test", {
@@ -311,10 +305,8 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
         taskId: task.taskId,
         nowMs: now + 1,
       });
-      const result = await instance.claimTask({
-        taskId: task.taskId,
-        tenantId: task.tenantId,
-        projectId: task.projectId,
+      const result = await claimLedgerTask(instance, {
+        task,
         workerId: "worker-a",
         workerAssertion: agentAssertion,
         leaseMs: 10_000,
@@ -337,10 +329,8 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
         taskId: task.taskId,
         nowMs: now + 2,
       });
-      const claimed = await instance.claimTask({
-        taskId: task.taskId,
-        tenantId: task.tenantId,
-        projectId: task.projectId,
+      const claimed = await claimLedgerTask(instance, {
+        task,
         workerId: "worker-a",
         workerAssertion: orchestratorAssertion,
         leaseMs: 10_000,

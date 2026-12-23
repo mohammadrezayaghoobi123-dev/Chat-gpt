@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createAgentWorkerAssertion, createOrchestratorWorkerAssertion } from "../orchestrator-worker-identity.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -248,6 +248,25 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
         lease_generation: 1,
         lease_until: now + 10_000,
       });
+      const orchestratorAssertion = await createOrchestratorWorkerAssertion(keySet, "test", {
+        subject: "orchestrator-runtime",
+        operation: "renewLease",
+        tenantId: task.tenantId,
+        projectId: task.projectId,
+        taskId: task.taskId,
+        nowMs: now,
+      });
+      const renewed = await instance.renewLease({
+        taskId: task.taskId,
+        tenantId: task.tenantId,
+        projectId: task.projectId,
+        workerId: "worker-a",
+        workerAssertion: orchestratorAssertion,
+        leaseGeneration: 1,
+        leaseMs: 20_000,
+        now,
+      });
+      expect(renewed).toMatchObject({ renewed: true, leaseUntil: now + 20_000 });
     });
   });
 

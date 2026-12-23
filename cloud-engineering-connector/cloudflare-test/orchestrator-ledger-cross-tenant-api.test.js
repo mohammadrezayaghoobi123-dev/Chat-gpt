@@ -22,6 +22,23 @@ function seedTaskAndLease(instance, task, now, idempotencyKey) {
   return sql;
 }
 
+
+async function createAgentMutationFixture(instance, { taskId, keyCharacter, operation, state = "RUNNING", agentRound = 0 }) {
+  const now = Date.now();
+  const keySet = JSON.stringify({ test: keyCharacter.repeat(64) });
+  instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+  const task = createLedgerTaskRecord({
+    taskId, tenantId: "tenant-alpha", projectId: "project-red", executorId: "worker-a",
+    state, version: 1, createdAt: now - 100, updatedAt: now - 50, agentRound,
+  });
+  const sql = seedTaskAndLease(instance, task, now, taskId + "-idem");
+  const agentAssertion = await createAgentWorkerAssertion(keySet, "test", {
+    subject: "worker-a", operation, tenantId: task.tenantId, projectId: task.projectId,
+    taskId: task.taskId, nowMs: now,
+  });
+  return { now, task, sql, agentAssertion };
+}
+
 describe("OrchestratorLedger cross-tenant API isolation", () => {
   it("rejects an agent capability replayed against a different tenant/project before storage access", async () => {
     const ledger = ledgerFor("agent-capability-scope-replay");
@@ -255,39 +272,14 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
   it("denies an Agent assertion from enqueuing an Outbox event", async () => {
     const ledger = ledgerFor("agent-cannot-enqueue-outbox-event");
     await runInDurableObject(ledger, async instance => {
-      const now = Date.now();
-      const keySet = JSON.stringify({ test: "b".repeat(64) });
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
-      const task = createLedgerTaskRecord({
-        taskId: "outbox-authority-task",
-        tenantId: "tenant-alpha",
-        projectId: "project-red",
-        executorId: "worker-a",
-        state: "SCHEDULED",
-        version: 1,
-        createdAt: now - 100,
-        updatedAt: now - 50,
-      });
-      const sql = seedTaskAndLease(instance, task, now, "outbox-authority-task-idem");
-      const agentAssertion = await createAgentWorkerAssertion(keySet, "test", {
-        subject: "worker-a",
-        operation: "enqueueOutbox",
-        tenantId: task.tenantId,
-        projectId: task.projectId,
-        taskId: task.taskId,
-        nowMs: now,
+      const { now, task, sql, agentAssertion } = await createAgentMutationFixture(instance, {
+        taskId: "outbox-authority-task", keyCharacter: "b", operation: "enqueueOutbox", state: "SCHEDULED",
       });
       const result = await instance.enqueueOutbox({
-        eventId: "agent-created-outbox-event",
-        idempotencyKey: "agent-created-outbox-idem",
-        taskId: task.taskId,
-        tenantId: task.tenantId,
-        projectId: task.projectId,
-        eventType: "task.created",
-        payload: { taskId: task.taskId, version: 1 },
-        workerId: "worker-a",
-        workerAssertion: agentAssertion,
-        now,
+        eventId: "agent-created-outbox-event", idempotencyKey: "agent-created-outbox-idem",
+        taskId: task.taskId, tenantId: task.tenantId, projectId: task.projectId,
+        eventType: "task.created", payload: { taskId: task.taskId, version: 1 },
+        workerId: "worker-a", workerAssertion: agentAssertion, now,
       });
       expect(result).toEqual({ enqueued: false, reason: "ORCHESTRATOR_REQUIRED" });
       expect(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_outbox_events").one().count).toBe(0);
@@ -297,96 +289,36 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
   it("denies an Agent assertion from advancing the Task agent round", async () => {
     const ledger = ledgerFor("agent-cannot-advance-task-round");
     await runInDurableObject(ledger, async instance => {
-      const now = Date.now();
-      const keySet = JSON.stringify({ test: "a".repeat(64) });
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
-      const task = createLedgerTaskRecord({
-        taskId: "round-authority-task",
-        tenantId: "tenant-alpha",
-        projectId: "project-red",
-        executorId: "worker-a",
-        state: "RUNNING",
-        version: 1,
-        createdAt: now - 100,
-        updatedAt: now - 50,
-        agentRound: 0,
-      });
-      const sql = seedTaskAndLease(instance, task, now, "round-authority-idem");
-      const agentAssertion = await createAgentWorkerAssertion(keySet, "test", {
-        subject: "worker-a",
-        operation: "advanceAgentRound",
-        tenantId: task.tenantId,
-        projectId: task.projectId,
-        taskId: task.taskId,
-        nowMs: now,
+      const { now, task, sql, agentAssertion } = await createAgentMutationFixture(instance, {
+        taskId: "round-authority-task", keyCharacter: "a", operation: "advanceAgentRound",
       });
       const result = await instance.advanceAgentRound({
-        taskId: task.taskId,
-        tenantId: task.tenantId,
-        projectId: task.projectId,
-        expectedVersion: 1,
-        expectedRound: 0,
-        nextRound: 1,
-        workerId: "worker-a",
-        workerAssertion: agentAssertion,
-        leaseGeneration: 1,
-        now,
+        taskId: task.taskId, tenantId: task.tenantId, projectId: task.projectId,
+        expectedVersion: 1, expectedRound: 0, nextRound: 1, workerId: "worker-a",
+        workerAssertion: agentAssertion, leaseGeneration: 1, now,
       });
       expect(result).toEqual({ advanced: false, reason: "ORCHESTRATOR_REQUIRED" });
-      expect(sql.exec(
-        "SELECT state, version, task_json FROM orchestrator_tasks WHERE task_id = ?",
-        task.taskId,
-      ).one()).toMatchObject({ state: "RUNNING", version: 1 });
-      expect(JSON.parse(sql.exec(
-        "SELECT task_json FROM orchestrator_tasks WHERE task_id = ?",
-        task.taskId,
-      ).one().task_json).agentRound).toBe(0);
+      const stored = sql.exec("SELECT state, version, task_json FROM orchestrator_tasks WHERE task_id = ?", task.taskId).one();
+      expect(stored).toMatchObject({ state: "RUNNING", version: 1 });
+      expect(JSON.parse(stored.task_json).agentRound).toBe(0);
     });
   });
 
   it("denies an Agent assertion from releasing an execution Lease", async () => {
     const ledger = ledgerFor("agent-cannot-release-ledger-lease");
     await runInDurableObject(ledger, async instance => {
-      const now = Date.now();
-      const keySet = JSON.stringify({ test: "9".repeat(64) });
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
-      const task = createLedgerTaskRecord({
-        taskId: "release-authority-task",
-        tenantId: "tenant-alpha",
-        projectId: "project-red",
-        executorId: "worker-a",
-        state: "RUNNING",
-        version: 1,
-        createdAt: now - 100,
-        updatedAt: now - 50,
-      });
-      const sql = seedTaskAndLease(instance, task, now, "release-authority-idem");
-      const agentAssertion = await createAgentWorkerAssertion(keySet, "test", {
-        subject: "worker-a",
-        operation: "releaseLease",
-        tenantId: task.tenantId,
-        projectId: task.projectId,
-        taskId: task.taskId,
-        nowMs: now,
+      const { now, task, sql, agentAssertion } = await createAgentMutationFixture(instance, {
+        taskId: "release-authority-task", keyCharacter: "9", operation: "releaseLease",
       });
       const result = await instance.releaseLease({
-        taskId: task.taskId,
-        tenantId: task.tenantId,
-        projectId: task.projectId,
-        workerId: "worker-a",
-        workerAssertion: agentAssertion,
-        leaseGeneration: 1,
-        now,
+        taskId: task.taskId, tenantId: task.tenantId, projectId: task.projectId,
+        workerId: "worker-a", workerAssertion: agentAssertion, leaseGeneration: 1, now,
       });
       expect(result).toEqual({ released: false, reason: "ORCHESTRATOR_REQUIRED" });
       expect(sql.exec(
         "SELECT worker_id, lease_generation, lease_until FROM orchestrator_execution_leases WHERE task_id = ?",
         task.taskId,
-      ).one()).toEqual({
-        worker_id: "worker-a",
-        lease_generation: 1,
-        lease_until: now + 10_000,
-      });
+      ).one()).toEqual({ worker_id: "worker-a", lease_generation: 1, lease_until: now + 10_000 });
     });
   });
 

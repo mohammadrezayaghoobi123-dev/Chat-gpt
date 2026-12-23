@@ -14,7 +14,7 @@ const OUTBOX_RECEIPT_CLAIM_KEYS = [
 ].sort();
 const AGENT_OPERATIONS = Object.freeze(["transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "appendAuditEvent"]);
 const ORCHESTRATOR_SUBJECT = "orchestrator-runtime";
-const ORCHESTRATOR_OPERATIONS = Object.freeze(["claimGitHubDelivery", "createTask", "transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "claimOutbox", "appendAuditEvent"]);
+const ORCHESTRATOR_OPERATIONS = Object.freeze(["claimGitHubDelivery", "createTask", "transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "claimOutbox", "failOutbox", "completeOutbox", "appendAuditEvent"]);
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const KID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
@@ -179,7 +179,7 @@ async function createTaskScopedWorkerAssertion(keySet, activeKid, expected, iden
       (identity.role === "orchestrator" && !ID.test(expected.actorId))) throw reject();
   const taskId = expected.taskId ?? null;
   if (!(taskId === null || (typeof taskId === "string" && ID.test(taskId))) ||
-      (taskId === null && !["claimTask", "claimGitHubDelivery", "claimOutbox"].includes(expected.operation))) throw reject();
+      (taskId === null && !["claimTask", "claimGitHubDelivery", "claimOutbox", "failOutbox", "completeOutbox"].includes(expected.operation))) throw reject();
   return createScopedWorkerAssertion(keySet, activeKid, {
     subject: identity.subject,
     role: identity.role,

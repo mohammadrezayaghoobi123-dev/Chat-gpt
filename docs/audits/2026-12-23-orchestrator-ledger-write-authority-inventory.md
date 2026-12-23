@@ -92,7 +92,8 @@ At Main SHA `07c0a5c392a50fbd1b4adde93be033f406e76243`:
 - Inspected `src/index.ts`, `src/tools/index.ts`, `src/tools/save.ts`, `src/tools/search.ts`, `src/tools/observe.ts`, `src/tools/recent.ts`, `src/tools/stats.ts`, and `tests/brain-backend.integration.test.ts`.
 - The inspected tool/integration paths target the Brain Backend HTTP API, including `/api/brain/health`; no Orchestrator Ledger RPC or Task lifecycle mutation call was found in those inspected files.
 - Hub package scripts include `build`, `test:run`, `lint`, and `typecheck`.
-- This does not prove that no indirect Task caller exists elsewhere in the Hub repository or in external deployments. The full source tree and all workflow/consumer paths still require a complete caller search.
+- A read-only scan of all 15 TypeScript/JavaScript files under `src/` at the pinned Hub tree found no matches for Orchestrator Ledger, Task lifecycle mutation, Durable Object, or Worker assertion identifiers. The source paths scanned were `src/brain/client.ts`, `src/cli/dedup-admin.ts`, `src/index.ts`, `src/lib/dedup-store.ts`, `src/lib/errors.ts`, `src/lib/hash.ts`, `src/lib/time-budget.ts`, `src/middleware/auto-memory.ts`, `src/tools/index.ts`, `src/tools/observe.ts`, `src/tools/recent.ts`, `src/tools/save.ts`, `src/tools/search.ts`, `src/tools/stats.ts`, and `src/types/index.ts`.
+- This does not prove that no indirect Task caller exists in workflows, test harnesses, generated output, other branches, or external deployments. Those remain in the caller inventory scope.
 
 ### Master_Brain Backend
 
@@ -100,7 +101,8 @@ At Main SHA `489d086d38f46165084c7c6b5bf918be83f9fa0a`:
 
 - The inspected repository tree contains `CONTRACTS/api_contract.md`, `CONTRACTS/data_contract.md`, `infra/src`, migrations and Backend API tests.
 - The inspected tree does not show a separately named Orchestrator Ledger implementation or Durable Object.
-- This is consistent with the separation between Brain Store/Backend and Orchestrator Ledger, but does not prove absence of all Task-related API logic without a full source and workflow search.
+- A read-only scan of all three JavaScript files under `infra/src/` (`auth.js`, `index.js`, `shutdown.js`) found no Orchestrator Ledger or Task lifecycle mutation calls; `index.js` contains only the generic BrainEntry type label `task` in its allowed data types.
+- This is consistent with the separation between Brain Store/Backend and Orchestrator Ledger, but does not prove absence of all Task-related API logic without a full workflow, migration, test and external-caller search.
 - The Backend remains a distinct bounded context; it must not become a second Task-state authority.
 
 ## 6. Existing tests and gaps

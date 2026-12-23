@@ -112,7 +112,7 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
       });
       expect(replay).toMatchObject({
         created: false,
-        reason: "ORCHESTRATOR_REQUIRED",
+        reason: "AUTHENTICATED_WORKER_REQUIRED",
       });
 
       const sql = instance.ctx.storage.sql;

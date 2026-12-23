@@ -3,6 +3,7 @@ import json
 import subprocess
 import pathlib
 import sys
+import tempfile
 import tomllib
 import unittest
 from unittest import mock

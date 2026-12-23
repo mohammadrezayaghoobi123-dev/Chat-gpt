@@ -16,7 +16,9 @@ import run_gitleaks_line_necessity as runner
 from validate_gitleaks_allowlists import (
     EXPECTED_LINE_EXCEPTIONS,
     build_single_exception_necessity_config,
+    build_single_legacy_allowlist_necessity_config,
     verify_single_exception_necessity_report,
+    verify_legacy_allowlist_necessity_report,
 )
 
 
@@ -100,6 +102,64 @@ class SingleExceptionNecessityTests(unittest.TestCase):
             self.assertEqual(len(commands), len(EXPECTED_LINE_EXCEPTIONS))
             self.assertTrue((workspace / "causal-necessity-evidence.json").is_file())
             self.assertTrue(all("Secret" not in item for item in evidence))
+
+    def test_removing_one_legacy_allowlist_preserves_every_other_policy_entry(self):
+        descriptions = [
+            item["description"] for item in self.config["allowlists"]
+            if item["description"] not in EXPECTED_LINE_EXCEPTIONS
+            and not item["description"].startswith("Synthetic ephemeral HMAC test-key fixture")
+        ]
+        description = descriptions[0]
+        reduced = build_single_legacy_allowlist_necessity_config(self.config, description)
+        self.assertEqual(len(reduced["allowlists"]), 48)
+        self.assertEqual(
+            {item["description"] for item in self.config["allowlists"]}
+            - {item["description"] for item in reduced["allowlists"]},
+            {description},
+        )
+
+    def test_legacy_necessity_report_is_bound_to_commit_path_and_rule(self):
+        entry = next(
+            item for item in self.config["allowlists"]
+            if item["description"] not in EXPECTED_LINE_EXCEPTIONS
+            and not item["description"].startswith("Synthetic ephemeral HMAC test-key fixture")
+        )
+        commit = entry["commits"][0]
+        path_pattern = entry["paths"][0]
+        path = __import__("re").sub(r"\\(.)", r"\1", path_pattern[1:-1])
+        finding = {
+            "Commit": commit,
+            "File": path,
+            "RuleID": entry["targetRules"][0],
+            "StartLine": 1,
+            "StartColumn": 1,
+            "EndLine": 1,
+            "EndColumn": 2,
+        }
+        self.assertEqual(
+            verify_legacy_allowlist_necessity_report(
+                [finding], commit=commit, entry=entry
+            ),
+            [],
+        )
+        self.assertTrue(
+            verify_legacy_allowlist_necessity_report([], commit=commit, entry=entry)
+        )
+        self.assertTrue(
+            verify_legacy_allowlist_necessity_report(
+                [dict(finding, File="outside/scope.txt")], commit=commit, entry=entry
+            )
+        )
+        self.assertTrue(
+            verify_legacy_allowlist_necessity_report(
+                [dict(finding, RuleID="other-rule")], commit=commit, entry=entry
+            )
+        )
+        self.assertTrue(
+            verify_legacy_allowlist_necessity_report(
+                [finding, finding], commit=commit, entry=entry
+            )
+        )
 
     def test_causal_scan_requires_one_exact_finding_for_the_pinned_source(self):
         description, (commit, path, line_number) = next(iter(EXPECTED_LINE_EXCEPTIONS.items()))

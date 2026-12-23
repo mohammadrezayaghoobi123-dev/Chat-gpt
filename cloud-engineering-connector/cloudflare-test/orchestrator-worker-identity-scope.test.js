@@ -87,7 +87,7 @@ describe("Orchestrator Runtime delegated-actor assertions", () => {
 
   it("mints a v3 assertion bound to the exact delegated actor", async () => {
     const token = await createOrchestratorWorkerAssertion(orchestratorPrivateKeys, "test", base);
-    expect(token.startsWith("v3.")).toBe(true);
+    expect(token.startsWith("v4.")).toBe(true);
     await expect(verifyOrchestratorWorkerAssertion(orchestratorPublicKeys, token, {
       ...base,
       role: "orchestrator",

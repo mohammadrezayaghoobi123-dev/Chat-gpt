@@ -47,7 +47,7 @@ class CommitTreeCoverageAuditTests(unittest.TestCase):
         return self.git("rev-parse", "HEAD")
 
     def test_reconciles_nonempty_nonmerge_diffs_and_separate_merge_scan(self):
-        root = self.commit_file("root.txt", "root")
+        self.commit_file("root.txt", "root")
         self.git("branch", "side")
         self.commit_file("main.txt", "main")
         self.git("checkout", "side")
@@ -63,11 +63,21 @@ class CommitTreeCoverageAuditTests(unittest.TestCase):
             "merge_commits": 1,
             "nonmerge_commits": 4,
             "empty_nonmerge_commits": 1,
-            "nonempty_nonmerge_commits": 3,
+            "gitleaks_eligible_added_content_commits": 3,
             "gitleaks_commits_scanned": 3,
         })
 
-    def test_fails_when_gitleaks_count_does_not_match_nonempty_nonmerge_diffs(self):
+    def test_deletion_only_commit_is_not_counted_as_a_gitleaks_added_content_scan(self):
+        self.commit_file("root.txt", "root")
+        (self.repo / "root.txt").unlink()
+        self.git("add", "-A")
+        self.git("commit", "-m", "delete only")
+
+        result = audit(self.repo, 1)
+        self.assertEqual(result["nonmerge_commits"], 2)
+        self.assertEqual(result["gitleaks_eligible_added_content_commits"], 1)
+
+    def test_fails_when_gitleaks_count_does_not_match_added_content_commits(self):
         self.commit_file("root.txt", "root")
         with self.assertRaisesRegex(AuditError, "does not match"):
             audit(self.repo, 2)

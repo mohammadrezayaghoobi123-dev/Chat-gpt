@@ -121,7 +121,7 @@ The Chat-gpt repository tree contains focused Cloudflare tests for:
 - Reconciliation evidence and pruning.
 - Audit-chain scope and Ledger readiness.
 
-A cross-tenant API test uses valid Agent assertions while exercising Task transition, claim, lease, Outbox, audit and message methods. This proves scope enforcement coverage exists; it does not prove the newly approved rule that Agent/Executor direct mutation must be denied.
+Concrete counter-evidence: `cloudflare-test/orchestrator-ledger-cross-tenant-api.test.js`, blob `a07b441c7cec77fa0360ed7a216136a03070df86`, imports `createAgentWorkerAssertion` (line 4) and directly invokes `transitionTask`, `claimTask`, `renewLease`, `releaseLease`, `enqueueOutbox`, `appendAuditEvent`, and `recordMessage` with Agent assertions (lines 103–145). The test verifies cross-tenant denial, but its same-tenant baseline uses an Agent principal for direct Ledger mutations. This is direct evidence of the currently permitted authority shape and of the missing new-policy denial assertion.
 
 **Critical missing proof:** No inspected test establishes that a valid Agent assertion is rejected at the Ledger boundary for every mutation operation. Tests must assert both denial response and unchanged durable state.
 

@@ -328,7 +328,7 @@ for (const scenarioId of [...DEFERRED].sort()) {
 
 test("independent checkpoint verifier rejects tampered digest and wrong sequence", async () => {
   const scenario = FIXTURE.scenarios.find(item => item.id === "first-advance");
-  const harness = makeHarness(scenario);
+  const harness = await makeHarness(scenario);
   const valid = { sequence: 1, digest: checkpointDigest(harness.candidate, 1) };
   assert.equal(verifyCheckpointIndependently(valid, harness.candidate), true);
   assert.equal(verifyCheckpointIndependently({ sequence: 2, digest: valid.digest }, harness.candidate), false);
@@ -337,7 +337,7 @@ test("independent checkpoint verifier rejects tampered digest and wrong sequence
 
 test("stale predecessor sequence is consumed even when checkpoint digest matches", async () => {
   const scenario = FIXTURE.scenarios.find(item => item.id === "concurrent-advance-rebase-stale-predecessor");
-  const harness = makeHarness(scenario);
+  const harness = await makeHarness(scenario);
   const first = await harness.witness.compareAndAdvance(harness.candidate);
   assert.equal(first.outcome, "ADVANCED");
   const staleInput = scenario.operations.filter(op => op.store === "witness")[1].candidate;
@@ -363,7 +363,7 @@ test("stale predecessor sequence is consumed even when checkpoint digest matches
 
 test("concurrent advance, stale predecessor rejection, and exact rebase vector", async () => {
   const scenario = FIXTURE.scenarios.find(item => item.id === "concurrent-advance-rebase-stale-predecessor");
-  const harness = makeHarness(scenario);
+  const harness = await makeHarness(scenario);
   const primaryOps = scenario.operations.filter(op => op.store === "primary");
   const witnessOps = scenario.operations.filter(op => op.store === "witness");
   const records = new Map();
@@ -452,7 +452,7 @@ test("concurrent advance, stale predecessor rejection, and exact rebase vector",
     /PREDECESSOR_STALE/,
   );
   assert.equal(records.get(candidateK11Old.requestId).state, "PRIMARY_COMMITTED_WITNESS_PENDING");
-  assert.equal(records.get("req-K11-old").checkpoint, null);
+  assert.equal(records.get(candidateK11Old.requestId).checkpoint, null);
 
   const rebasedInput = witnessOps[2].candidate;
   assert.equal(rebasedInput.predecessorWitnessSequence, 10);
@@ -487,5 +487,5 @@ test("concurrent advance, stale predecessor rejection, and exact rebase vector",
     checkpointDigest(candidateK11Rebased, scenario.expected.expectedWitnessState.sequence),
   );
   assert.equal(scenario.expected.oldRequestIdAuthorization, false);
-  assert.equal(records.get("req-K11-old").state, "PRIMARY_COMMITTED_WITNESS_PENDING");
+  assert.equal(records.get(candidateK11Old.requestId).state, "PRIMARY_COMMITTED_WITNESS_PENDING");
 });

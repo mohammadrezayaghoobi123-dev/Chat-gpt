@@ -317,6 +317,50 @@ describe("private Orchestrator Runtime Worker", () => {
     }));
     expect(missingGrant.status).toBe(403);
     expect(calls).toBe(0);
+
+    const keyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+    const privateJwk = await crypto.subtle.exportKey("jwk", keyPair.privateKey);
+    const publicJwk = await crypto.subtle.exportKey("jwk", keyPair.publicKey);
+    const privateKeySet = JSON.stringify({ test: privateJwk });
+    const publicKeySet = JSON.stringify({ test: publicJwk });
+    const now = Date.now();
+    const idempotencyKey = "task-admission-denied-idem";
+    const inputHash = "e".repeat(64);
+    const taskDigest = await taskAdmissionDigest(task);
+    const grant = await createTaskAdmissionGrant(privateKeySet, "test", {
+      principalId: "principal-42",
+      tenantId: task.tenantId,
+      projectId: task.projectId,
+      taskId: task.taskId,
+      taskDigest,
+      idempotencyKeyDigest: await admissionTextDigest(idempotencyKey),
+      inputHash,
+      membershipId: "membership-42",
+      membershipVersion: 1,
+      policyScopeEpoch: 0,
+      policyRuleVersion: 1,
+      policyRuleResourceDigest: taskDigest,
+      policyDecisionId: "policy-decision-42",
+      admissionId: "admission-42",
+      jti: "admission-jti-000002",
+      issuedAt: Math.floor(now / 1000) - 1,
+      expiresAt: Math.floor(now / 1000) + 60,
+      nowMs: now,
+    });
+    const changedTask = { ...task, taskId: "task-admission-other" };
+    const env = makeEnv(ledger, { TASK_ADMISSION_PUBLIC_KEYS: publicKeySet });
+    const mismatchedGrant = await runtime.fetch(await signedRequest({
+      operation: "createTask",
+      input: {
+        task: changedTask,
+        idempotencyKey,
+        inputHash,
+        principalId: "principal-42",
+        admissionGrant: grant,
+      },
+    }, env, "scheduler", "orchestrator-scheduler"), env);
+    expect(mismatchedGrant.status).toBe(403);
+    expect(calls).toBe(0);
   });
 
   it("uses a fixed system principal and reserved scope for Outbox Publisher operations", async () => {

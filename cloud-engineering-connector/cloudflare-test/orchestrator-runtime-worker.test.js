@@ -116,6 +116,44 @@ describe("private Orchestrator Runtime Worker", () => {
     expect(calls).toBe(0);
   });
 
+  it("fails closed for every Agent-scoped Ledger mutation until independent Agent identity exists", async () => {
+    const operations = [
+      "claimTask",
+      "transitionTask",
+      "recordMessage",
+      "advanceAgentRound",
+      "renewLease",
+      "releaseLease",
+      "enqueueOutbox",
+      "appendAuditEvent",
+    ];
+    let calls = 0;
+    const ledger = Object.fromEntries(operations.map(operation => [
+      operation,
+      async () => {
+        calls += 1;
+        return { accepted: true };
+      },
+    ]));
+    const env = makeEnv(ledger);
+
+    for (const operation of operations) {
+      const body = {
+        operation,
+        input: { workerId: "agent-identity-unproven" },
+      };
+      const response = await runtime.fetch(
+        await signedRequest(body, env, "agent", "agent-identity-unproven"),
+        env,
+      );
+      expect(response.status, operation).toBe(503);
+      expect(await response.json(), operation).toEqual({
+        error: "agent_identity_provider_unavailable",
+      });
+    }
+    expect(calls).toBe(0);
+  });
+
   it("rejects cross-role signing keys and spoofed fixed system principals", async () => {
     let calls = 0;
     const ledger = {

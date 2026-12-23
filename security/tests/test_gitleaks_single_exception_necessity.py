@@ -113,7 +113,7 @@ class SingleExceptionNecessityTests(unittest.TestCase):
         ]
         description = descriptions[0]
         reduced = build_single_legacy_allowlist_necessity_config(self.config, description)
-        self.assertEqual(len(reduced["allowlists"]), 48)
+        self.assertEqual(len(reduced["allowlists"]), 47)
         self.assertEqual(
             {item["description"] for item in self.config["allowlists"]}
             - {item["description"] for item in reduced["allowlists"]},

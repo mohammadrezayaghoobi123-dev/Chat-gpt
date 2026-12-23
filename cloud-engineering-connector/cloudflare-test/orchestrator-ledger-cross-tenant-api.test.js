@@ -153,7 +153,7 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
 
       const fallbackClaim = await instance.claimTask({
         workerId: "worker-a",
-        workerAssertion: await createAgentWorkerAssertion(
+        workerAssertion: await createLedgerWorkerAssertion(
           JSON.stringify({ test: keyHex }), "test", {
             subject: "worker-a",
             operation: "claimTask",

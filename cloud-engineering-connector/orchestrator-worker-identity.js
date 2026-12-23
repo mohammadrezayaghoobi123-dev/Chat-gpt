@@ -131,7 +131,7 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
   try {
     if (typeof token !== "string" || token.length > 4096 ||
         !expected || !ID.test(expected.subject) || !ID.test(expected.operation) ||
-        !["agent", "orchestrator", "publisher", "system", "consumer"].includes(expected.role) ||
+        !["agent", "publisher", "system", "consumer"].includes(expected.role) ||
         !Number.isSafeInteger(expected.nowMs)) throw reject();
     if ((expected.role === "agent" || expected.role === "orchestrator") &&
         (!ID.test(expected.tenantId) || !ID.test(expected.projectId) ||
@@ -224,14 +224,102 @@ export async function createAgentWorkerAssertion(keySet, activeKid, expected) {
  * Mint a task-scoped assertion for the private Orchestrator Runtime only.
  * The signer is deliberately restricted to the explicitly enabled operation set.
  */
-export async function createOrchestratorWorkerAssertion(keySet, activeKid, expected) {
+function loadEd25519KeySet(keySet, kid, usage) {
+  if (typeof keySet !== "string" || new TextEncoder().encode(keySet).byteLength > 4096 ||
+      !KID.test(kid) || !["sign", "verify"].includes(usage)) throw reject();
+  let parsed;
+  try { parsed = JSON.parse(keySet); } catch { throw reject(); }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
+      Object.keys(parsed).length < 1 || Object.keys(parsed).length > 2 ||
+      Object.keys(parsed).some(key => !KID.test(key))) throw reject();
+  const jwk = parsed[kid];
+  const allowedFields = new Set(["kty", "crv", "x", "d", "key_ops", "ext", "alg", "use"]);
+  if (!jwk || typeof jwk !== "object" || Array.isArray(jwk) ||
+      Object.keys(jwk).some(key => !allowedFields.has(key)) ||
+      jwk.kty !== "OKP" || jwk.crv !== "Ed25519" ||
+      typeof jwk.x !== "string" || !BASE64URL.test(jwk.x) || jwk.x.length !== 43 ||
+      (usage === "sign" && (typeof jwk.d !== "string" || !BASE64URL.test(jwk.d) || jwk.d.length !== 43)) ||
+      (usage === "verify" && Object.prototype.hasOwnProperty.call(jwk, "d")) ||
+      (jwk.key_ops !== undefined && (!Array.isArray(jwk.key_ops) || jwk.key_ops.length !== 1 || jwk.key_ops[0] !== usage)) ||
+      (jwk.alg !== undefined && jwk.alg !== "EdDSA") ||
+      (jwk.use !== undefined && jwk.use !== "sig") ||
+      (jwk.ext !== undefined && jwk.ext !== true)) throw reject();
+  return jwk;
+}
+
+export async function createOrchestratorWorkerAssertion(privateKeySet, activeKid, expected) {
   try {
     if (!expected || expected.subject !== ORCHESTRATOR_SUBJECT ||
         !ID.test(expected.actorId) || !ORCHESTRATOR_OPERATIONS.includes(expected.operation) ||
+        !Number.isSafeInteger(expected.nowMs) || expected.nowMs < 1 ||
+        !ID.test(expected.tenantId) || !ID.test(expected.projectId) ||
+        !(expected.taskId === null || (typeof expected.taskId === "string" && ID.test(expected.taskId))) ||
+        (expected.taskId === null && !["claimTask", "claimGitHubDelivery", "claimOutbox", "failOutbox", "completeOutbox", "recordOutboxDeadLetter"].includes(expected.operation)) ||
         (expected.jti !== undefined && (!ID.test(expected.jti) || expected.jti.length < 22))) throw reject();
-    return await createTaskScopedWorkerAssertion(keySet, activeKid, expected, {
+    const eventScope = expected.operation === "recordOutboxReceipt" ? outboxReceiptScope(expected) : {};
+    const claims = createWorkerAssertionClaims({
       subject: ORCHESTRATOR_SUBJECT,
       role: "orchestrator",
+      operation: expected.operation,
+      nowMs: expected.nowMs,
+      version: 3,
+      scope: {
+        tenantId: expected.tenantId,
+        projectId: expected.projectId,
+        taskId: expected.taskId,
+        actorId: expected.actorId,
+        ...eventScope,
+      },
+      jti: expected.jti,
+    });
+    const jwk = loadEd25519KeySet(privateKeySet, activeKid, "sign");
+    const privateKey = await crypto.subtle.importKey("jwk", jwk, { name: "Ed25519" }, false, ["sign"]);
+    const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
+    const signingInput = "v4." + activeKid + "." + payload;
+    const signature = new Uint8Array(await crypto.subtle.sign(
+      { name: "Ed25519" }, privateKey, new TextEncoder().encode(signingInput),
+    ));
+    return signingInput + "." + encodeBase64Url(signature);
+  } catch {
+    throw reject();
+  }
+}
+
+export async function verifyOrchestratorWorkerAssertion(publicKeySet, token, expected) {
+  try {
+    if (!expected || expected.subject !== ORCHESTRATOR_SUBJECT ||
+        expected.role !== "orchestrator" || !ORCHESTRATOR_OPERATIONS.includes(expected.operation) ||
+        !Number.isSafeInteger(expected.nowMs) || expected.nowMs < 1 ||
+        !ID.test(expected.actorId) || !ID.test(expected.tenantId) || !ID.test(expected.projectId) ||
+        !(expected.taskId === null || (typeof expected.taskId === "string" && ID.test(expected.taskId))) ||
+        typeof token !== "string" || new TextEncoder().encode(token).byteLength > 4096) throw reject();
+    const parts = token.split(".");
+    if (parts.length !== 4 || parts[0] !== "v4" || !KID.test(parts[1])) throw reject();
+    const jwk = loadEd25519KeySet(publicKeySet, parts[1], "verify");
+    const publicKey = await crypto.subtle.importKey("jwk", jwk, { name: "Ed25519" }, false, ["verify"]);
+    const payloadBytes = decodeBase64Url(parts[2]);
+    if (payloadBytes.byteLength > 2048) throw reject();
+    const payloadText = new TextDecoder("utf-8", { fatal: true }).decode(payloadBytes);
+    const claims = JSON.parse(payloadText);
+    if (canonicalJson(claims) !== payloadText) throw reject();
+    validClaims(claims, expected);
+    const signature = decodeBase64Url(parts[3]);
+    if (signature.byteLength !== 64 || !(await crypto.subtle.verify(
+      { name: "Ed25519" }, publicKey, signature, new TextEncoder().encode(parts.slice(0, 3).join(".")),
+    ))) throw reject();
+    return Object.freeze({
+      jti: claims.jti,
+      subject: claims.sub,
+      role: claims.role,
+      operation: claims.op,
+      kid: parts[1],
+      issuedAt: claims.iat,
+      expiresAt: claims.exp,
+      tenantId: claims.tenantId,
+      projectId: claims.projectId,
+      taskId: claims.taskId,
+      actorId: claims.actorId,
+      ...(claims.op === "recordOutboxReceipt" ? outboxReceiptScope(claims) : {}),
     });
   } catch {
     throw reject();

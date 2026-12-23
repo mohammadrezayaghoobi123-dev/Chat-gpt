@@ -105,10 +105,10 @@ fi
 
 necessity_workspace="$workspace/necessity"
 mkdir -m 700 "$necessity_workspace"
-"$PYTHON_BIN" "$NECESSITY_RUNNER_SCRIPT" \\
-  --gitleaks-bin "$GITLEAKS_BIN" \\
-  --config .gitleaks.toml \\
-  --repo-root . \\
+"$PYTHON_BIN" "$NECESSITY_RUNNER_SCRIPT" \
+  --gitleaks-bin "$GITLEAKS_BIN" \
+  --config .gitleaks.toml \
+  --repo-root . \
   --workspace "$necessity_workspace"
 
 echo "full-history baseline: PASS"

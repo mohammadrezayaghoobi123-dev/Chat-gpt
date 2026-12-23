@@ -11,7 +11,47 @@ const SCOPE_TEXT = value =>
   typeof value === "string" && value.length > 0 &&
   value.length <= 256 && value.trim() === value;
 
-function validateCandidate(candidate) {
+export function canonicalTransactionJson(value) {
+  if (value === null) return "null";
+  if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "number") {
+    if (!Number.isSafeInteger(value)) {
+      throw new TypeError("transaction numbers must be safe integers.");
+    }
+    return String(value);
+  }
+  if (Array.isArray(value)) {
+    return "[" + value.map(canonicalTransactionJson).join(",") + "]";
+  }
+  if (value && typeof value === "object" &&
+      (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)) {
+    // JCS orders property names by UTF-16 code units; JS relational comparison is deterministic here.
+    return "{" + Object.keys(value).sort((left, right) => left < right ? -1 : left > right ? 1 : 0).map(key =>
+      JSON.stringify(key) + ":" + canonicalTransactionJson(value[key])
+    ).join(",") + "}";
+  }
+  throw new TypeError("transaction contains an unsupported canonical JSON value.");
+}
+
+export async function deriveRequestId(candidate) {
+  const tuple = {
+    protocol: candidate.protocol,
+    registryId: candidate.registryId,
+    trustDomain: candidate.trustDomain,
+    revision: candidate.revision,
+    payloadDigest: candidate.payloadDigest,
+    predecessorCheckpointDigest: candidate.predecessorCheckpointDigest,
+    predecessorWitnessSequence: candidate.predecessorWitnessSequence,
+    rootKeyId: candidate.rootKeyId,
+    policyId: candidate.policyId,
+  };
+  const bytes = new TextEncoder().encode(canonicalTransactionJson(tuple));
+  const digest = new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", bytes));
+  const hex = Array.from(digest, value => value.toString(16).padStart(2, "0")).join("");
+  return "mbreg1-" + hex;
+}
+
+async function validateCandidate(candidate) {
   if (!candidate || candidate.protocol !== "MBREG1") {
     throw new TypeError("candidate protocol must be MBREG1.");
   }
@@ -36,6 +76,9 @@ function validateCandidate(candidate) {
   if (!Number.isSafeInteger(candidate.predecessorWitnessSequence) ||
       candidate.predecessorWitnessSequence < 0) {
     throw new TypeError("predecessorWitnessSequence must be a non-negative safe integer.");
+  }
+  if (candidate.requestId !== await deriveRequestId(candidate)) {
+    throw new TypeError("candidate requestId must be derived from the canonical transaction tuple.");
   }
   return Object.freeze({
     protocol: candidate.protocol,
@@ -93,7 +136,7 @@ export async function commitMonotonicRevisionWithWitness({
   verifyCheckpoint,
   trustedScope,
 }) {
-  const candidate = validateCandidate(input);
+  const candidate = await validateCandidate(input);
   if (!trustedScope || !SCOPE_TEXT(trustedScope.registryId) ||
       !SCOPE_TEXT(trustedScope.trustDomain) ||
       candidate.registryId !== trustedScope.registryId ||

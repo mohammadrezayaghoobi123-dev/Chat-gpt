@@ -997,6 +997,21 @@ export class OrchestratorLedger extends DurableObject {
     return taskFromRow(row);
   }
 
+  // Private Runtime helper: resolve only the Task's tenant/project scope so
+  // Owner-command capabilities cannot be minted against caller-selected scope.
+  getTaskScope({ taskId } = {}) {
+    try {
+      identifier(taskId, "taskId");
+    } catch {
+      return null;
+    }
+    const row = this.ctx.storage.sql.exec(
+      "SELECT tenant_id, project_id FROM orchestrator_tasks WHERE task_id = ?",
+      taskId,
+    ).toArray()[0];
+    return row ? { tenantId: row.tenant_id, projectId: row.project_id } : null;
+  }
+
   async transitionTask(input) {
     if (!input || typeof input !== "object") throw fail("transition input must be an object.");
     let {

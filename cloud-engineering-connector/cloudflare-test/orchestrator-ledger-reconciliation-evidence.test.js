@@ -3,6 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import {
   createAgentWorkerAssertion,
+  createOrchestratorWorkerAssertion,
   createScheduledWorkerAssertion,
 } from "../orchestrator-worker-identity.js";
 import { canonicalJson } from "../orchestrator-protocol.js";
@@ -83,13 +84,14 @@ async function makeEvidence({
 }
 
 async function workerAssertion(operation, nowMs, taskId) {
+  const scope = { tenantId: TENANT_ID, projectId: PROJECT_ID, taskId, nowMs };
+  if (operation === "renewLease") {
+    return createOrchestratorWorkerAssertion(WORKER_KEYS, "worker", {
+      subject: "orchestrator-runtime", operation, ...scope,
+    });
+  }
   return createAgentWorkerAssertion(WORKER_KEYS, "worker", {
-    subject: WORKER_ID,
-    operation,
-    tenantId: TENANT_ID,
-    projectId: PROJECT_ID,
-    taskId,
-    nowMs,
+    subject: WORKER_ID, operation, ...scope,
   });
 }
 

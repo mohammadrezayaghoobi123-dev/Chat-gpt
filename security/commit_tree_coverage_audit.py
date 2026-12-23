@@ -14,8 +14,6 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import re
-from typing import Any
 
 
 _OID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
@@ -92,28 +90,23 @@ def _count_gitleaks_visible_commits(repo: Path, oid_length: int) -> tuple[int, i
     commits require archive classification and therefore fail closed here.
     """
     raw = _git_bytes(repo, ["log", "-p", "-U0", "--all", "--format=%H%x00"])
-    tokens = raw.split(b"\x00")
-    if len(tokens) < 2:
+    markers = list(re.finditer(rb"(?m)^([0-9a-f]{40}|[0-9a-f]{64})\x00", raw))
+    if not markers:
         raise AuditError("Git patch inventory is empty or malformed")
 
     eligible = 0
     binary_only: list[str] = []
     seen: set[str] = set()
-    index = 0
-    while index + 1 < len(tokens):
-        sha_bytes = tokens[index].strip()
-        patch = tokens[index + 1]
-        index += 2
-        if not sha_bytes and not patch.strip():
-            continue
-        if not re.fullmatch(rb"(?:[0-9a-f]{40}|[0-9a-f]{64})", sha_bytes):
-            raise AuditError("Git patch inventory contains a malformed commit ID")
+    for marker_index, marker in enumerate(markers):
+        sha_bytes = marker.group(1)
         if len(sha_bytes) != oid_length:
             raise AuditError("Git patch inventory commit ID length does not match object format")
         sha = sha_bytes.decode("ascii")
         if sha in seen:
             raise AuditError("duplicate commit in Gitleaks patch inventory")
         seen.add(sha)
+        patch_end = markers[marker_index + 1].start() if marker_index + 1 < len(markers) else len(raw)
+        patch = raw[marker.end():patch_end]
 
         sections = re.split(rb"(?m)(?=^diff --git )", patch)
         has_text_fragment = False

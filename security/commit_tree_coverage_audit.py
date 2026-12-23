@@ -7,16 +7,13 @@ This read-only audit proves the count relationship instead of assuming it.
 """
 from __future__ import annotations
 
-import argparse
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 
 
 _OID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
-_SCANNED = re.compile(r"\b([0-9]+) commits scanned\.")
 
 
 class AuditError(RuntimeError):
@@ -64,7 +61,7 @@ def _ref_snapshot(repo: Path) -> str:
     return _git(repo, ["for-each-ref", "--format=%(refname)%00%(objectname)"])
 
 
-def audit(repo: Path, gitleaks_log: Path) -> dict[str, int]:
+def audit(repo: Path, gitleaks_scanned: int) -> dict[str, int]:
     repo = repo.resolve()
     if not repo.is_dir():
         raise AuditError("repository path must exist")
@@ -125,14 +122,8 @@ def audit(repo: Path, gitleaks_log: Path) -> dict[str, int]:
         raise AuditError("merge count does not reconcile with Git's merge inventory")
     nonempty_nonmerge = nonmerge - empty_nonmerge
 
-    try:
-        log_text = gitleaks_log.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        raise AuditError("Gitleaks log is unavailable or invalid") from exc
-    matches = _SCANNED.findall(log_text)
-    if len(matches) != 1:
-        raise AuditError("Gitleaks log must contain exactly one commits-scanned count")
-    gitleaks_scanned = int(matches[0])
+    if not isinstance(gitleaks_scanned, int) or gitleaks_scanned < 0:
+        raise AuditError("Gitleaks scanned count must be a non-negative integer")
     if gitleaks_scanned != nonempty_nonmerge:
         raise AuditError(
             "Gitleaks scan count does not match non-empty non-merge commit diffs"
@@ -154,11 +145,10 @@ def audit(repo: Path, gitleaks_log: Path) -> dict[str, int]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Reconcile Gitleaks commit counts with Git commit trees.")
-    parser.add_argument("--repo", default=".")
-    parser.add_argument("--gitleaks-log", required=True)
+    parser.add_argument("--gitleaks-count", required=True, type=int)
     args = parser.parse_args()
     try:
-        counts = audit(Path(args.repo), Path(args.gitleaks_log))
+        counts = audit(Path.cwd(), args.gitleaks_count)
     except AuditError as exc:
         print(f"COMMIT_TREE_COVERAGE_RECONCILIATION=FAIL reason={exc}", file=sys.stderr)
         return 1

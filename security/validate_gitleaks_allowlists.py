@@ -389,6 +389,57 @@ def build_necessity_config(config: dict) -> dict:
     return reduced
 
 
+
+def build_single_exception_necessity_config(config: dict, description: str) -> dict:
+    """Remove exactly one reviewed line exception while preserving every other policy."""
+    if description not in EXPECTED_LINE_EXCEPTIONS:
+        raise ValueError("necessity exception is not in the reviewed pinned inventory")
+    if not isinstance(config, dict):
+        raise ValueError("necessity config must be a TOML table")
+    allowlists = config.get("allowlists")
+    if not isinstance(allowlists, list) or any(not isinstance(item, dict) for item in allowlists):
+        raise ValueError("necessity config allowlists must be an array of tables")
+    descriptions = [item.get("description") for item in allowlists]
+    if len(descriptions) != len(set(descriptions)):
+        raise ValueError("necessity config contains duplicate allowlist descriptions")
+    if len(allowlists) != EXPECTED_ALLOWLIST_COUNT:
+        raise ValueError("necessity config inventory count changed")
+    observed = {item for item in descriptions if item in EXPECTED_LINE_EXCEPTIONS}
+    if observed != set(EXPECTED_LINE_EXCEPTIONS):
+        raise ValueError("necessity config must contain every reviewed line exception")
+    if descriptions.count(description) != 1:
+        raise ValueError("necessity exception must occur exactly once")
+    reduced = copy.deepcopy(config)
+    reduced["allowlists"] = [
+        item for item in reduced["allowlists"]
+        if item.get("description") != description
+    ]
+    if len(reduced["allowlists"]) != EXPECTED_ALLOWLIST_COUNT - 1:
+        raise ValueError("single-exception config must remove exactly one policy entry")
+    return reduced
+
+
+def verify_single_exception_necessity_report(
+    report: object, *, commit: str, path: str, line_number: int
+) -> list[str]:
+    """Require one causal finding at the independently pinned commit/path/line."""
+    if not isinstance(report, list):
+        return ["causal necessity report must be a JSON array"]
+    if len(report) != 1:
+        return [f"causal necessity scan must expose exactly one finding; observed {len(report)}"]
+    identity = canonical_finding_identity(report[0])
+    if identity is None:
+        return ["causal necessity finding has malformed full coordinates"]
+    observed_commit, observed_path, rule, observed_line, _start_col, _end_line, _end_col = identity
+    if (
+        observed_commit != commit
+        or observed_path != path
+        or rule != "generic-api-key"
+        or observed_line != line_number
+    ):
+        return ["causal necessity finding does not match the pinned commit/path/rule/line"]
+    return []
+
 def verify_baseline_report(report: object) -> list[str]:
     """Require a valid, empty Gitleaks JSON array before downstream diagnostics."""
     if not isinstance(report, list):

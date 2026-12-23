@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
-import { renewLedgerLease, createLedgerWorkerAssertion, createScheduledTaskRecord } from "./orchestrator-ledger-test-helpers.js";
+import { createLedgerWorkerAssertion, createScheduledTaskRecord } from "./orchestrator-ledger-test-helpers.js";
 
 const NOW = Date.now();
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
@@ -138,7 +138,16 @@ describe("OrchestratorLedger Durable Object eviction and recovery invariants", (
       const renewNow = runningNow + 1;
       consumedRenewalAssertion = await assertionFor("renewLease", taskId, renewNow);
 
-      expect(await renewLedgerLease(instance, taskId, TENANT_ID, PROJECT_ID, WORKER_ID, consumedRenewalAssertion, 1, 30_000, renewNow))).toMatchObject({ renewed: true, leaseGeneration: 1 });
+      expect(await instance.renewLease({
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        workerId: WORKER_ID,
+        workerAssertion: consumedRenewalAssertion,
+        leaseGeneration: 1,
+        leaseMs: 30_000,
+        now: renewNow,
+      })).toMatchObject({ renewed: true, leaseGeneration: 1 });
 
       expectedLeaseUntil = renewNow + 30_000;
       expect(leaseRow(instance, taskId)).toMatchObject({
@@ -168,7 +177,16 @@ describe("OrchestratorLedger Durable Object eviction and recovery invariants", (
       });
       expect(candidateRows(instance, taskId)).toEqual([]);
 
-      const replay = await renewLedgerLease(instance, taskId, TENANT_ID, PROJECT_ID, WORKER_ID, consumedRenewalAssertion, 1, 30_000, expectedLeaseUntil - 29_998));
+      const replay = await instance.renewLease({
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        workerId: WORKER_ID,
+        workerAssertion: consumedRenewalAssertion,
+        leaseGeneration: 1,
+        leaseMs: 30_000,
+        now: expectedLeaseUntil - 29_998,
+      });
       expect(replay).toMatchObject({
         renewed: false,
         reason: "AUTHENTICATED_WORKER_REQUIRED",
@@ -181,7 +199,16 @@ describe("OrchestratorLedger Durable Object eviction and recovery invariants", (
 
       const freshNow = expectedLeaseUntil - 29_997;
       const freshAssertion = await assertionFor("renewLease", taskId, freshNow);
-      expect(await renewLedgerLease(instance, taskId, TENANT_ID, PROJECT_ID, WORKER_ID, freshAssertion, 1, 30_000, freshNow))).toMatchObject({ renewed: true, leaseGeneration: 1 });
+      expect(await instance.renewLease({
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        workerId: WORKER_ID,
+        workerAssertion: freshAssertion,
+        leaseGeneration: 1,
+        leaseMs: 30_000,
+        now: freshNow,
+      })).toMatchObject({ renewed: true, leaseGeneration: 1 });
     });
   });
 

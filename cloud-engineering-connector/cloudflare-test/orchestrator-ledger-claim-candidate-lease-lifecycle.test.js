@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
-import { renewLedgerLease, createLedgerWorkerAssertion, createScheduledTaskRecord } from "./orchestrator-ledger-test-helpers.js";
+import { createLedgerWorkerAssertion, createScheduledTaskRecord } from "./orchestrator-ledger-test-helpers.js";
 
 const NOW = Date.now();
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
@@ -109,7 +109,16 @@ describe("OrchestratorLedger Claim Candidate and execution Lease lifecycle", () 
 
       const renewNow = claimNow + 10;
       const renewAssertion = await agentAssertion("renewLease", taskId, renewNow);
-      const renewed = await renewLedgerLease(instance, taskId, TENANT_ID, PROJECT_ID, WORKER_ID, renewAssertion, 1, 60_000, renewNow));
+      const renewed = await instance.renewLease({
+        taskId,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+        workerId: WORKER_ID,
+        workerAssertion: renewAssertion,
+        leaseGeneration: 1,
+        leaseMs: 60_000,
+        now: renewNow,
+      });
       expect(renewed).toMatchObject({ renewed: true, leaseGeneration: 1, leaseUntil: renewNow + 60_000 });
       expect(candidateRows(instance, taskId)).toEqual([]);
 

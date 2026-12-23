@@ -74,11 +74,3 @@ export function createTaskLedgerAssertion(keySet, activeKid, task, operation, no
     nowMs,
   });
 }
-
-export function renewLedgerLease(
-  instance, taskId, tenantId, projectId, workerId, workerAssertion, leaseGeneration, leaseMs, now,
-) {
-  return instance.renewLease({
-    taskId, tenantId, projectId, workerId, workerAssertion, leaseGeneration, leaseMs, now,
-  });
-}

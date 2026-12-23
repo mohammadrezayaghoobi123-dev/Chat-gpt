@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
-import { renewLedgerLease, createLedgerWorkerAssertion, createScheduledTaskRecord } from "./orchestrator-ledger-test-helpers.js";
+import { createLedgerWorkerAssertion, createScheduledTaskRecord } from "./orchestrator-ledger-test-helpers.js";
 
 const NOW = Date.now();
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
@@ -121,7 +121,16 @@ describe("OrchestratorLedger Lease concurrency and recovery invariants", () => {
       ]);
 
       const [renewed, terminal] = await Promise.all([
-        renewLedgerLease(instance, taskId, TENANT_ID, PROJECT_ID, WORKER_ID, renewAssertion, 1, 60_000, renewNow)),
+        instance.renewLease({
+          taskId,
+          tenantId: TENANT_ID,
+          projectId: PROJECT_ID,
+          workerId: WORKER_ID,
+          workerAssertion: renewAssertion,
+          leaseGeneration: 1,
+          leaseMs: 60_000,
+          now: renewNow,
+        }),
         transition(instance, taskId, "RUNNING", 2, "FAILED", terminalNow, 1, terminalAssertion),
       ]);
 

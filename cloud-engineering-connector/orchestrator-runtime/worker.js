@@ -340,8 +340,8 @@ async function dispatch(request, env) {
   } catch {
     return json({ error: "caller_not_authorized" }, 403);
   }
-  const keySet = env.LEDGER_WORKER_ASSERTION_KEYS;
-  const activeKid = env.LEDGER_WORKER_ASSERTION_ACTIVE_KID;
+  const keySet = env.ORCHESTRATOR_LEDGER_SIGNING_PRIVATE_KEYS;
+  const activeKid = env.ORCHESTRATOR_LEDGER_SIGNING_ACTIVE_KID;
   if (typeof keySet !== "string" || keySet.length < 1 ||
       typeof activeKid !== "string" || !IDENTIFIER.test(activeKid)) {
     return json({ error: "runtime_signing_not_configured" }, 503);

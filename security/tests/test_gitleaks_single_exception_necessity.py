@@ -151,8 +151,13 @@ class SingleExceptionNecessityTests(unittest.TestCase):
                 self.assertTrue(candidates, entry["description"])
                 matching_lines[(entry["description"], commit)] = candidates[0]
         commands = []
+        real_subprocess_run = subprocess.run
 
         def fake_gitleaks(command, *, cwd, capture_output, text, check):
+            if command and command[0] == "git":
+                return real_subprocess_run(
+                    command, cwd=cwd, capture_output=capture_output, text=text, check=check
+                )
             commands.append(command)
             config_path = pathlib.Path(command[command.index("--config") + 1])
             with config_path.open("rb") as handle:

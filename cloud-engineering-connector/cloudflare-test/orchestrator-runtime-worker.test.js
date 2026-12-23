@@ -5,7 +5,24 @@ import { createTaskAdmissionGrant, admissionTextDigest, taskAdmissionDigest } fr
 import { createRuntimeCallerAssertion, runtimeRequestDigest, verifyRuntimeCallerAssertion } from "../orchestrator-runtime/caller-identity.js";
 
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
-const CALLER_KEYS = JSON.stringify({ test: "c".repeat(64) });
+const CALLER_KEYS = JSON.stringify({
+  agent: "a".repeat(64),
+  scheduler: "b".repeat(64),
+  webhook: "c".repeat(64),
+  publisher: "d".repeat(64),
+  consumer: "e".repeat(64),
+  archiver: "f".repeat(64),
+  owner: "0".repeat(64),
+});
+const CALLER_KID_BY_ROLE = Object.freeze({
+  agent: "agent",
+  scheduler: "scheduler",
+  webhook_ingress: "webhook",
+  outbox_publisher: "publisher",
+  outbox_consumer: "consumer",
+  outbox_dlq_archiver: "archiver",
+  owner_webhook: "owner",
+});
 
 function makeEnv(ledgerStub, overrides = {}) {
   return {
@@ -42,7 +59,8 @@ function request(body, path = "/internal/v1/ledger", callerAssertion) {
 async function signedRequest(body, env, role, principalId, path = "/internal/v1/ledger") {
   const nowMs = Date.now();
   const requestSha256 = await runtimeRequestDigest(body);
-  const assertion = await createRuntimeCallerAssertion(CALLER_KEYS, "test", {
+  const kid = CALLER_KID_BY_ROLE[role];
+  const assertion = await createRuntimeCallerAssertion(CALLER_KEYS, kid, {
     principalId,
     role,
     operation: body.operation,
@@ -90,7 +108,7 @@ describe("private Orchestrator Runtime Worker", () => {
     };
     const nowMs = Date.now();
     const requestSha256 = await runtimeRequestDigest(body);
-    const callerAssertion = await createRuntimeCallerAssertion(CALLER_KEYS, "test", {
+    const callerAssertion = await createRuntimeCallerAssertion(CALLER_KEYS, "agent", {
       principalId: "agent-alpha",
       role: "agent",
       operation: body.operation,

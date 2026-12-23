@@ -14,6 +14,18 @@ export function createLedgerWorkerAssertion(keySet, activeKid, expected) {
   return createAgentWorkerAssertion(keySet, activeKid, expected);
 }
 
+export function createOrchestratorOutboxPublisherAssertion(keySet, activeKid, operation, nowMs, actorId = "orchestrator-outbox-publisher") {
+  return createOrchestratorWorkerAssertion(keySet, activeKid, {
+    subject: "orchestrator-runtime",
+    operation,
+    tenantId: "platform",
+    projectId: "outbox-publisher",
+    taskId: null,
+    actorId,
+    nowMs,
+  });
+}
+
 export function createOrchestratorTaskCreationAssertion(keySet, activeKid, task, nowMs, actorId = "orchestrator-scheduler") {
   return createOrchestratorWorkerAssertion(keySet, activeKid, {
     subject: "orchestrator-runtime",

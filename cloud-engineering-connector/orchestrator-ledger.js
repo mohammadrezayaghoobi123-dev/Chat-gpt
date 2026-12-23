@@ -1373,14 +1373,10 @@ export class OrchestratorLedger extends DurableObject {
     identifier(taskId, "taskId");
     identifier(workerId, "workerId");
     timestamp(now);
-    let verifiedAssertion;
-    try {
-      verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
-        subject: workerId, role: "agent", operation: "advanceAgentRound", tenantId, projectId, taskId, nowMs: now,
-      });
-    } catch {
-      return { advanced: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
-    }
+    const verifiedAssertion = await verifyOrchestratorTaskAssertion(this.env, workerAssertion, "advanceAgentRound", {
+      tenantId, projectId, taskId, now,
+    });
+    if (!verifiedAssertion) return { advanced: false, reason: "ORCHESTRATOR_REQUIRED" };
     if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1 ||
         !Number.isSafeInteger(expectedRound) || expectedRound < 0 ||
         !Number.isSafeInteger(nextRound) || nextRound < 1 ||

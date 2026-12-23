@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { createAgentWorkerAssertion, createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createOwnerAssertion } from "../orchestrator-owner-assertion.js";
 import { sha256Canonical } from "../orchestrator-protocol.js";
-import { createScheduledTaskRecord } from "./orchestrator-ledger-test-helpers.js";
+import { createScheduledLedgerTask, createScheduledTaskRecord } from "./orchestrator-ledger-test-helpers.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -17,19 +17,13 @@ function task(taskId, now) {
 }
 
 async function createScheduledTask(instance, keySet, { taskId, now, idempotencyKey }) {
-  const assertion = await createScheduledWorkerAssertion(keySet, "test", {
-    subject: "orchestrator-scheduler",
-    role: "system",
-    operation: "createTask",
-    nowMs: now,
-  });
-  return instance.createTask({
+  return createScheduledLedgerTask(instance, {
+    keySet,
+    activeKid: "test",
     task: task(taskId, now),
     idempotencyKey,
     inputHash: "a".repeat(64),
     now,
-    workerId: "orchestrator-scheduler",
-    workerAssertion: assertion,
   });
 }
 

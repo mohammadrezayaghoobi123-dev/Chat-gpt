@@ -17,6 +17,7 @@ export function createLedgerWorkerAssertion(keySet, activeKid, expected) {
 export async function createScheduledLedgerTask(instance, {
   keySet, activeKid, task, idempotencyKey, inputHash, now, workerId = "orchestrator-scheduler",
 }) {
+  instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
   const workerAssertion = await createScheduledWorkerAssertion(keySet, activeKid, {
     subject: workerId,
     role: "system",

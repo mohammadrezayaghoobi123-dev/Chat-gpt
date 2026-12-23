@@ -2,21 +2,46 @@
 
 ## Status and release boundary
 
-This implementation adds a dedicated SQLite-backed Durable Object and an authenticated Worker endpoint. It remains a **feature-branch candidate**. An isolated Staging Worker was deployed on 2026-12-22; Production has not been deployed or changed, staging credential provisioning is not verified, and no authenticated live end-to-end consumption has been demonstrated.
+This implementation adds a dedicated SQLite-backed Durable Object and an authenticated Worker endpoint. It remains a **feature-branch candidate**. An isolated Staging Worker is deployed; Production has not been deployed or changed. The Worker-side authentication secret is absent, and no authenticated live end-to-end consumption has been demonstrated.
 
-### Isolated Staging deployment evidence
+### Isolated Staging deployment evidence — refreshed 2026-12-24
 
 - Worker: `master-brain-cloud-agent-replay-staging`
 - Endpoint: `https://master-brain-cloud-agent-replay-staging.mohammadrezayaghoobi123.workers.dev/internal/replay-registry/consume`
-- Deployment: `8366458e-db1f-40ce-adc8-18f6c8901c47`
-- Active version: `118a5312-8d64-4b77-b194-4dbb2002193a` (100% of Staging traffic)
-- Durable Object binding: `REPLAY_REGISTRY` → `ReplayRegistry`; isolated Staging migration tag `v1`.
-- The deployed module bytes were independently read from Cloudflare and their Git blob IDs matched PR #755 source commit `c69f6451a763a9c39d2d782c602b14499b4ae94b`: `src/core.js` = `1705374d055c061eca58509ad3021e2f692005b5`, `src/replay-registry.js` = `e1bb17400a2816144cc1db6d1b3e0005aeb4d721`, and `src/replay-registry-staging.js` = `b4cac30bdd01f3f894ea1be4f830e0bd1ca825d3`. The deployed version metadata identifies its upload source as API, so this byte-level comparison—not a Cloudflare commit annotation—is the source-identity evidence.
-- This Staging deployment is separate from the Production Worker configuration and does not establish secret availability, authenticated POST success, replay/concurrency behavior in the live environment, or Production readiness.
+- Active deployment: `69106c40-5497-4408-8171-63f0fb512a67`
+- Active version: `24c0cda9-3b28-46a7-8466-ccd7926c9b03` (100% of Staging traffic)
+- Durable Object binding: `REPLAY_REGISTRY` → `ReplayRegistry`; namespace
+  `05beeb56b0694524b93b9827c1d8e61a`; Staging migration tag `v1`.
+- On 2026-12-24, the active Worker module bytes were read directly from
+  Cloudflare and compared byte-for-byte with PR #755 source commit
+  `2548daf3adacb4a3954c12e57fea2e2bf72dd26b`:
+  - `src/core.js`: `1705374d055c061eca58509ad3021e2f692005b5`
+  - `src/replay-registry.js`: `5d5c4db5dda8508e242edc3e84dd30db054a2da6`
+  - `src/replay-registry-staging.js`: `0299e9eb2d90190b77fe5fac640fe6fa6085ebea`
+  All three module contents matched exactly. The deployment metadata identifies
+  its upload source as API, so this byte-level comparison—not a Cloudflare
+  commit annotation—is the source-identity evidence.
+- The Cloudflare Worker secret inventory is empty. No
+  `REPLAY_REGISTRY_AUTH_TOKEN` binding is configured. The deployed handler
+  returns HTTP 503 when this configuration is missing, before parsing the
+  request or accessing the Durable Object.
+- The namespace binding is present, but live Durable Object instance
+  initialization/migration execution has not been proven: no authenticated
+  request has reached the object. No authenticated POST or state-changing
+  consume test was attempted.
+- This Staging deployment is separate from the Production Worker
+  configuration. Production has not been deployed or changed.
 
-The Security Engine consumer integration exists separately in Draft PR #38. Its CI verifies the consumer and workflow contract, but the live authenticated call remains unverified.
+The Security Engine consumer integration exists separately in Draft PR #38.
+Its CI verifies the consumer and workflow contract, but the live authenticated
+call remains unverified. The workflow pins the Staging endpoint and references
+`secrets.REPLAY_REGISTRY_AUTH_TOKEN`; the GitHub secret value/availability is
+not readable through the current connection.
 
-The Security Engine evidence record MUST remain `anti_replay_status=NOT_IMPLEMENTED` until the complete consumer path and production recovery properties are independently verified. Passing local `workerd` tests is not production enforcement.
+The Security Engine evidence record MUST remain `anti_replay_status=NOT_IMPLEMENTED`
+until the complete consumer path and production recovery properties are
+independently verified. Passing local `workerd` tests or deploying the Staging
+Worker does not establish production enforcement.
 
 ## Trust boundary
 

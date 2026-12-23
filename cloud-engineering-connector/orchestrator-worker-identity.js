@@ -166,11 +166,7 @@ export async function createAgentWorkerAssertion(keySet, activeKid, expected) {
       jti: "jti-" + encodeBase64Url(crypto.getRandomValues(new Uint8Array(16))),
       tenantId: expected.tenantId, projectId: expected.projectId, taskId,
     };
-    const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
-    const signingInput = "v2." + activeKid + "." + payload;
-    const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-    const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(signingInput)));
-    return signingInput + "." + encodeBase64Url(signature);
+    return signWorkerAssertion(keyBytes, activeKid, claims);
   } catch {
     throw reject();
   }
@@ -224,6 +220,14 @@ function encodeBase64Url(bytes) {
   return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
+async function signWorkerAssertion(keyBytes, activeKid, claims) {
+  const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
+  const signingInput = "v" + claims.v + "." + activeKid + "." + payload;
+  const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(signingInput)));
+  return signingInput + "." + encodeBase64Url(signature);
+}
+
 /**
  * Mint assertions only for fixed principals whose authority comes from the
  * Cloudflare scheduled-event execution path. This deliberately cannot mint
@@ -253,11 +257,7 @@ export async function createScheduledWorkerAssertion(keySet, activeKid, expected
       jti: "jti-" + encodeBase64Url(crypto.getRandomValues(new Uint8Array(16))),
       ...receiptScope,
     };
-    const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
-    const signingInput = "v" + claims.v + "." + activeKid + "." + payload;
-    const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-    const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(signingInput)));
-    return signingInput + "." + encodeBase64Url(signature);
+    return signWorkerAssertion(keyBytes, activeKid, claims);
   } catch {
     throw reject();
   }

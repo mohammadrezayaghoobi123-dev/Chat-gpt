@@ -119,9 +119,9 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
 
       const rolledBackNow = now + 10_000;
       const replay = await instance.createTask({
-        task: task("clock-first-task", rolledBackNow),
-        idempotencyKey: "clock-replayed-task-key",
-        inputHash: "3".repeat(64),
+        task: firstTask,
+        idempotencyKey: "clock-first-task-key",
+        inputHash: "1".repeat(64),
         now: rolledBackNow,
         workerId: "orchestrator-scheduler",
         workerAssertion: originalAssertion,

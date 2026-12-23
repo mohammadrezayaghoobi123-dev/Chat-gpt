@@ -151,9 +151,10 @@ test("Private Runtime has no public Worker URL and binds the Staging-owned Ledge
   assert.match(runtimeWorkerSource, /createOrchestratorWorkerAssertion/);
   assert.match(runtimeWorkerSource, /ORCHESTRATOR_LEDGER/);
   assert.match(runtimeConfig, /Required secret: ORCHESTRATOR_CALLER_ASSERTION_KEYS/);
-  assert.match(runtimeConfig, /Required secret: LEDGER_WORKER_ASSERTION_KEYS/);
+  assert.match(runtimeConfig, /Required secret: ORCHESTRATOR_LEDGER_SIGNING_PRIVATE_KEYS/);
   assert.match(runtimeConfig, /TASK_ADMISSION_PUBLIC_KEYS/);
-  assert.match(runtimeConfig, /LEDGER_WORKER_ASSERTION_ACTIVE_KID/);
+  assert.match(runtimeConfig, /ORCHESTRATOR_LEDGER_SIGNING_ACTIVE_KID/);
+  assert.match(staging, /Required non-secret variable: ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS/);
 });
 
 test("OrchestratorLedger remains exported for the private cross-script binding", () => {

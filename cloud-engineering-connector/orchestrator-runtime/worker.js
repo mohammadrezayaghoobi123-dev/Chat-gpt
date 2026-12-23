@@ -330,7 +330,12 @@ async function dispatch(request, env) {
   } catch {
     return json({ error: "caller_authentication_required" }, 401);
   }
-  const actorId = authorizeCaller(operation, input, caller);
+  let actorId;
+  try {
+    actorId = authorizeCaller(operation, input, caller);
+  } catch {
+    return json({ error: "caller_not_authorized" }, 403);
+  }
   const keySet = env.LEDGER_WORKER_ASSERTION_KEYS;
   const activeKid = env.LEDGER_WORKER_ASSERTION_ACTIVE_KID;
   if (typeof keySet !== "string" || keySet.length < 1 ||

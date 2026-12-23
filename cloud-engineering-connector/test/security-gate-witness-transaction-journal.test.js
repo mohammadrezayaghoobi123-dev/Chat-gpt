@@ -241,5 +241,5 @@ test("serializes the transaction candidate with the same canonical key order as 
   await journal.begin(candidate);
   const record = [...storage.data.values()][0];
   assert.equal(record.candidateJson,
-    '{"payloadDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","policyId":"policy-v1","predecessorCheckpointDigest":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","predecessorWitnessSequence":6,"protocol":"MBREG1","registryId":"registry-a","requestId":"req-0007","revision":7,"rootKeyId":"root-2026","trustDomain":"security-gate"}');
+    '{"payloadDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","policyId":"policy-v1","predecessorCheckpointDigest":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","predecessorWitnessSequence":6,"protocol":"MBREG1","registryId":"registry-a","requestId":"mbreg1-25945bbb8bd50e663563af7ddfab62427e2e007733c4bebc7cf583f3f486f833","revision":7,"rootKeyId":"root-2026","trustDomain":"security-gate"}');
 });

@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createLedgerWorkerAssertion } from "./orchestrator-ledger-test-helpers.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -26,7 +26,7 @@ describe("OrchestratorLedger reconciliation evidence pruning", () => {
         );
       }
 
-      const workerAssertion = await createAgentWorkerAssertion(keySet, "test", {
+      const workerAssertion = await createLedgerWorkerAssertion(keySet, "test", {
         subject: "worker-a",
         operation: "claimTask",
         tenantId: "tenant-alpha",

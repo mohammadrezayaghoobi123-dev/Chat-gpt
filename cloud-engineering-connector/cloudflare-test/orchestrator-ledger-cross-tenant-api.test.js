@@ -252,6 +252,56 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
     });
   });
 
+  it("denies an Agent assertion from advancing the Task agent round", async () => {
+    const ledger = ledgerFor("agent-cannot-advance-task-round");
+    await runInDurableObject(ledger, async instance => {
+      const now = Date.now();
+      const keySet = JSON.stringify({ test: "a".repeat(64) });
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+      const task = createLedgerTaskRecord({
+        taskId: "round-authority-task",
+        tenantId: "tenant-alpha",
+        projectId: "project-red",
+        executorId: "worker-a",
+        state: "RUNNING",
+        version: 1,
+        createdAt: now - 100,
+        updatedAt: now - 50,
+        agentRound: 0,
+      });
+      const sql = seedTaskAndLease(instance, task, now, "round-authority-idem");
+      const agentAssertion = await createAgentWorkerAssertion(keySet, "test", {
+        subject: "worker-a",
+        operation: "advanceAgentRound",
+        tenantId: task.tenantId,
+        projectId: task.projectId,
+        taskId: task.taskId,
+        nowMs: now,
+      });
+      const result = await instance.advanceAgentRound({
+        taskId: task.taskId,
+        tenantId: task.tenantId,
+        projectId: task.projectId,
+        expectedVersion: 1,
+        expectedRound: 0,
+        nextRound: 1,
+        workerId: "worker-a",
+        workerAssertion: agentAssertion,
+        leaseGeneration: 1,
+        now,
+      });
+      expect(result).toEqual({ advanced: false, reason: "ORCHESTRATOR_REQUIRED" });
+      expect(sql.exec(
+        "SELECT state, version, task_json FROM orchestrator_tasks WHERE task_id = ?",
+        task.taskId,
+      ).one()).toMatchObject({ state: "RUNNING", version: 1 });
+      expect(JSON.parse(sql.exec(
+        "SELECT task_json FROM orchestrator_tasks WHERE task_id = ?",
+        task.taskId,
+      ).one().task_json).agentRound).toBe(0);
+    });
+  });
+
   it("denies an Agent assertion from releasing an execution Lease", async () => {
     const ledger = ledgerFor("agent-cannot-release-ledger-lease");
     await runInDurableObject(ledger, async instance => {

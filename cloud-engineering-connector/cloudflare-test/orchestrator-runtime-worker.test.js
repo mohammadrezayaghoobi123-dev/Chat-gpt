@@ -139,6 +139,27 @@ describe("private Orchestrator Runtime Worker", () => {
     expect(ledgerAssertion).toMatchObject({ actorId: "agent-alpha", jti: caller.jti });
   });
 
+  it("does not treat a shared Agent gateway key as proof of an individual Agent identity", async () => {
+    let calls = 0;
+    const ledger = {
+      async claimTask() {
+        calls += 1;
+        return { claimed: true };
+      },
+    };
+    const env = makeEnv(ledger);
+    const body = {
+      operation: "claimTask",
+      input: { tenantId: "tenant-alpha", projectId: "project-red", workerId: "agent-victim" },
+    };
+    // A holder of the shared gateway key can currently mint a token naming any Agent.
+    const forgedIdentity = await signedRequest(body, env, "agent", "agent-victim");
+    const response = await runtime.fetch(forgedIdentity, env);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: "agent_identity_provider_unavailable" });
+    expect(calls).toBe(0);
+  });
+
   it("rejects an Agent identity that differs from the signed caller principal", async () => {
     let calls = 0;
     const ledger = {

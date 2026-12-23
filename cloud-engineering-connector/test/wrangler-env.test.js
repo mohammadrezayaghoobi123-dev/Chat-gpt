@@ -130,7 +130,7 @@ test("Vitest Wrangler config cannot publish a public Worker or bind live Cloudfl
   assert.match(testConfig, /^workers_dev\s*=\s*false$/m);
   assert.match(testConfig, /^preview_urls\s*=\s*false$/m);
   assert.match(testConfig, /https:\/\/test\.invalid/);
-  assert.doesNotMatch(testConfig, /workers\\.dev/);
+  assert.doesNotMatch(testConfig, /workers\.dev/);
   assert.doesNotMatch(testConfig, /3cc3207de5754d7cb968be0df9604cac|4a2b689d12f34f3e8348720c0637589d|78294163|78294164/);
 });
 

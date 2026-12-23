@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "security"))
+
+from commit_tree_coverage_audit import AuditError, audit
+
+
+class CommitTreeCoverageAuditTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.repo = Path(self.temp.name) / "repo"
+        self.repo.mkdir()
+        self.git("init", "-b", "main")
+        self.git("config", "user.name", "Coverage Audit Test")
+        self.git("config", "user.email", "coverage@example.invalid")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def git(self, *args, input_text=None):
+        env = os.environ.copy()
+        env.update({
+            "GIT_AUTHOR_DATE": "2020-01-01T00:00:00Z",
+            "GIT_COMMITTER_DATE": "2020-01-01T00:00:00Z",
+        })
+        return subprocess.run(
+            ["git", "-C", str(self.repo), *args],
+            check=True,
+            text=True,
+            capture_output=True,
+            input=input_text,
+            env=env,
+        ).stdout.strip()
+
+    def commit_file(self, name, content):
+        (self.repo / name).write_text(content, encoding="utf-8")
+        self.git("add", name)
+        self.git("commit", "-m", name)
+        return self.git("rev-parse", "HEAD")
+
+    def write_log(self, count):
+        path = self.repo.parent / "gitleaks.log"
+        path.write_text(f"INF {count} commits scanned.\\n", encoding="utf-8")
+        return path
+
+    def test_reconciles_nonempty_nonmerge_diffs_and_separate_merge_scan(self):
+        root = self.commit_file("root.txt", "root")
+        self.git("branch", "side")
+        self.commit_file("main.txt", "main")
+        self.git("checkout", "side")
+        self.commit_file("side.txt", "side")
+        self.git("checkout", "main")
+        self.git("merge", "--no-ff", "side", "-m", "merge side")
+        self.git("commit", "--allow-empty", "-m", "empty commit")
+
+        result = audit(self.repo, self.write_log(3))
+
+        self.assertEqual(result, {
+            "reachable_commits": 5,
+            "merge_commits": 1,
+            "nonmerge_commits": 4,
+            "empty_nonmerge_commits": 1,
+            "nonempty_nonmerge_commits": 3,
+            "gitleaks_commits_scanned": 3,
+        })
+
+    def test_fails_when_gitleaks_count_does_not_match_nonempty_nonmerge_diffs(self):
+        self.commit_file("root.txt", "root")
+        with self.assertRaisesRegex(AuditError, "does not match"):
+            audit(self.repo, self.write_log(2))
+
+    def test_fails_closed_for_shallow_repository(self):
+        head = self.commit_file("root.txt", "root")
+        (self.repo / ".git" / "shallow").write_text(head + "\\n", encoding="ascii")
+        with self.assertRaisesRegex(AuditError, "shallow"):
+            audit(self.repo, self.write_log(1))
+
+
+if __name__ == "__main__":
+    unittest.main()

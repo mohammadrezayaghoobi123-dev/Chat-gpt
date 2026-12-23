@@ -1,5 +1,6 @@
 import copy
 import json
+import re
 import subprocess
 import pathlib
 import sys
@@ -12,6 +13,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "security"))
 
 import run_gitleaks_line_necessity as runner
+import run_gitleaks_legacy_necessity as legacy_runner
 
 from validate_gitleaks_allowlists import (
     EXPECTED_LINE_EXCEPTIONS,
@@ -117,6 +119,71 @@ class SingleExceptionNecessityTests(unittest.TestCase):
             - {item["description"] for item in reduced["allowlists"]},
             {description},
         )
+
+    def test_legacy_runner_scans_each_derived_entry_commit_scope(self):
+        excluded = set(EXPECTED_LINE_EXCEPTIONS) | {
+            item["description"] for item in self.config["allowlists"]
+            if item["description"].startswith("Synthetic ephemeral HMAC test-key fixture")
+        }
+        legacy_entries = [
+            item for item in self.config["allowlists"]
+            if item["description"] not in excluded
+        ]
+        expected_scans = sum(len(item["commits"]) for item in legacy_entries)
+        commands = []
+
+        def fake_gitleaks(command, *, cwd, capture_output, text, check):
+            commands.append(command)
+            config_path = pathlib.Path(command[command.index("--config") + 1])
+            with config_path.open("rb") as handle:
+                reduced = tomllib.load(handle)
+            remaining = {item["description"] for item in reduced["allowlists"]}
+            removed = {item["description"] for item in self.config["allowlists"]} - remaining
+            self.assertEqual(len(removed), 1)
+            description = next(iter(removed))
+            entry = next(item for item in legacy_entries if item["description"] == description)
+            log_option = next(item for item in command if item.startswith("--log-opts="))
+            commit = log_option.removeprefix("--log-opts=").split("^..", 1)[0]
+            self.assertIn(commit, entry["commits"])
+            self.assertNotIn(" -- ", log_option)
+            path = re.sub(r"\\(.)", r"\1", entry["paths"][0][1:-1])
+            report_path = pathlib.Path(command[command.index("--report-path") + 1])
+            report_path.write_text(
+                json.dumps([{
+                    "Commit": commit,
+                    "File": path,
+                    "RuleID": entry["targetRules"][0],
+                    "StartLine": 1,
+                    "StartColumn": 1,
+                    "EndLine": 1,
+                    "EndColumn": 2,
+                    "Secret": "SYNTHETIC_TEST_ONLY",
+                }]),
+                encoding="utf-8",
+            )
+            return subprocess.CompletedProcess(command, 2, "", "")
+
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = pathlib.Path(directory) / "legacy"
+            with mock.patch.object(legacy_runner, "_git_object_exists", return_value=True):
+                with mock.patch.object(legacy_runner.subprocess, "run", side_effect=fake_gitleaks):
+                    status, evidence = legacy_runner.run_legacy_necessity_matrix(
+                        gitleaks_bin="gitleaks-test-double",
+                        config_path=ROOT / ".gitleaks.toml",
+                        repo_root=ROOT,
+                        workspace=workspace,
+                    )
+            self.assertEqual(status, 0)
+            self.assertEqual(len(evidence), expected_scans)
+            self.assertEqual(len(commands), expected_scans)
+            self.assertEqual(
+                {item["entry_id"] for item in evidence},
+                {__import__("hashlib").sha256(item["description"].encode()).hexdigest()[:16] for item in legacy_entries},
+            )
+            self.assertTrue((workspace / "legacy-causal-necessity-evidence.json").is_file())
+            self.assertTrue(
+                all("Secret" not in finding for item in evidence for finding in item["findings"])
+            )
 
     def test_legacy_necessity_report_is_bound_to_commit_path_and_rule(self):
         entry = next(

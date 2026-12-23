@@ -8,6 +8,7 @@ const workerSource = readFileSync(new URL("../worker.js", import.meta.url), "utf
 const writeControlSource = readFileSync(new URL("../write-control.js", import.meta.url), "utf8");
 const runtimeConfig = readFileSync(new URL("../orchestrator-runtime/wrangler.toml", import.meta.url), "utf8");
 const runtimeWorkerSource = readFileSync(new URL("../orchestrator-runtime/worker.js", import.meta.url), "utf8");
+const testConfig = readFileSync(new URL("../wrangler.test.toml", import.meta.url), "utf8");
 const stagingStart = config.search(/^\[env\.staging\.vars\]/m);
 const production = stagingStart >= 0 ? config.slice(0, stagingStart) : "";
 const staging = stagingStart >= 0 ? config.slice(stagingStart) : "";
@@ -122,6 +123,15 @@ test("Staging declares only non-Ledger Durable Objects for the public MCP Worker
       `Staging must keep ${contract.className} live with SQLite storage`,
     );
   }
+});
+
+test("Vitest Wrangler config cannot publish a public Worker or bind live Cloudflare resources", () => {
+  assert.match(testConfig, /^name\\s*=\\s*"chat-gpt111-test-only"$/m);
+  assert.match(testConfig, /^workers_dev\\s*=\\s*false$/m);
+  assert.match(testConfig, /^preview_urls\\s*=\\s*false$/m);
+  assert.match(testConfig, /https:\\/\\/test\\.invalid/);
+  assert.doesNotMatch(testConfig, /workers\\.dev/);
+  assert.doesNotMatch(testConfig, /3cc3207de5754d7cb968be0df9604cac|4a2b689d12f34f3e8348720c0637589d|78294163|78294164/);
 });
 
 test("Staging MCP Worker has no direct Ledger binding and reaches Runtime only through Service Binding", () => {

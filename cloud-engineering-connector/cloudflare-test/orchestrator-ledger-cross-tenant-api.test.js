@@ -2,7 +2,9 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createAgentWorkerAssertion, createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
-import { claimLedgerTask, createLedgerTaskRecord, createLedgerWorkerAssertion, createScheduledLedgerTask, createScheduledTaskRecord, createTaskLedgerAssertion } from "./orchestrator-ledger-test-helpers.js";
+import { claimLedgerTask, createLedgerTaskRecord, createLedgerWorkerAssertion, createScheduledLedgerTask, createScheduledTaskRecord, createTaskLedgerAssertion,
+  TEST_ORCHESTRATOR_PUBLIC_KEYS
+} from "./orchestrator-ledger-test-helpers.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -26,7 +28,7 @@ function seedTaskAndLease(instance, task, now, idempotencyKey) {
 async function createAgentMutationFixture(instance, { taskId, keyCharacter, operation, state = "RUNNING", agentRound = 0 }) {
   const now = Date.now();
   const keySet = JSON.stringify({ test: keyCharacter.repeat(64) });
-  instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+  instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
   const task = createLedgerTaskRecord({
     taskId, tenantId: "tenant-alpha", projectId: "project-red", executorId: "worker-a",
     state, version: 1, createdAt: now - 100, updatedAt: now - 50, agentRound,
@@ -45,7 +47,7 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
     await runInDurableObject(ledger, async instance => {
       const now = 1_800_000_000_000;
       const keySet = JSON.stringify({ test: "7".repeat(64) });
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       const token = await createAgentWorkerAssertion(keySet, "test", {
         subject: "worker-a",
         operation: "renewLease",
@@ -79,7 +81,7 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
     await runInDurableObject(ledger, async instance => {
       const now = Date.now();
       const keyHex = "c".repeat(64);
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = JSON.stringify({ test: keyHex });
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       const task = createLedgerTaskRecord({
         taskId: "tenant-alpha-task",
         tenantId: "tenant-alpha",
@@ -226,7 +228,7 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
     await runInDurableObject(ledger, async instance => {
       const now = Date.now();
       const keySet = JSON.stringify({ test: "7".repeat(64) });
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       const task = {
         taskId: "authority-boundary-task",
         tenantId: "tenant-alpha",
@@ -327,7 +329,7 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
     await runInDurableObject(ledger, async instance => {
       const now = Date.now();
       const keySet = JSON.stringify({ test: "8".repeat(64) });
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       const task = createScheduledTaskRecord({
         taskId: "claim-authority-task",
         tenantId: "tenant-alpha",
@@ -457,7 +459,7 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
     await runInDurableObject(ledger, async instance => {
       const now = 1_800_000_000_000;
       const keySet = JSON.stringify({ test: "c".repeat(64) });
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       const task = createScheduledTaskRecord({
         taskId: "scheduler-direct-write-denied",
         tenantId: "tenant-alpha",

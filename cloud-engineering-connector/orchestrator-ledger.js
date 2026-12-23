@@ -51,6 +51,18 @@ function hasTenantProjectScope(tenantId, projectId) {
   }
 }
 
+async function verifyOrchestratorTaskAssertion(env, workerAssertion, operation, scope) {
+  return verifyWorkerAssertion(env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
+    subject: "orchestrator-runtime",
+    role: "orchestrator",
+    operation,
+    tenantId: scope.tenantId,
+    projectId: scope.projectId,
+    taskId: scope.taskId ?? null,
+    nowMs: scope.now,
+  });
+}
+
 function assertNoSecretFields(value, path = "record") {
   if (!value || typeof value !== "object") return;
   if (Array.isArray(value)) {
@@ -1173,8 +1185,8 @@ export class OrchestratorLedger extends DurableObject {
     timestamp(now);
     let verifiedAssertion;
     try {
-      verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
-        subject: "orchestrator-runtime", role: "orchestrator", operation: "claimTask", tenantId, projectId, taskId: taskId ?? null, nowMs: now,
+      verifiedAssertion = await verifyOrchestratorTaskAssertion(this.env, workerAssertion, "claimTask", {
+        tenantId, projectId, taskId, now,
       });
     } catch {
       return { claimed: false, reason: "ORCHESTRATOR_REQUIRED" };
@@ -1446,8 +1458,8 @@ export class OrchestratorLedger extends DurableObject {
     timestamp(now);
     let verifiedAssertion;
     try {
-      verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
-        subject: "orchestrator-runtime", role: "orchestrator", operation: "renewLease", tenantId, projectId, taskId, nowMs: now,
+      verifiedAssertion = await verifyOrchestratorTaskAssertion(this.env, workerAssertion, "renewLease", {
+        tenantId, projectId, taskId, now,
       });
     } catch {
       return { renewed: false, reason: "ORCHESTRATOR_REQUIRED" };

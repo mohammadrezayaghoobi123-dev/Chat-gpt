@@ -150,6 +150,10 @@ test("Private Runtime has no public Worker URL and binds the Staging-owned Ledge
   assert.match(runtimeConfig, /^script_name\s*=\s*"chat-gpt111-staging"$/m);
   assert.match(runtimeWorkerSource, /createOrchestratorWorkerAssertion/);
   assert.match(runtimeWorkerSource, /ORCHESTRATOR_LEDGER/);
+  assert.match(runtimeConfig, /Required secret: ORCHESTRATOR_CALLER_ASSERTION_KEYS/);
+  assert.match(runtimeConfig, /Required secret: LEDGER_WORKER_ASSERTION_KEYS/);
+  assert.match(runtimeConfig, /TASK_ADMISSION_PUBLIC_KEYS/);
+  assert.match(runtimeConfig, /LEDGER_WORKER_ASSERTION_ACTIVE_KID/);
 });
 
 test("OrchestratorLedger remains exported for the private cross-script binding", () => {

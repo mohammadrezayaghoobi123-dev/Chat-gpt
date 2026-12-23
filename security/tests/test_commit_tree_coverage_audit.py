@@ -46,11 +46,6 @@ class CommitTreeCoverageAuditTests(unittest.TestCase):
         self.git("commit", "-m", name)
         return self.git("rev-parse", "HEAD")
 
-    def write_log(self, count):
-        path = self.repo.parent / "gitleaks.log"
-        path.write_text(f"INF {count} commits scanned.\n", encoding="utf-8")
-        return path
-
     def test_reconciles_nonempty_nonmerge_diffs_and_separate_merge_scan(self):
         root = self.commit_file("root.txt", "root")
         self.git("branch", "side")
@@ -61,7 +56,7 @@ class CommitTreeCoverageAuditTests(unittest.TestCase):
         self.git("merge", "--no-ff", "side", "-m", "merge side")
         self.git("commit", "--allow-empty", "-m", "empty commit")
 
-        result = audit(self.repo, self.write_log(3))
+        result = audit(self.repo, 3)
 
         self.assertEqual(result, {
             "reachable_commits": 5,
@@ -75,13 +70,13 @@ class CommitTreeCoverageAuditTests(unittest.TestCase):
     def test_fails_when_gitleaks_count_does_not_match_nonempty_nonmerge_diffs(self):
         self.commit_file("root.txt", "root")
         with self.assertRaisesRegex(AuditError, "does not match"):
-            audit(self.repo, self.write_log(2))
+            audit(self.repo, 2)
 
     def test_fails_closed_for_shallow_repository(self):
         head = self.commit_file("root.txt", "root")
         (self.repo / ".git" / "shallow").write_text(head + "\n", encoding="ascii")
         with self.assertRaisesRegex(AuditError, "shallow"):
-            audit(self.repo, self.write_log(1))
+            audit(self.repo, 1)
 
 
 if __name__ == "__main__":

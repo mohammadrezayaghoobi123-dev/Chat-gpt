@@ -10,6 +10,7 @@ preview_urls = false
 LEDGER_WORKER_ASSERTION_ACTIVE_KID = "active"
 ORCHESTRATOR_LEDGER_ID = "orchestrator-ledger-v1"
 
+# Required secret: ORCHESTRATOR_CALLER_ASSERTION_KEYS. Bind the same rotation key ring only to this Runtime and each explicitly trusted internal caller. Never expose it to browser/client code.
 # The Ledger class remains owned/exported by the Staging MCP Worker.
 # This cross-script binding is the Runtime's only Ledger connection.
 [[durable_objects.bindings]]

@@ -150,6 +150,18 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
  * Mint a short-lived agent capability bound to a tenant/project and, except
  * for candidate discovery, one task. Invoke only after server-side policy checks.
  */
+async function createScopedWorkerAssertion(keySet, activeKid, expected) {
+  const keyBytes = loadKey(keySet, activeKid);
+  const issuedAt = Math.floor(expected.nowMs / 1000);
+  const claims = {
+    v: 2, iss: ISSUER, aud: AUDIENCE, sub: expected.subject, role: expected.role,
+    op: expected.operation, iat: issuedAt, exp: issuedAt + MAX_LIFETIME_SECONDS,
+    jti: "jti-" + encodeBase64Url(crypto.getRandomValues(new Uint8Array(16))),
+    tenantId: expected.tenantId, projectId: expected.projectId, taskId: expected.taskId,
+  };
+  return signWorkerAssertion(keyBytes, activeKid, claims);
+}
+
 export async function createAgentWorkerAssertion(keySet, activeKid, expected) {
   try {
     if (!expected || !Number.isSafeInteger(expected.nowMs) || expected.nowMs < 1 ||
@@ -158,15 +170,10 @@ export async function createAgentWorkerAssertion(keySet, activeKid, expected) {
     const taskId = expected.taskId ?? null;
     if (!(taskId === null || (typeof taskId === "string" && ID.test(taskId))) ||
         (taskId === null && expected.operation !== "claimTask")) throw reject();
-    const keyBytes = loadKey(keySet, activeKid);
-    const issuedAt = Math.floor(expected.nowMs / 1000);
-    const claims = {
-      v: 2, iss: ISSUER, aud: AUDIENCE, sub: expected.subject, role: "agent",
-      op: expected.operation, iat: issuedAt, exp: issuedAt + MAX_LIFETIME_SECONDS,
-      jti: "jti-" + encodeBase64Url(crypto.getRandomValues(new Uint8Array(16))),
-      tenantId: expected.tenantId, projectId: expected.projectId, taskId,
-    };
-    return signWorkerAssertion(keyBytes, activeKid, claims);
+    return await createScopedWorkerAssertion(keySet, activeKid, {
+      subject: expected.subject, role: "agent", operation: expected.operation,
+      tenantId: expected.tenantId, projectId: expected.projectId, taskId, nowMs: expected.nowMs,
+    });
   } catch {
     throw reject();
   }
@@ -183,19 +190,10 @@ export async function createOrchestratorWorkerAssertion(keySet, activeKid, expec
         !ORCHESTRATOR_OPERATIONS.includes(expected.operation) ||
         !ID.test(expected.tenantId) || !ID.test(expected.projectId) ||
         !ID.test(expected.taskId) || !KID.test(activeKid)) throw reject();
-    const keyBytes = loadKey(keySet, activeKid);
-    const issuedAt = Math.floor(expected.nowMs / 1000);
-    const claims = {
-      v: 2, iss: ISSUER, aud: AUDIENCE, sub: ORCHESTRATOR_SUBJECT, role: "orchestrator",
-      op: expected.operation, iat: issuedAt, exp: issuedAt + MAX_LIFETIME_SECONDS,
-      jti: "jti-" + encodeBase64Url(crypto.getRandomValues(new Uint8Array(16))),
-      tenantId: expected.tenantId, projectId: expected.projectId, taskId: expected.taskId,
-    };
-    const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
-    const signingInput = "v2." + activeKid + "." + payload;
-    const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-    const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(signingInput)));
-    return signingInput + "." + encodeBase64Url(signature);
+    return await createScopedWorkerAssertion(keySet, activeKid, {
+      subject: ORCHESTRATOR_SUBJECT, role: "orchestrator", operation: expected.operation,
+      tenantId: expected.tenantId, projectId: expected.projectId, taskId: expected.taskId, nowMs: expected.nowMs,
+    });
   } catch {
     throw reject();
   }

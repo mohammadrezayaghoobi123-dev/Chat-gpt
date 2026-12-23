@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 
-_OID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\\Z")
+_OID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 
 
 class AuditError(RuntimeError):
@@ -80,7 +80,7 @@ def audit(repo: Path, gitleaks_scanned: int) -> dict[str, int]:
     for line in raw.splitlines():
         if not line:
             continue
-        fields = line.split("\\x00")
+        fields = line.split("\x00")
         if len(fields) != 3:
             raise AuditError("malformed commit-tree record")
         sha, tree, parent_text = fields

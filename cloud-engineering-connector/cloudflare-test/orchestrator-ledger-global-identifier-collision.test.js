@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { createLedgerWorkerAssertion, createOrchestratorTaskCreationAssertion,
   TEST_ORCHESTRATOR_PUBLIC_KEYS
 } from "./orchestrator-ledger-test-helpers.js";
-import { verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { verifyWorkerAssertion, verifyOrchestratorWorkerAssertion } from "../orchestrator-worker-identity.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -152,7 +152,7 @@ describe("OrchestratorLedger globally unique identifiers across tenant scopes", 
         const task = { taskId, tenantId, projectId, state: "SCHEDULED", version: 1,
           createdAt: now, updatedAt: now, executorId: "worker-a", agentRound: 0 };
         const workerAssertion = await createOrchestratorTaskCreationAssertion(keySet, "test", task, now);
-        const verified = await verifyWorkerAssertion(keySet, workerAssertion, {
+        const verified = await verifyOrchestratorWorkerAssertion(TEST_ORCHESTRATOR_PUBLIC_KEYS, workerAssertion, {
           subject: "orchestrator-runtime", role: "orchestrator", operation: "createTask",
           tenantId, projectId, taskId, actorId: "orchestrator-scheduler", nowMs: now,
         });

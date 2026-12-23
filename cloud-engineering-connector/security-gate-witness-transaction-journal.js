@@ -177,10 +177,11 @@ function applyOperation(record, candidate, candidateJson, operationName, checkpo
 }
 
 export function createDurableObjectWitnessTransactionJournal(storage, inputScope) {
+  const syncKv = storage?.kv;
   const hasSyncTransaction = storage &&
     typeof storage.transactionSync === "function" &&
-    typeof storage.get === "function" &&
-    typeof storage.put === "function";
+    syncKv && typeof syncKv.get === "function" &&
+    typeof syncKv.put === "function";
   const hasAsyncTransaction = storage && typeof storage.transaction === "function";
   if (!hasSyncTransaction && !hasAsyncTransaction) {
     throw new TypeError("SQLite Durable Object transactionSync() or legacy storage.transaction() is required.");
@@ -194,9 +195,9 @@ export function createDurableObjectWitnessTransactionJournal(storage, inputScope
 
     if (hasSyncTransaction) {
       return storage.transactionSync(() => {
-        const record = storage.get(key);
+        const record = syncKv.get(key);
         const result = applyOperation(record, candidate, candidateJson, operationName, checkpointInput);
-        if (result.write) storage.put(key, result.record);
+        if (result.write) syncKv.put(key, result.record);
         return snapshot(result.record);
       });
     }

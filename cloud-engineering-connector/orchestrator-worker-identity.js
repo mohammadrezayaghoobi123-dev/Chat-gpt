@@ -187,6 +187,7 @@ async function createTaskScopedWorkerAssertion(keySet, activeKid, expected, iden
     tenantId: expected.tenantId,
     projectId: expected.projectId,
     taskId,
+    ...(identity.role === "orchestrator" ? { actorId: expected.actorId } : {}),
     nowMs: expected.nowMs,
   });
 }

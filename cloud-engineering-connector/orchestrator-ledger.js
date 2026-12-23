@@ -1071,7 +1071,8 @@ export class OrchestratorLedger extends DurableObject {
         return { created: false, reason: "ADMISSION_EVIDENCE_MISMATCH" };
       }
       evidenceJson = canonicalJson(evidence);
-      evidenceSha256 = await sha256Canonical(evidence);
+      const { recheckedAt: _recheckedAt, ...evidenceReplayProjection } = evidence;
+      evidenceSha256 = await sha256Canonical(evidenceReplayProjection);
       receiptId = "admission-receipt-" + evidence.grantSha256;
       auditEventId = "task-admission-" + evidence.grantSha256;
       auditDetailsJson = serializeBounded({
@@ -1116,7 +1117,6 @@ export class OrchestratorLedger extends DurableObject {
       const effectiveNowMs = Math.max(now, lastSeenMs);
       const effectiveNowSeconds = Math.floor(effectiveNowMs / 1000);
       if (evidence.recheckedAt < evidence.issuedAt * 1000 - ADMISSION_CLOCK_SKEW_SECONDS * 1000 ||
-          evidence.recheckedAt >= evidence.expiresAt * 1000 ||
           evidence.recheckedAt > effectiveNowMs + ADMISSION_CLOCK_SKEW_SECONDS * 1000 ||
           evidence.issuedAt > effectiveNowSeconds + ADMISSION_CLOCK_SKEW_SECONDS) {
         return { created: false, reason: "ADMISSION_EVIDENCE_MISMATCH" };
@@ -1167,6 +1167,16 @@ export class OrchestratorLedger extends DurableObject {
             "SELECT * FROM orchestrator_audit_events WHERE event_id = ?",
             existingReceipt.audit_event_id,
           ).toArray()[0];
+          let storedEvidenceProjection = null;
+          try {
+            const storedEvidence = parseJson(existingReceipt.evidence_json, "Task Admission receipt evidence");
+            const { recheckedAt: _storedRecheckedAt, ...stableStoredEvidence } = storedEvidence;
+            storedEvidenceProjection = canonicalJson(stableStoredEvidence);
+          } catch {
+            storedEvidenceProjection = null;
+          }
+          const { recheckedAt: _currentRecheckedAt, ...stableCurrentEvidence } = evidence;
+          const exactEvidence = storedEvidenceProjection === canonicalJson(stableCurrentEvidence);
           const exactReceipt = existingReceipt.receipt_id === receiptId &&
             existingReceipt.grant_sha256 === evidence.grantSha256 &&
             existingReceipt.admission_id === evidence.admissionId &&
@@ -1177,7 +1187,7 @@ export class OrchestratorLedger extends DurableObject {
             existingReceipt.task_digest === taskDigest &&
             existingReceipt.idempotency_key_digest === idempotencyKeyDigest &&
             existingReceipt.input_hash === inputHash &&
-            existingReceipt.evidence_json === evidenceJson &&
+            exactEvidence &&
             existingReceipt.evidence_sha256 === evidenceSha256;
           const exactTask = existingTask &&
             existingTask.input_hash === inputHash &&

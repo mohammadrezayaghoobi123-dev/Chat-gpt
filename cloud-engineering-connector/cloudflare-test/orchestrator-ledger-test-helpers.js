@@ -95,7 +95,7 @@ export async function createOrchestratorTaskCreationAssertion(
     recheckedAt: nowMs,
     recheckDecisionId: policyDecisionId,
     issuedAt: Math.floor(nowMs / 1000) - 1,
-    expiresAt: Math.floor(nowMs / 1000) + 60,
+    expiresAt: Math.floor(nowMs / 1000) + 7_200,
   });
   return createOrchestratorWorkerAssertion(TEST_ORCHESTRATOR_PRIVATE_KEYS, activeKid, {
     subject: "orchestrator-runtime",

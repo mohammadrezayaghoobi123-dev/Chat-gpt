@@ -5,6 +5,7 @@ import {
   decodeTaskAdmissionGrantClaims,
   normalizeTaskForAdmission,
   taskAdmissionDigest,
+  taskAdmissionGrantDigest,
   verifyTaskAdmissionGrant,
 } from "../orchestrator-admission.js";
 
@@ -174,7 +175,7 @@ async function validateTaskAdmission(input, env, nowMs) {
         claims.inputHash !== input.inputHash) {
       throw new TypeError("Task Admission grant does not match the submitted Task.");
     }
-    await verifyTaskAdmissionGrant(publicKeySet, grant, {
+    const verifiedClaims = await verifyTaskAdmissionGrant(publicKeySet, grant, {
       principalId,
       tenantId: task.tenantId,
       projectId: task.projectId,
@@ -239,8 +240,32 @@ async function validateTaskAdmission(input, env, nowMs) {
       throw Object.assign(new Error("Current Tenant Directory policy does not authorize this Task."), { status: 403 });
     }
 
+    const admissionEvidence = Object.freeze({
+      issuer: verifiedClaims.iss,
+      keyId: decoded.keyId,
+      jti: verifiedClaims.jti,
+      admissionId: verifiedClaims.admissionId,
+      grantSha256: await taskAdmissionGrantDigest(grant),
+      principalId: verifiedClaims.sub,
+      tenantId: verifiedClaims.tenantId,
+      projectId: verifiedClaims.projectId,
+      taskId: verifiedClaims.taskId,
+      taskDigest: verifiedClaims.taskDigest,
+      idempotencyKeyDigest: verifiedClaims.idempotencyKeyDigest,
+      inputHash: verifiedClaims.inputHash,
+      membershipId: verifiedClaims.membershipId,
+      membershipVersion: verifiedClaims.membershipVersion,
+      policyScopeEpoch: verifiedClaims.policyScopeEpoch,
+      policyRuleVersion: verifiedClaims.policyRuleVersion,
+      policyRuleResourceDigest: verifiedClaims.policyRuleResourceDigest,
+      policyDecisionId: verifiedClaims.policyDecisionId,
+      recheckedAt: Date.now(),
+      recheckDecisionId: decision.decisionId,
+      issuedAt: verifiedClaims.iat,
+      expiresAt: verifiedClaims.exp,
+    });
     const { admissionGrant: _admissionGrant, principalId: _principalId, ...ledgerInput } = input;
-    return { ...ledgerInput, task };
+    return { ...ledgerInput, task, admissionEvidence };
   } catch (error) {
     if (error?.status === 403 || error?.status === 503) throw error;
     throw Object.assign(new Error("Task Admission grant is invalid or does not match the Task."), { status: 403 });
@@ -438,6 +463,7 @@ async function dispatch(request, env) {
     actorId: scope.actorId,
     jti: caller.jti,
     ...scope.eventScope,
+    ...(operation === "createTask" ? { admissionEvidence: dispatchInput.admissionEvidence } : {}),
     nowMs: now,
   });
 

@@ -65,6 +65,7 @@ function makeEnv(ledgerStub, overrides = {}) {
               decisionId: "policy-decision-42",
               policyVersion: "task-create-policy-v1",
               policyRuleVersion: 1,
+              policyRuleResourceDigest: input.resourceDigest,
             };
           },
         };

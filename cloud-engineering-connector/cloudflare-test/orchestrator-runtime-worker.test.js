@@ -139,7 +139,7 @@ describe("private Orchestrator Runtime Worker", () => {
       env,
     );
     expect(response.status).toBe(403);
-    expect(await response.json()).toEqual({ error: "orchestrator_runtime_failed" });
+    expect(await response.json()).toEqual({ error: "caller_not_authorized" });
     expect(calls).toBe(0);
   });
 

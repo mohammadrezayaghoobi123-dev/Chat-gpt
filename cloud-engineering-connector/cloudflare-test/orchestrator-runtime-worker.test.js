@@ -161,6 +161,41 @@ describe("private Orchestrator Runtime Worker", () => {
     expect(calls).toBe(0);
   });
 
+  it("rejects cross-role signing keys and spoofed fixed system principals", async () => {
+    let calls = 0;
+    const ledger = {
+      async createTask() {
+        calls += 1;
+        return { created: true };
+      },
+    };
+    const env = makeEnv(ledger);
+    const body = { operation: "createTask", input: {} };
+    const requestSha256 = await runtimeRequestDigest(body);
+    const wrongKey = await createRuntimeCallerAssertion(CALLER_KEYS, "agent", {
+      principalId: "orchestrator-scheduler",
+      role: "scheduler",
+      operation: "createTask",
+      requestSha256,
+      nowMs: Date.now(),
+    });
+    const wrongKeyResponse = await runtime.fetch(request(body, "/internal/v1/ledger", wrongKey), env);
+    expect(wrongKeyResponse.status).toBe(403);
+    expect(await wrongKeyResponse.json()).toEqual({ error: "caller_not_authorized" });
+
+    const spoofedPrincipal = await createRuntimeCallerAssertion(CALLER_KEYS, "scheduler", {
+      principalId: "scheduler-attacker",
+      role: "scheduler",
+      operation: "createTask",
+      requestSha256,
+      nowMs: Date.now(),
+    });
+    const spoofedResponse = await runtime.fetch(request(body, "/internal/v1/ledger", spoofedPrincipal), env);
+    expect(spoofedResponse.status).toBe(403);
+    expect(await spoofedResponse.json()).toEqual({ error: "caller_not_authorized" });
+    expect(calls).toBe(0);
+  });
+
   it("binds caller assertions to the exact canonical request body", async () => {
     let calls = 0;
     const ledger = {

@@ -2,7 +2,9 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 
-import { createLedgerWorkerAssertion, createOrchestratorTaskCreationAssertion, createScheduledTaskRecord } from "./orchestrator-ledger-test-helpers.js";
+import { createLedgerWorkerAssertion, createOrchestratorTaskCreationAssertion, createScheduledTaskRecord,
+  TEST_ORCHESTRATOR_PUBLIC_KEYS
+} from "./orchestrator-ledger-test-helpers.js";
 
 const NOW = Date.now();
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
@@ -16,7 +18,7 @@ function ledgerFor(name) {
 }
 
 async function createScheduledTask(instance, taskId) {
-  instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+  instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
   const task = createScheduledTaskRecord({
     taskId, tenantId: TENANT_ID, projectId: PROJECT_ID, executorId: WORKER_ID, now: NOW,
   });

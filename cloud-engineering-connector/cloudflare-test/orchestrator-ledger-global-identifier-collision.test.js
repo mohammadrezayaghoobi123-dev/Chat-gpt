@@ -151,7 +151,7 @@ describe("OrchestratorLedger globally unique identifiers across tenant scopes", 
       const create = async ({ tenantId, projectId, idempotencyKey, inputHash }) => {
         const task = { taskId, tenantId, projectId, state: "SCHEDULED", version: 1,
           createdAt: now, updatedAt: now, executorId: "worker-a", agentRound: 0 };
-        const workerAssertion = await createOrchestratorTaskCreationAssertion(keySet, "test", task, now);
+        const workerAssertion = await createOrchestratorTaskCreationAssertion(keySet, "test", task, now, "orchestrator-scheduler", { idempotencyKey, inputHash });
         const verified = await verifyOrchestratorWorkerAssertion(TEST_ORCHESTRATOR_PUBLIC_KEYS, workerAssertion, {
           subject: "orchestrator-runtime", role: "orchestrator", operation: "createTask",
           tenantId, projectId, taskId, actorId: "orchestrator-scheduler", nowMs: now,

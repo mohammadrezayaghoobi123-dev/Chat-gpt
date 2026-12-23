@@ -14,6 +14,18 @@ export function createLedgerWorkerAssertion(keySet, activeKid, expected) {
   return createAgentWorkerAssertion(keySet, activeKid, expected);
 }
 
+export function createOrchestratorOutboxDeadLetterAssertion(keySet, activeKid, nowMs, actorId = "orchestrator-outbox-dlq-archiver") {
+  return createOrchestratorWorkerAssertion(keySet, activeKid, {
+    subject: "orchestrator-runtime",
+    operation: "recordOutboxDeadLetter",
+    tenantId: "platform",
+    projectId: "outbox-dlq-archiver",
+    taskId: null,
+    actorId,
+    nowMs,
+  });
+}
+
 export function createOrchestratorOutboxReceiptAssertion(keySet, activeKid, event, leaseGeneration, nowMs, envelopeSha256 = "c".repeat(64), actorId = "orchestrator-outbox-consumer") {
   return createOrchestratorWorkerAssertion(keySet, activeKid, {
     subject: "orchestrator-runtime",

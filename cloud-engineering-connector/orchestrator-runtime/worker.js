@@ -315,9 +315,6 @@ async function dispatch(request, env) {
   }
   const input = requireRecord(body.input, "input");
   assertNoCallerMintedCapability(input);
-  if (AGENT_OPERATIONS.has(operation)) {
-    return json({ error: "agent_identity_provider_unavailable" }, 503);
-  }
   const now = Date.now();
   const callerKeySet = env.ORCHESTRATOR_CALLER_ASSERTION_KEYS;
   if (typeof callerKeySet !== "string" || callerKeySet.length < 1) {
@@ -333,6 +330,9 @@ async function dispatch(request, env) {
     );
   } catch {
     return json({ error: "caller_authentication_required" }, 401);
+  }
+  if (AGENT_OPERATIONS.has(operation)) {
+    return json({ error: "agent_identity_provider_unavailable" }, 503);
   }
   let actorId;
   try {

@@ -7,6 +7,7 @@ const CLOCK_SKEW_SECONDS = 5;
 const BASE_CLAIM_KEYS = ["aud", "exp", "iat", "iss", "jti", "op", "role", "sub", "v"];
 const AGENT_CLAIM_KEYS = [...BASE_CLAIM_KEYS, "projectId", "taskId", "tenantId"].sort();
 const ORCHESTRATOR_CLAIM_KEYS = [...AGENT_CLAIM_KEYS, "actorId"].sort();
+const ORCHESTRATOR_OUTBOX_RECEIPT_CLAIM_KEYS = [...ORCHESTRATOR_CLAIM_KEYS, "createdAt", "envelopeSha256", "eventId", "eventType", "idempotencyKey", "leaseGeneration", "schemaVersion"].sort();
 const OUTBOX_RECEIPT_CLAIM_KEYS = [
   ...BASE_CLAIM_KEYS,
   "createdAt", "envelopeSha256", "eventId", "eventType", "idempotencyKey",
@@ -14,7 +15,7 @@ const OUTBOX_RECEIPT_CLAIM_KEYS = [
 ].sort();
 const AGENT_OPERATIONS = Object.freeze(["transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "appendAuditEvent"]);
 const ORCHESTRATOR_SUBJECT = "orchestrator-runtime";
-const ORCHESTRATOR_OPERATIONS = Object.freeze(["claimGitHubDelivery", "createTask", "transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "claimOutbox", "failOutbox", "completeOutbox", "appendAuditEvent"]);
+const ORCHESTRATOR_OPERATIONS = Object.freeze(["claimGitHubDelivery", "createTask", "transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "claimOutbox", "failOutbox", "completeOutbox", "recordOutboxReceipt", "appendAuditEvent"]);
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const KID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
@@ -76,9 +77,11 @@ function outboxReceiptScope(value) {
 function validClaims(claims, expected) {
   if (!claims || typeof claims !== "object" || Array.isArray(claims)) throw reject();
   const isOutboxReceipt = claims.role === "consumer" && claims.op === "recordOutboxReceipt";
+  const isOrchestratorOutboxReceipt = claims.role === "orchestrator" && claims.op === "recordOutboxReceipt";
   const keys = Object.keys(claims).sort();
-  const requiredKeys = claims.role === "orchestrator"
-    ? ORCHESTRATOR_CLAIM_KEYS
+  const requiredKeys = isOrchestratorOutboxReceipt
+    ? ORCHESTRATOR_OUTBOX_RECEIPT_CLAIM_KEYS
+    : claims.role === "orchestrator" ? ORCHESTRATOR_CLAIM_KEYS
     : claims.role === "agent" ? AGENT_CLAIM_KEYS
       : isOutboxReceipt ? OUTBOX_RECEIPT_CLAIM_KEYS : BASE_CLAIM_KEYS;
   if (keys.length !== requiredKeys.length || keys.some((key, index) => key !== requiredKeys[index])) throw reject();
@@ -95,6 +98,13 @@ function validClaims(claims, expected) {
         !(claims.taskId === null || (typeof claims.taskId === "string" && ID.test(claims.taskId))) ||
         claims.tenantId !== expected.tenantId || claims.projectId !== expected.projectId ||
         claims.taskId !== expected.taskId) throw reject();
+    if (isOrchestratorOutboxReceipt) {
+      const actualScope = outboxReceiptScope(claims);
+      const expectedScope = outboxReceiptScope(expected);
+      for (const [field, value] of Object.entries(actualScope)) {
+        if (value !== expectedScope[field]) throw reject();
+      }
+    }
   } else if (isOutboxReceipt) {
     const actualScope = outboxReceiptScope(claims);
     const expectedScope = outboxReceiptScope(expected);
@@ -126,7 +136,8 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
         (!ID.test(expected.tenantId) || !ID.test(expected.projectId) ||
          !(expected.taskId === null || (typeof expected.taskId === "string" && ID.test(expected.taskId))))) throw reject();
     const isOutboxReceipt = expected.role === "consumer" && expected.operation === "recordOutboxReceipt";
-    if (isOutboxReceipt) outboxReceiptScope(expected);
+    const isOrchestratorOutboxReceipt = expected.role === "orchestrator" && expected.operation === "recordOutboxReceipt";
+    if (isOutboxReceipt || isOrchestratorOutboxReceipt) outboxReceiptScope(expected);
     const expectedVersion = expected.role === "orchestrator" ? "v3" : expected.role === "agent" || isOutboxReceipt ? "v2" : "v1";
     const parts = token.split(".");
     if (parts.length !== 4 || parts[0] !== expectedVersion || !KID.test(parts[1])) throw reject();
@@ -144,7 +155,7 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
       kid: parts[1], issuedAt: claims.iat, expiresAt: claims.exp,
       ...(claims.role === "agent" || claims.role === "orchestrator" ? { tenantId: claims.tenantId, projectId: claims.projectId, taskId: claims.taskId } : {}),
       ...(claims.role === "orchestrator" ? { actorId: claims.actorId } : {}),
-      ...(isOutboxReceipt ? outboxReceiptScope(claims) : {}),
+      ...(isOutboxReceipt || isOrchestratorOutboxReceipt ? outboxReceiptScope(claims) : {}),
     });
   } catch {
     throw reject();
@@ -168,6 +179,7 @@ async function createScopedWorkerAssertion(keySet, activeKid, expected) {
       projectId: expected.projectId,
       taskId: expected.taskId,
       ...(expected.role === "orchestrator" ? { actorId: expected.actorId } : {}),
+      ...(expected.role === "orchestrator" && expected.operation === "recordOutboxReceipt" ? outboxReceiptScope(expected) : {}),
     },
   });
   return signWorkerAssertion(keyBytes, activeKid, claims);
@@ -188,6 +200,7 @@ async function createTaskScopedWorkerAssertion(keySet, activeKid, expected, iden
     projectId: expected.projectId,
     taskId,
     ...(identity.role === "orchestrator" ? { actorId: expected.actorId } : {}),
+    ...(identity.role === "orchestrator" && expected.operation === "recordOutboxReceipt" ? outboxReceiptScope(expected) : {}),
     nowMs: expected.nowMs,
   });
 }

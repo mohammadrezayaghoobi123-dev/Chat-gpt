@@ -1,7 +1,6 @@
 import {
   createAgentWorkerAssertion,
   createOrchestratorWorkerAssertion,
-  createScheduledWorkerAssertion,
 } from "../orchestrator-worker-identity.js";
 
 export function createLedgerWorkerAssertion(keySet, activeKid, expected) {
@@ -15,15 +14,24 @@ export function createLedgerWorkerAssertion(keySet, activeKid, expected) {
   return createAgentWorkerAssertion(keySet, activeKid, expected);
 }
 
+export function createOrchestratorTaskCreationAssertion(keySet, activeKid, task, nowMs, actorId = "orchestrator-scheduler") {
+  return createOrchestratorWorkerAssertion(keySet, activeKid, {
+    subject: "orchestrator-runtime",
+    actorId,
+    operation: "createTask",
+    tenantId: task.tenantId,
+    projectId: task.projectId,
+    taskId: task.taskId,
+    nowMs,
+  });
+}
+
 export async function createScheduledLedgerTask(instance, {
   keySet, activeKid, task, idempotencyKey, inputHash, now, workerId = "orchestrator-scheduler",
 }) {
-  const workerAssertion = await createScheduledWorkerAssertion(keySet, activeKid, {
-    subject: workerId,
-    role: "system",
-    operation: "createTask",
-    nowMs: now,
-  });
+  const workerAssertion = await createOrchestratorTaskCreationAssertion(
+    keySet, activeKid, task, now, workerId,
+  );
   return instance.createTask({ task, idempotencyKey, inputHash, now, workerId, workerAssertion });
 }
 

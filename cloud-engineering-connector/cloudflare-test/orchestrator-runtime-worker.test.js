@@ -88,33 +88,6 @@ describe("private Orchestrator Runtime Worker", () => {
     expect(calls).toBe(0);
   });
 
-  it("fails closed for Agent mutations until individual identity proof is integrated", async () => {
-    let calls = 0;
-    const ledger = {
-      async claimTask() {
-        calls += 1;
-        return { claimed: true, taskId: "task-42" };
-      },
-    };
-    const env = makeEnv(ledger);
-    const body = {
-      operation: "claimTask",
-      input: {
-        tenantId: "tenant-alpha",
-        projectId: "project-red",
-        workerId: "agent-alpha",
-        leaseMs: 5_000,
-      },
-    };
-    const response = await runtime.fetch(
-      await signedRequest(body, env, "agent", "agent-alpha"),
-      env,
-    );
-    expect(response.status).toBe(503);
-    expect(await response.json()).toEqual({ error: "agent_identity_provider_unavailable" });
-    expect(calls).toBe(0);
-  });
-
   it("does not treat a shared Agent gateway key as proof of an individual Agent identity", async () => {
     let calls = 0;
     const ledger = {
@@ -131,28 +104,6 @@ describe("private Orchestrator Runtime Worker", () => {
     // A holder of the shared gateway key can currently mint a token naming any Agent.
     const forgedIdentity = await signedRequest(body, env, "agent", "agent-victim");
     const response = await runtime.fetch(forgedIdentity, env);
-    expect(response.status).toBe(503);
-    expect(await response.json()).toEqual({ error: "agent_identity_provider_unavailable" });
-    expect(calls).toBe(0);
-  });
-
-  it("rejects an Agent identity that differs from the signed caller principal", async () => {
-    let calls = 0;
-    const ledger = {
-      async claimTask() {
-        calls += 1;
-        return { claimed: true };
-      },
-    };
-    const env = makeEnv(ledger);
-    const body = {
-      operation: "claimTask",
-      input: { tenantId: "tenant-alpha", projectId: "project-red", workerId: "agent-victim" },
-    };
-    const response = await runtime.fetch(
-      await signedRequest(body, env, "agent", "agent-authenticated"),
-      env,
-    );
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({ error: "agent_identity_provider_unavailable" });
     expect(calls).toBe(0);

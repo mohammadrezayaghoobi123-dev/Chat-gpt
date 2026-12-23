@@ -228,7 +228,7 @@ esac
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(
             self.calls(),
-            ["gitleaks-baseline", "validator-baseline", "necessity-runner", "legacy-necessity-runner"],
+            ["gitleaks-baseline", "validator-baseline", "necessity-runner"],
         )
         self.assertNotIn("full-history baseline: PASS", result.stdout)
         self.assert_temp_workspace_cleaned()

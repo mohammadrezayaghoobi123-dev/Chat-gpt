@@ -17,7 +17,7 @@ import subprocess
 import sys
 
 
-_OID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\\Z")
+_OID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 
 
 class AuditError(RuntimeError):
@@ -97,7 +97,7 @@ def _count_added_content_commits(repo: Path, oid_length: int) -> tuple[int, int]
             continue
         if not line:
             continue
-        fields = line.split("\\t", 2)
+        fields = line.split("\t", 2)
         if len(fields) != 3 or current_sha is None:
             raise AuditError("malformed Git numstat record")
         added, _deleted, _path = fields
@@ -130,7 +130,7 @@ def audit(repo: Path, gitleaks_scanned: int) -> dict[str, int]:
     for line in raw.splitlines():
         if not line:
             continue
-        fields = line.split("\\x00")
+        fields = line.split("\x00")
         if len(fields) != 3:
             raise AuditError("malformed commit-tree record")
         sha, tree, parent_text = fields

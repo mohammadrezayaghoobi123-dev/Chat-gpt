@@ -2066,7 +2066,7 @@ export class OrchestratorLedger extends DurableObject {
     if (!input || typeof input !== "object" || Array.isArray(input)) {
       return { applied: false, reason: "INVALID_OWNER_COMMAND" };
     }
-    let { assertion, assertionContext, command, bodySha256, provenance, now } = input;
+    let { assertion, assertionContext, command, bodySha256, provenance, workerAssertion, now } = input;
     try {
       timestamp(now);
       if (!command || typeof command !== "object" || Array.isArray(command) ||
@@ -2119,6 +2119,29 @@ export class OrchestratorLedger extends DurableObject {
       );
       const assertionHash = await sha256Canonical({ assertion });
       const sql = this.ctx.storage.sql;
+      const scopeTaskRow = sql.exec(
+        "SELECT tenant_id, project_id FROM orchestrator_tasks WHERE task_id = ?",
+        command.taskId,
+      ).toArray()[0] ?? null;
+      const runtimeTenantId = scopeTaskRow?.tenant_id ?? "platform";
+      const runtimeProjectId = scopeTaskRow?.project_id ?? "owner-command";
+      const verifiedRuntimeAssertion = await verifyOrchestratorTaskAssertion(this.env, workerAssertion, "executeOwnerCommand", {
+        tenantId: runtimeTenantId,
+        projectId: runtimeProjectId,
+        taskId: command.taskId,
+        actorId: context.actorId,
+        now,
+      });
+      if (!verifiedRuntimeAssertion) {
+        return { applied: false, reason: "ORCHESTRATOR_REQUIRED" };
+      }
+      const runtimeConsumedNowMs = this.ctx.storage.transactionSync(
+        () => consumeWorkerAssertion(sql, verifiedRuntimeAssertion, now),
+      );
+      if (runtimeConsumedNowMs === null) {
+        return { applied: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
+      now = runtimeConsumedNowMs;
       const eventType = {
         cancel: "OWNER_TASK_CANCELLED",
         quarantine: "OWNER_TASK_QUARANTINED",

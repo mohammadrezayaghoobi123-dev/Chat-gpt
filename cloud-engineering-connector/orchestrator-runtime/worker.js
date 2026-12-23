@@ -43,15 +43,16 @@ const SYSTEM_ACTORS = Object.freeze({
 });
 
 const CALLER_POLICY = Object.freeze({
-  claimGitHubDelivery: Object.freeze({ role: "webhook_ingress", principalId: "github-webhook-ingress" }),
-  createTask: Object.freeze({ role: "scheduler", principalId: "orchestrator-scheduler" }),
-  claimOutbox: Object.freeze({ role: "outbox_publisher", principalId: "orchestrator-outbox-publisher" }),
-  failOutbox: Object.freeze({ role: "outbox_publisher", principalId: "orchestrator-outbox-publisher" }),
-  completeOutbox: Object.freeze({ role: "outbox_publisher", principalId: "orchestrator-outbox-publisher" }),
-  recordOutboxReceipt: Object.freeze({ role: "outbox_consumer", principalId: "orchestrator-outbox-consumer" }),
-  recordOutboxDeadLetter: Object.freeze({ role: "outbox_dlq_archiver", principalId: "orchestrator-outbox-dlq-archiver" }),
-  executeOwnerCommand: Object.freeze({ role: "owner_webhook", principalId: "github-owner-webhook" }),
+  claimGitHubDelivery: Object.freeze({ role: "webhook_ingress", principalId: "github-webhook-ingress", keyId: "webhook" }),
+  createTask: Object.freeze({ role: "scheduler", principalId: "orchestrator-scheduler", keyId: "scheduler" }),
+  claimOutbox: Object.freeze({ role: "outbox_publisher", principalId: "orchestrator-outbox-publisher", keyId: "publisher" }),
+  failOutbox: Object.freeze({ role: "outbox_publisher", principalId: "orchestrator-outbox-publisher", keyId: "publisher" }),
+  completeOutbox: Object.freeze({ role: "outbox_publisher", principalId: "orchestrator-outbox-publisher", keyId: "publisher" }),
+  recordOutboxReceipt: Object.freeze({ role: "outbox_consumer", principalId: "orchestrator-outbox-consumer", keyId: "consumer" }),
+  recordOutboxDeadLetter: Object.freeze({ role: "outbox_dlq_archiver", principalId: "orchestrator-outbox-dlq-archiver", keyId: "archiver" }),
+  executeOwnerCommand: Object.freeze({ role: "owner_webhook", principalId: "github-owner-webhook", keyId: "owner" }),
 });
+const AGENT_CALLER_KEY_ID = "agent";
 const AGENT_OPERATIONS = new Set([
   "claimTask", "transitionTask", "recordMessage", "advanceAgentRound",
   "renewLease", "releaseLease", "enqueueOutbox", "appendAuditEvent",
@@ -59,13 +60,13 @@ const AGENT_OPERATIONS = new Set([
 
 function authorizeCaller(operation, input, caller) {
   if (AGENT_OPERATIONS.has(operation)) {
-    if (caller.role !== "agent" || input.workerId !== caller.principalId) {
+    if (caller.role !== "agent" || caller.keyId !== AGENT_CALLER_KEY_ID || input.workerId !== caller.principalId) {
       throw Object.assign(new Error("Authenticated Agent identity does not match the requested worker."), { status: 403 });
     }
     return caller.principalId;
   }
   const policy = CALLER_POLICY[operation];
-  if (!policy || caller.role !== policy.role || caller.principalId !== policy.principalId) {
+  if (!policy || caller.role !== policy.role || caller.principalId !== policy.principalId || caller.keyId !== policy.keyId) {
     throw Object.assign(new Error("Authenticated Runtime caller is not authorized for this operation."), { status: 403 });
   }
   return policy.principalId;

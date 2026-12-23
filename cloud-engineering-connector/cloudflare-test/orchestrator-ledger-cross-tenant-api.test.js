@@ -1,7 +1,8 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { createAgentWorkerAssertion, createOrchestratorWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createLedgerWorkerAssertion } from "./orchestrator-ledger-test-helpers.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -75,17 +76,12 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
       };
       const sql = seedTaskAndLease(instance, task, now, "tenant-alpha-idem");
 
-      const assertion = async operation => {
-        const expected = {
+      const assertion = async operation => createLedgerWorkerAssertion(
+        JSON.stringify({ test: keyHex }), "test", {
           subject: "worker-a", operation, tenantId: "tenant-beta",
           projectId: "project-blue", taskId: task.taskId, nowMs: now,
-        };
-        return operation === "renewLease"
-          ? createOrchestratorWorkerAssertion(JSON.stringify({ test: keyHex }), "test", {
-              ...expected, subject: "orchestrator-runtime",
-            })
-          : createAgentWorkerAssertion(JSON.stringify({ test: keyHex }), "test", expected);
-      };
+        },
+      );
       const messageInputHash = "e".repeat(64);
       const messageId = "foreign-scope-message";
       const messageEnvelope = {

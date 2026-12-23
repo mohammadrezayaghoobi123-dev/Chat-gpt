@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { commitMonotonicRevisionWithWitness } from "../security-gate-witness-transaction.js";
+import { commitMonotonicRevisionWithWitness, deriveRequestId } from "../security-gate-witness-transaction.js";
 
 const candidate = Object.freeze({
   protocol: "MBREG1",
@@ -8,7 +8,7 @@ const candidate = Object.freeze({
   trustDomain: "security-gate",
   revision: 7,
   payloadDigest: "a".repeat(64),
-  requestId: "req-0007",
+  requestId: "mbreg1-25945bbb8bd50e663563af7ddfab62427e2e007733c4bebc7cf583f3f486f833",
   predecessorCheckpointDigest: "b".repeat(64),
   predecessorWitnessSequence: 6,
   rootKeyId: "root-2026",
@@ -62,6 +62,10 @@ test("rejects caller-chosen requestId before touching any store", async () => {
     /requestId must be derived/,
   );
   assert.deepEqual(h.calls, []);
+});
+
+test("derives the exact canonical request ID shared with Python", async () => {
+  assert.equal(await deriveRequestId(candidate), candidate.requestId);
 });
 
 test("authorizes only after primary and independently verified witness commits", async () => {

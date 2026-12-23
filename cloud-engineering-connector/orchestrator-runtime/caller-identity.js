@@ -57,7 +57,7 @@ function loadKey(keySet, kid) {
       Object.keys(parsed).some(key => !KID.test(key))) throw reject();
   const encoded = parsed[kid];
   if (typeof encoded !== "string" || !/^[a-f0-9]{64}$/.test(encoded)) throw reject();
-  return Uint8Array.from(encoded.match(/.{2}/g), pair => parseInt(pair, 16));
+  return Uint8Array.from(encoded.match(/.{2}/g), pair => Number.parseInt(pair, 16));
 }
 
 function validateRoleOperation(role, operation) {
@@ -125,8 +125,9 @@ export async function verifyRuntimeCallerAssertion(keySet, token, expected) {
     const payloadText = new TextDecoder("utf-8", { fatal: true }).decode(payloadBytes);
     const claims = JSON.parse(payloadText);
     if (!isRecord(claims) || canonicalJson(claims) !== payloadText) throw reject();
-    const keys = Object.keys(claims).sort();
-    if (keys.length !== CLAIM_KEYS.length || keys.some((key, index) => key !== CLAIM_KEYS[index])) throw reject();
+    const keys = Object.keys(claims);
+    if (keys.length !== CLAIM_KEYS.length ||
+        CLAIM_KEYS.some(key => !Object.prototype.hasOwnProperty.call(claims, key))) throw reject();
     if (claims.v !== 1 || claims.iss !== ISSUER || claims.aud !== AUDIENCE ||
         claims.op !== expected.operation || claims.requestSha256 !== expected.requestSha256 ||
         !ID.test(claims.sub) || !ID.test(claims.jti) || claims.jti.length < 22 ||

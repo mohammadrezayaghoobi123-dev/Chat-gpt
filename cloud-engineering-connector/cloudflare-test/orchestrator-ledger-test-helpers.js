@@ -5,10 +5,11 @@ import {
 } from "../orchestrator-worker-identity.js";
 
 export function createLedgerWorkerAssertion(keySet, activeKid, expected) {
-  if (expected.operation === "renewLease" || expected.operation === "claimTask" || expected.operation === "releaseLease" || expected.operation === "advanceAgentRound" || expected.operation === "enqueueOutbox") {
+  if (["transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "appendAuditEvent"].includes(expected.operation)) {
     return createOrchestratorWorkerAssertion(keySet, activeKid, {
       ...expected,
       subject: "orchestrator-runtime",
+      actorId: expected.actorId ?? expected.subject,
     });
   }
   return createAgentWorkerAssertion(keySet, activeKid, expected);

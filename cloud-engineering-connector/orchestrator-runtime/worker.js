@@ -194,6 +194,51 @@ async function validateTaskAdmission(input, env, nowMs) {
       expiresAt: claims.exp,
       nowMs,
     });
+
+    // A valid signed grant is not a substitute for current membership/policy
+    // state. Recheck the exact task.create decision immediately before Ledger
+    // admission; cross-DO atomicity is not claimed.
+    const directoryNamespace = env.TENANT_DIRECTORY;
+    if (!directoryNamespace || typeof directoryNamespace.idFromName !== "function" ||
+        typeof directoryNamespace.get !== "function") {
+      throw Object.assign(new Error("Tenant Directory authorization is unavailable."), { status: 503 });
+    }
+    let decision;
+    try {
+      const directoryId = directoryNamespace.idFromName(task.tenantId);
+      const directory = directoryNamespace.get(directoryId);
+      if (!directory || typeof directory.authorizeProjectAction !== "function") {
+        throw new Error("Tenant Directory authorization method is unavailable.");
+      }
+      decision = await directory.authorizeProjectAction({
+        tenantId: task.tenantId,
+        principalId,
+        projectId: task.projectId,
+        action: "task.create",
+        resourceDigest: taskDigest,
+        expectedMembershipVersion: claims.membershipVersion,
+      });
+    } catch (error) {
+      if (error?.code === "TENANT_DIRECTORY_MEMBERSHIP_VERSION_STALE") {
+        throw Object.assign(new Error("Task Admission membership version is stale."), { status: 403 });
+      }
+      throw Object.assign(new Error("Tenant Directory authorization is unavailable."), { status: 503 });
+    }
+    if (!isRecord(decision) ||
+        decision.effect !== "allow" ||
+        decision.principalId !== principalId ||
+        decision.tenantId !== task.tenantId ||
+        decision.projectId !== task.projectId ||
+        decision.action !== "task.create" ||
+        decision.resourceDigest !== taskDigest ||
+        decision.membershipId !== claims.membershipId ||
+        decision.membershipVersion !== claims.membershipVersion ||
+        decision.policyScopeEpoch !== claims.policyScopeEpoch ||
+        decision.policyRuleVersion !== claims.policyRuleVersion ||
+        decision.decisionId !== claims.policyDecisionId) {
+      throw Object.assign(new Error("Current Tenant Directory policy does not authorize this Task."), { status: 403 });
+    }
+
     const { admissionGrant: _admissionGrant, principalId: _principalId, ...ledgerInput } = input;
     return { ...ledgerInput, task };
   } catch {

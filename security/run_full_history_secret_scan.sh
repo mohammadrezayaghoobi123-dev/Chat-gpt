@@ -8,16 +8,22 @@ VALIDATOR_SCRIPT="${VALIDATOR_SCRIPT:-security/validate_gitleaks_allowlists.py}"
 TEMP_ROOT="${TMPDIR:-${RUNNER_TEMP:-/tmp}}"
 workspace="$(mktemp -d "${TEMP_ROOT%/}/gitleaks-history.XXXXXXXX")"
 full_report="$workspace/full-history-redacted.json"
+gitleaks_log="$workspace/full-history-gitleaks.log"
 # Exact historical line exceptions establish only baseline cleanliness.
 # They are not a necessity proof; the separate 16-scan legacy matrix and
 # independent full-coordinate oracle remain unimplemented.
 trap 'rm -rf "$workspace"' EXIT
 
-if "$GITLEAKS_BIN" git --config .gitleaks.toml --redact --exit-code 2 \
-  --report-format json --report-path "$full_report" --log-opts="--all" .; then
-  baseline_status=0
-else
-  baseline_status=$?
+set +e
+"$GITLEAKS_BIN" git --config .gitleaks.toml --redact --exit-code 2 \
+  --report-format json --report-path "$full_report" --log-opts="--all" . 2>&1 | tee "$gitleaks_log"
+pipeline_status=("${PIPESTATUS[@]}")
+set -e
+baseline_status="${pipeline_status[0]:-1}"
+tee_status="${pipeline_status[1]:-1}"
+if [ "$tee_status" -ne 0 ]; then
+  echo "Full-history Gitleaks log capture failed" >&2
+  exit 1
 fi
 
 # Baseline findings and operational errors are both hard stops.
@@ -102,6 +108,7 @@ if [ ! -s "$full_report" ]; then
   exit 1
 fi
 "$PYTHON_BIN" "$VALIDATOR_SCRIPT" --baseline-report "$full_report"
+"$PYTHON_BIN" security/commit_tree_coverage_audit.py --repo . --gitleaks-log "$gitleaks_log"
 
 echo "full-history baseline: PASS"
 echo "NECESSITY_NOT_RUN: UNKNOWN — independent full-coordinate oracle and the reviewed 16-scan legacy allowlist matrix are not implemented. No allowlist necessity PASS is claimed."

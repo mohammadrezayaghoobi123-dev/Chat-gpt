@@ -245,6 +245,10 @@ describe("private Orchestrator Runtime Worker", () => {
   it("derives Owner actor identity from the independently signed Owner context and enforces the Task scope", async () => {
     let received;
     const ledger = {
+      getTaskScope({ taskId }) {
+        expect(taskId).toBe("task-42");
+        return { tenantId: "tenant-alpha", projectId: "project-red" };
+      },
       async executeOwnerCommand(input) {
         received = input;
         return { applied: true };
@@ -260,7 +264,6 @@ describe("private Orchestrator Runtime Worker", () => {
     const scope = { tenantId: "tenant-alpha", projectId: "project-red", taskId: "task-42" };
     const response = await runtime.fetch(request({
       operation: "executeOwnerCommand",
-      scope,
       input,
     }), makeEnv(ledger));
 
@@ -269,7 +272,9 @@ describe("private Orchestrator Runtime Worker", () => {
       subject: "orchestrator-runtime",
       role: "orchestrator",
       operation: "executeOwnerCommand",
-      ...scope,
+      tenantId: scope.tenantId,
+      projectId: scope.projectId,
+      taskId: scope.taskId,
       actorId: "owner-42",
       nowMs: Date.now(),
     })).resolves.toMatchObject({ actorId: "owner-42" });

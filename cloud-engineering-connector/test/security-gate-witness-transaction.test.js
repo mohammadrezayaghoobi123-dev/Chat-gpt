@@ -53,6 +53,17 @@ function harness(overrides = {}) {
   };
 }
 
+test("rejects caller-chosen requestId before touching any store", async () => {
+  const h = harness({
+    candidate: Object.freeze({ ...candidate, requestId: "caller-chosen-id" }),
+  });
+  await assert.rejects(
+    commitMonotonicRevisionWithWitness(h.deps),
+    /requestId must be derived/,
+  );
+  assert.deepEqual(h.calls, []);
+});
+
 test("authorizes only after primary and independently verified witness commits", async () => {
   const h = harness();
   const result = await commitMonotonicRevisionWithWitness(h.deps);

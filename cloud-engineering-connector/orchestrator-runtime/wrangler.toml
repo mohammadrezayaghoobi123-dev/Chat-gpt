@@ -11,6 +11,10 @@ LEDGER_WORKER_ASSERTION_ACTIVE_KID = "active"
 ORCHESTRATOR_LEDGER_ID = "orchestrator-ledger-v1"
 
 # Required secret: ORCHESTRATOR_CALLER_ASSERTION_KEYS. Runtime key ring must contain distinct role-scoped keys; each caller receives only its own role key, never the full ring. Never expose keys to browser/client code.
+# Required secret: LEDGER_WORKER_ASSERTION_KEYS. Bind only to this private Runtime; never to public MCP or Agent ingress.
+# Required non-secret verification configuration: TASK_ADMISSION_PUBLIC_KEYS (trusted public JWK set).
+# LEDGER_WORKER_ASSERTION_ACTIVE_KID must name a key present in LEDGER_WORKER_ASSERTION_KEYS.
+# Missing or invalid values intentionally make the affected operation fail closed; do not add placeholder keys.
 # The Ledger class remains owned/exported by the Staging MCP Worker.
 # This cross-script binding is the Runtime's only Ledger connection.
 [[durable_objects.bindings]]

@@ -353,15 +353,15 @@ describe("private Orchestrator Runtime Worker", () => {
     });
   });
 
-  it("derives Owner actor identity from the independently signed Owner context and enforces the Task scope", async () => {
-    let received;
+  it("fails closed for Owner commands until an independent proof issuer is integrated", async () => {
+    let calls = 0;
     const ledger = {
-      getTaskScope({ taskId }) {
-        expect(taskId).toBe("task-42");
+      getTaskScope() {
+        calls += 1;
         return { tenantId: "tenant-alpha", projectId: "project-red" };
       },
-      async executeOwnerCommand(input) {
-        received = input;
+      async executeOwnerCommand() {
+        calls += 1;
         return { applied: true };
       },
     };
@@ -372,23 +372,14 @@ describe("private Orchestrator Runtime Worker", () => {
       bodySha256: "c".repeat(64),
       provenance: { eventName: "issue_comment.created" },
     };
-    const scope = { tenantId: "tenant-alpha", projectId: "project-red", taskId: "task-42" };
     const response = await runtime.fetch(await signedRequest({
       operation: "executeOwnerCommand",
       input,
     }, makeEnv(ledger), "owner_webhook", "github-owner-webhook"), makeEnv(ledger));
 
-    expect(response.status).toBe(200);
-    await expect(verifyOrchestratorWorkerAssertion(LEDGER_PUBLIC_KEYS, received.workerAssertion, {
-      subject: "orchestrator-runtime",
-      role: "orchestrator",
-      operation: "executeOwnerCommand",
-      tenantId: scope.tenantId,
-      projectId: scope.projectId,
-      taskId: scope.taskId,
-      actorId: "owner-42",
-      nowMs: Date.now(),
-    })).resolves.toMatchObject({ actorId: "owner-42" });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: "owner_proof_provider_unavailable" });
+    expect(calls).toBe(0);
   });
 
   it("fails closed when signing secrets or the Ledger binding are unavailable", async () => {

@@ -128,7 +128,10 @@ def audit(repo: Path, gitleaks_scanned: int) -> dict[str, int]:
         raise AuditError("Gitleaks scanned count must be a non-negative integer")
     if gitleaks_scanned != nonempty_nonmerge:
         raise AuditError(
-            "Gitleaks scan count does not match non-empty non-merge commit diffs: gitleaks_scanned={gitleaks_scanned} nonempty_nonmerge={nonempty_nonmerge} reachable={len(records)} merges={merges} nonmerge={nonmerge} empty_nonmerge={empty_nonmerge}"
+            f"Gitleaks scan count does not match non-empty non-merge commit diffs: "
+            f"gitleaks_scanned={gitleaks_scanned} nonempty_nonmerge={nonempty_nonmerge} "
+            f"reachable={len(records)} merges={merges} nonmerge={nonmerge} "
+            f"empty_nonmerge={empty_nonmerge}"
         )
 
     refs_after = _ref_snapshot(repo)

@@ -241,7 +241,8 @@ async function validateTaskAdmission(input, env, nowMs) {
 
     const { admissionGrant: _admissionGrant, principalId: _principalId, ...ledgerInput } = input;
     return { ...ledgerInput, task };
-  } catch {
+  } catch (error) {
+    if (error?.status === 403 || error?.status === 503) throw error;
     throw Object.assign(new Error("Task Admission grant is invalid or does not match the Task."), { status: 403 });
   }
 }

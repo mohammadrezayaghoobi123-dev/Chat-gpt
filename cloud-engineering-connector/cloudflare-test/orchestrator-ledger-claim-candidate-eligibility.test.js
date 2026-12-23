@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+
 import { createLedgerTaskRecord } from "./orchestrator-ledger-test-helpers.js";
 const NOW = 1_800_000_000_000;
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
@@ -12,13 +12,12 @@ function ledgerFor(name) {
 async function createTask(instance, { taskId, state, tenantId = "tenant-alpha",
   projectId = "project-red", executorId }) {
   instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
-  const workerAssertion = await createScheduledWorkerAssertion(KEY_SET, "test", {
-    subject: WORKER_ID, role: "system", operation: "createTask", nowMs: NOW,
+  const task = createLedgerTaskRecord({
+    taskId, tenantId, projectId, state, version: 1,
+    createdAt: NOW, updatedAt: NOW, executorId, agentRound: 0,
   });
-  return instance.createTask({ task: createLedgerTaskRecord({
-      taskId, tenantId, projectId, state, version: 1,
-      createdAt: NOW, updatedAt: NOW, executorId, agentRound: 0,
-    }),
+  const workerAssertion = await createOrchestratorTaskCreationAssertion(KEY_SET, "test", task, NOW, WORKER_ID);
+  return instance.createTask({ task,
     idempotencyKey: "idempotency-" + taskId, inputHash: "b".repeat(64), now: NOW,
     workerId: WORKER_ID, workerAssertion });
 }

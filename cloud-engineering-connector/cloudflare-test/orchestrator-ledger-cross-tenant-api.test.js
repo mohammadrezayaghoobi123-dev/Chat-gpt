@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createAgentWorkerAssertion, createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { claimLedgerTask, createLedgerTaskRecord, createLedgerWorkerAssertion, createScheduledLedgerTask, createScheduledTaskRecord, createTaskLedgerAssertion } from "./orchestrator-ledger-test-helpers.js";
 
 function ledgerFor(name) {
@@ -448,6 +448,42 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
       });
       expect(result).toEqual({ appended: false, reason: "AUTHENTICATED_ACTOR_REQUIRED" });
       expect(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_audit_events").one().count).toBe(0);
+    });
+  });
+
+
+  it("denies a scheduler-only capability from creating a Task outside the Orchestrator Runtime", async () => {
+    const ledger = ledgerFor("scheduler-cannot-write-task-ledger");
+    await runInDurableObject(ledger, async instance => {
+      const now = 1_800_000_000_000;
+      const keySet = JSON.stringify({ test: "c".repeat(64) });
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+      const task = createScheduledTaskRecord({
+        taskId: "scheduler-direct-write-denied",
+        tenantId: "tenant-alpha",
+        projectId: "project-red",
+        executorId: "worker-a",
+        now,
+      });
+      const schedulerAssertion = await createScheduledWorkerAssertion(keySet, "test", {
+        subject: "orchestrator-scheduler",
+        role: "system",
+        operation: "createTask",
+        nowMs: now,
+      });
+      const result = await instance.createTask({
+        task,
+        idempotencyKey: "scheduler-direct-write-denied-idem",
+        inputHash: "b".repeat(64),
+        now,
+        workerId: "orchestrator-scheduler",
+        workerAssertion: schedulerAssertion,
+      });
+      expect(result).toEqual({ created: false, reason: "ORCHESTRATOR_REQUIRED" });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_tasks WHERE task_id = ?",
+        task.taskId,
+      ).one().count).toBe(0);
     });
   });
 

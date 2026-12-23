@@ -5,7 +5,7 @@ import {
 } from "../orchestrator-worker-identity.js";
 
 export function createLedgerWorkerAssertion(keySet, activeKid, expected) {
-  if (["transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "appendAuditEvent"].includes(expected.operation)) {
+  if (["claimGitHubDelivery", "transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "appendAuditEvent"].includes(expected.operation)) {
     return createOrchestratorWorkerAssertion(keySet, activeKid, {
       ...expected,
       subject: "orchestrator-runtime",

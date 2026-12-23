@@ -181,6 +181,7 @@ async function createScopedWorkerAssertion(keySet, activeKid, expected) {
       ...(expected.role === "orchestrator" ? { actorId: expected.actorId } : {}),
       ...(expected.role === "orchestrator" && expected.operation === "recordOutboxReceipt" ? outboxReceiptScope(expected) : {}),
     },
+    jti: expected.jti,
   });
   return signWorkerAssertion(keyBytes, activeKid, claims);
 }
@@ -201,6 +202,7 @@ async function createTaskScopedWorkerAssertion(keySet, activeKid, expected, iden
     taskId,
     ...(identity.role === "orchestrator" ? { actorId: expected.actorId } : {}),
     ...(identity.role === "orchestrator" && expected.operation === "recordOutboxReceipt" ? outboxReceiptScope(expected) : {}),
+    jti: expected.jti,
     nowMs: expected.nowMs,
   });
 }
@@ -224,7 +226,8 @@ export async function createAgentWorkerAssertion(keySet, activeKid, expected) {
 export async function createOrchestratorWorkerAssertion(keySet, activeKid, expected) {
   try {
     if (!expected || expected.subject !== ORCHESTRATOR_SUBJECT ||
-        !ID.test(expected.actorId) || !ORCHESTRATOR_OPERATIONS.includes(expected.operation)) throw reject();
+        !ID.test(expected.actorId) || !ORCHESTRATOR_OPERATIONS.includes(expected.operation) ||
+        (expected.jti !== undefined && (!ID.test(expected.jti) || expected.jti.length < 22))) throw reject();
     return await createTaskScopedWorkerAssertion(keySet, activeKid, expected, {
       subject: ORCHESTRATOR_SUBJECT,
       role: "orchestrator",
@@ -253,7 +256,7 @@ function encodeBase64Url(bytes) {
   return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
-function createWorkerAssertionClaims({ subject, role, operation, nowMs, version, scope = {} }) {
+function createWorkerAssertionClaims({ subject, role, operation, nowMs, version, scope = {}, jti }) {
   const issuedAt = Math.floor(nowMs / 1000);
   return {
     v: version,
@@ -264,7 +267,7 @@ function createWorkerAssertionClaims({ subject, role, operation, nowMs, version,
     op: operation,
     iat: issuedAt,
     exp: issuedAt + MAX_LIFETIME_SECONDS,
-    jti: "jti-" + encodeBase64Url(crypto.getRandomValues(new Uint8Array(16))),
+    jti: jti ?? ("jti-" + encodeBase64Url(crypto.getRandomValues(new Uint8Array(16)))),
     ...scope,
   };
 }

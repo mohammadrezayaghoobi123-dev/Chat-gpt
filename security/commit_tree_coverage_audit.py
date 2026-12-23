@@ -4,8 +4,8 @@
 Gitleaks scans added patch content, not every commit whose resulting tree differs.
 Deletion-only commits therefore have a tree delta but no added fragment to scan.
 Merge revisions are scanned separately by scan_merge_resolution_secrets.py.
-This read-only audit independently inventories additions and fails closed on
-binary-only commits whose Gitleaks archive eligibility cannot be inferred here.
+This read-only audit independently inventories added text lines and separately
+reports binary-only commits, which the pinned Gitleaks git scan does not count.
 """
 from __future__ import annotations
 

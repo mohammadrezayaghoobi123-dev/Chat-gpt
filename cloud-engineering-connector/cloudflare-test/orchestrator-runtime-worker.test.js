@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import runtime from "../orchestrator-runtime/worker.js";
 import { verifyOrchestratorWorkerAssertion } from "../orchestrator-worker-identity.js";
-import { createTaskAdmissionGrant, admissionTextDigest, taskAdmissionDigest } from "../orchestrator-admission.js";
+import { createTaskAdmissionGrant, admissionTextDigest, taskAdmissionDigest, taskAdmissionGrantDigest } from "../orchestrator-admission.js";
 import { createRuntimeCallerAssertion, runtimeRequestDigest, verifyRuntimeCallerAssertion } from "../orchestrator-runtime/caller-identity.js";
 
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
@@ -322,6 +322,38 @@ describe("private Orchestrator Runtime Worker", () => {
       actorId: "orchestrator-scheduler",
       nowMs: Date.now(),
     })).resolves.toMatchObject({ actorId: "orchestrator-scheduler" });
+    const verified = await verifyOrchestratorWorkerAssertion(LEDGER_PUBLIC_KEYS, received.workerAssertion, {
+      subject: "orchestrator-runtime",
+      role: "orchestrator",
+      operation: "createTask",
+      tenantId: task.tenantId,
+      projectId: task.projectId,
+      taskId: task.taskId,
+      actorId: "orchestrator-scheduler",
+      nowMs: Date.now(),
+    });
+    expect(verified.admissionEvidence).toMatchObject({
+      issuer: "tenant-directory",
+      keyId: "test",
+      jti: "admission-jti-000001",
+      admissionId: "admission-42",
+      grantSha256: await taskAdmissionGrantDigest(grant),
+      principalId: "principal-42",
+      tenantId: task.tenantId,
+      projectId: task.projectId,
+      taskId: task.taskId,
+      taskDigest: await taskAdmissionDigest(task),
+      idempotencyKeyDigest: await admissionTextDigest(idempotencyKey),
+      inputHash,
+      membershipId: "membership-42",
+      membershipVersion: 1,
+      policyScopeEpoch: 0,
+      policyRuleVersion: 1,
+      policyRuleResourceDigest: await taskAdmissionDigest(task),
+      policyDecisionId: "policy-decision-42",
+      recheckDecisionId: "policy-decision-42",
+    });
+    expect(verified.admissionEvidence.recheckedAt).toEqual(expect.any(Number));
   });
 
   it("fails closed when Task Admission is missing or does not match the Task", async () => {

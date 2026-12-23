@@ -48,7 +48,7 @@ class CommitTreeCoverageAuditTests(unittest.TestCase):
 
     def write_log(self, count):
         path = self.repo.parent / "gitleaks.log"
-        path.write_text(f"INF {count} commits scanned.\\n", encoding="utf-8")
+        path.write_text(f"INF {count} commits scanned.\n", encoding="utf-8")
         return path
 
     def test_reconciles_nonempty_nonmerge_diffs_and_separate_merge_scan(self):
@@ -79,7 +79,7 @@ class CommitTreeCoverageAuditTests(unittest.TestCase):
 
     def test_fails_closed_for_shallow_repository(self):
         head = self.commit_file("root.txt", "root")
-        (self.repo / ".git" / "shallow").write_text(head + "\\n", encoding="ascii")
+        (self.repo / ".git" / "shallow").write_text(head + "\n", encoding="ascii")
         with self.assertRaisesRegex(AuditError, "shallow"):
             audit(self.repo, self.write_log(1))
 

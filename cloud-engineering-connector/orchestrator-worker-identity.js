@@ -86,7 +86,7 @@ function validClaims(claims, expected) {
       : isOutboxReceipt ? OUTBOX_RECEIPT_CLAIM_KEYS : BASE_CLAIM_KEYS;
   if (keys.length !== requiredKeys.length ||
       requiredKeys.some(key => !Object.prototype.hasOwnProperty.call(claims, key))) throw reject();
-  if (claims.v !== (claims.role === "orchestrator" ? 3 : claims.role === "agent" || isOutboxReceipt ? 2 : 1) ||
+  if (claims.v !== (claims.role === "orchestrator" ? 4 : claims.role === "agent" || isOutboxReceipt ? 2 : 1) ||
       claims.iss !== ISSUER || claims.aud !== AUDIENCE ||
       claims.sub !== expected.subject || claims.role !== expected.role ||
       claims.op !== expected.operation || !ID.test(claims.sub) ||
@@ -263,7 +263,7 @@ export async function createOrchestratorWorkerAssertion(privateKeySet, activeKid
       role: "orchestrator",
       operation: expected.operation,
       nowMs: expected.nowMs,
-      version: 3,
+      version: 4,
       scope: {
         tenantId: expected.tenantId,
         projectId: expected.projectId,

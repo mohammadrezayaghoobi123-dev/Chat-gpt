@@ -3,7 +3,9 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { sha256Canonical } from "../orchestrator-protocol.js";
-import { createOrchestratorOutboxDeadLetterAssertion } from "./orchestrator-ledger-test-helpers.js";
+import { createOrchestratorOutboxDeadLetterAssertion,
+  TEST_ORCHESTRATOR_PUBLIC_KEYS
+} from "./orchestrator-ledger-test-helpers.js";
 
 const NOW = 1_800_000_000_000;
 const KEY_SET = JSON.stringify({ test: "d".repeat(64) });
@@ -29,7 +31,7 @@ describe("OrchestratorLedger Outbox dead-letter authority", () => {
   it("rejects a legacy DLQ Consumer assertion without inserting a dead-letter record", async () => {
     const ledger = ledgerFor("outbox-dlq-legacy-consumer-denied");
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       const input = deadLetterInput();
       const legacyAssertion = await createScheduledWorkerAssertion(KEY_SET, "test", {
         subject: ARCHIVER,
@@ -53,7 +55,7 @@ describe("OrchestratorLedger Outbox dead-letter authority", () => {
   it("accepts a one-time Runtime capability bound to the DLQ archiver principal", async () => {
     const ledger = ledgerFor("outbox-dlq-runtime-capability");
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       const input = deadLetterInput();
       const bodySha256 = await sha256Canonical({
         queueName: input.queueName,

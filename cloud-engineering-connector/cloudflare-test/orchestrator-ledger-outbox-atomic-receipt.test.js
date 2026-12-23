@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
-import { createOrchestratorOutboxPublisherAssertion } from "./orchestrator-ledger-test-helpers.js";
+import { createOrchestratorOutboxPublisherAssertion, createOrchestratorOutboxReceiptAssertion } from "./orchestrator-ledger-test-helpers.js";
 
 const NOW = Date.now();
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
@@ -113,7 +113,7 @@ async function recordReceipt(instance, event, leaseGeneration, now, workerAssert
     schemaVersion: 1,
     envelopeSha256,
     consumerId: CONSUMER_ID,
-    workerAssertion: workerAssertion ?? await receiptAssertion(event, leaseGeneration, now, envelopeSha256),
+    workerAssertion: workerAssertion ?? await createOrchestratorOutboxReceiptAssertion(KEY_SET, "test", { ...event, tenantId: event.tenantId ?? TENANT_ID, projectId: event.projectId ?? PROJECT_ID }, leaseGeneration, now, envelopeSha256),
     leaseGeneration,
     now,
   });

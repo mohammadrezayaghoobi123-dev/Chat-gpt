@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createAgentWorkerAssertion, createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createLedgerWorkerAssertion } from "./orchestrator-ledger-test-helpers.js";
 
 function ledgerFor(name) {
@@ -268,6 +268,67 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
         now,
       });
       expect(renewed).toMatchObject({ renewed: true, leaseUntil: now + 20_000 });
+    });
+  });
+
+  it("denies Agent authority from creating an execution Lease", async () => {
+    const ledger = ledgerFor("agent-cannot-claim-ledger-task");
+    await runInDurableObject(ledger, async instance => {
+      const now = Date.now();
+      const keySet = JSON.stringify({ test: "8".repeat(64) });
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+      const task = {
+        taskId: "claim-authority-task",
+        tenantId: "tenant-alpha",
+        projectId: "project-red",
+        executorId: "worker-a",
+        agentRound: 0,
+        state: "SCHEDULED",
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const schedulerAssertion = await createScheduledWorkerAssertion(keySet, "test", {
+        subject: "orchestrator-scheduler",
+        role: "system",
+        operation: "createTask",
+        nowMs: now,
+      });
+      expect(await instance.createTask({
+        task,
+        idempotencyKey: "claim-authority-idem",
+        inputHash: "e".repeat(64),
+        now,
+        workerId: "orchestrator-scheduler",
+        workerAssertion: schedulerAssertion,
+      })).toMatchObject({ created: true });
+
+      const agentAssertion = await createAgentWorkerAssertion(keySet, "test", {
+        subject: "worker-a",
+        operation: "claimTask",
+        tenantId: task.tenantId,
+        projectId: task.projectId,
+        taskId: task.taskId,
+        nowMs: now + 1,
+      });
+      const result = await instance.claimTask({
+        taskId: task.taskId,
+        tenantId: task.tenantId,
+        projectId: task.projectId,
+        workerId: "worker-a",
+        workerAssertion: agentAssertion,
+        leaseMs: 10_000,
+        now: now + 1,
+      });
+      expect(result).toEqual({ claimed: false, reason: "ORCHESTRATOR_REQUIRED" });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_execution_leases WHERE task_id = ?",
+        task.taskId,
+      ).one().count).toBe(0);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_claim_candidates WHERE task_id = ?",
+        task.taskId,
+      ).one().count).toBe(1);
     });
   });
 

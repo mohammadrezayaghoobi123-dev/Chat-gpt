@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { transitionTask as transitionTaskCore, TASK_STATES, isTerminalTaskState } from "./orchestrator-core.js";
 import { assertAgentRoundLimit } from "./orchestrator-protocol.js";
 import { canonicalJson, sha256Canonical, validateMessageEnvelope } from "./orchestrator-protocol.js";
-import { verifyWorkerAssertion } from "./orchestrator-worker-identity.js";
+import { verifyWorkerAssertion, verifyOrchestratorWorkerAssertion } from "./orchestrator-worker-identity.js";
 import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } from "./orchestrator-reconciliation-evidence.js";
 import { verifyOwnerAssertion } from "./orchestrator-owner-assertion.js";
 
@@ -53,7 +53,7 @@ function hasTenantProjectScope(tenantId, projectId) {
 
 async function verifyOrchestratorTaskAssertion(env, workerAssertion, operation, scope) {
   try {
-    return await verifyWorkerAssertion(env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
+    return await verifyOrchestratorWorkerAssertion(env?.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS, workerAssertion, {
       subject: "orchestrator-runtime",
       role: "orchestrator",
       operation,

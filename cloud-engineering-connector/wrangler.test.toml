@@ -9,7 +9,7 @@ preview_urls = false
 [vars]
 SERVICE_MODE = "cloud"
 OAUTH_ISSUER = "https://test.invalid"
-MCP_RESOURCE_URL = "https://chat-gpt111.mohammadrezayaghoobi123.workers.dev/mcp"
+MCP_RESOURCE_URL = "https://test.invalid/mcp"
 
 [[kv_namespaces]]
 binding = "OAUTH_KV"
@@ -55,7 +55,7 @@ class_name = "OrchestratorLedger"
 [env.staging.vars]
 SERVICE_MODE = "cloud"
 OAUTH_ISSUER = "https://staging.test.invalid"
-MCP_RESOURCE_URL = "https://chat-gpt111-staging.mohammadrezayaghoobi123.workers.dev/mcp"
+MCP_RESOURCE_URL = "https://staging.test.invalid/mcp"
 
 [[env.staging.kv_namespaces]]
 binding = "OAUTH_KV"

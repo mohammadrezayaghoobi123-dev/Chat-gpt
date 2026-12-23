@@ -103,7 +103,7 @@ class MergeScanParallelismTests(unittest.TestCase):
                 patch("scan_merge_resolution_secrets.observe_repository", side_effect=[initial, changed]),
                 patch("scan_merge_resolution_secrets.scan_one_merge", side_effect=fake_scan),
             ):
-                with self.assertRaisesRegex(ScanError, "refs changed"):
+                with self.assertRaisesRegex(ScanError, "ref snapshot changed"):
                     scan_repository(root, "unused-gitleaks", config, max_workers=2)
 
 

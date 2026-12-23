@@ -6,6 +6,7 @@ const MAX_LIFETIME_SECONDS = 60;
 const CLOCK_SKEW_SECONDS = 5;
 const BASE_CLAIM_KEYS = ["aud", "exp", "iat", "iss", "jti", "op", "role", "sub", "v"];
 const AGENT_CLAIM_KEYS = [...BASE_CLAIM_KEYS, "projectId", "taskId", "tenantId"].sort();
+const ORCHESTRATOR_CLAIM_KEYS = [...AGENT_CLAIM_KEYS, "actorId"].sort();
 const OUTBOX_RECEIPT_CLAIM_KEYS = [
   ...BASE_CLAIM_KEYS,
   "createdAt", "envelopeSha256", "eventId", "eventType", "idempotencyKey",
@@ -13,7 +14,7 @@ const OUTBOX_RECEIPT_CLAIM_KEYS = [
 ].sort();
 const AGENT_OPERATIONS = Object.freeze(["transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "appendAuditEvent"]);
 const ORCHESTRATOR_SUBJECT = "orchestrator-runtime";
-const ORCHESTRATOR_OPERATIONS = Object.freeze(["claimTask", "renewLease", "releaseLease", "advanceAgentRound", "enqueueOutbox"]);
+const ORCHESTRATOR_OPERATIONS = Object.freeze(["transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "appendAuditEvent"]);
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const KID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
@@ -76,17 +77,20 @@ function validClaims(claims, expected) {
   if (!claims || typeof claims !== "object" || Array.isArray(claims)) throw reject();
   const isOutboxReceipt = claims.role === "consumer" && claims.op === "recordOutboxReceipt";
   const keys = Object.keys(claims).sort();
-  const requiredKeys = claims.role === "agent" || claims.role === "orchestrator"
-    ? AGENT_CLAIM_KEYS
-    : isOutboxReceipt ? OUTBOX_RECEIPT_CLAIM_KEYS : BASE_CLAIM_KEYS;
+  const requiredKeys = claims.role === "orchestrator"
+    ? ORCHESTRATOR_CLAIM_KEYS
+    : claims.role === "agent" ? AGENT_CLAIM_KEYS
+      : isOutboxReceipt ? OUTBOX_RECEIPT_CLAIM_KEYS : BASE_CLAIM_KEYS;
   if (keys.length !== requiredKeys.length || keys.some((key, index) => key !== requiredKeys[index])) throw reject();
-  if (claims.v !== (claims.role === "agent" || claims.role === "orchestrator" || isOutboxReceipt ? 2 : 1) ||
+  if (claims.v !== (claims.role === "orchestrator" ? 3 : claims.role === "agent" || isOutboxReceipt ? 2 : 1) ||
       claims.iss !== ISSUER || claims.aud !== AUDIENCE ||
       claims.sub !== expected.subject || claims.role !== expected.role ||
       claims.op !== expected.operation || !ID.test(claims.sub) ||
       !ID.test(claims.jti) || claims.jti.length < 22 ||
       !Number.isSafeInteger(claims.iat) || !Number.isSafeInteger(claims.exp)) throw reject();
   if (claims.role === "agent" || claims.role === "orchestrator") {
+    if (claims.role === "orchestrator" &&
+        (!ID.test(claims.actorId) || claims.actorId !== expected.actorId)) throw reject();
     if (!ID.test(claims.tenantId) || !ID.test(claims.projectId) ||
         !(claims.taskId === null || (typeof claims.taskId === "string" && ID.test(claims.taskId))) ||
         claims.tenantId !== expected.tenantId || claims.projectId !== expected.projectId ||
@@ -123,7 +127,7 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
          !(expected.taskId === null || (typeof expected.taskId === "string" && ID.test(expected.taskId))))) throw reject();
     const isOutboxReceipt = expected.role === "consumer" && expected.operation === "recordOutboxReceipt";
     if (isOutboxReceipt) outboxReceiptScope(expected);
-    const expectedVersion = expected.role === "agent" || expected.role === "orchestrator" || isOutboxReceipt ? "v2" : "v1";
+    const expectedVersion = expected.role === "orchestrator" ? "v3" : expected.role === "agent" || isOutboxReceipt ? "v2" : "v1";
     const parts = token.split(".");
     if (parts.length !== 4 || parts[0] !== expectedVersion || !KID.test(parts[1])) throw reject();
     const key = loadKey(keySet, parts[1]);
@@ -139,6 +143,7 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
       jti: claims.jti, subject: claims.sub, role: claims.role, operation: claims.op,
       kid: parts[1], issuedAt: claims.iat, expiresAt: claims.exp,
       ...(claims.role === "agent" || claims.role === "orchestrator" ? { tenantId: claims.tenantId, projectId: claims.projectId, taskId: claims.taskId } : {}),
+      ...(claims.role === "orchestrator" ? { actorId: claims.actorId } : {}),
       ...(isOutboxReceipt ? outboxReceiptScope(claims) : {}),
     });
   } catch {
@@ -157,15 +162,21 @@ async function createScopedWorkerAssertion(keySet, activeKid, expected) {
     role: expected.role,
     operation: expected.operation,
     nowMs: expected.nowMs,
-    version: 2,
-    scope: { tenantId: expected.tenantId, projectId: expected.projectId, taskId: expected.taskId },
+    version: expected.role === "orchestrator" ? 3 : 2,
+    scope: {
+      tenantId: expected.tenantId,
+      projectId: expected.projectId,
+      taskId: expected.taskId,
+      ...(expected.role === "orchestrator" ? { actorId: expected.actorId } : {}),
+    },
   });
   return signWorkerAssertion(keyBytes, activeKid, claims);
 }
 
 async function createTaskScopedWorkerAssertion(keySet, activeKid, expected, identity) {
   if (!Number.isSafeInteger(expected.nowMs) || expected.nowMs < 1 ||
-      !ID.test(expected.tenantId) || !ID.test(expected.projectId) || !KID.test(activeKid)) throw reject();
+      !ID.test(expected.tenantId) || !ID.test(expected.projectId) || !KID.test(activeKid) ||
+      (identity.role === "orchestrator" && !ID.test(expected.actorId))) throw reject();
   const taskId = expected.taskId ?? null;
   if (!(taskId === null || (typeof taskId === "string" && ID.test(taskId))) ||
       (taskId === null && expected.operation !== "claimTask")) throw reject();
@@ -199,7 +210,7 @@ export async function createAgentWorkerAssertion(keySet, activeKid, expected) {
 export async function createOrchestratorWorkerAssertion(keySet, activeKid, expected) {
   try {
     if (!expected || expected.subject !== ORCHESTRATOR_SUBJECT ||
-        !ORCHESTRATOR_OPERATIONS.includes(expected.operation)) throw reject();
+        !ID.test(expected.actorId) || !ORCHESTRATOR_OPERATIONS.includes(expected.operation)) throw reject();
     return await createTaskScopedWorkerAssertion(keySet, activeKid, expected, {
       subject: ORCHESTRATOR_SUBJECT,
       role: "orchestrator",

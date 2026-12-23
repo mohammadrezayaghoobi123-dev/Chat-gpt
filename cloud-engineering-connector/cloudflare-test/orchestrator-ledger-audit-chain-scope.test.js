@@ -3,6 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createLedgerWorkerAssertion } from "./orchestrator-ledger-test-helpers.js";
 import { createOwnerAssertion } from "../orchestrator-owner-assertion.js";
+import { createOrchestratorWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { canonicalJson } from "../orchestrator-protocol.js";
 
 function ledgerFor(name) {
@@ -127,9 +128,19 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
         commandHash,
       };
       const assertion = await createOwnerAssertion(keySet, "test", assertionContext, now);
+      const workerAssertion = await createOrchestratorWorkerAssertion(keySet, "test", {
+        subject: "orchestrator-runtime",
+        operation: "executeOwnerCommand",
+        tenantId: "tenant-beta",
+        projectId: "project-blue",
+        taskId: command.taskId,
+        actorId: assertionContext.actorId,
+        nowMs: now,
+      });
       const result = await instance.executeOwnerCommand({
         assertion,
         assertionContext,
+        workerAssertion,
         command,
         bodySha256: "f".repeat(64),
         provenance: {

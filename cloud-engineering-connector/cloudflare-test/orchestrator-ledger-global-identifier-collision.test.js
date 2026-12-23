@@ -1,7 +1,9 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { createLedgerWorkerAssertion, createOrchestratorTaskCreationAssertion } from "./orchestrator-ledger-test-helpers.js";
+import { createLedgerWorkerAssertion, createOrchestratorTaskCreationAssertion,
+  TEST_ORCHESTRATOR_PUBLIC_KEYS
+} from "./orchestrator-ledger-test-helpers.js";
 import { verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
 
 function ledgerFor(name) {
@@ -15,7 +17,7 @@ describe("OrchestratorLedger globally unique identifiers across tenant scopes", 
     await runInDurableObject(ledger, async instance => {
       const now = 1_800_000_000_000;
       const keyHex = "d".repeat(64);
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = JSON.stringify({ test: keyHex });
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       const sql = instance.ctx.storage.sql;
       const taskA = {
         taskId: "global-id-task-alpha",
@@ -144,7 +146,7 @@ describe("OrchestratorLedger globally unique identifiers across tenant scopes", 
     await runInDurableObject(ledger, async instance => {
       const now = 1_800_000_000_000;
       const keySet = JSON.stringify({ test: "a".repeat(64) });
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       const taskId = "global-task-id-owner";
       const create = async ({ tenantId, projectId, idempotencyKey, inputHash }) => {
         const task = { taskId, tenantId, projectId, state: "SCHEDULED", version: 1,

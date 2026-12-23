@@ -53,7 +53,7 @@ function loadKey(keySet, kid) {
       !KID.test(kid)) throw reject();
   let parsed;
   try { parsed = JSON.parse(keySet); } catch { throw reject(); }
-  if (!isRecord(parsed) || Object.keys(parsed).length < 1 || Object.keys(parsed).length > 4 ||
+  if (!isRecord(parsed) || Object.keys(parsed).length < 1 || Object.keys(parsed).length > 8 ||
       Object.keys(parsed).some(key => !KID.test(key))) throw reject();
   const encoded = parsed[kid];
   if (typeof encoded !== "string" || !/^[a-f0-9]{64}$/.test(encoded)) throw reject();

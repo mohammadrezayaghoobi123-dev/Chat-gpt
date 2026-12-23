@@ -61,6 +61,15 @@ async function verifyOrchestratorTaskAssertion(env, workerAssertion, operation, 
       projectId: scope.projectId,
       taskId: scope.taskId ?? null,
       actorId: scope.actorId,
+      ...(operation === "recordOutboxReceipt" ? {
+        eventId: scope.eventId,
+        eventType: scope.eventType,
+        idempotencyKey: scope.idempotencyKey,
+        leaseGeneration: scope.leaseGeneration,
+        createdAt: scope.createdAt,
+        schemaVersion: scope.schemaVersion,
+        envelopeSha256: scope.envelopeSha256,
+      } : {}),
       nowMs: scope.now,
     });
   } catch {
@@ -1829,15 +1838,22 @@ export class OrchestratorLedger extends DurableObject {
     if (schemaVersion !== 1 || consumerId !== "orchestrator-outbox-consumer") {
       return { recorded: false, reason: "INVALID_OUTBOX_RECEIPT" };
     }
-    let verifiedAssertion;
-    try {
-      verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
-        subject: consumerId, role: "consumer", operation: "recordOutboxReceipt",
-        eventId, eventType, idempotencyKey, taskId, tenantId, projectId,
-        leaseGeneration, createdAt, schemaVersion, envelopeSha256, nowMs: now,
-      });
-    } catch {
-      return { recorded: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+    const verifiedAssertion = await verifyOrchestratorTaskAssertion(this.env, workerAssertion, "recordOutboxReceipt", {
+      tenantId,
+      projectId,
+      taskId,
+      actorId: consumerId,
+      eventId,
+      eventType,
+      idempotencyKey,
+      leaseGeneration,
+      createdAt,
+      schemaVersion,
+      envelopeSha256,
+      now,
+    });
+    if (!verifiedAssertion) {
+      return { recorded: false, reason: "ORCHESTRATOR_REQUIRED" };
     }
 
     // Authenticate the consumer before inspecting the untrusted receipt payload.

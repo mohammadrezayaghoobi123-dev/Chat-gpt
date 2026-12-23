@@ -39,8 +39,25 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Computed scheduler idempotency identifier line 277 (2729a325).": ("2729a325991c989cbab182967135aa76f864ac29", "cloud-engineering-connector/worker.js", 277),
     "Public Staging OAuth KV namespace ID in historical contract test line 147 (1523614e).": ("1523614ee89cf99fc31a6731b57eeed6fbf25bc2", "cloud-engineering-connector/test/staging-release-contract.test.js", 147),
     "Public Staging OAuth KV namespace ID in historical release contract line 192 (e06a5cc6).": ("e06a5cc6de17c3538916b687939899aa3e0b7915", "cloud-engineering-connector/staging-release-contract.js", 192),
+    "Historical documented Git commit references line 155 (1614dc26); exact commit, path, rule, and source line only.": ("1614dc26851bcf39385309d4883f990a44d75fcd", "docs/security/2026-12-18-worker-access-oidc-integration-execution-ledger.md", 155),
+    "Historical regex literal for synthetic credential fixture line 315 (a0eacc02); exact commit, path, rule, and source line only.": ("a0eacc025682d4f5dc174a8f1344e3bb67974d23", "security/tests/test_full_history_scan_orchestration.py", 315),
+    "Historical regex literal for synthetic credential fixture line 315 (8d00c96d); exact commit, path, rule, and source line only.": ("8d00c96d0817be5aa6437be9cf10cc05c7314575", "security/tests/test_full_history_scan_orchestration.py", 315),
+    "Historical regex literal for synthetic credential fixture line 315 (fb79e2eb); exact commit, path, rule, and source line only.": ("fb79e2eb4ca471356b41a4e605149bc906b7d47f", "security/tests/test_full_history_scan_orchestration.py", 315),
+    "Historical detector regex definition line 458 (6cb32e78); exact commit, path, rule, and source line only.": ("6cb32e784ead2c2e7604093a8490e4d2cede46c0", "security/validate_gitleaks_allowlists.py", 458),
+    "Historical synthetic idempotency identifier line 546 (49fac6b5); exact commit, path, rule, and source line only.": ("49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js", 546),
+    "Historical synthetic idempotency identifier line 567 (49fac6b5); exact commit, path, rule, and source line only.": ("49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js", 567),
+    "Historical controlled secret-scanner test fixture line 11 (3c54bb9e); exact commit, path, rule, and source line only.": ("3c54bb9e2c7e211c70dfaa1597ad7372e73186c1", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
+    "Historical controlled secret-scanner test fixture line 11 (61b8d4cb); exact commit, path, rule, and source line only.": ("61b8d4cbab25414695f51fc1569b9e7f2155f003", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
+    "Historical claim schema selector line 222 (95910c4e); exact commit, path, rule, and source line only.": ("95910c4e8fce4906359eda2593573464c79f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
+    "Historical documented Git blob reference line 112 (3694e1ad); exact commit, path, rule, and source line only.": ("3694e1ada1f02acead5eba2e3343153489c00f60", "docs/project-state/LIVE_REVALIDATION_2026-12-07.md", 112),
+    "Historical non-credential test description line 259 (b5715086); exact commit, path, rule, and source line only.": ("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 259),
+    "Historical non-credential test description line 260 (b5715086); exact commit, path, rule, and source line only.": ("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 260),
+    "Historical non-credential test description line 261 (b5715086); exact commit, path, rule, and source line only.": ("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 261),
+    "Historical synthetic scheduler idempotency identifier line 118 (da274eb8); exact commit, path, rule, and source line only.": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 118),
+    "Historical synthetic scheduler idempotency identifier line 160 (da274eb8); exact commit, path, rule, and source line only.": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 160),
+    "Historical synthetic scheduler idempotency identifier line 181 (da274eb8); exact commit, path, rule, and source line only.": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
 }
-EXPECTED_ALLOWLIST_COUNT = 32
+EXPECTED_ALLOWLIST_COUNT = 49
 TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"
 
 

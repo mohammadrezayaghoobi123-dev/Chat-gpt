@@ -1,10 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import runtime from "../orchestrator-runtime/worker.js";
-import { verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { verifyOrchestratorWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createTaskAdmissionGrant, admissionTextDigest, taskAdmissionDigest } from "../orchestrator-admission.js";
 import { createRuntimeCallerAssertion, runtimeRequestDigest, verifyRuntimeCallerAssertion } from "../orchestrator-runtime/caller-identity.js";
 
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
+let LEDGER_PRIVATE_KEYS;
+let LEDGER_PUBLIC_KEYS;
+beforeAll(async () => {
+  const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  LEDGER_PRIVATE_KEYS = JSON.stringify({ test: await crypto.subtle.exportKey("jwk", pair.privateKey) });
+  LEDGER_PUBLIC_KEYS = JSON.stringify({ test: await crypto.subtle.exportKey("jwk", pair.publicKey) });
+});
 const CALLER_KEYS = JSON.stringify({
   agent: "a".repeat(64),
   scheduler: "b".repeat(64),
@@ -26,9 +33,9 @@ const CALLER_KID_BY_ROLE = Object.freeze({
 
 function makeEnv(ledgerStub, overrides = {}) {
   return {
-    LEDGER_WORKER_ASSERTION_KEYS: KEY_SET,
+    ORCHESTRATOR_LEDGER_SIGNING_PRIVATE_KEYS: LEDGER_PRIVATE_KEYS,
     ORCHESTRATOR_CALLER_ASSERTION_KEYS: CALLER_KEYS,
-    LEDGER_WORKER_ASSERTION_ACTIVE_KID: "test",
+    ORCHESTRATOR_LEDGER_SIGNING_ACTIVE_KID: "test",
     ORCHESTRATOR_LEDGER_ID: "orchestrator-ledger-v1",
     ORCHESTRATOR_LEDGER: {
       idFromName(name) {
@@ -232,7 +239,7 @@ describe("private Orchestrator Runtime Worker", () => {
     expect(received.task).toEqual(task);
     expect(received).not.toHaveProperty("admissionGrant");
     expect(received).not.toHaveProperty("principalId");
-    await expect(verifyWorkerAssertion(KEY_SET, received.workerAssertion, {
+    await expect(verifyOrchestratorWorkerAssertion(LEDGER_PUBLIC_KEYS, received.workerAssertion, {
       subject: "orchestrator-runtime",
       role: "orchestrator",
       operation: "createTask",
@@ -289,7 +296,7 @@ describe("private Orchestrator Runtime Worker", () => {
 
     expect(response.status).toBe(200);
     expect(received.workerId).toBe("orchestrator-outbox-publisher");
-    await expect(verifyWorkerAssertion(KEY_SET, received.workerAssertion, {
+    await expect(verifyOrchestratorWorkerAssertion(LEDGER_PUBLIC_KEYS, received.workerAssertion, {
       subject: "orchestrator-runtime",
       role: "orchestrator",
       operation: "claimOutbox",
@@ -328,7 +335,7 @@ describe("private Orchestrator Runtime Worker", () => {
 
     expect(response.status).toBe(200);
     expect(received.consumerId).toBe("orchestrator-outbox-consumer");
-    await expect(verifyWorkerAssertion(KEY_SET, received.workerAssertion, {
+    await expect(verifyOrchestratorWorkerAssertion(LEDGER_PUBLIC_KEYS, received.workerAssertion, {
       subject: "orchestrator-runtime",
       role: "orchestrator",
       operation: "recordOutboxReceipt",
@@ -372,7 +379,7 @@ describe("private Orchestrator Runtime Worker", () => {
     }, makeEnv(ledger), "owner_webhook", "github-owner-webhook"), makeEnv(ledger));
 
     expect(response.status).toBe(200);
-    await expect(verifyWorkerAssertion(KEY_SET, received.workerAssertion, {
+    await expect(verifyOrchestratorWorkerAssertion(LEDGER_PUBLIC_KEYS, received.workerAssertion, {
       subject: "orchestrator-runtime",
       role: "orchestrator",
       operation: "executeOwnerCommand",
@@ -388,13 +395,13 @@ describe("private Orchestrator Runtime Worker", () => {
     const ledger = { async claimOutbox() { return { claimed: true }; } };
     const body = { operation: "claimOutbox", input: { leaseMs: 5_000 } };
     const missingSecret = await runtime.fetch(await signedRequest(body, makeEnv(ledger), "outbox_publisher", "orchestrator-outbox-publisher"), makeEnv(ledger, {
-      LEDGER_WORKER_ASSERTION_KEYS: undefined,
+      ORCHESTRATOR_LEDGER_SIGNING_PRIVATE_KEYS: undefined,
     }));
     expect(missingSecret.status).toBe(503);
     expect(await missingSecret.json()).toEqual({ error: "runtime_signing_not_configured" });
 
     const missingBinding = await runtime.fetch(await signedRequest(body, makeEnv(ledger), "outbox_publisher", "orchestrator-outbox-publisher"), {
-      LEDGER_WORKER_ASSERTION_KEYS: KEY_SET,
+      ORCHESTRATOR_LEDGER_SIGNING_PRIVATE_KEYS: LEDGER_PRIVATE_KEYS,
       LEDGER_WORKER_ASSERTION_ACTIVE_KID: "test",
       ORCHESTRATOR_CALLER_ASSERTION_KEYS: CALLER_KEYS,
     });

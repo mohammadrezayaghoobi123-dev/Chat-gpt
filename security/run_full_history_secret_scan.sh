@@ -8,8 +8,8 @@ VALIDATOR_SCRIPT="${VALIDATOR_SCRIPT:-security/validate_gitleaks_allowlists.py}"
 TEMP_ROOT="${TMPDIR:-${RUNNER_TEMP:-/tmp}}"
 workspace="$(mktemp -d "${TEMP_ROOT%/}/gitleaks-history.XXXXXXXX")"
 full_report="$workspace/full-history-redacted.json"
-# The previous one-scan/13-line diagnostic is not the reviewed 16-scan
-# legacy allowlist matrix and must not be reported as a necessity proof.
+# Necessity evidence must be derived from the active claim-evidence model.
+# No preset scan count or aggregate-only result can prove exception necessity.
 trap 'rm -rf "$workspace"' EXIT
 
 if "$GITLEAKS_BIN" git --config .gitleaks.toml --redact --exit-code 2 \
@@ -103,4 +103,4 @@ fi
 "$PYTHON_BIN" "$VALIDATOR_SCRIPT" --baseline-report "$full_report"
 
 echo "full-history baseline: PASS"
-echo "NECESSITY_NOT_RUN: UNKNOWN — independent full-coordinate oracle and the reviewed 16-scan legacy allowlist matrix are not implemented. No allowlist necessity PASS is claimed."
+echo "NECESSITY_NOT_RUN: UNKNOWN — independently reconstructed full-coordinate manifest and claim-evidence-derived causal necessity runs are not implemented. No allowlist necessity PASS is claimed."

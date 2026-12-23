@@ -71,7 +71,7 @@ class CommitTreeCoverageAuditTests(unittest.TestCase):
             "gitleaks_commits_scanned": 3,
         })
 
-    def test_deletion_only_commit_is_not_counted_as_a_gitleaks_added_content_scan(self):
+    def test_whole_file_deletion_is_not_counted_as_a_gitleaks_fragment(self):
         self.commit_file("root.txt", "root")
         (self.repo / "root.txt").unlink()
         self.git("add", "-A")
@@ -114,7 +114,6 @@ class CommitTreeCoverageAuditTests(unittest.TestCase):
         scanned = int(match.group(1))
         self.assertEqual(scanned, 1, result.stdout + result.stderr)
 
-        audited = audit(self.repo, scanned)
         with self.assertRaisesRegex(AuditError, "binary-only commits require independent archive classification"):
             audit(self.repo, scanned)
 
@@ -153,7 +152,7 @@ class CommitTreeCoverageAuditTests(unittest.TestCase):
         audited = audit(self.repo, scanned)
         self.assertEqual(audited["gitleaks_eligible_non_deleted_text_fragment_commits"], 2)
 
-    def test_fails_when_gitleaks_count_does_not_match_added_content_commits(self):
+    def test_fails_when_gitleaks_count_does_not_match_visible_fragment_commits(self):
         self.commit_file("root.txt", "root")
         with self.assertRaisesRegex(AuditError, "does not match"):
             audit(self.repo, 2)

@@ -1,8 +1,8 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
-import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
-import { createLedgerWorkerAssertion, createScheduledTaskRecord } from "./orchestrator-ledger-test-helpers.js";
+
+import { createLedgerWorkerAssertion, createOrchestratorTaskCreationAssertion, createScheduledTaskRecord } from "./orchestrator-ledger-test-helpers.js";
 
 const NOW = Date.now();
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
@@ -17,16 +17,12 @@ function ledgerFor(name) {
 
 async function createScheduledTask(instance, taskId) {
   instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
-  const workerAssertion = await createScheduledWorkerAssertion(KEY_SET, "test", {
-    subject: SCHEDULER_ID,
-    role: "system",
-    operation: "createTask",
-    nowMs: NOW,
+  const task = createScheduledTaskRecord({
+    taskId, tenantId: TENANT_ID, projectId: PROJECT_ID, executorId: WORKER_ID, now: NOW,
   });
+  const workerAssertion = await createOrchestratorTaskCreationAssertion(KEY_SET, "test", task, NOW, SCHEDULER_ID);
   return instance.createTask({
-    task: createScheduledTaskRecord({
-      taskId, tenantId: TENANT_ID, projectId: PROJECT_ID, executorId: WORKER_ID, now: NOW,
-    }),
+    task,
     idempotencyKey: "idempotency-" + taskId,
     inputHash: "e".repeat(64),
     now: NOW,

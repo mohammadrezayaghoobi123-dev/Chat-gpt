@@ -82,6 +82,7 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
       const now = 1_800_000_000_000;
       const keySet = JSON.stringify({ test: "4".repeat(64) });
       instance.env.LEDGER_OWNER_ASSERTION_KEYS = keySet;
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
       instance.env.GITHUB_WEBHOOK_OWNER_ID = "42";
       instance.env.GITHUB_WEBHOOK_REPOSITORY_ID = "123";
       instance.env.GITHUB_WEBHOOK_REPOSITORY = "org/repo";

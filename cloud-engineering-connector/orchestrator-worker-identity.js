@@ -5,14 +5,14 @@ const AUDIENCE = "orchestrator-ledger";
 const MAX_LIFETIME_SECONDS = 60;
 const CLOCK_SKEW_SECONDS = 5;
 const BASE_CLAIM_KEYS = ["aud", "exp", "iat", "iss", "jti", "op", "role", "sub", "v"];
-const AGENT_CLAIM_KEYS = [...BASE_CLAIM_KEYS, "projectId", "taskId", "tenantId"].sort();
-const ORCHESTRATOR_CLAIM_KEYS = [...AGENT_CLAIM_KEYS, "actorId"].sort();
-const ORCHESTRATOR_OUTBOX_RECEIPT_CLAIM_KEYS = [...ORCHESTRATOR_CLAIM_KEYS, "createdAt", "envelopeSha256", "eventId", "eventType", "idempotencyKey", "leaseGeneration", "schemaVersion"].sort();
+const AGENT_CLAIM_KEYS = [...BASE_CLAIM_KEYS, "projectId", "taskId", "tenantId"];
+const ORCHESTRATOR_CLAIM_KEYS = [...AGENT_CLAIM_KEYS, "actorId"];
+const ORCHESTRATOR_OUTBOX_RECEIPT_CLAIM_KEYS = [...ORCHESTRATOR_CLAIM_KEYS, "createdAt", "envelopeSha256", "eventId", "eventType", "idempotencyKey", "leaseGeneration", "schemaVersion"];
 const OUTBOX_RECEIPT_CLAIM_KEYS = [
   ...BASE_CLAIM_KEYS,
   "createdAt", "envelopeSha256", "eventId", "eventType", "idempotencyKey",
   "leaseGeneration", "projectId", "schemaVersion", "taskId", "tenantId",
-].sort();
+];
 const AGENT_OPERATIONS = Object.freeze(["transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "appendAuditEvent"]);
 const ORCHESTRATOR_SUBJECT = "orchestrator-runtime";
 const ORCHESTRATOR_OPERATIONS = Object.freeze(["claimGitHubDelivery", "createTask", "transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "claimOutbox", "failOutbox", "completeOutbox", "recordOutboxReceipt", "recordOutboxDeadLetter", "executeOwnerCommand", "appendAuditEvent"]);
@@ -78,13 +78,14 @@ function validClaims(claims, expected) {
   if (!claims || typeof claims !== "object" || Array.isArray(claims)) throw reject();
   const isOutboxReceipt = claims.role === "consumer" && claims.op === "recordOutboxReceipt";
   const isOrchestratorOutboxReceipt = claims.role === "orchestrator" && claims.op === "recordOutboxReceipt";
-  const keys = Object.keys(claims).sort();
+  const keys = Object.keys(claims);
   const requiredKeys = isOrchestratorOutboxReceipt
     ? ORCHESTRATOR_OUTBOX_RECEIPT_CLAIM_KEYS
     : claims.role === "orchestrator" ? ORCHESTRATOR_CLAIM_KEYS
     : claims.role === "agent" ? AGENT_CLAIM_KEYS
       : isOutboxReceipt ? OUTBOX_RECEIPT_CLAIM_KEYS : BASE_CLAIM_KEYS;
-  if (keys.length !== requiredKeys.length || keys.some((key, index) => key !== requiredKeys[index])) throw reject();
+  if (keys.length !== requiredKeys.length ||
+      requiredKeys.some(key => !Object.prototype.hasOwnProperty.call(claims, key))) throw reject();
   if (claims.v !== (claims.role === "orchestrator" ? 3 : claims.role === "agent" || isOutboxReceipt ? 2 : 1) ||
       claims.iss !== ISSUER || claims.aud !== AUDIENCE ||
       claims.sub !== expected.subject || claims.role !== expected.role ||

@@ -66,8 +66,8 @@ class CommitTreeCoverageAuditTests(unittest.TestCase):
             "merge_commits": 1,
             "nonmerge_commits": 4,
             "empty_nonmerge_commits": 1,
-            "gitleaks_eligible_added_content_commits": 3,
-            "gitleaks_binary_only_commits_not_scanned": 0,
+            "gitleaks_eligible_non_deleted_text_fragment_commits": 3,
+            "gitleaks_binary_only_unclassified_commits": 0,
             "gitleaks_commits_scanned": 3,
         })
 
@@ -79,7 +79,7 @@ class CommitTreeCoverageAuditTests(unittest.TestCase):
 
         result = audit(self.repo, 1)
         self.assertEqual(result["nonmerge_commits"], 2)
-        self.assertEqual(result["gitleaks_eligible_added_content_commits"], 1)
+        self.assertEqual(result["gitleaks_eligible_non_deleted_text_fragment_commits"], 1)
 
 
     @unittest.skipUnless(Path(GITLEAKS_BIN).is_file(), "pinned Gitleaks binary is unavailable")
@@ -115,9 +115,43 @@ class CommitTreeCoverageAuditTests(unittest.TestCase):
         self.assertEqual(scanned, 1, result.stdout + result.stderr)
 
         audited = audit(self.repo, scanned)
-        self.assertEqual(audited["gitleaks_eligible_added_content_commits"], 1)
-        self.assertEqual(audited["gitleaks_binary_only_commits_not_scanned"], 1)
-        self.assertEqual(audited["gitleaks_commits_scanned"], 1)
+        with self.assertRaisesRegex(AuditError, "binary-only commits require independent archive classification"):
+            audit(self.repo, scanned)
+
+
+    @unittest.skipUnless(Path(GITLEAKS_BIN).is_file(), "pinned Gitleaks binary is unavailable")
+    def test_pinned_gitleaks_counts_deletion_hunk_in_a_file_that_remains(self):
+        self.commit_file("retained.txt", "keep this line\nremove this line\n")
+        (self.repo / "retained.txt").write_text("keep this line\n", encoding="utf-8")
+        self.git("add", "retained.txt")
+        self.git("commit", "-m", "remove one line but retain file")
+
+        config = self.repo / ".gitleaks.toml"
+        config.write_text(
+            'title = "Deletion hunk coverage fixture"\n'
+            'minVersion = "8.30.1"\n'
+            '[extend]\nuseDefault = false\n',
+            encoding="utf-8",
+        )
+        report = self.repo / "gitleaks-report.json"
+        result = subprocess.run(
+            [
+                GITLEAKS_BIN, "git", "--config", str(config), "--redact",
+                "--exit-code", "2", "--report-format", "json",
+                "--report-path", str(report), "--log-opts=--all", ".",
+            ],
+            cwd=self.repo,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        match = re.search(r"(\d+) commits scanned\.", result.stdout + result.stderr)
+        self.assertIsNotNone(match, result.stdout + result.stderr)
+        scanned = int(match.group(1))
+        self.assertEqual(scanned, 2, result.stdout + result.stderr)
+        audited = audit(self.repo, scanned)
+        self.assertEqual(audited["gitleaks_eligible_non_deleted_text_fragment_commits"], 2)
 
     def test_fails_when_gitleaks_count_does_not_match_added_content_commits(self):
         self.commit_file("root.txt", "root")

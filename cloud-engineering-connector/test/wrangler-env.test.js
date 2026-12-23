@@ -44,8 +44,8 @@ function tableBlock(source, header) {
 
 function hasNameAndClass(blocks, name, className) {
   return blocks.some(block =>
-    new RegExp(`^name\\s*=\\s*"${name}"\\s*$`, "m").test(block) &&
-    new RegExp(`^class_name\\s*=\\s*"${className}"\\s*$`, "m").test(block),
+    new RegExp(`^name\s*=\s*"${name}"\s*$`, "m").test(block) &&
+    new RegExp(`^class_name\s*=\s*"${className}"\s*$`, "m").test(block),
   );
 }
 
@@ -109,7 +109,7 @@ test("Production declares exactly the three application Durable Object bindings"
   assert.equal(tableBlock(production, "exports.WriteControl"), null);
 });
 
-test("Staging independently declares all application Durable Objects and preserves WriteControl", () => {
+test("Staging declares only non-Ledger Durable Objects for the public MCP Worker", () => {
   const bindings = arrayTableBlocks(staging, "[[env.staging.durable_objects.bindings]]");
   assert.equal(bindings.length, stagingContracts.length);
   for (const contract of stagingContracts) {
@@ -125,25 +125,25 @@ test("Staging independently declares all application Durable Objects and preserv
 });
 
 test("Staging MCP Worker has no direct Ledger binding and reaches Runtime only through Service Binding", () => {
-  assert.doesNotMatch(staging, /name\\s*=\\s*"ORCHESTRATOR_LEDGER"/);
-  assert.match(staging, /binding\\s*=\\s*"ORCHESTRATOR_RUNTIME"/);
-  assert.match(staging, /service\\s*=\\s*"chat-gpt111-orchestrator-runtime-staging"/);
+  assert.doesNotMatch(staging, /name\s*=\s*"ORCHESTRATOR_LEDGER"/);
+  assert.match(staging, /binding\s*=\s*"ORCHESTRATOR_RUNTIME"/);
+  assert.match(staging, /service\s*=\s*"chat-gpt111-orchestrator-runtime-staging"/);
   assert.ok(hasExport(staging, "env.staging.exports", "OrchestratorLedger"));
 });
 
 test("Private Runtime has no public Worker URL and binds the Staging-owned Ledger cross-script", () => {
-  assert.match(runtimeConfig, /^workers_dev\\s*=\\s*false$/m);
-  assert.match(runtimeConfig, /^preview_urls\\s*=\\s*false$/m);
-  assert.match(runtimeConfig, /^name\\s*=\\s*"chat-gpt111-orchestrator-runtime-staging"$/m);
-  assert.match(runtimeConfig, /^name\\s*=\\s*"ORCHESTRATOR_LEDGER"$/m);
-  assert.match(runtimeConfig, /^class_name\\s*=\\s*"OrchestratorLedger"$/m);
-  assert.match(runtimeConfig, /^script_name\\s*=\\s*"chat-gpt111-staging"$/m);
+  assert.match(runtimeConfig, /^workers_dev\s*=\s*false$/m);
+  assert.match(runtimeConfig, /^preview_urls\s*=\s*false$/m);
+  assert.match(runtimeConfig, /^name\s*=\s*"chat-gpt111-orchestrator-runtime-staging"$/m);
+  assert.match(runtimeConfig, /^name\s*=\s*"ORCHESTRATOR_LEDGER"$/m);
+  assert.match(runtimeConfig, /^class_name\s*=\s*"OrchestratorLedger"$/m);
+  assert.match(runtimeConfig, /^script_name\s*=\s*"chat-gpt111-staging"$/m);
   assert.match(runtimeWorkerSource, /createOrchestratorWorkerAssertion/);
   assert.match(runtimeWorkerSource, /ORCHESTRATOR_LEDGER/);
 });
 
 test("OrchestratorLedger remains exported for the private cross-script binding", () => {
-  assert.match(indexSource, /export\\s*\\{\\s*OrchestratorLedger\\s*\\}\\s*from/);
+  assert.match(indexSource, /export\s*\\{\s*OrchestratorLedger\s*\\}\s*from/);
 });
 
 test("Worker uses declarative exports and does not mix in legacy Durable Object migrations", () => {
@@ -156,7 +156,7 @@ test("Worker entrypoint exports every configured Durable Object class", () => {
   for (const { className } of stagingContracts) {
     assert.match(
       indexSource,
-      new RegExp(`export\\s*\\{\\s*${className}\\s*\\}\\s*from\\s*["']`),
+      new RegExp(`export\s*\\{\s*${className}\s*\\}\s*from\s*["']`),
       `index.js must export ${className}`,
     );
   }

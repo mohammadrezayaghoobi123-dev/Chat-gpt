@@ -43,6 +43,7 @@ for argument in "$@"; do
 done
 if [[ "$*" == *"--config .gitleaks.toml"* ]]; then
   echo gitleaks-baseline >> "$CALL_LOG"
+  echo "3 commits scanned."
   status="${BASELINE_STATUS:-0}"
   content="${BASELINE_REPORT_CONTENT:-[]}"
   mode="${BASELINE_REPORT_MODE:-normal}"

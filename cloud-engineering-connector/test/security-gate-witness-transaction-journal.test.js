@@ -10,7 +10,7 @@ const candidate = Object.freeze({
   trustDomain: "security-gate",
   revision: 7,
   payloadDigest: "a".repeat(64),
-  requestId: "req-0007",
+  requestId: "mbreg1-25945bbb8bd50e663563af7ddfab62427e2e007733c4bebc7cf583f3f486f833",
   predecessorCheckpointDigest: "b".repeat(64),
   predecessorWitnessSequence: 6,
   rootKeyId: "root-2026",
@@ -85,13 +85,13 @@ test("persists exact transaction state through durable storage transactions", as
   assert.deepEqual(await reopened.begin(candidate), finalized);
 });
 
-test("rejects requestId reuse with different candidate bytes", async () => {
-  const journal = createDurableObjectWitnessTransactionJournal(new FakeDurableObjectStorage(), scope);
+test("rejects requestId reuse when a persisted candidate record is altered", async () => {
+  const storage = new FakeDurableObjectStorage();
+  const journal = createDurableObjectWitnessTransactionJournal(storage, scope);
   await journal.begin(candidate);
-  await assert.rejects(
-    journal.begin({ ...candidate, payloadDigest: "d".repeat(64) }),
-    /different candidate/,
-  );
+  const [key, record] = [...storage.data.entries()][0];
+  storage.data.set(key, { ...record, candidateJson: "tampered-candidate-bytes" });
+  await assert.rejects(journal.begin(candidate), /different candidate/);
 });
 
 test("rejects cross-scope candidates before storage mutation", async () => {

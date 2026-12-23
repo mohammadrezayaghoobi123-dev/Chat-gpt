@@ -331,6 +331,18 @@ describe("private Orchestrator Runtime Worker", () => {
     }), env);
     expect(unknownOperation.status).toBe(400);
 
+    const callerScope = await runtime.fetch(request({
+      operation: "executeOwnerCommand",
+      scope: { tenantId: "tenant-attacker", projectId: "project-attacker", taskId: "task-42" },
+      input: {
+        assertion: "owner-proof-token",
+        assertionContext: { actorId: "owner-42" },
+        command: { taskId: "task-42", operation: "cancel" },
+      },
+    }), env);
+    expect(callerScope.status).toBe(400);
+    expect(await callerScope.json()).toEqual({ error: "invalid_request_envelope" });
+
     const wrongPath = await runtime.fetch(request({
       operation: "claimTask",
       input: { tenantId: "tenant-alpha", projectId: "project-red", workerId: "agent-alpha" },

@@ -1,11 +1,11 @@
 # Orchestrator Write Authority — Security Design
 
-**Status:** Design for review; not an approved API/data contract or implementation authorization  
-**Revision:** 0.1.0  
-**Prepared:** 2026-12-23  
-**Target:** Cross-repository Master Brain integration  
-**Branch:** `docs/orchestrator-write-authority-design-20261223`  
-**Base:** `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b`  
+**Status:** Design for review; not an approved API/data contract or implementation authorization
+**Revision:** 0.1.0
+**Prepared:** 2026-12-23
+**Target:** Cross-repository Master Brain integration
+**Branch:** `docs/orchestrator-write-authority-design-20261223`
+**Base:** `c17d5385a62d2d1ea3be7ff7577b52be7ffafb8b`
 **Change boundary:** Documentation only. No runtime code, API paths, frozen contracts, database schemas, secrets, Cloudflare configuration, deployed Workers, Main, or Production are changed.
 
 ## 1. Decision and scope

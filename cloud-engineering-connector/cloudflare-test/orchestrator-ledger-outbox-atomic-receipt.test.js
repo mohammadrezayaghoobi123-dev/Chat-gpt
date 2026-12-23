@@ -164,6 +164,67 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
     });
   });
 
+  it("rejects a legacy Publisher assertion from failing an Outbox lease", async () => {
+    const ledger = ledgerFor("outbox-publisher-fail-direct-write-denied");
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      const event = insertTaskAndOutbox(instance, {
+        taskId: "outbox-fail-denial-task",
+        eventId: "outbox-fail-denial-event",
+        createdAt: NOW,
+      });
+      const claimed = await claimEvent(instance, event, NOW + 1);
+      expect(claimed).toMatchObject({ claimed: true, leaseGeneration: 1 });
+      const legacyAssertion = await assertionFor(PUBLISHER_ID, "publisher", "failOutbox", NOW + 2);
+      const result = await instance.failOutbox({
+        eventId: event.eventId,
+        workerId: PUBLISHER_ID,
+        workerAssertion: legacyAssertion,
+        leaseGeneration: 1,
+        retryable: true,
+        errorCode: "TRANSIENT_FAILURE",
+        now: NOW + 2,
+      });
+      expect(result).toEqual({ failed: false, reason: "ORCHESTRATOR_REQUIRED" });
+      expect(storedOutbox(instance, event.eventId)).toMatchObject({
+        status: "IN_PROGRESS",
+        attempts: 1,
+        lease_worker_id: PUBLISHER_ID,
+        lease_generation: 1,
+      });
+    });
+  });
+
+  it("rejects a legacy Publisher assertion from completing an Outbox lease", async () => {
+    const ledger = ledgerFor("outbox-publisher-complete-direct-write-denied");
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      const event = insertTaskAndOutbox(instance, {
+        taskId: "outbox-complete-denial-task",
+        eventId: "outbox-complete-denial-event",
+        createdAt: NOW,
+      });
+      const claimed = await claimEvent(instance, event, NOW + 1);
+      expect(claimed).toMatchObject({ claimed: true, leaseGeneration: 1 });
+      const legacyAssertion = await assertionFor(PUBLISHER_ID, "publisher", "completeOutbox", NOW + 2);
+      const result = await instance.completeOutbox({
+        eventId: event.eventId,
+        workerId: PUBLISHER_ID,
+        workerAssertion: legacyAssertion,
+        leaseGeneration: 1,
+        now: NOW + 2,
+      });
+      expect(result).toEqual({ completed: false, reason: "ORCHESTRATOR_REQUIRED" });
+      expect(storedOutbox(instance, event.eventId)).toMatchObject({
+        status: "IN_PROGRESS",
+        attempts: 1,
+        lease_worker_id: PUBLISHER_ID,
+        lease_generation: 1,
+      });
+      expect(receiptCount(instance, event.eventId)).toBe(0);
+    });
+  });
+
   it("rejects a Receipt assertion presented for a different Outbox event", async () => {
     const ledger = ledgerFor("outbox-receipt-assertion-event-substitution");
     const createdAt = NOW + 350;

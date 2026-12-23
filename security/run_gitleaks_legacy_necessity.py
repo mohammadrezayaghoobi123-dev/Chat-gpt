@@ -60,8 +60,8 @@ def run_legacy_necessity_matrix(
         entry for entry in allowlists
         if isinstance(entry, dict) and entry.get("description") not in excluded
     ]
-    if len(legacy_entries) != 15:
-        print("FAIL: expected exactly 15 trusted legacy allowlist entries", file=sys.stderr)
+    if len(legacy_entries) != 14:
+        print("FAIL: expected exactly 14 active trusted legacy allowlist entries", file=sys.stderr)
         return 1, []
 
     total_scans = sum(

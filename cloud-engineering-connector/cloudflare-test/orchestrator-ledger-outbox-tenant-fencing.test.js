@@ -11,7 +11,7 @@ function ledgerFor(name) {
 const PUBLISHER = "orchestrator-outbox-publisher";
 
 async function assertion(keySet, operation, nowMs) {
-  if (operation === "claimOutbox") {
+  if (["claimOutbox", "failOutbox", "completeOutbox"].includes(operation)) {
     return createOrchestratorOutboxPublisherAssertion(keySet, "test", operation, nowMs);
   }
   return createScheduledWorkerAssertion(keySet, "test", {

@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createOrchestratorOutboxPublisherAssertion } from "./orchestrator-ledger-test-helpers.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -10,6 +11,9 @@ function ledgerFor(name) {
 const PUBLISHER = "orchestrator-outbox-publisher";
 
 async function assertion(keySet, operation, nowMs) {
+  if (operation === "claimOutbox") {
+    return createOrchestratorOutboxPublisherAssertion(keySet, "test", operation, nowMs);
+  }
   return createScheduledWorkerAssertion(keySet, "test", {
     subject: PUBLISHER,
     role: "publisher",

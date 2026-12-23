@@ -102,7 +102,8 @@ function canonicalTransactionJson(value) {
   }
   if (value && typeof value === "object" &&
       (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)) {
-    return "{" + Object.keys(value).sort().map(key =>
+    // JCS ordering is UTF-16 code-unit order; localeCompare is locale-dependent and unsafe here.
+    return "{" + Object.keys(value).sort((left, right) => left < right ? -1 : left > right ? 1 : 0).map(key =>
       JSON.stringify(key) + ":" + canonicalTransactionJson(value[key])
     ).join(",") + "}";
   }

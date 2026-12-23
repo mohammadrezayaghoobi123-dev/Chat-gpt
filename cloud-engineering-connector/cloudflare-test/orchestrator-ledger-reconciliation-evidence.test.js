@@ -1,8 +1,8 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
-import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
-import { createLedgerWorkerAssertion, createScheduledTaskRecord } from "./orchestrator-ledger-test-helpers.js";
+
+import { createLedgerWorkerAssertion, createOrchestratorTaskCreationAssertion, createScheduledTaskRecord } from "./orchestrator-ledger-test-helpers.js";
 import { canonicalJson } from "../orchestrator-protocol.js";
 import { validateReconciliationEvidenceConfig } from "../orchestrator-reconciliation-evidence.js";
 
@@ -91,16 +91,12 @@ async function createScheduledTask(instance, taskId) {
   instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
   instance.env.LEDGER_RECONCILIATION_EVIDENCE_KEYS = keySet;
   instance.env.LEDGER_RECONCILIATION_EVIDENCE_ISSUERS = ALLOWED_ISSUERS;
-  const assertion = await createScheduledWorkerAssertion(WORKER_KEYS, "worker", {
-    subject: "orchestrator-scheduler",
-    role: "system",
-    operation: "createTask",
-    nowMs: NOW,
+  const task = createScheduledTaskRecord({
+    taskId, tenantId: TENANT_ID, projectId: PROJECT_ID, executorId: WORKER_ID, now: NOW,
   });
+  const assertion = await createOrchestratorTaskCreationAssertion(WORKER_KEYS, "worker", task, NOW);
   const result = await instance.createTask({
-    task: createScheduledTaskRecord({
-      taskId, tenantId: TENANT_ID, projectId: PROJECT_ID, executorId: WORKER_ID, now: NOW,
-    }),
+    task,
     idempotencyKey: "create-" + taskId,
     inputHash: "c".repeat(64),
     now: NOW,

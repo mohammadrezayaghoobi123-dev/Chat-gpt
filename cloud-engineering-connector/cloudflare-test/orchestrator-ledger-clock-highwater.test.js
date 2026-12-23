@@ -2,7 +2,10 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-import { createLedgerWorkerAssertion, createOrchestratorTaskCreationAssertion } from "./orchestrator-ledger-test-helpers.js";
+import { createLedgerWorkerAssertion, createOrchestratorTaskCreationAssertion,
+  TEST_ORCHESTRATOR_PUBLIC_KEYS,
+  TEST_ORCHESTRATOR_PRIVATE_KEYS
+} from "./orchestrator-ledger-test-helpers.js";
 import { createOwnerAssertion } from "../orchestrator-owner-assertion.js";
 import { createOrchestratorWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { sha256Canonical } from "../orchestrator-protocol.js";
@@ -50,7 +53,7 @@ async function ownerInput(keySet, { taskId, now, operation, eventId, deliveryId,
     commentId,
     commandHash,
   };
-  const workerAssertion = await createOrchestratorWorkerAssertion(WORKER_KEYS, "test", {
+  const workerAssertion = await createOrchestratorWorkerAssertion(TEST_ORCHESTRATOR_PRIVATE_KEYS, "test", {
     subject: "orchestrator-runtime",
     operation: "executeOwnerCommand",
     tenantId: "tenant-alpha",
@@ -92,7 +95,7 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
     await runInDurableObject(ledger, async instance => {
       const now = 1_800_000_000_000;
       const keySet = JSON.stringify({ test: "f".repeat(64) });
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
 
       const firstTask = task("clock-first-task", now);
       const originalAssertion = await createOrchestratorTaskCreationAssertion(keySet, "test", firstTask, now);
@@ -145,7 +148,7 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
     await runInDurableObject(ledger, async instance => {
       const now = 1_800_000_000_000;
       const keySet = JSON.stringify({ test: "f".repeat(64) });
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       await createScheduledTask(instance, keySet, {
         taskId: "issuer-retention-anchor",
         now,
@@ -213,7 +216,7 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
     await runInDurableObject(ledger, async instance => {
       const now = 1_800_000_000_400;
       const keySet = JSON.stringify({ test: "d".repeat(64) });
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
       await createScheduledTask(instance, keySet, {
         taskId: "clock-skew-anchor",
         now,
@@ -249,7 +252,7 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
       instance.env.GITHUB_WEBHOOK_OWNER_ID = "42";
       instance.env.GITHUB_WEBHOOK_REPOSITORY_ID = "123";
       instance.env.GITHUB_WEBHOOK_REPOSITORY = "org/repo";
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
 
       await createScheduledTask(instance, instance.env.LEDGER_WORKER_ASSERTION_KEYS, {
         taskId: "owner-clock-task",
@@ -341,7 +344,7 @@ describe("OrchestratorLedger signed worker clock-skew boundaries", () => {
       const ledger = ledgerFor("signed-worker-clock-boundary-" + scenario.taskId);
       await runInDurableObject(ledger, async instance => {
         const keySet = JSON.stringify({ test: "f".repeat(64) });
-        instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+        instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
         const requestNow = now + scenario.deltaMs;
         const scenarioTask = task(scenario.taskId, requestNow);
         const workerAssertion = await createOrchestratorTaskCreationAssertion(keySet, "test", scenarioTask, now);

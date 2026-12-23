@@ -252,6 +252,52 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
     });
   });
 
+  it("denies an Agent assertion from releasing an execution Lease", async () => {
+    const ledger = ledgerFor("agent-cannot-release-ledger-lease");
+    await runInDurableObject(ledger, async instance => {
+      const now = Date.now();
+      const keySet = JSON.stringify({ test: "9".repeat(64) });
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+      const task = createLedgerTaskRecord({
+        taskId: "release-authority-task",
+        tenantId: "tenant-alpha",
+        projectId: "project-red",
+        executorId: "worker-a",
+        state: "RUNNING",
+        version: 1,
+        createdAt: now - 100,
+        updatedAt: now - 50,
+      });
+      const sql = seedTaskAndLease(instance, task, now, "release-authority-idem");
+      const agentAssertion = await createAgentWorkerAssertion(keySet, "test", {
+        subject: "worker-a",
+        operation: "releaseLease",
+        tenantId: task.tenantId,
+        projectId: task.projectId,
+        taskId: task.taskId,
+        nowMs: now,
+      });
+      const result = await instance.releaseLease({
+        taskId: task.taskId,
+        tenantId: task.tenantId,
+        projectId: task.projectId,
+        workerId: "worker-a",
+        workerAssertion: agentAssertion,
+        leaseGeneration: 1,
+        now,
+      });
+      expect(result).toEqual({ released: false, reason: "ORCHESTRATOR_REQUIRED" });
+      expect(sql.exec(
+        "SELECT worker_id, lease_generation, lease_until FROM orchestrator_execution_leases WHERE task_id = ?",
+        task.taskId,
+      ).one()).toEqual({
+        worker_id: "worker-a",
+        lease_generation: 1,
+        lease_until: now + 10_000,
+      });
+    });
+  });
+
   it("denies Agent authority from creating an execution Lease", async () => {
     const ledger = ledgerFor("agent-cannot-claim-ledger-task");
     await runInDurableObject(ledger, async instance => {

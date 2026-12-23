@@ -4,7 +4,7 @@ import {
 } from "../orchestrator-worker-identity.js";
 
 export function createLedgerWorkerAssertion(keySet, activeKid, expected) {
-  if (["claimGitHubDelivery", "createTask", "transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "appendAuditEvent"].includes(expected.operation)) {
+  if (["claimGitHubDelivery", "createTask", "transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "claimOutbox", "failOutbox", "completeOutbox", "recordOutboxReceipt", "appendAuditEvent"].includes(expected.operation)) {
     return createOrchestratorWorkerAssertion(keySet, activeKid, {
       ...expected,
       subject: "orchestrator-runtime",
@@ -12,6 +12,25 @@ export function createLedgerWorkerAssertion(keySet, activeKid, expected) {
     });
   }
   return createAgentWorkerAssertion(keySet, activeKid, expected);
+}
+
+export function createOrchestratorOutboxReceiptAssertion(keySet, activeKid, event, leaseGeneration, nowMs, envelopeSha256 = "c".repeat(64), actorId = "orchestrator-outbox-consumer") {
+  return createOrchestratorWorkerAssertion(keySet, activeKid, {
+    subject: "orchestrator-runtime",
+    operation: "recordOutboxReceipt",
+    tenantId: event.tenantId,
+    projectId: event.projectId,
+    taskId: event.taskId,
+    actorId,
+    eventId: event.eventId,
+    eventType: event.eventType,
+    idempotencyKey: event.idempotencyKey,
+    leaseGeneration,
+    createdAt: event.createdAt,
+    schemaVersion: 1,
+    envelopeSha256,
+    nowMs,
+  });
 }
 
 export function createOrchestratorOutboxPublisherAssertion(keySet, activeKid, operation, nowMs, actorId = "orchestrator-outbox-publisher") {

@@ -224,7 +224,17 @@ esac
         self.assertNotIn("--necessity-config", arguments)
         self.assert_temp_workspace_cleaned()
 
-    def test_successful_baseline_scan_does_not_claim_necessity_proof(self):
+    def test_commit_tree_coverage_mismatch_stops_before_baseline_pass(self):
+        result = self.run_orchestrator(COMMIT_TREE_AUDIT_STATUS=1)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn("full-history baseline: PASS", result.stdout)
+        self.assertEqual(
+            self.calls(),
+            ["gitleaks-baseline", "validator-baseline", "commit-tree-audit"],
+        )
+        self.assert_temp_workspace_cleaned()
+
+  def test_successful_baseline_scan_does_not_claim_necessity_proof(self):
         result = self.run_orchestrator()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("full-history baseline: PASS", result.stdout)

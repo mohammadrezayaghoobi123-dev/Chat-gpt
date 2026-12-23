@@ -139,6 +139,7 @@ test("Staging MCP Worker has no direct Ledger binding and reaches Runtime only t
   assert.match(staging, /binding\s*=\s*"ORCHESTRATOR_RUNTIME"/);
   assert.match(staging, /service\s*=\s*"chat-gpt111-orchestrator-runtime-staging"/);
   assert.ok(hasExport(staging, "env.staging.exports", "OrchestratorLedger"));
+  assert.doesNotMatch(workerSource, /ORCHESTRATOR_LEDGER|ORCHESTRATOR_LEDGER_SIGNING_PRIVATE_KEYS|LEDGER_WORKER_ASSERTION_KEYS/);
 });
 
 test("Private Runtime has no public Worker URL and binds the Staging-owned Ledger cross-script", () => {

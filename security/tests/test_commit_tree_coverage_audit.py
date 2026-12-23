@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -11,6 +12,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "security"))
 
 from commit_tree_coverage_audit import AuditError, audit
+
+GITLEAKS_BIN = os.environ.get("GITLEAKS_BIN", "/tmp/gitleaks-8.30.1/gitleaks")
 
 
 class CommitTreeCoverageAuditTests(unittest.TestCase):
@@ -64,6 +67,7 @@ class CommitTreeCoverageAuditTests(unittest.TestCase):
             "nonmerge_commits": 4,
             "empty_nonmerge_commits": 1,
             "gitleaks_eligible_added_content_commits": 3,
+            "gitleaks_binary_only_commits": 0,
             "gitleaks_commits_scanned": 3,
         })
 
@@ -76,6 +80,44 @@ class CommitTreeCoverageAuditTests(unittest.TestCase):
         result = audit(self.repo, 1)
         self.assertEqual(result["nonmerge_commits"], 2)
         self.assertEqual(result["gitleaks_eligible_added_content_commits"], 1)
+
+
+    @unittest.skipUnless(Path(GITLEAKS_BIN).is_file(), "pinned Gitleaks binary is unavailable")
+    def test_pinned_gitleaks_counts_a_binary_only_added_commit(self):
+        self.commit_file("root.txt", "root text\n")
+        (self.repo / "payload.bin").write_bytes(b"\x00\x01\x02\xffbinary-payload")
+        self.git("add", "payload.bin")
+        self.git("commit", "-m", "add binary payload")
+
+        config = self.repo / ".gitleaks.toml"
+        config.write_text(
+            'title = "Binary commit coverage fixture"\n'
+            'minVersion = "8.30.1"\n'
+            '[extend]\nuseDefault = false\n',
+            encoding="utf-8",
+        )
+        report = self.repo / "gitleaks-report.json"
+        result = subprocess.run(
+            [
+                GITLEAKS_BIN, "git", "--config", str(config), "--redact",
+                "--exit-code", "2", "--report-format", "json",
+                "--report-path", str(report), "--log-opts=--all", ".",
+            ],
+            cwd=self.repo,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        match = re.search(r"(\d+) commits scanned\.", result.stdout + result.stderr)
+        self.assertIsNotNone(match, result.stdout + result.stderr)
+        scanned = int(match.group(1))
+        self.assertEqual(scanned, 2, result.stdout + result.stderr)
+
+        audited = audit(self.repo, scanned)
+        self.assertEqual(audited["gitleaks_eligible_added_content_commits"], 1)
+        self.assertEqual(audited["gitleaks_binary_only_commits"], 1)
+        self.assertEqual(audited["gitleaks_commits_scanned"], 2)
 
     def test_fails_when_gitleaks_count_does_not_match_added_content_commits(self):
         self.commit_file("root.txt", "root")

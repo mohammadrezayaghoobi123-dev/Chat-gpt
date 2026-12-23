@@ -1609,17 +1609,26 @@ export class OrchestratorLedger extends DurableObject {
     identifier(workerId, "workerId");
     validLeaseMs(leaseMs);
     timestamp(now);
-    let verifiedAssertion;
-    try {
-      verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
-        subject: workerId, role: "publisher", operation: "claimOutbox", nowMs: now,
-      });
-    } catch {
-      return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+    if (workerId !== "orchestrator-outbox-publisher") {
+      return { claimed: false, reason: "ORCHESTRATOR_REQUIRED" };
+    }
+    const verifiedAssertion = await verifyOrchestratorTaskAssertion(this.env, workerAssertion, "claimOutbox", {
+      tenantId: "platform",
+      projectId: "outbox-publisher",
+      taskId: null,
+      actorId: workerId,
+      now,
+    });
+    if (!verifiedAssertion) {
+      return { claimed: false, reason: "ORCHESTRATOR_REQUIRED" };
     }
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
-      const effectiveNowMs = advanceLedgerClock(sql, now, "worker:" + workerId);
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      if (consumedNowMs === null) {
+        return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
+      const effectiveNowMs = advanceLedgerClock(sql, consumedNowMs, "worker:" + workerId);
       if (effectiveNowMs === null) return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       now = effectiveNowMs;
       const row = sql.exec(
@@ -1627,11 +1636,6 @@ export class OrchestratorLedger extends DurableObject {
         now, now,
       ).toArray()[0];
       if (!row) return { claimed: false, reason: "NO_OUTBOX_AVAILABLE" };
-      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
-      if (consumedNowMs === null) {
-        return { claimed: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
-      }
-      now = consumedNowMs;
       if (row.attempts >= MAX_OUTBOX_ATTEMPTS) {
         sql.exec(
           "UPDATE orchestrator_outbox_events SET status = 'PENDING', retry_state = 'DEAD_LETTER', dead_lettered_at = ?, lease_worker_id = NULL, lease_until = 0, updated_at = ? WHERE event_id = ? AND lease_generation = ?",

@@ -52,15 +52,19 @@ function hasTenantProjectScope(tenantId, projectId) {
 }
 
 async function verifyOrchestratorTaskAssertion(env, workerAssertion, operation, scope) {
-  return verifyWorkerAssertion(env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
-    subject: "orchestrator-runtime",
-    role: "orchestrator",
-    operation,
-    tenantId: scope.tenantId,
-    projectId: scope.projectId,
-    taskId: scope.taskId ?? null,
-    nowMs: scope.now,
-  });
+  try {
+    return await verifyWorkerAssertion(env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
+      subject: "orchestrator-runtime",
+      role: "orchestrator",
+      operation,
+      tenantId: scope.tenantId,
+      projectId: scope.projectId,
+      taskId: scope.taskId ?? null,
+      nowMs: scope.now,
+    });
+  } catch {
+    return null;
+  }
 }
 
 function assertNoSecretFields(value, path = "record") {
@@ -1183,14 +1187,10 @@ export class OrchestratorLedger extends DurableObject {
     identifier(workerId, "workerId");
     validLeaseMs(leaseMs);
     timestamp(now);
-    let verifiedAssertion;
-    try {
-      verifiedAssertion = await verifyOrchestratorTaskAssertion(this.env, workerAssertion, "claimTask", {
-        tenantId, projectId, taskId, now,
-      });
-    } catch {
-      return { claimed: false, reason: "ORCHESTRATOR_REQUIRED" };
-    }
+    const verifiedAssertion = await verifyOrchestratorTaskAssertion(this.env, workerAssertion, "claimTask", {
+      tenantId, projectId, taskId, now,
+    });
+    if (!verifiedAssertion) return { claimed: false, reason: "ORCHESTRATOR_REQUIRED" };
     const sql = this.ctx.storage.sql;
     if (taskId !== undefined) identifier(taskId, "taskId");
 
@@ -1456,14 +1456,10 @@ export class OrchestratorLedger extends DurableObject {
     if (!Number.isSafeInteger(leaseGeneration) || leaseGeneration < 1) throw fail("leaseGeneration must be positive.");
     validLeaseMs(leaseMs);
     timestamp(now);
-    let verifiedAssertion;
-    try {
-      verifiedAssertion = await verifyOrchestratorTaskAssertion(this.env, workerAssertion, "renewLease", {
-        tenantId, projectId, taskId, now,
-      });
-    } catch {
-      return { renewed: false, reason: "ORCHESTRATOR_REQUIRED" };
-    }
+    const verifiedAssertion = await verifyOrchestratorTaskAssertion(this.env, workerAssertion, "renewLease", {
+      tenantId, projectId, taskId, now,
+    });
+    if (!verifiedAssertion) return { renewed: false, reason: "ORCHESTRATOR_REQUIRED" };
     return this.ctx.storage.transactionSync(() => {
       const sql = this.ctx.storage.sql;
       const effectiveNowMs = advanceLedgerClock(sql, now, "worker:" + workerId);

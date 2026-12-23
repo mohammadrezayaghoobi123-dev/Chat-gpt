@@ -44,8 +44,8 @@ function tableBlock(source, header) {
 
 function hasNameAndClass(blocks, name, className) {
   return blocks.some(block =>
-    new RegExp(`^name\s*=\s*"${name}"\s*$`, "m").test(block) &&
-    new RegExp(`^class_name\s*=\s*"${className}"\s*$`, "m").test(block),
+    new RegExp(`^name\\s*=\\s*"${name}"\\s*$`, "m").test(block) &&
+    new RegExp(`^class_name\\s*=\\s*"${className}"\\s*$`, "m").test(block),
   );
 }
 
@@ -143,7 +143,7 @@ test("Private Runtime has no public Worker URL and binds the Staging-owned Ledge
 });
 
 test("OrchestratorLedger remains exported for the private cross-script binding", () => {
-  assert.match(indexSource, /export\s*\\{\s*OrchestratorLedger\s*\\}\s*from/);
+  assert.match(indexSource, /export\s*\{\s*OrchestratorLedger\s*\}\s*from/);
 });
 
 test("Worker uses declarative exports and does not mix in legacy Durable Object migrations", () => {
@@ -156,7 +156,7 @@ test("Worker entrypoint exports every configured Durable Object class", () => {
   for (const { className } of stagingContracts) {
     assert.match(
       indexSource,
-      new RegExp(`export\s*\\{\s*${className}\s*\\}\s*from\s*["']`),
+      new RegExp(`export\\s*\\{\\s*${className}\\s*\\}\\s*from`),
       `index.js must export ${className}`,
     );
   }

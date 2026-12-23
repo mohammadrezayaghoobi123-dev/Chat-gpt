@@ -209,7 +209,7 @@ esac
     def test_baseline_report_validation_failure_stops_before_necessity(self):
         result = self.run_orchestrator(BASELINE_VALIDATOR_STATUS=1)
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-baseline", "commit-tree-audit"])
+        self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-baseline"])
         self.assert_temp_workspace_cleaned()
 
     def test_legacy_necessity_proof_is_explicitly_not_run_without_reviewed_manifest(self):
@@ -217,7 +217,7 @@ esac
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("NECESSITY_NOT_RUN", result.stdout)
         self.assertIn("UNKNOWN", result.stdout)
-        self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-baseline"])
+        self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-baseline", "commit-tree-audit"])
         arguments = self.args_log.read_text(encoding="utf-8").splitlines()
         self.assertEqual(arguments.count("--log-opts=--all"), 1, arguments)
         self.assertNotIn("--necessity-report", arguments)

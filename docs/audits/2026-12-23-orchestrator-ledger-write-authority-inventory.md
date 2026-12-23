@@ -83,6 +83,8 @@ Source: `cloud-engineering-connector/orchestrator-owner-assertion.js`, blob `f7f
 
 **Fresh Cloudflare architecture scan (2026-12-23 14:13 UTC):** Read-only Worker diagrams were retrieved for `chat-gpt111`, `chat-gpt111-staging`, `master-brain-cloud-agent`, and `master-brain-cloud-agent-replay-staging`. Deployed-binding discovery reported complete coverage for these scans, and none of the four diagrams established a connection to the Orchestrator Ledger. This confirms that the inspected live Worker topology does not demonstrate the required Orchestrator-to-Ledger runtime path. The diagram scan is bounded to the connected Cloudflare account and named Workers; it does not prove that no other Worker, account, direct Durable Object client, or external caller exists.
 
+The Staging release workflow `.github/workflows/connector-staging-release.yml`, blob `0e38338a5925443d4296c6d977c07b8c49d4c521`, contains a post-deploy gate that requires the three application Durable Object classes, including OrchestratorLedger (lines 233–332). That workflow is a deployment contract, not evidence that the required classes are currently attached to the live Staging Worker. The current live diagram and the source/release expectations are therefore not in parity. The workflow was not dispatched and no deployment was attempted.
+
 ## 5. Cross-repository observations
 
 ### Master-Brain-MCP-Hub

@@ -20,24 +20,30 @@ const checkpoint = { sequence: 7, digest: "c".repeat(64) };
 
 
 class FakeSQLiteDurableObjectStorage {
-  constructor() { this.data = new Map(); }
+  constructor() {
+    this.data = new Map();
+    this.kv = {
+      get: key => {
+        const value = this.data.get(key);
+        return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+      },
+      put: (key, value) => {
+        this.data.set(key, JSON.parse(JSON.stringify(value)));
+      },
+    };
+    // The top-level API is asynchronous; transactionSync must not use it.
+    this.get = async key => this.kv.get(key);
+    this.put = async (key, value) => this.kv.put(key, value);
+  }
   transactionSync(callback) {
     const original = this.data;
-    const staged = new Map(original);
-    this.data = staged;
+    this.data = new Map(original);
     try {
       return callback();
     } catch (error) {
       this.data = original;
       throw error;
     }
-  }
-  get(key) {
-    const value = this.data.get(key);
-    return value === undefined ? undefined : JSON.parse(JSON.stringify(value));
-  }
-  put(key, value) {
-    this.data.set(key, JSON.parse(JSON.stringify(value)));
   }
 }
 

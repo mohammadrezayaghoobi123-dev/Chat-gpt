@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
+import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
 
 import { createLedgerWorkerAssertion, createOrchestratorTaskCreationAssertion, createScheduledTaskRecord } from "./orchestrator-ledger-test-helpers.js";
 

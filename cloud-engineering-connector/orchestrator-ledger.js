@@ -902,15 +902,22 @@ export class OrchestratorLedger extends DurableObject {
     hash(inputHash, "inputHash");
     timestamp(now);
     if (workerId !== "orchestrator-scheduler") {
-      return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      return { created: false, reason: "ORCHESTRATOR_REQUIRED" };
     }
-    let verifiedAssertion;
     try {
-      verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
-        subject: "orchestrator-scheduler", role: "system", operation: "createTask", nowMs: now,
-      });
+      identifier(task.taskId, "taskId");
     } catch {
-      return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      return { created: false, reason: "INVALID_TASK" };
+    }
+    const verifiedAssertion = await verifyOrchestratorTaskAssertion(this.env, workerAssertion, "createTask", {
+      tenantId: task.tenantId,
+      projectId: task.projectId,
+      taskId: task.taskId,
+      actorId: workerId,
+      now,
+    });
+    if (!verifiedAssertion) {
+      return { created: false, reason: "ORCHESTRATOR_REQUIRED" };
     }
     let normalizedTask;
     let taskJson;

@@ -79,9 +79,9 @@ Source: `cloud-engineering-connector/orchestrator-owner-assertion.js`, blob `f7f
 | `cloud-engineering-connector/worker.js` | `8911b4fc7df279ecbea7689506e0f814b2414dff` | Inspected Worker entrypoint has no `ORCHESTRATOR_LEDGER` reference and no calls to the Ledger mutation method names |
 | `cloud-engineering-connector/orchestrator-admission.js` | `7fb085205b1d6ed39208e855b94e800ab7d74670` | Exposes `createTaskAdmissionGrant`; it is not itself evidence of a deployed Orchestrator Runtime that invokes Ledger |
 
-**Finding:** The source contains the Ledger class, identity helpers and bindings, but the inspected MCP Worker entrypoint does not expose an end-to-end Orchestrator-to-Ledger write path. The canonical Orchestrator Runtime location and live request path are therefore **UNKNOWN / NOT PROVEN** from these source files.
+**Finding:** The source contains the Ledger class, identity helpers and bindings, but the inspected MCP Worker entrypoint does not expose an end-to-end Orchestrator-to-Ledger write path. The fresh connected-account diagrams also do not establish such a runtime connection for the four inspected Workers. The canonical Orchestrator Runtime location and live request path are therefore **UNKNOWN / NOT PROVEN**.
 
-Earlier connected-account inspection found a source-to-deployed binding mismatch. That prior observation is not treated as fresh deployment evidence for this inventory; the exact current deployed settings must be re-read before rollout.
+**Fresh Cloudflare architecture scan (2026-12-23 14:13 UTC):** Read-only Worker diagrams were retrieved for `chat-gpt111`, `chat-gpt111-staging`, `master-brain-cloud-agent`, and `master-brain-cloud-agent-replay-staging`. Deployed-binding discovery reported complete coverage for these scans, and none of the four diagrams established a connection to the Orchestrator Ledger. This confirms that the inspected live Worker topology does not demonstrate the required Orchestrator-to-Ledger runtime path. The diagram scan is bounded to the connected Cloudflare account and named Workers; it does not prove that no other Worker, account, direct Durable Object client, or external caller exists.
 
 ## 5. Cross-repository observations
 

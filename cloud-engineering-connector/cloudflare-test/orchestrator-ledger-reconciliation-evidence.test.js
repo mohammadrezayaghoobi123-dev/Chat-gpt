@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
-import { createLedgerWorkerAssertion, createScheduledLedgerTask, createScheduledTaskRecord } from "./orchestrator-ledger-test-helpers.js";
+import { createLedgerWorkerAssertion, createScheduledTaskForTest } from "./orchestrator-ledger-test-helpers.js";
 import { canonicalJson } from "../orchestrator-protocol.js";
 import { validateReconciliationEvidenceConfig } from "../orchestrator-reconciliation-evidence.js";
 
@@ -90,16 +90,10 @@ async function createScheduledTask(instance, taskId) {
   const { keySet } = await evidenceKeyMaterial();
   instance.env.LEDGER_RECONCILIATION_EVIDENCE_KEYS = keySet;
   instance.env.LEDGER_RECONCILIATION_EVIDENCE_ISSUERS = ALLOWED_ISSUERS;
-  const result = await createScheduledLedgerTask(instance, {
-    keySet: WORKER_KEYS,
-    activeKid: "worker",
-    task: createScheduledTaskRecord({
-      taskId, tenantId: TENANT_ID, projectId: PROJECT_ID, executorId: WORKER_ID, now: NOW,
-    }),
-    idempotencyKey: "create-" + taskId,
-    inputHash: "c".repeat(64),
-    now: NOW,
-  });
+  const result = await createScheduledTaskForTest(
+    instance, taskId, WORKER_KEYS, NOW, "c".repeat(64), "create-",
+    { tenantId: TENANT_ID, projectId: PROJECT_ID, executorId: WORKER_ID, activeKid: "worker" },
+  );
   expect(result).toMatchObject({ created: true });
 }
 

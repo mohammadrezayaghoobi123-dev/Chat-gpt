@@ -75,3 +75,24 @@ export function createTaskLedgerAssertion(keySet, activeKid, task, operation, no
     nowMs,
   });
 }
+
+export function createScheduledTaskForTest(
+  instance, taskId, keySet, now, inputHash, idempotencyKeyPrefix, options = {},
+) {
+  const {
+    tenantId = "tenant-alpha",
+    projectId = "project-red",
+    executorId,
+    workerId = "orchestrator-scheduler",
+    activeKid = "test",
+  } = options;
+  return createScheduledLedgerTask(instance, {
+    keySet,
+    activeKid,
+    task: createScheduledTaskRecord({ taskId, tenantId, projectId, executorId, now }),
+    idempotencyKey: idempotencyKeyPrefix + taskId,
+    inputHash,
+    now,
+    workerId,
+  });
+}

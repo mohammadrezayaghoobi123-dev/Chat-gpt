@@ -1,0 +1,278 @@
+import { createOrchestratorWorkerAssertion } from "../orchestrator-worker-identity.js";
+
+const ROUTE = "/internal/v1/ledger";
+const LEDGER_OBJECT_NAME = "orchestrator-ledger-v1";
+const MAX_REQUEST_BYTES = 64 * 1024;
+const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
+const SHA256 = /^[a-f0-9]{64}$/;
+const OPERATIONS = new Set([
+  "claimGitHubDelivery",
+  "createTask",
+  "claimTask",
+  "transitionTask",
+  "recordMessage",
+  "advanceAgentRound",
+  "renewLease",
+  "releaseLease",
+  "enqueueOutbox",
+  "appendAuditEvent",
+  "claimOutbox",
+  "failOutbox",
+  "completeOutbox",
+  "recordOutboxReceipt",
+  "recordOutboxDeadLetter",
+  "executeOwnerCommand",
+]);
+
+const SYSTEM_ACTORS = Object.freeze({
+  claimGitHubDelivery: "github-webhook-ingress",
+  createTask: "orchestrator-scheduler",
+  claimOutbox: "orchestrator-outbox-publisher",
+  failOutbox: "orchestrator-outbox-publisher",
+  completeOutbox: "orchestrator-outbox-publisher",
+  recordOutboxReceipt: "orchestrator-outbox-consumer",
+  recordOutboxDeadLetter: "orchestrator-outbox-dlq-archiver",
+});
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY",
+      "referrer-policy": "no-referrer",
+    },
+  });
+}
+
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function requireIdentifier(value, field) {
+  if (typeof value !== "string" || !IDENTIFIER.test(value)) {
+    throw Object.assign(new TypeError(field + " is invalid."), { status: 400 });
+  }
+  return value;
+}
+
+function requireRecord(value, field) {
+  if (!isRecord(value)) {
+    throw Object.assign(new TypeError(field + " must be an object."), { status: 400 });
+  }
+  return value;
+}
+
+function assertNoCallerMintedCapability(input) {
+  if (Object.prototype.hasOwnProperty.call(input, "workerAssertion") ||
+      Object.prototype.hasOwnProperty.call(input, "now")) {
+    throw Object.assign(new TypeError("Caller-supplied workerAssertion and now are forbidden."), { status: 400 });
+  }
+}
+
+async function readJsonLimited(request) {
+  const declared = request.headers.get("content-length");
+  if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > MAX_REQUEST_BYTES)) {
+    throw Object.assign(new Error("Request body exceeds the limit."), { status: 413 });
+  }
+  if (!request.body) throw Object.assign(new TypeError("Request body is required."), { status: 400 });
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_REQUEST_BYTES) {
+        try { await reader.cancel(); } catch {}
+        throw Object.assign(new Error("Request body exceeds the limit."), { status: 413 });
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    throw Object.assign(new TypeError("Request body must be valid UTF-8 JSON."), { status: 400 });
+  }
+}
+
+function buildCapability(operation, input, scope) {
+  const fixedActor = SYSTEM_ACTORS[operation];
+  let actorId;
+  let tenantId;
+  let projectId;
+  let taskId;
+  let eventScope = {};
+
+  if (operation === "executeOwnerCommand") {
+    const ownerContext = requireRecord(input.assertionContext, "input.assertionContext");
+    const command = requireRecord(input.command, "input.command");
+    actorId = requireIdentifier(ownerContext.actorId, "assertionContext.actorId");
+    tenantId = requireIdentifier(scope?.tenantId, "scope.tenantId");
+    projectId = requireIdentifier(scope?.projectId, "scope.projectId");
+    taskId = requireIdentifier(scope?.taskId, "scope.taskId");
+    if (command.taskId !== taskId) {
+      throw Object.assign(new TypeError("Owner command Task does not match the authorized scope."), { status: 400 });
+    }
+  } else if (operation === "claimGitHubDelivery") {
+    actorId = fixedActor;
+    tenantId = "platform";
+    projectId = "github-webhook-ingress";
+    taskId = null;
+  } else if (operation === "createTask") {
+    const task = requireRecord(input.task, "input.task");
+    actorId = fixedActor;
+    tenantId = requireIdentifier(task.tenantId, "task.tenantId");
+    projectId = requireIdentifier(task.projectId, "task.projectId");
+    taskId = requireIdentifier(task.taskId, "task.taskId");
+  } else if (["claimOutbox", "failOutbox", "completeOutbox"].includes(operation)) {
+    actorId = fixedActor;
+    tenantId = "platform";
+    projectId = "outbox-publisher";
+    taskId = null;
+    if (input.workerId !== undefined && input.workerId !== fixedActor) {
+      throw Object.assign(new TypeError("Outbox Publisher identity is fixed by the Runtime."), { status: 400 });
+    }
+  } else if (operation === "recordOutboxReceipt") {
+    actorId = fixedActor;
+    tenantId = requireIdentifier(input.tenantId, "input.tenantId");
+    projectId = requireIdentifier(input.projectId, "input.projectId");
+    taskId = requireIdentifier(input.taskId, "input.taskId");
+    if (input.consumerId !== undefined && input.consumerId !== fixedActor) {
+      throw Object.assign(new TypeError("Outbox Consumer identity is fixed by the Runtime."), { status: 400 });
+    }
+    eventScope = {
+      eventId: requireIdentifier(input.eventId, "input.eventId"),
+      eventType: requireIdentifier(input.eventType, "input.eventType"),
+      idempotencyKey: requireIdentifier(input.idempotencyKey, "input.idempotencyKey"),
+      leaseGeneration: input.leaseGeneration,
+      createdAt: input.createdAt,
+      schemaVersion: input.schemaVersion,
+      envelopeSha256: input.envelopeSha256,
+    };
+    if (!Number.isSafeInteger(eventScope.leaseGeneration) || eventScope.leaseGeneration < 1 ||
+        !Number.isSafeInteger(eventScope.createdAt) || eventScope.createdAt < 1 ||
+        eventScope.schemaVersion !== 1 || !SHA256.test(eventScope.envelopeSha256 ?? "")) {
+      throw Object.assign(new TypeError("Outbox receipt capability scope is invalid."), { status: 400 });
+    }
+  } else if (operation === "recordOutboxDeadLetter") {
+    actorId = fixedActor;
+    tenantId = "platform";
+    projectId = "outbox-dlq-archiver";
+    taskId = null;
+    if (input.archiverId !== undefined && input.archiverId !== fixedActor) {
+      throw Object.assign(new TypeError("DLQ archiver identity is fixed by the Runtime."), { status: 400 });
+    }
+  } else {
+    actorId = requireIdentifier(input.workerId, "input.workerId");
+    tenantId = requireIdentifier(input.tenantId, "input.tenantId");
+    projectId = requireIdentifier(input.projectId, "input.projectId");
+    taskId = operation === "claimTask" ? null : requireIdentifier(input.taskId, "input.taskId");
+  }
+
+  return { actorId, tenantId, projectId, taskId, eventScope };
+}
+
+function ledgerInputFor(operation, input, actorId, workerAssertion, now) {
+  const common = { ...input, workerAssertion, now };
+  if (operation === "createTask") return { ...common, workerId: actorId };
+  if (operation === "claimGitHubDelivery") return common;
+  if (["claimOutbox", "failOutbox", "completeOutbox"].includes(operation)) {
+    return { ...common, workerId: actorId };
+  }
+  if (operation === "recordOutboxReceipt") return { ...common, consumerId: actorId };
+  if (operation === "recordOutboxDeadLetter") return { ...common, archiverId: actorId };
+  if (operation === "executeOwnerCommand") return common;
+  return { ...common, workerId: actorId };
+}
+
+async function dispatch(request, env) {
+  if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  const url = new URL(request.url);
+  if (url.pathname !== ROUTE) return json({ error: "not_found" }, 404);
+  if (request.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
+    return json({ error: "unsupported_media_type" }, 415);
+  }
+  if (request.headers.get("x-orchestrator-protocol") !== "1") {
+    return json({ error: "invalid_internal_protocol" }, 400);
+  }
+
+  const body = await readJsonLimited(request);
+  if (!isRecord(body) || Object.keys(body).some(key => !["operation", "input", "scope"].includes(key))) {
+    return json({ error: "invalid_request_envelope" }, 400);
+  }
+  const operation = body.operation;
+  if (typeof operation !== "string" || !OPERATIONS.has(operation)) {
+    return json({ error: "operation_not_allowed" }, 400);
+  }
+  const input = requireRecord(body.input, "input");
+  assertNoCallerMintedCapability(input);
+  if (operation !== "executeOwnerCommand" && body.scope !== undefined) {
+    return json({ error: "unexpected_scope" }, 400);
+  }
+
+  const keySet = env.LEDGER_WORKER_ASSERTION_KEYS;
+  const activeKid = env.LEDGER_WORKER_ASSERTION_ACTIVE_KID;
+  if (typeof keySet !== "string" || keySet.length < 1 ||
+      typeof activeKid !== "string" || !IDENTIFIER.test(activeKid)) {
+    return json({ error: "runtime_signing_not_configured" }, 503);
+  }
+  if (!env.ORCHESTRATOR_LEDGER || typeof env.ORCHESTRATOR_LEDGER.idFromName !== "function" ||
+      typeof env.ORCHESTRATOR_LEDGER.get !== "function") {
+    return json({ error: "ledger_binding_unavailable" }, 503);
+  }
+
+  const scope = buildCapability(operation, input, body.scope);
+  const now = Date.now();
+  const workerAssertion = await createOrchestratorWorkerAssertion(keySet, activeKid, {
+    subject: "orchestrator-runtime",
+    operation,
+    tenantId: scope.tenantId,
+    projectId: scope.projectId,
+    taskId: scope.taskId,
+    actorId: scope.actorId,
+    ...scope.eventScope,
+    nowMs: now,
+  });
+
+  const objectName = typeof env.ORCHESTRATOR_LEDGER_ID === "string" &&
+    IDENTIFIER.test(env.ORCHESTRATOR_LEDGER_ID)
+    ? env.ORCHESTRATOR_LEDGER_ID
+    : LEDGER_OBJECT_NAME;
+  const ledgerId = env.ORCHESTRATOR_LEDGER.idFromName(objectName);
+  const ledger = env.ORCHESTRATOR_LEDGER.get(ledgerId);
+  if (!ledger || typeof ledger[operation] !== "function") {
+    return json({ error: "ledger_operation_unavailable" }, 503);
+  }
+
+  const ledgerInput = ledgerInputFor(operation, input, scope.actorId, workerAssertion, now);
+  const result = await ledger[operation](ledgerInput);
+  return json({ result });
+}
+
+export default {
+  async fetch(request, env) {
+    try {
+      return await dispatch(request, env);
+    } catch (error) {
+      const status = Number.isInteger(error?.status) && error.status >= 400 && error.status <= 599
+        ? error.status
+        : 500;
+      return json({
+        error: status === 400 ? "invalid_request" : "orchestrator_runtime_failed",
+      }, status);
+    }
+  },
+};

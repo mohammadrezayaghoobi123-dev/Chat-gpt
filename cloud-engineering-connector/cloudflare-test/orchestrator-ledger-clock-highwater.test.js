@@ -1,8 +1,8 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
-import { createLedgerWorkerAssertion } from "./orchestrator-ledger-test-helpers.js";
+
+import { createLedgerWorkerAssertion, createOrchestratorTaskCreationAssertion } from "./orchestrator-ledger-test-helpers.js";
 import { createOwnerAssertion } from "../orchestrator-owner-assertion.js";
 import { sha256Canonical } from "../orchestrator-protocol.js";
 import { createScheduledTaskRecord } from "./orchestrator-ledger-test-helpers.js";
@@ -18,14 +18,10 @@ function task(taskId, now) {
 }
 
 async function createScheduledTask(instance, keySet, { taskId, now, idempotencyKey }) {
-  const assertion = await createScheduledWorkerAssertion(keySet, "test", {
-    subject: "orchestrator-scheduler",
-    role: "system",
-    operation: "createTask",
-    nowMs: now,
-  });
+  const scheduledTask = task(taskId, now);
+  const assertion = await createOrchestratorTaskCreationAssertion(keySet, "test", scheduledTask, now);
   return instance.createTask({
-    task: task(taskId, now),
+    task: scheduledTask,
     idempotencyKey,
     inputHash: "a".repeat(64),
     now,
@@ -85,14 +81,10 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
       const keySet = JSON.stringify({ test: "f".repeat(64) });
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
 
-      const originalAssertion = await createScheduledWorkerAssertion(keySet, "test", {
-        subject: "orchestrator-scheduler",
-        role: "system",
-        operation: "createTask",
-        nowMs: now,
-      });
+      const firstTask = task("clock-first-task", now);
+      const originalAssertion = await createOrchestratorTaskCreationAssertion(keySet, "test", firstTask, now);
       const first = await instance.createTask({
-        task: task("clock-first-task", now),
+        task: firstTask,
         idempotencyKey: "clock-first-task-key",
         inputHash: "1".repeat(64),
         now,
@@ -216,14 +208,10 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
       });
 
       const rolledBackNow = now - 4_000;
-      const assertion = await createScheduledWorkerAssertion(keySet, "test", {
-        subject: "orchestrator-scheduler",
-        role: "system",
-        operation: "createTask",
-        nowMs: rolledBackNow,
-      });
+      const skewTask = task("clock-skew-accepted-task", rolledBackNow);
+      const assertion = await createOrchestratorTaskCreationAssertion(keySet, "test", skewTask, rolledBackNow);
       const result = await instance.createTask({
-        task: task("clock-skew-accepted-task", rolledBackNow),
+        task: skewTask,
         idempotencyKey: "clock-skew-accepted-task-key",
         inputHash: "4".repeat(64),
         now: rolledBackNow,
@@ -342,15 +330,11 @@ describe("OrchestratorLedger signed worker clock-skew boundaries", () => {
         const keySet = JSON.stringify({ test: "f".repeat(64) });
         instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
         const requestNow = now + scenario.deltaMs;
-        const workerAssertion = await createScheduledWorkerAssertion(keySet, "test", {
-          subject: "orchestrator-scheduler",
-          role: "system",
-          operation: "createTask",
-          nowMs: now,
-        });
+        const scenarioTask = task(scenario.taskId, requestNow);
+        const workerAssertion = await createOrchestratorTaskCreationAssertion(keySet, "test", scenarioTask, now);
 
         const result = await instance.createTask({
-          task: task(scenario.taskId, requestNow),
+          task: scenarioTask,
           idempotencyKey: "key-" + scenario.taskId,
           inputHash: "f".repeat(64),
           now: requestNow,

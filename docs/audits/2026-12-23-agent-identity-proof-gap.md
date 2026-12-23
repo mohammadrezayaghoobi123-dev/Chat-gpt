@@ -23,6 +23,21 @@ The Cloud Agent's current user-principal registry and session capability are not
 
 Agent-scoped Ledger writes remain unavailable until an independent, verifiable per-Agent identity proof is integrated end-to-end from the Agent runtime to the private Orchestrator Runtime.
 
+## Ledger capability key-separation correction
+
+A second security review found that the first Runtime implementation used HMAC for Runtime-to-Ledger capabilities while the `OrchestratorLedger` Durable Object remained owned by the public MCP Worker. Cloudflare documents that a Durable Object constructor receives the environment bindings associated with the Worker that uploaded/owns the class. Because HMAC uses the same key for signing and verification, placing that key in the owner Worker's environment would also make it available to the public Worker code. This would undermine the intended exclusive signing authority.
+
+The implementation is being changed to asymmetric Ed25519 capabilities:
+- Runtime holds the Ed25519 private JWK set in `ORCHESTRATOR_LEDGER_SIGNING_PRIVATE_KEYS`; this secret is not configured on the public MCP Worker.
+- The Ledger owner Worker receives only `ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS`, a non-secret public JWK set.
+- The Ledger verifier rejects any public-key JWK containing a private `d` field.
+- Orchestrator capabilities use token format `v4`; the previous HMAC Orchestrator verification path is disabled.
+- Runtime signing and Ledger verification keys are tested separately, including wrong-key, private-key-in-public-set, public-key-signing, delegated-actor substitution, and unscoped Task operation rejection.
+
+This is source-level configuration only. No private/public keys have been provisioned to Cloudflare and no Worker has been deployed. The key values and rotation ceremony remain unconfigured.
+
+References: [Cloudflare Durable Objects environment bindings](https://developers.cloudflare.com/durable-objects/get-started/) and [Cloudflare Workers Web Crypto supported algorithms](https://developers.cloudflare.com/workers/runtime-apis/web-crypto/).
+
 ## Re-enable acceptance criteria
 
 A future change must satisfy every item below before enabling Agent operations:

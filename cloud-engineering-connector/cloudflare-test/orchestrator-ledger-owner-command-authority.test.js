@@ -1,3 +1,4 @@
+import { TEST_ORCHESTRATOR_PUBLIC_KEYS, TEST_ORCHESTRATOR_PRIVATE_KEYS } from "./orchestrator-ledger-test-helpers.js";
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
@@ -50,7 +51,7 @@ async function ownerCommand(instance, { includeRuntimeAssertion }) {
   };
   const assertion = await createOwnerAssertion(OWNER_KEYS, "test", assertionContext, NOW);
   const workerAssertion = includeRuntimeAssertion
-    ? await createOrchestratorWorkerAssertion(WORKER_KEYS, "test", {
+    ? await createOrchestratorWorkerAssertion(TEST_ORCHESTRATOR_PRIVATE_KEYS, "test", {
         subject: "orchestrator-runtime",
         operation: "executeOwnerCommand",
         tenantId: TASK.tenantId,
@@ -78,7 +79,7 @@ async function ownerCommand(instance, { includeRuntimeAssertion }) {
 
 function configure(instance) {
   instance.env.LEDGER_OWNER_ASSERTION_KEYS = OWNER_KEYS;
-  instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+  instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
   instance.env.GITHUB_WEBHOOK_OWNER_ID = "42";
   instance.env.GITHUB_WEBHOOK_REPOSITORY_ID = "123";
   instance.env.GITHUB_WEBHOOK_REPOSITORY = "org/repo";

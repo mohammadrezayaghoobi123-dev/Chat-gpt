@@ -249,8 +249,8 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
         lease_generation: 1,
         lease_until: now + 10_000,
       });
-      const orchestratorAssertion = await createOrchestratorWorkerAssertion(keySet, "test", {
-        subject: "orchestrator-runtime",
+      const orchestratorAssertion = await createLedgerWorkerAssertion(keySet, "test", {
+        subject: "worker-a",
         operation: "renewLease",
         tenantId: task.tenantId,
         projectId: task.projectId,

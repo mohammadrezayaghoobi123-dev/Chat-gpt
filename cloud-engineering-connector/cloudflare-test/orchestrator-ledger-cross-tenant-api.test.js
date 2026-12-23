@@ -7,6 +7,19 @@ function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
 }
 
+function seedTaskAndLease(instance, task, now, idempotencyKey) {
+  const sql = instance.ctx.storage.sql;
+  sql.exec(
+    "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    task.taskId, idempotencyKey, "d".repeat(64), task.state, task.version,
+    JSON.stringify(task), task.createdAt, task.updatedAt, task.tenantId, task.projectId,
+  );
+  sql.exec(
+    "INSERT INTO orchestrator_execution_leases (task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id) VALUES (?, ?, 1, ?, ?, ?, ?)",
+    task.taskId, "worker-a", now + 10_000, now - 40, task.tenantId, task.projectId,
+  );
+  return sql;
+}
 
 describe("OrchestratorLedger cross-tenant API isolation", () => {
   it("rejects an agent capability replayed against a different tenant/project before storage access", async () => {
@@ -49,7 +62,6 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
       const now = Date.now();
       const keyHex = "c".repeat(64);
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = JSON.stringify({ test: keyHex });
-      const sql = instance.ctx.storage.sql;
       const task = {
         taskId: "tenant-alpha-task",
         tenantId: "tenant-alpha",
@@ -61,15 +73,7 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
         createdAt: now - 100,
         updatedAt: now - 50,
       };
-      sql.exec(
-        "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        task.taskId, "tenant-alpha-idem", "d".repeat(64), task.state, task.version,
-        JSON.stringify(task), task.createdAt, task.updatedAt, task.tenantId, task.projectId,
-      );
-      sql.exec(
-        "INSERT INTO orchestrator_execution_leases (task_id, worker_id, lease_generation, lease_until, updated_at, tenant_id, project_id) VALUES (?, ?, 1, ?, ?, ?, ?)",
-        task.taskId, "worker-a", now + 10_000, now - 40, task.tenantId, task.projectId,
-      );
+      const sql = seedTaskAndLease(instance, task, now, "tenant-alpha-idem");
 
       const assertion = async operation => createAgentWorkerAssertion(
         JSON.stringify({ test: keyHex }), "test", {
@@ -199,4 +203,52 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
       expect(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_processed_messages").one().count).toBe(0);
     });
   });
+  it("denies a correctly scoped Agent assertion before any lease renewal", async () => {
+    const ledger = ledgerFor("agent-cannot-renew-ledger-lease");
+    await runInDurableObject(ledger, async instance => {
+      const now = Date.now();
+      const keySet = JSON.stringify({ test: "7".repeat(64) });
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
+      const task = {
+        taskId: "authority-boundary-task",
+        tenantId: "tenant-alpha",
+        projectId: "project-red",
+        executorId: "worker-a",
+        agentRound: 0,
+        state: "RUNNING",
+        version: 1,
+        createdAt: now - 100,
+        updatedAt: now - 50,
+      };
+      const sql = seedTaskAndLease(instance, task, now, "authority-boundary-idem");
+      const assertion = await createAgentWorkerAssertion(keySet, "test", {
+        subject: "worker-a",
+        operation: "renewLease",
+        tenantId: task.tenantId,
+        projectId: task.projectId,
+        taskId: task.taskId,
+        nowMs: now,
+      });
+      const result = await instance.renewLease({
+        taskId: task.taskId,
+        tenantId: task.tenantId,
+        projectId: task.projectId,
+        workerId: "worker-a",
+        workerAssertion: assertion,
+        leaseGeneration: 1,
+        leaseMs: 20_000,
+        now,
+      });
+      expect(result).toMatchObject({ renewed: false, reason: "ORCHESTRATOR_REQUIRED" });
+      expect(sql.exec(
+        "SELECT worker_id, lease_generation, lease_until FROM orchestrator_execution_leases WHERE task_id = ?",
+        task.taskId,
+      ).one()).toEqual({
+        worker_id: "worker-a",
+        lease_generation: 1,
+        lease_until: now + 10_000,
+      });
+    });
+  });
+
 });

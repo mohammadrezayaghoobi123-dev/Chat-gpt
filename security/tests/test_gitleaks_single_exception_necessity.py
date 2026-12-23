@@ -133,7 +133,7 @@ class SingleExceptionNecessityTests(unittest.TestCase):
         matching_lines = {}
         for entry in legacy_entries:
             path_pattern = entry["paths"][0]
-            source_path = re.sub(r"\\\\(.)", r"\\1", path_pattern[1:-1])
+            source_path = re.sub(r"\\(.)", r"\1", path_pattern[1:-1])
             for commit in entry["commits"]:
                 source = subprocess.run(
                     ["git", "show", f"{commit}:{source_path}"],

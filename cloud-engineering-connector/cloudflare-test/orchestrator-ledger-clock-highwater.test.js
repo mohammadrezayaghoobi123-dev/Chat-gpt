@@ -4,22 +4,16 @@ import { describe, expect, it } from "vitest";
 import { createAgentWorkerAssertion, createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createOwnerAssertion } from "../orchestrator-owner-assertion.js";
 import { sha256Canonical } from "../orchestrator-protocol.js";
+import { createScheduledTaskRecord } from "./orchestrator-ledger-test-helpers.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
 }
 
 function task(taskId, now) {
-  return {
-    taskId,
-    tenantId: "tenant-alpha",
-    projectId: "project-red",
-    executorId: "agent:worker-1",
-    state: "SCHEDULED",
-    version: 1,
-    createdAt: now,
-    updatedAt: now,
-  };
+  return createScheduledTaskRecord({
+    taskId, tenantId: "tenant-alpha", projectId: "project-red", executorId: "agent:worker-1", now,
+  });
 }
 
 async function createScheduledTask(instance, keySet, { taskId, now, idempotencyKey }) {

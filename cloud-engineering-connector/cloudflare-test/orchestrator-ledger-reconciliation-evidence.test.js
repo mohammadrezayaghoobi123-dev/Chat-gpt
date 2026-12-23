@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
-import { createLedgerWorkerAssertion } from "./orchestrator-ledger-test-helpers.js";
+import { createLedgerWorkerAssertion, createScheduledTaskRecord } from "./orchestrator-ledger-test-helpers.js";
 import { canonicalJson } from "../orchestrator-protocol.js";
 import { validateReconciliationEvidenceConfig } from "../orchestrator-reconciliation-evidence.js";
 
@@ -98,17 +98,9 @@ async function createScheduledTask(instance, taskId) {
     nowMs: NOW,
   });
   const result = await instance.createTask({
-    task: {
-      taskId,
-      tenantId: TENANT_ID,
-      projectId: PROJECT_ID,
-      executorId: WORKER_ID,
-      state: "SCHEDULED",
-      version: 1,
-      createdAt: NOW,
-      updatedAt: NOW,
-      agentRound: 0,
-    },
+    task: createScheduledTaskRecord({
+      taskId, tenantId: TENANT_ID, projectId: PROJECT_ID, executorId: WORKER_ID, now: NOW,
+    }),
     idempotencyKey: "create-" + taskId,
     inputHash: "c".repeat(64),
     now: NOW,

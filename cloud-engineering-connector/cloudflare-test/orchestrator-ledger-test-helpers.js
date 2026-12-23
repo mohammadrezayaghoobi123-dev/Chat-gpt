@@ -37,3 +37,19 @@ export function claimLedgerTask(instance, { task, workerId, workerAssertion, lea
     now,
   });
 }
+
+export function createScheduledTaskRecord({
+  taskId, tenantId = "tenant-alpha", projectId = "project-red", executorId, now,
+}) {
+  return {
+    taskId,
+    tenantId,
+    projectId,
+    executorId,
+    agentRound: 0,
+    state: "SCHEDULED",
+    version: 1,
+    createdAt: now,
+    updatedAt: now,
+  };
+}

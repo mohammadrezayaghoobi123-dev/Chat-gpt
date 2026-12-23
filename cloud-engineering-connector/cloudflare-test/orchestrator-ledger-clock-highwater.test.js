@@ -347,7 +347,7 @@ describe("OrchestratorLedger signed worker clock-skew boundaries", () => {
         } else {
           expect(result).toMatchObject({
             created: false,
-            reason: "AUTHENTICATED_WORKER_REQUIRED",
+            reason: "ORCHESTRATOR_REQUIRED",
           });
         }
 

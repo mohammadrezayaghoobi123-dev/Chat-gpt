@@ -85,6 +85,20 @@ function configure(instance) {
 }
 
 describe("OrchestratorLedger Owner command write authority", () => {
+  it("resolves only the stored Task tenant/project scope and returns null for an unknown Task", async () => {
+    const ledger = ledgerFor("owner-command-scope-resolution");
+    await runInDurableObject(ledger, async instance => {
+      configure(instance);
+      seedTask(instance);
+      expect(instance.getTaskScope({ taskId: TASK.taskId })).toEqual({
+        tenantId: TASK.tenantId,
+        projectId: TASK.projectId,
+      });
+      expect(instance.getTaskScope({ taskId: "unknown-owner-task" })).toBeNull();
+      expect(instance.getTaskScope({ taskId: "../invalid" })).toBeNull();
+    });
+  });
+
   it("rejects a valid Owner command without Runtime capability before any Ledger write", async () => {
     const ledger = ledgerFor("owner-command-runtime-required");
     await runInDurableObject(ledger, async instance => {

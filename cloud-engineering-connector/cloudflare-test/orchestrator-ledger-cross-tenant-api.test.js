@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
-import { claimLedgerTask, createLedgerWorkerAssertion, createScheduledLedgerTask, createScheduledTaskRecord } from "./orchestrator-ledger-test-helpers.js";
+import { claimLedgerTask, createLedgerTaskRecord, createLedgerWorkerAssertion, createScheduledLedgerTask, createScheduledTaskRecord } from "./orchestrator-ledger-test-helpers.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -63,7 +63,7 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
       const now = Date.now();
       const keyHex = "c".repeat(64);
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = JSON.stringify({ test: keyHex });
-      const task = {
+      const task = createLedgerTaskRecord({
         taskId: "tenant-alpha-task",
         tenantId: "tenant-alpha",
         projectId: "project-red",
@@ -73,7 +73,7 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
         version: 1,
         createdAt: now - 100,
         updatedAt: now - 50,
-      };
+      });
       const sql = seedTaskAndLease(instance, task, now, "tenant-alpha-idem");
 
       const assertion = async operation => createLedgerWorkerAssertion(

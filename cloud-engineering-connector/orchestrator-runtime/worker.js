@@ -1,4 +1,5 @@
 import { createOrchestratorWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { verifyRuntimeCallerAssertion, runtimeRequestDigest } from "./caller-identity.js";
 import {
   admissionTextDigest,
   decodeTaskAdmissionGrantClaims,
@@ -40,6 +41,35 @@ const SYSTEM_ACTORS = Object.freeze({
   recordOutboxReceipt: "orchestrator-outbox-consumer",
   recordOutboxDeadLetter: "orchestrator-outbox-dlq-archiver",
 });
+
+const CALLER_POLICY = Object.freeze({
+  claimGitHubDelivery: Object.freeze({ role: "webhook_ingress", principalId: "github-webhook-ingress" }),
+  createTask: Object.freeze({ role: "scheduler", principalId: "orchestrator-scheduler" }),
+  claimOutbox: Object.freeze({ role: "outbox_publisher", principalId: "orchestrator-outbox-publisher" }),
+  failOutbox: Object.freeze({ role: "outbox_publisher", principalId: "orchestrator-outbox-publisher" }),
+  completeOutbox: Object.freeze({ role: "outbox_publisher", principalId: "orchestrator-outbox-publisher" }),
+  recordOutboxReceipt: Object.freeze({ role: "outbox_consumer", principalId: "orchestrator-outbox-consumer" }),
+  recordOutboxDeadLetter: Object.freeze({ role: "outbox_dlq_archiver", principalId: "orchestrator-outbox-dlq-archiver" }),
+  executeOwnerCommand: Object.freeze({ role: "owner_webhook", principalId: "github-owner-webhook" }),
+});
+const AGENT_OPERATIONS = new Set([
+  "claimTask", "transitionTask", "recordMessage", "advanceAgentRound",
+  "renewLease", "releaseLease", "enqueueOutbox", "appendAuditEvent",
+]);
+
+function authorizeCaller(operation, input, caller) {
+  if (AGENT_OPERATIONS.has(operation)) {
+    if (caller.role !== "agent" || input.workerId !== caller.principalId) {
+      throw Object.assign(new Error("Authenticated Agent identity does not match the requested worker."), { status: 403 });
+    }
+    return caller.principalId;
+  }
+  const policy = CALLER_POLICY[operation];
+  if (!policy || caller.role !== policy.role || caller.principalId !== policy.principalId) {
+    throw Object.assign(new Error("Authenticated Runtime caller is not authorized for this operation."), { status: 403 });
+  }
+  return policy.principalId;
+}
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -284,6 +314,23 @@ async function dispatch(request, env) {
   }
   const input = requireRecord(body.input, "input");
   assertNoCallerMintedCapability(input);
+  const now = Date.now();
+  const callerKeySet = env.ORCHESTRATOR_CALLER_ASSERTION_KEYS;
+  if (typeof callerKeySet !== "string" || callerKeySet.length < 1) {
+    return json({ error: "caller_authentication_not_configured" }, 503);
+  }
+  let caller;
+  try {
+    const requestSha256 = await runtimeRequestDigest(body);
+    caller = await verifyRuntimeCallerAssertion(
+      callerKeySet,
+      request.headers.get("x-orchestrator-caller-assertion") ?? "",
+      { operation, requestSha256, nowMs: now },
+    );
+  } catch {
+    return json({ error: "caller_authentication_required" }, 401);
+  }
+  const actorId = authorizeCaller(operation, input, caller);
   const keySet = env.LEDGER_WORKER_ASSERTION_KEYS;
   const activeKid = env.LEDGER_WORKER_ASSERTION_ACTIVE_KID;
   if (typeof keySet !== "string" || keySet.length < 1 ||
@@ -305,7 +352,6 @@ async function dispatch(request, env) {
     return json({ error: "ledger_operation_unavailable" }, 503);
   }
 
-  const now = Date.now();
   const dispatchInput = operation === "createTask"
     ? await validateTaskAdmission(input, env, now)
     : input;
@@ -321,6 +367,9 @@ async function dispatch(request, env) {
       ? { ...resolved, taskId }
       : { tenantId: "platform", projectId: "owner-command", taskId };
   }
+  if (AGENT_OPERATIONS.has(operation) && dispatchInput.workerId !== actorId) {
+    return json({ error: "caller_actor_mismatch" }, 403);
+  }
   const scope = buildCapability(operation, dispatchInput, ownerScope);
   const workerAssertion = await createOrchestratorWorkerAssertion(keySet, activeKid, {
     subject: "orchestrator-runtime",
@@ -329,6 +378,7 @@ async function dispatch(request, env) {
     projectId: scope.projectId,
     taskId: scope.taskId,
     actorId: scope.actorId,
+    jti: caller.jti,
     ...scope.eventScope,
     nowMs: now,
   });

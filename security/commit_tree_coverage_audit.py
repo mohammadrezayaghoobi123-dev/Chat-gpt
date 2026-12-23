@@ -176,12 +176,12 @@ def audit(repo: Path, gitleaks_scanned: int) -> dict[str, int]:
     gitleaks_eligible, binary_only, binary_commits = _count_added_content_commits(repo, oid_length)
     if not isinstance(gitleaks_scanned, int) or gitleaks_scanned < 0:
         raise AuditError("Gitleaks scanned count must be a non-negative integer")
-    expected_scans = gitleaks_eligible + binary_only
+    expected_scans = gitleaks_eligible
     if gitleaks_scanned != expected_scans:
         raise AuditError(
-            f"Gitleaks scan count does not match added-content commits: "
+            f"Gitleaks scan count does not match text-added non-merge commits: "
             f"gitleaks_scanned={gitleaks_scanned} text_added={gitleaks_eligible} "
-            f"binary_only={binary_only} expected={expected_scans} "
+            f"binary_only_not_scanned={binary_only} "
             f"binary_commit_ids={','.join(binary_commits)} "
             f"reachable={len(records)} merges={merges} nonmerge={nonmerge} "
             f"empty_nonmerge={empty_nonmerge}"
@@ -197,7 +197,7 @@ def audit(repo: Path, gitleaks_scanned: int) -> dict[str, int]:
         "nonmerge_commits": nonmerge,
         "empty_nonmerge_commits": empty_nonmerge,
         "gitleaks_eligible_added_content_commits": gitleaks_eligible,
-        "gitleaks_binary_only_commits": binary_only,
+        "gitleaks_binary_only_commits_not_scanned": binary_only,
         "gitleaks_commits_scanned": gitleaks_scanned,
     }
 

@@ -44,6 +44,14 @@ describe("asymmetric Orchestrator-to-Ledger capability", () => {
     });
   });
 
+  it("rejects unscoped Task capabilities for operations that require an exact Task", async () => {
+    await expect(createOrchestratorWorkerAssertion(privateKeySet, "test", {
+      ...expected,
+      operation: "transitionTask",
+      taskId: null,
+    })).rejects.toMatchObject({ code: "AUTHENTICATED_WORKER_REQUIRED" });
+  });
+
   it("rejects a public-only key set at the signing boundary", async () => {
     await expect(createOrchestratorWorkerAssertion(publicKeySet, "test", expected))
       .rejects.toMatchObject({ code: "AUTHENTICATED_WORKER_REQUIRED" });

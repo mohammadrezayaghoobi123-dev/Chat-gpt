@@ -254,7 +254,7 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
       instance.env.GITHUB_WEBHOOK_REPOSITORY = "org/repo";
       instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
 
-      await createScheduledTask(instance, instance.env.LEDGER_WORKER_ASSERTION_KEYS, {
+      await createScheduledTask(instance, TEST_ORCHESTRATOR_PRIVATE_KEYS, {
         taskId: "owner-clock-task",
         now,
         idempotencyKey: "owner-clock-task-key",

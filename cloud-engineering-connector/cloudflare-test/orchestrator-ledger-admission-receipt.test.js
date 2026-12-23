@@ -138,8 +138,8 @@ describe("OrchestratorLedger atomic Task Admission receipts", () => {
         tenant_id: evidence.tenantId,
         project_id: evidence.projectId,
         task_id: evidence.taskId,
-        evidence_json: JSON.stringify(evidence),
       });
+      expect(JSON.parse(receipt.evidence_json)).toEqual(evidence);
       expect(receipt.evidence_sha256).toMatch(/^[a-f0-9]{64}$/);
       expect(count(sql, "orchestrator_tasks")).toBe(1);
       expect(count(sql, "orchestrator_task_admission_receipts")).toBe(1);

@@ -1,3 +1,5 @@
+import { canonicalTransactionJson, deriveRequestId } from "./security-gate-witness-transaction.js";
+
 /**
  * Durable Object storage-backed MBREG1 transaction journal.
  *
@@ -31,7 +33,7 @@ function validateScope(scope) {
   return Object.freeze({ registryId: scope.registryId, trustDomain: scope.trustDomain });
 }
 
-function validateCandidate(candidate, trustedScope) {
+async function validateCandidate(candidate, trustedScope) {
   if (!exactKeys(candidate, CANDIDATE_FIELDS) || candidate.protocol !== "MBREG1") {
     throw new TypeError("journal candidate must be a canonical MBREG1 transaction tuple.");
   }
@@ -53,6 +55,9 @@ function validateCandidate(candidate, trustedScope) {
        (typeof candidate.predecessorCheckpointDigest !== "string" ||
         !DIGEST.test(candidate.predecessorCheckpointDigest)))) {
     throw new TypeError("journal candidate contains malformed transaction fields.");
+  }
+  if (candidate.requestId !== await deriveRequestId(candidate)) {
+    throw new TypeError("candidate requestId must be derived from the canonical transaction tuple.");
   }
   return Object.freeze(Object.fromEntries(CANDIDATE_FIELDS.map(field => [field, candidate[field]])));
 }
@@ -86,28 +91,6 @@ function snapshot(record) {
     requestId: record.requestId,
     checkpoint: record.checkpoint ? Object.freeze({ ...record.checkpoint }) : null,
   });
-}
-
-function canonicalTransactionJson(value) {
-  if (value === null) return "null";
-  if (typeof value === "string") return JSON.stringify(value);
-  if (typeof value === "number") {
-    if (!Number.isSafeInteger(value)) {
-      throw new TypeError("transaction numbers must be safe integers.");
-    }
-    return String(value);
-  }
-  if (Array.isArray(value)) {
-    return "[" + value.map(canonicalTransactionJson).join(",") + "]";
-  }
-  if (value && typeof value === "object" &&
-      (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)) {
-    // JCS ordering is UTF-16 code-unit order; localeCompare is locale-dependent and unsafe here.
-    return "{" + Object.keys(value).sort((left, right) => left < right ? -1 : left > right ? 1 : 0).map(key =>
-      JSON.stringify(key) + ":" + canonicalTransactionJson(value[key])
-    ).join(",") + "}";
-  }
-  throw new TypeError("transaction contains an unsupported canonical JSON value.");
 }
 
 function applyOperation(record, candidate, candidateJson, operationName, checkpointInput) {
@@ -189,7 +172,7 @@ export function createDurableObjectWitnessTransactionJournal(storage, inputScope
   const trustedScope = validateScope(inputScope);
 
   async function withRecord(candidateInput, operationName, checkpointInput) {
-    const candidate = validateCandidate(candidateInput, trustedScope);
+    const candidate = await validateCandidate(candidateInput, trustedScope);
     const candidateJson = canonicalTransactionJson(candidate);
     const key = transactionKey(candidate);
 

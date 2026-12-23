@@ -38,6 +38,16 @@ This is source-level configuration only. No private/public keys have been provis
 
 References: [Cloudflare Durable Objects environment bindings](https://developers.cloudflare.com/durable-objects/get-started/) and [Cloudflare Workers Web Crypto supported algorithms](https://developers.cloudflare.com/workers/runtime-apis/web-crypto/).
 
+## Remaining Owner-command key-custody blocker
+
+The separate Owner command proof still uses HMAC in `orchestrator-owner-assertion.js` and is verified by the Ledger Durable Object using `LEDGER_OWNER_ASSERTION_KEYS`. Because the Ledger class is still owned by the public MCP Worker, provisioning that HMAC verification secret on the owner Worker would also make it available to the public Worker code. The new Ed25519 Runtime capability prevents the public Worker from directly minting Ledger write capabilities, but it does not by itself make the independent Owner proof unforgeable by that same public Worker if it also receives the Owner assertion key.
+
+Therefore:
+- `LEDGER_OWNER_ASSERTION_KEYS` is not provisioned.
+- Owner-command caller integration remains disabled/not connected end-to-end.
+- Before enabling Owner commands, move the Owner proof to an asymmetric or independently verified GitHub webhook proof whose private/signature-verification authority is not shared with the public MCP Worker.
+- Do not claim Owner-command end-to-end readiness from the current source-level Runtime tests.
+
 ## Re-enable acceptance criteria
 
 A future change must satisfy every item below before enabling Agent operations:

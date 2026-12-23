@@ -13,7 +13,7 @@ const OUTBOX_RECEIPT_CLAIM_KEYS = [
 ].sort();
 const AGENT_OPERATIONS = Object.freeze(["transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "appendAuditEvent"]);
 const ORCHESTRATOR_SUBJECT = "orchestrator-runtime";
-const ORCHESTRATOR_OPERATIONS = Object.freeze(["renewLease"]);
+const ORCHESTRATOR_OPERATIONS = Object.freeze(["claimTask", "renewLease"]);
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const KID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
@@ -188,11 +188,13 @@ export async function createOrchestratorWorkerAssertion(keySet, activeKid, expec
     if (!expected || !Number.isSafeInteger(expected.nowMs) || expected.nowMs < 1 ||
         expected.subject !== ORCHESTRATOR_SUBJECT ||
         !ORCHESTRATOR_OPERATIONS.includes(expected.operation) ||
-        !ID.test(expected.tenantId) || !ID.test(expected.projectId) ||
-        !ID.test(expected.taskId) || !KID.test(activeKid)) throw reject();
+        !ID.test(expected.tenantId) || !ID.test(expected.projectId) || !KID.test(activeKid)) throw reject();
+    const taskId = expected.taskId ?? null;
+    if (!(taskId === null || (typeof taskId === "string" && ID.test(taskId))) ||
+        (taskId === null && expected.operation !== "claimTask")) throw reject();
     return await createScopedWorkerAssertion(keySet, activeKid, {
       subject: ORCHESTRATOR_SUBJECT, role: "orchestrator", operation: expected.operation,
-      tenantId: expected.tenantId, projectId: expected.projectId, taskId: expected.taskId, nowMs: expected.nowMs,
+      tenantId: expected.tenantId, projectId: expected.projectId, taskId, nowMs: expected.nowMs,
     });
   } catch {
     throw reject();

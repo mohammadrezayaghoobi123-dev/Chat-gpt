@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createOrchestratorTaskCreationAssertion } from "./orchestrator-ledger-test-helpers.js";
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -15,17 +15,13 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
       const keySet = JSON.stringify({ test: "f".repeat(64) });
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
       const create = async ({ taskId, tenantId, projectId, inputHash }) => {
-        const workerAssertion = await createScheduledWorkerAssertion(keySet, "test", {
-          subject: "orchestrator-scheduler",
-          role: "system",
-          operation: "createTask",
-          nowMs: now,
-        });
+        const task = {
+          taskId, tenantId, projectId, state: "SCHEDULED", version: 1,
+          createdAt: now, updatedAt: now, executorId: "worker-a",
+        };
+        const workerAssertion = await createOrchestratorTaskCreationAssertion(keySet, "test", task, now);
         return instance.createTask({
-          task: {
-            taskId, tenantId, projectId, state: "SCHEDULED", version: 1,
-            createdAt: now, updatedAt: now, executorId: "worker-a",
-          },
+          task,
           idempotencyKey: "client-request-42",
           inputHash,
           now,
@@ -160,23 +156,19 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
       const keySet = JSON.stringify({ test: "f".repeat(64) });
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
       const create = async taskId => {
-        const workerAssertion = await createScheduledWorkerAssertion(keySet, "test", {
-          subject: "orchestrator-scheduler",
-          role: "system",
-          operation: "createTask",
-          nowMs: now,
-        });
+        const task = {
+          taskId,
+          tenantId: "tenant-alpha",
+          projectId: "project-red",
+          state: "SCHEDULED",
+          version: 1,
+          createdAt: now,
+          updatedAt: now,
+          executorId: "worker-a",
+        };
+        const workerAssertion = await createOrchestratorTaskCreationAssertion(keySet, "test", task, now);
         return instance.createTask({
-          task: {
-            taskId,
-            tenantId: "tenant-alpha",
-            projectId: "project-red",
-            state: "SCHEDULED",
-            version: 1,
-            createdAt: now,
-            updatedAt: now,
-            executorId: "worker-a",
-          },
+          task,
           idempotencyKey: "client-request-task-identity-42",
           inputHash: "a".repeat(64),
           now,

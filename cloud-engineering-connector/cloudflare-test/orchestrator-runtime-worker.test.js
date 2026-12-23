@@ -90,7 +90,9 @@ describe("private Orchestrator Runtime Worker", () => {
     };
     const idempotencyKey = "task-admission-idem-42";
     const inputHash = "d".repeat(64);
-    const grant = await createTaskAdmissionGrant(privateKeySet, "test", {
+    let grant;
+    try {
+      grant = await createTaskAdmissionGrant(privateKeySet, "test", {
       principalId: "principal-42",
       tenantId: task.tenantId,
       projectId: task.projectId,
@@ -109,7 +111,10 @@ describe("private Orchestrator Runtime Worker", () => {
       issuedAt: Math.floor(now / 1000) - 1,
       expiresAt: Math.floor(now / 1000) + 60,
       nowMs: now,
-    });
+      });
+    } catch (error) {
+      throw new Error("Task Admission test grant signing failed: " + error?.causeCode);
+    }
     let received;
     const ledger = {
       async createTask(input) {

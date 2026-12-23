@@ -130,6 +130,21 @@ class SingleExceptionNecessityTests(unittest.TestCase):
             if item["description"] not in excluded
         ]
         expected_scans = sum(len(item["commits"]) for item in legacy_entries)
+        matching_lines = {}
+        for entry in legacy_entries:
+            path_pattern = entry["paths"][0]
+            source_path = re.sub(r"\\\\(.)", r"\\1", path_pattern[1:-1])
+            for commit in entry["commits"]:
+                source = subprocess.run(
+                    ["git", "show", f"{commit}:{source_path}"],
+                    cwd=ROOT, capture_output=True, text=True, check=True,
+                ).stdout.splitlines()
+                candidates = [
+                    index for index, line in enumerate(source, start=1)
+                    if any(re.search(pattern, line) for pattern in entry["regexes"])
+                ]
+                self.assertTrue(candidates, entry["description"])
+                matching_lines[(entry["description"], commit)] = candidates[0]
         commands = []
 
         def fake_gitleaks(command, *, cwd, capture_output, text, check):
@@ -148,14 +163,15 @@ class SingleExceptionNecessityTests(unittest.TestCase):
             self.assertNotIn(" -- ", log_option)
             path = re.sub(r"\\(.)", r"\1", entry["paths"][0][1:-1])
             report_path = pathlib.Path(command[command.index("--report-path") + 1])
+            line_number = matching_lines[(description, commit)]
             report_path.write_text(
                 json.dumps([{
                     "Commit": commit,
                     "File": path,
                     "RuleID": entry["targetRules"][0],
-                    "StartLine": 1,
+                    "StartLine": line_number,
                     "StartColumn": 1,
-                    "EndLine": 1,
+                    "EndLine": line_number,
                     "EndColumn": 2,
                     "Secret": "SYNTHETIC_TEST_ONLY",
                 }]),
@@ -194,23 +210,38 @@ class SingleExceptionNecessityTests(unittest.TestCase):
         commit = entry["commits"][0]
         path_pattern = entry["paths"][0]
         path = __import__("re").sub(r"\\(.)", r"\1", path_pattern[1:-1])
+        source = subprocess.run(
+            ["git", "show", f"{commit}:{path}"],
+            cwd=ROOT, capture_output=True, text=True, check=True,
+        ).stdout.splitlines()
+        matching = [
+            index for index, line in enumerate(source, start=1)
+            if any(re.search(pattern, line) for pattern in entry["regexes"])
+        ]
+        self.assertTrue(matching)
         finding = {
             "Commit": commit,
             "File": path,
             "RuleID": entry["targetRules"][0],
-            "StartLine": 1,
+            "StartLine": matching[0],
             "StartColumn": 1,
-            "EndLine": 1,
+            "EndLine": matching[0],
             "EndColumn": 2,
         }
         self.assertEqual(
             verify_legacy_allowlist_necessity_report(
-                [finding], commit=commit, entry=entry
+                [finding], commit=commit, entry=entry, repo_root=ROOT
             ),
             [],
         )
         self.assertTrue(
             verify_legacy_allowlist_necessity_report([], commit=commit, entry=entry)
+        )
+        self.assertTrue(
+            verify_legacy_allowlist_necessity_report(
+                [dict(finding, StartLine=1, EndLine=1)],
+                commit=commit, entry=entry, repo_root=ROOT
+            )
         )
         self.assertTrue(
             verify_legacy_allowlist_necessity_report(

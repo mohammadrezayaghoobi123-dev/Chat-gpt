@@ -1,0 +1,18 @@
+# Staging-only private Runtime. Do not add workers.dev, preview URLs, routes, or public custom domains.
+name = "chat-gpt111-orchestrator-runtime-staging"
+main = "worker.js"
+compatibility_date = "2026-10-23"
+compatibility_flags = ["global_fetch_strictly_public"]
+workers_dev = false
+preview_urls = false
+
+[vars]
+LEDGER_WORKER_ASSERTION_ACTIVE_KID = "active"
+ORCHESTRATOR_LEDGER_ID = "orchestrator-ledger-v1"
+
+# The Ledger class remains owned/exported by the Staging MCP Worker.
+# This cross-script binding is the Runtime's only Ledger connection.
+[[durable_objects.bindings]]
+name = "ORCHESTRATOR_LEDGER"
+class_name = "OrchestratorLedger"
+script_name = "chat-gpt111-staging"

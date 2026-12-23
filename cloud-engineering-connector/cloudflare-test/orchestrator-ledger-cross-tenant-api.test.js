@@ -37,16 +37,7 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
         taskId: "task-alpha",
         nowMs: now,
       });
-      const result = await instance.renewLease({
-        taskId: "task-alpha",
-        tenantId: "tenant-beta",
-        projectId: "project-blue",
-        workerId: "worker-a",
-        workerAssertion: token,
-        leaseGeneration: 1,
-        leaseMs: 5_000,
-        now,
-      });
+      const result = await renewLedgerLease(instance, "task-alpha", "tenant-beta", "project-blue", "worker-a", token, 1, 5_000, now));
       expect(result).toMatchObject({
         renewed: false,
         reason: "ORCHESTRATOR_REQUIRED",
@@ -121,11 +112,7 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
           expectedVersion: 1, expectedRound: 0, nextRound: 1, workerId: "worker-a",
           workerAssertion: await assertion("advanceAgentRound"), leaseGeneration: 1, now,
         }),
-        instance.renewLease({
-          taskId: task.taskId, tenantId: "tenant-beta", projectId: "project-blue",
-          workerId: "worker-a", workerAssertion: await assertion("renewLease"),
-          leaseGeneration: 1, leaseMs: 5_000, now,
-        }),
+        renewLedgerLease(instance, task.taskId, "tenant-beta", "project-blue", "worker-a", await assertion("renewLease"), 1, 5_000, now)),
         instance.releaseLease({
           taskId: task.taskId, tenantId: "tenant-beta", projectId: "project-blue",
           workerId: "worker-a", workerAssertion: await assertion("releaseLease"),
@@ -230,16 +217,7 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
         taskId: task.taskId,
         nowMs: now,
       });
-      const result = await instance.renewLease({
-        taskId: task.taskId,
-        tenantId: task.tenantId,
-        projectId: task.projectId,
-        workerId: "worker-a",
-        workerAssertion: assertion,
-        leaseGeneration: 1,
-        leaseMs: 20_000,
-        now,
-      });
+      const result = await renewLedgerLease(instance, task.taskId, task.tenantId, task.projectId, "worker-a", assertion, 1, 20_000, now));
       expect(result).toMatchObject({ renewed: false, reason: "ORCHESTRATOR_REQUIRED" });
       expect(sql.exec(
         "SELECT worker_id, lease_generation, lease_until FROM orchestrator_execution_leases WHERE task_id = ?",
@@ -250,16 +228,7 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
         lease_until: now + 10_000,
       });
       const orchestratorAssertion = await createTaskLedgerAssertion(keySet, "test", task, "renewLease", now);
-      const renewed = await instance.renewLease({
-        taskId: task.taskId,
-        tenantId: task.tenantId,
-        projectId: task.projectId,
-        workerId: "worker-a",
-        workerAssertion: orchestratorAssertion,
-        leaseGeneration: 1,
-        leaseMs: 20_000,
-        now,
-      });
+      const renewed = await renewLedgerLease(instance, task.taskId, task.tenantId, task.projectId, "worker-a", orchestratorAssertion, 1, 20_000, now));
       expect(renewed).toMatchObject({ renewed: true, leaseUntil: now + 20_000 });
     });
   });

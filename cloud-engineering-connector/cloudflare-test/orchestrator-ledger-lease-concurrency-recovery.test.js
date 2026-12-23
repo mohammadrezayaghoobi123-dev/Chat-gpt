@@ -121,16 +121,7 @@ describe("OrchestratorLedger Lease concurrency and recovery invariants", () => {
       ]);
 
       const [renewed, terminal] = await Promise.all([
-        instance.renewLease({
-          taskId,
-          tenantId: TENANT_ID,
-          projectId: PROJECT_ID,
-          workerId: WORKER_ID,
-          workerAssertion: renewAssertion,
-          leaseGeneration: 1,
-          leaseMs: 60_000,
-          now: renewNow,
-        }),
+        renewLedgerLease(instance, taskId, TENANT_ID, PROJECT_ID, WORKER_ID, renewAssertion, 1, 60_000, renewNow)),
         transition(instance, taskId, "RUNNING", 2, "FAILED", terminalNow, 1, terminalAssertion),
       ]);
 

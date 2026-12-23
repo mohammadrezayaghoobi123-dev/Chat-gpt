@@ -83,16 +83,7 @@ describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
       const before = persistedLease(instance, taskId);
       const renewNow = claimNow + 2;
       const workerAssertion = await assertionFor("renewLease", taskId, renewNow);
-      const result = await instance.renewLease({
-        taskId,
-        tenantId: TENANT_ID,
-        projectId: PROJECT_ID,
-        workerId: WORKER_ID,
-        workerAssertion,
-        leaseGeneration: 1,
-        leaseMs: 60_000,
-        now: renewNow,
-      });
+      const result = await renewLedgerLease(instance, taskId, TENANT_ID, PROJECT_ID, WORKER_ID, workerAssertion, 1, 60_000, renewNow));
 
       expect(result).toMatchObject({ renewed: false, reason: "TASK_NOT_LEASE_ELIGIBLE" });
       expect(persistedLease(instance, taskId)).toEqual(before);
@@ -117,16 +108,7 @@ describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
       const before = persistedLease(instance, taskId);
       const renewNow = claimNow + 1;
       const workerAssertion = await assertionFor("renewLease", taskId, renewNow);
-      const result = await instance.renewLease({
-        taskId,
-        tenantId: TENANT_ID,
-        projectId: PROJECT_ID,
-        workerId: WORKER_ID,
-        workerAssertion,
-        leaseGeneration: 1,
-        leaseMs: 60_000,
-        now: renewNow,
-      });
+      const result = await renewLedgerLease(instance, taskId, TENANT_ID, PROJECT_ID, WORKER_ID, workerAssertion, 1, 60_000, renewNow));
 
       expect(result).toMatchObject({ renewed: false, reason: "ASSIGNEE_MISMATCH" });
       expect(persistedLease(instance, taskId)).toEqual(before);
@@ -191,16 +173,7 @@ describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
 
       const renewNow = claimNow + 2;
       const renewAssertion = await assertionFor("renewLease", taskId, renewNow);
-      const renewed = await instance.renewLease({
-        taskId,
-        tenantId: TENANT_ID,
-        projectId: PROJECT_ID,
-        workerId: WORKER_ID,
-        workerAssertion: renewAssertion,
-        leaseGeneration: 1,
-        leaseMs: 60_000,
-        now: renewNow,
-      });
+      const renewed = await renewLedgerLease(instance, taskId, TENANT_ID, PROJECT_ID, WORKER_ID, renewAssertion, 1, 60_000, renewNow));
       expect(renewed).toMatchObject({ renewed: false, reason: "LEASE_FENCE_MISMATCH" });
 
       const releaseNow = claimNow + 3;

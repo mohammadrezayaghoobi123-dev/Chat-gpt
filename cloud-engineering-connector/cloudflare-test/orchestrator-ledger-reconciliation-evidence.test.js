@@ -319,16 +319,7 @@ describe("OrchestratorLedger trusted reconciliation evidence", () => {
         taskId,
       ).one().count).toBe(1);
 
-      const staleRenewal = await instance.renewLease({
-        taskId,
-        tenantId: TENANT_ID,
-        projectId: PROJECT_ID,
-        workerId: WORKER_ID,
-        workerAssertion: await workerAssertion("renewLease", recoveryAt, taskId),
-        leaseGeneration: initial.leaseGeneration,
-        leaseMs: 5_000,
-        now: recoveryAt,
-      });
+      const staleRenewal = await renewLedgerLease(instance, taskId, TENANT_ID, PROJECT_ID, WORKER_ID, await workerAssertion("renewLease", initial.leaseGeneration, 5_000, recoveryAt));
       expect(staleRenewal).toEqual({ renewed: false, reason: "LEASE_FENCE_MISMATCH" });
 
       const replayAt = recoveryAt + 5_001;
@@ -705,16 +696,7 @@ async function claimWithAssertion(instance, taskId, nowMs, assertion, options = 
 
       const renewalAssertion = await workerAssertion("renewLease", expiredAt, taskId);
       const renewalJti = assertionJti(renewalAssertion);
-      await expect(instance.renewLease({
-        taskId,
-        workerId: WORKER_ID,
-        tenantId: TENANT_ID,
-        projectId: PROJECT_ID,
-        workerAssertion: renewalAssertion,
-        leaseGeneration: first.leaseGeneration,
-        leaseMs: 30_000,
-        now: expiredAt,
-      })).resolves.toEqual({
+      await expect(renewLedgerLease(instance, taskId, TENANT_ID, PROJECT_ID, WORKER_ID, renewalAssertion, first.leaseGeneration, 30_000, expiredAt))).resolves.toEqual({
         renewed: false,
         reason: "LEASE_FENCE_MISMATCH",
       });

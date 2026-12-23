@@ -109,16 +109,7 @@ describe("OrchestratorLedger Claim Candidate and execution Lease lifecycle", () 
 
       const renewNow = claimNow + 10;
       const renewAssertion = await agentAssertion("renewLease", taskId, renewNow);
-      const renewed = await instance.renewLease({
-        taskId,
-        tenantId: TENANT_ID,
-        projectId: PROJECT_ID,
-        workerId: WORKER_ID,
-        workerAssertion: renewAssertion,
-        leaseGeneration: 1,
-        leaseMs: 60_000,
-        now: renewNow,
-      });
+      const renewed = await renewLedgerLease(instance, taskId, TENANT_ID, PROJECT_ID, WORKER_ID, renewAssertion, 1, 60_000, renewNow));
       expect(renewed).toMatchObject({ renewed: true, leaseGeneration: 1, leaseUntil: renewNow + 60_000 });
       expect(candidateRows(instance, taskId)).toEqual([]);
 

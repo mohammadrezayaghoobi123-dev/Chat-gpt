@@ -1,4 +1,11 @@
 import { createOrchestratorWorkerAssertion } from "../orchestrator-worker-identity.js";
+import {
+  admissionTextDigest,
+  decodeTaskAdmissionGrantClaims,
+  normalizeTaskForAdmission,
+  taskAdmissionDigest,
+  verifyTaskAdmissionGrant,
+} from "../orchestrator-admission.js";
 
 const ROUTE = "/internal/v1/ledger";
 const LEDGER_OBJECT_NAME = "orchestrator-ledger-v1";
@@ -108,6 +115,61 @@ async function readJsonLimited(request) {
   }
 }
 
+async function validateTaskAdmission(input, env, nowMs) {
+  const grant = input.admissionGrant;
+  if (typeof grant !== "string" || grant.length < 1) {
+    throw Object.assign(new Error("Task Admission grant is required."), { status: 403 });
+  }
+  const publicKeySet = env.TASK_ADMISSION_PUBLIC_KEYS;
+  if (typeof publicKeySet !== "string" || publicKeySet.length < 1) {
+    throw Object.assign(new Error("Task Admission verification keys are not configured."), { status: 503 });
+  }
+  try {
+    const principalId = requireIdentifier(input.principalId, "input.principalId");
+    const task = normalizeTaskForAdmission(input.task);
+    const taskDigest = await taskAdmissionDigest(task);
+    const idempotencyKeyDigest = await admissionTextDigest(input.idempotencyKey);
+    if (typeof input.inputHash !== "string" || !SHA256.test(input.inputHash)) {
+      throw new TypeError("Task input hash is invalid.");
+    }
+    const decoded = decodeTaskAdmissionGrantClaims(grant);
+    const claims = decoded.claims;
+    if (claims.sub !== principalId ||
+        claims.tenantId !== task.tenantId ||
+        claims.projectId !== task.projectId ||
+        claims.taskId !== task.taskId ||
+        claims.taskDigest !== taskDigest ||
+        claims.idempotencyKeyDigest !== idempotencyKeyDigest ||
+        claims.inputHash !== input.inputHash) {
+      throw new TypeError("Task Admission grant does not match the submitted Task.");
+    }
+    await verifyTaskAdmissionGrant(publicKeySet, grant, {
+      principalId,
+      tenantId: task.tenantId,
+      projectId: task.projectId,
+      taskId: task.taskId,
+      taskDigest,
+      idempotencyKeyDigest,
+      inputHash: input.inputHash,
+      membershipId: claims.membershipId,
+      membershipVersion: claims.membershipVersion,
+      policyScopeEpoch: claims.policyScopeEpoch,
+      policyRuleVersion: claims.policyRuleVersion,
+      policyRuleResourceDigest: claims.policyRuleResourceDigest,
+      policyDecisionId: claims.policyDecisionId,
+      admissionId: claims.admissionId,
+      jti: claims.jti,
+      issuedAt: claims.iat,
+      expiresAt: claims.exp,
+      nowMs,
+    });
+    const { admissionGrant: _admissionGrant, principalId: _principalId, ...ledgerInput } = input;
+    return { ...ledgerInput, task };
+  } catch {
+    throw Object.assign(new Error("Task Admission grant is invalid or does not match the Task."), { status: 403 });
+  }
+}
+
 function buildCapability(operation, input, scope) {
   const fixedActor = SYSTEM_ACTORS[operation];
   let actorId;
@@ -187,7 +249,10 @@ function buildCapability(operation, input, scope) {
 
 function ledgerInputFor(operation, input, actorId, workerAssertion, now) {
   const common = { ...input, workerAssertion, now };
-  if (operation === "createTask") return { ...common, workerId: actorId };
+  if (operation === "createTask") {
+    const { admissionGrant: _admissionGrant, principalId: _principalId, ...taskInput } = input;
+    return { ...taskInput, workerId: actorId, workerAssertion, now };
+  }
   if (operation === "claimGitHubDelivery") return common;
   if (["claimOutbox", "failOutbox", "completeOutbox"].includes(operation)) {
     return { ...common, workerId: actorId };
@@ -234,8 +299,11 @@ async function dispatch(request, env) {
     return json({ error: "ledger_binding_unavailable" }, 503);
   }
 
-  const scope = buildCapability(operation, input, body.scope);
   const now = Date.now();
+  const dispatchInput = operation === "createTask"
+    ? await validateTaskAdmission(input, env, now)
+    : input;
+  const scope = buildCapability(operation, dispatchInput, body.scope);
   const workerAssertion = await createOrchestratorWorkerAssertion(keySet, activeKid, {
     subject: "orchestrator-runtime",
     operation,
@@ -257,7 +325,7 @@ async function dispatch(request, env) {
     return json({ error: "ledger_operation_unavailable" }, 503);
   }
 
-  const ledgerInput = ledgerInputFor(operation, input, scope.actorId, workerAssertion, now);
+  const ledgerInput = ledgerInputFor(operation, dispatchInput, scope.actorId, workerAssertion, now);
   const result = await ledger[operation](ledgerInput);
   return json({ result });
 }

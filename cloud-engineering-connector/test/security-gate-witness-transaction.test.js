@@ -70,7 +70,7 @@ test("derives the exact canonical request ID shared with Python", async () => {
 
 test("rejects unpaired surrogates in trusted transaction scope before store mutation", async () => {
   const h = harness({
-    candidate: Object.freeze({ ...candidate, registryId: "\\ud800" }),
+    candidate: Object.freeze({ ...candidate, registryId: "\uD800" }),
   });
   await assert.rejects(
     commitMonotonicRevisionWithWitness(h.deps),

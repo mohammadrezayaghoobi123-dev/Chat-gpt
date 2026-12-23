@@ -12,6 +12,8 @@ const OUTBOX_RECEIPT_CLAIM_KEYS = [
   "leaseGeneration", "projectId", "schemaVersion", "taskId", "tenantId",
 ].sort();
 const AGENT_OPERATIONS = Object.freeze(["transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "appendAuditEvent"]);
+const ORCHESTRATOR_SUBJECT = "orchestrator-runtime";
+const ORCHESTRATOR_OPERATIONS = Object.freeze(["renewLease"]);
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const KID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
@@ -74,17 +76,17 @@ function validClaims(claims, expected) {
   if (!claims || typeof claims !== "object" || Array.isArray(claims)) throw reject();
   const isOutboxReceipt = claims.role === "consumer" && claims.op === "recordOutboxReceipt";
   const keys = Object.keys(claims).sort();
-  const requiredKeys = claims.role === "agent"
+  const requiredKeys = claims.role === "agent" || claims.role === "orchestrator"
     ? AGENT_CLAIM_KEYS
     : isOutboxReceipt ? OUTBOX_RECEIPT_CLAIM_KEYS : BASE_CLAIM_KEYS;
   if (keys.length !== requiredKeys.length || keys.some((key, index) => key !== requiredKeys[index])) throw reject();
-  if (claims.v !== (claims.role === "agent" || isOutboxReceipt ? 2 : 1) ||
+  if (claims.v !== (claims.role === "agent" || claims.role === "orchestrator" || isOutboxReceipt ? 2 : 1) ||
       claims.iss !== ISSUER || claims.aud !== AUDIENCE ||
       claims.sub !== expected.subject || claims.role !== expected.role ||
       claims.op !== expected.operation || !ID.test(claims.sub) ||
       !ID.test(claims.jti) || claims.jti.length < 22 ||
       !Number.isSafeInteger(claims.iat) || !Number.isSafeInteger(claims.exp)) throw reject();
-  if (claims.role === "agent") {
+  if (claims.role === "agent" || claims.role === "orchestrator") {
     if (!ID.test(claims.tenantId) || !ID.test(claims.projectId) ||
         !(claims.taskId === null || (typeof claims.taskId === "string" && ID.test(claims.taskId))) ||
         claims.tenantId !== expected.tenantId || claims.projectId !== expected.projectId ||
@@ -114,14 +116,14 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
   try {
     if (typeof token !== "string" || token.length > 4096 ||
         !expected || !ID.test(expected.subject) || !ID.test(expected.operation) ||
-        !["agent", "publisher", "system", "consumer"].includes(expected.role) ||
+        !["agent", "orchestrator", "publisher", "system", "consumer"].includes(expected.role) ||
         !Number.isSafeInteger(expected.nowMs)) throw reject();
-    if (expected.role === "agent" &&
+    if ((expected.role === "agent" || expected.role === "orchestrator") &&
         (!ID.test(expected.tenantId) || !ID.test(expected.projectId) ||
          !(expected.taskId === null || (typeof expected.taskId === "string" && ID.test(expected.taskId))))) throw reject();
     const isOutboxReceipt = expected.role === "consumer" && expected.operation === "recordOutboxReceipt";
     if (isOutboxReceipt) outboxReceiptScope(expected);
-    const expectedVersion = expected.role === "agent" || isOutboxReceipt ? "v2" : "v1";
+    const expectedVersion = expected.role === "agent" || expected.role === "orchestrator" || isOutboxReceipt ? "v2" : "v1";
     const parts = token.split(".");
     if (parts.length !== 4 || parts[0] !== expectedVersion || !KID.test(parts[1])) throw reject();
     const key = loadKey(keySet, parts[1]);
@@ -136,7 +138,7 @@ export async function verifyWorkerAssertion(keySet, token, expected) {
     return Object.freeze({
       jti: claims.jti, subject: claims.sub, role: claims.role, operation: claims.op,
       kid: parts[1], issuedAt: claims.iat, expiresAt: claims.exp,
-      ...(claims.role === "agent" ? { tenantId: claims.tenantId, projectId: claims.projectId, taskId: claims.taskId } : {}),
+      ...(claims.role === "agent" || claims.role === "orchestrator" ? { tenantId: claims.tenantId, projectId: claims.projectId, taskId: claims.taskId } : {}),
       ...(isOutboxReceipt ? outboxReceiptScope(claims) : {}),
     });
   } catch {
@@ -163,6 +165,35 @@ export async function createAgentWorkerAssertion(keySet, activeKid, expected) {
       op: expected.operation, iat: issuedAt, exp: issuedAt + MAX_LIFETIME_SECONDS,
       jti: "jti-" + encodeBase64Url(crypto.getRandomValues(new Uint8Array(16))),
       tenantId: expected.tenantId, projectId: expected.projectId, taskId,
+    };
+    const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
+    const signingInput = "v2." + activeKid + "." + payload;
+    const key = await crypto.subtle.importKey("raw", keyBytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(signingInput)));
+    return signingInput + "." + encodeBase64Url(signature);
+  } catch {
+    throw reject();
+  }
+}
+
+/**
+ * Mint a task-scoped assertion for the private Orchestrator Runtime only.
+ * The signer is deliberately restricted to the explicitly enabled operation set.
+ */
+export async function createOrchestratorWorkerAssertion(keySet, activeKid, expected) {
+  try {
+    if (!expected || !Number.isSafeInteger(expected.nowMs) || expected.nowMs < 1 ||
+        expected.subject !== ORCHESTRATOR_SUBJECT ||
+        !ORCHESTRATOR_OPERATIONS.includes(expected.operation) ||
+        !ID.test(expected.tenantId) || !ID.test(expected.projectId) ||
+        !ID.test(expected.taskId) || !KID.test(activeKid)) throw reject();
+    const keyBytes = loadKey(keySet, activeKid);
+    const issuedAt = Math.floor(expected.nowMs / 1000);
+    const claims = {
+      v: 2, iss: ISSUER, aud: AUDIENCE, sub: ORCHESTRATOR_SUBJECT, role: "orchestrator",
+      op: expected.operation, iat: issuedAt, exp: issuedAt + MAX_LIFETIME_SECONDS,
+      jti: "jti-" + encodeBase64Url(crypto.getRandomValues(new Uint8Array(16))),
+      tenantId: expected.tenantId, projectId: expected.projectId, taskId: expected.taskId,
     };
     const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
     const signingInput = "v2." + activeKid + "." + payload;

@@ -51,8 +51,23 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Synthetic Scheduler fetch idempotency test value line 160 (da274eb8).": ("da274eb8ed" "472c543465" "205384df05" "72f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 160),
     "Synthetic Scheduler forged-intake idempotency test value line 181 (da274eb8).": ("da274eb8ed" "472c543465" "205384df05" "72f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
     "Non-secret claim-key selector code line 222 (95910c4e).": ("95910c4e8f" "ce4906359e" "da25935734" "64c79f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
+    "Public Git commit identifier in OIDC execution ledger line 155 (1614dc26).": ("1614dc2685" "1bcf393853" "09d4883f99" "0a44d75fcd", "docs/security/2026-12-18-worker-access-oidc-integration-execution-ledger.md", 155),
+    "Pinned generic-api-key rule digest assertion line 315 (a0eacc02).": ("a0eacc0256" "82d4f5dc17" "4a8f1344e3" "bb67974d23", "security/tests/test_full_history_scan_orchestration.py", 315),
+    "Pinned generic-api-key rule digest assertion line 315 (fb79e2eb).": ("fb79e2eb4c" "a471356b41" "a4e605149b" "c906b7d47f", "security/tests/test_full_history_scan_orchestration.py", 315),
+    "Historical generic-api-key rule pattern assertion line 315 (8d00c96d).": ("8d00c96d08" "17be5aa643" "7be9cf10cc" "05c7314575", "security/tests/test_full_history_scan_orchestration.py", 315),
+    "Pinned generic-api-key rule digest constant line 458 (6cb32e78).": ("6cb32e784e" "ad2c2e7604" "093a8490e4" "d2cede46c0", "security/validate_gitleaks_allowlists.py", 458),
 }
-EXPECTED_ALLOWLIST_COUNT = 44
+EXPECTED_ALLOWLIST_COUNT = 48
+RETIRED_REDUNDANT_ALLOWLISTS = {
+    "Synthetic apiKey field value used only to assert sensitive-field rejection in one historical Durable Object test; exact commit, path, rule, and literal line only.": {
+        "targetRules": ["generic-api-key"],
+        "condition": "AND",
+        "commits": ["916436f86dc076916bc5588a61b92e710a6680f9"],
+        "paths": [r"^cloud-engineering-connector/cloudflare-test/orchestrator-ledger\.test\.js$"],
+        "regexTarget": "line",
+        "regexes": [r'''apiKey\s*:\s*["']must-not-persist["']'''],
+    },
+}
 TRUSTED_BASELINE_COMMIT = "919b19ca3d" "3887352cde" "f06b03c668" "ead04fbce7"
 
 
@@ -125,13 +140,32 @@ def validate_config(config: dict, repo_root: pathlib.Path) -> list[str]:
         entry for entry in baseline_allowlists
         if entry.get("description") not in EXPECTED_FIXTURES
     ]
+    retired_descriptions = set(RETIRED_REDUNDANT_ALLOWLISTS)
+    current_descriptions = [entry.get("description") for entry in allowlists]
+    if retired_descriptions & set(current_descriptions):
+        errors.append("a reviewed redundant allowlist is still active")
+        return errors
+    for description, expected_entry in RETIRED_REDUNDANT_ALLOWLISTS.items():
+        matches = [entry for entry in baseline_legacy if entry.get("description") == description]
+        if len(matches) != 1:
+            errors.append("retired allowlist is not uniquely present in the immutable baseline")
+            return errors
+        actual = {key: value for key, value in matches[0].items() if key != "description"}
+        if actual != expected_entry:
+            errors.append("retired allowlist baseline scope differs from the reviewed retirement record")
+            return errors
     current_legacy = [
         entry for entry in allowlists
         if entry.get("description") not in EXPECTED_FIXTURES
         and entry.get("description") not in EXPECTED_LINE_EXCEPTIONS
+        and entry.get("description") not in retired_descriptions
     ]
-    if len(baseline_legacy) != 15 or current_legacy != baseline_legacy:
-        errors.append("legacy main allowlists changed; baseline exceptions are immutable in this change")
+    expected_current_legacy = [
+        entry for entry in baseline_legacy
+        if entry.get("description") not in retired_descriptions
+    ]
+    if len(baseline_legacy) != 15 or len(current_legacy) != 14 or current_legacy != expected_current_legacy:
+        errors.append("legacy main allowlists changed beyond the exact reviewed redundant retirement")
         return errors
 
     descriptions = [entry.get("description") for entry in allowlists]
@@ -379,9 +413,176 @@ def build_necessity_config(config: dict) -> dict:
     ]
     if len(reduced_allowlists) - len(reduced["allowlists"]) != len(expected):
         raise ValueError(f"necessity config must remove exactly {len(expected)} pinned line exceptions")
-    if len(reduced["allowlists"]) != 17:
-        raise ValueError("necessity config must retain 15 baseline entries and 2 synthetic fixtures")
+    if len(reduced["allowlists"]) != 16:
+        raise ValueError("necessity config must retain 14 baseline entries, 2 synthetic fixtures, and no retired entry")
     return reduced
+
+
+
+def build_single_exception_necessity_config(config: dict, description: str) -> dict:
+    """Remove exactly one reviewed line exception while preserving every other policy."""
+    if description not in EXPECTED_LINE_EXCEPTIONS:
+        raise ValueError("necessity exception is not in the reviewed pinned inventory")
+    if not isinstance(config, dict):
+        raise ValueError("necessity config must be a TOML table")
+    allowlists = config.get("allowlists")
+    if not isinstance(allowlists, list) or any(not isinstance(item, dict) for item in allowlists):
+        raise ValueError("necessity config allowlists must be an array of tables")
+    descriptions = [item.get("description") for item in allowlists]
+    if len(descriptions) != len(set(descriptions)):
+        raise ValueError("necessity config contains duplicate allowlist descriptions")
+    if len(allowlists) != EXPECTED_ALLOWLIST_COUNT:
+        raise ValueError("necessity config inventory count changed")
+    observed = {item for item in descriptions if item in EXPECTED_LINE_EXCEPTIONS}
+    if observed != set(EXPECTED_LINE_EXCEPTIONS):
+        raise ValueError("necessity config must contain every reviewed line exception")
+    if descriptions.count(description) != 1:
+        raise ValueError("necessity exception must occur exactly once")
+    reduced = copy.deepcopy(config)
+    reduced["allowlists"] = [
+        item for item in reduced["allowlists"]
+        if item.get("description") != description
+    ]
+    if len(reduced["allowlists"]) != EXPECTED_ALLOWLIST_COUNT - 1:
+        raise ValueError("single-exception config must remove exactly one policy entry")
+    return reduced
+
+
+def verify_single_exception_necessity_report(
+    report: object, *, commit: str, path: str, line_number: int
+) -> list[str]:
+    """Require one causal finding at the independently pinned commit/path/line."""
+    if not isinstance(report, list):
+        return ["causal necessity report must be a JSON array"]
+    if len(report) != 1:
+        return [f"causal necessity scan must expose exactly one finding; observed {len(report)}"]
+    identity = canonical_finding_identity(report[0])
+    if identity is None:
+        return ["causal necessity finding has malformed full coordinates"]
+    observed_commit, observed_path, rule, observed_line, _start_col, _end_line, _end_col = identity
+    if (
+        observed_commit != commit
+        or observed_path != path
+        or rule != "generic-api-key"
+        or observed_line != line_number
+    ):
+        return ["causal necessity finding does not match the pinned commit/path/rule/line"]
+    return []
+
+
+def build_single_legacy_allowlist_necessity_config(config: dict, description: str) -> dict:
+    """Remove exactly one trusted legacy allowlist, preserving all other policy entries."""
+    if not isinstance(config, dict):
+        raise ValueError("legacy necessity config must be a TOML table")
+    allowlists = config.get("allowlists")
+    if not isinstance(allowlists, list) or any(not isinstance(item, dict) for item in allowlists):
+        raise ValueError("legacy necessity allowlists must be an array of tables")
+    descriptions = [item.get("description") for item in allowlists]
+    if len(descriptions) != len(set(descriptions)):
+        raise ValueError("legacy necessity config contains duplicate descriptions")
+    if len(allowlists) != EXPECTED_ALLOWLIST_COUNT:
+        raise ValueError("legacy necessity policy inventory count changed")
+    excluded = set(EXPECTED_FIXTURES) | set(EXPECTED_LINE_EXCEPTIONS)
+    legacy = [item for item in allowlists if item.get("description") not in excluded]
+    if len(legacy) != 14:
+        raise ValueError("legacy necessity inventory must contain exactly the 14 active trusted baseline entries")
+    if description not in {item.get("description") for item in legacy}:
+        raise ValueError("requested entry is not one of the trusted legacy allowlists")
+    reduced = copy.deepcopy(config)
+    reduced["allowlists"] = [
+        item for item in reduced["allowlists"]
+        if item.get("description") != description
+    ]
+    if len(reduced["allowlists"]) != EXPECTED_ALLOWLIST_COUNT - 1:
+        raise ValueError("legacy necessity config must remove exactly one allowlist")
+    return reduced
+
+
+def verify_legacy_allowlist_necessity_report(
+    report: object, *, commit: str, entry: object,
+    repo_root: pathlib.Path | None = None,
+) -> list[str]:
+    """Require findings to match the removed entry's commit, path, rule, and literal source predicate."""
+    if not isinstance(entry, dict):
+        return ["legacy necessity policy entry is malformed"]
+    commits = entry.get("commits")
+    paths = entry.get("paths")
+    rules = entry.get("targetRules")
+    if (
+        not isinstance(commits, list) or commit not in commits
+        or not isinstance(paths, list) or not paths
+        or not isinstance(rules, list) or not rules
+    ):
+        return ["legacy necessity scope is malformed or does not include the scanned commit"]
+    if not isinstance(report, list) or not report:
+        return ["legacy necessity scan did not expose a finding for the removed entry"]
+    regex_target = entry.get("regexTarget")
+    regexes = entry.get("regexes")
+    if repo_root is not None:
+        if regex_target != "line" or not isinstance(regexes, list) or not regexes:
+            return ["legacy necessity requires a non-empty line-scoped regex predicate"]
+        if any(not isinstance(pattern, str) or not pattern for pattern in regexes):
+            return ["legacy necessity regex predicate is malformed"]
+        try:
+            for pattern in regexes:
+                re.compile(pattern)
+        except re.error:
+            return ["legacy necessity regex predicate is invalid"]
+
+    from collections import Counter
+    observed: Counter = Counter()
+    source_cache: dict[tuple[str, str], list[str]] = {}
+    for finding in report:
+        identity = canonical_finding_identity(finding)
+        if identity is None:
+            return ["legacy necessity report contains malformed full-coordinate findings"]
+        found_commit, found_path, found_rule, start_line, _start_col, end_line, _end_col = identity
+        if found_commit != commit:
+            return ["legacy necessity report contains a finding from another commit"]
+        if found_rule not in rules:
+            return ["legacy necessity report contains a finding outside the entry's rule scope"]
+        if (
+            found_path.startswith("/")
+            or "\\" in found_path
+            or any(part in {"", ".", ".."} for part in found_path.split("/"))
+            or any(ord(char) < 32 or ord(char) == 127 for char in found_path)
+        ):
+            return ["legacy necessity report contains an unsafe repository path"]
+        try:
+            path_matches = any(re.fullmatch(pattern, found_path) for pattern in paths)
+        except (TypeError, re.error):
+            return ["legacy necessity entry contains an invalid path expression"]
+        if not path_matches:
+            return ["legacy necessity report contains a finding outside the entry's path scope"]
+        if repo_root is not None:
+            if regex_target != "line" or end_line != start_line:
+                return ["legacy necessity finding is not confined to one source line"]
+            source_key = (found_commit, found_path)
+            if source_key not in source_cache:
+                source = subprocess.run(
+                    ["git", "show", f"{found_commit}:{found_path}"],
+                    cwd=repo_root,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if source.returncode != 0:
+                    return ["legacy necessity source object could not be read"]
+                source_cache[source_key] = source.stdout.splitlines()
+            source_lines = source_cache[source_key]
+            if start_line < 1 or start_line > len(source_lines):
+                return ["legacy necessity finding line is outside the pinned source object"]
+            source_line = source_lines[start_line - 1]
+            try:
+                predicate_matches = any(re.search(pattern, source_line) for pattern in regexes)
+            except re.error:
+                return ["legacy necessity regex predicate is invalid"]
+            if not predicate_matches:
+                return ["legacy necessity finding does not match the removed entry's exact source-line predicate"]
+        observed[identity] += 1
+    if any(count != 1 for count in observed.values()):
+        return ["legacy necessity report contains duplicate full-coordinate findings"]
+    return []
 
 
 def verify_baseline_report(report: object) -> list[str]:
@@ -895,7 +1096,7 @@ def main() -> int:
         except (OSError, ValueError) as exc:
             print(f"Necessity config generation failed: {type(exc).__name__}")
             return 2
-        print(f"PASS: diagnostic config preserves 15 baseline entries and 2 fixtures; removes exactly {len(EXPECTED_LINE_EXCEPTIONS)} pinned exceptions.")
+        print(f"PASS: diagnostic config preserves 14 active baseline entries and 2 fixtures; removes exactly {len(EXPECTED_LINE_EXCEPTIONS)} pinned exceptions.")
     if args.necessity_report or args.necessity_manifest:
         if not args.necessity_report or not args.necessity_manifest:
             print("Necessity verification requires both --necessity-report and --necessity-manifest.")

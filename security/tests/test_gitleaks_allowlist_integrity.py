@@ -268,9 +268,13 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             ("Synthetic Scheduler fetch idempotency test value line 160 (da274eb8).", "da274eb8ed" "472c543465" "205384df05" "72f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 160),
             ("Synthetic Scheduler forged-intake idempotency test value line 181 (da274eb8).", "da274eb8ed" "472c543465" "205384df05" "72f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
             ("Non-secret claim-key selector code line 222 (95910c4e).", "95910c4e8f" "ce4906359e" "da25935734" "64c79f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
+            ("Public Git commit identifier in OIDC execution ledger line 155 (1614dc26).", "1614dc2685" "1bcf393853" "09d4883f99" "0a44d75fcd", "docs/security/2026-12-18-worker-access-oidc-integration-execution-ledger.md", 155),
+            ("Pinned generic-api-key rule digest assertion line 315 (a0eacc02).", "a0eacc0256" "82d4f5dc17" "4a8f1344e3" "bb67974d23", "security/tests/test_full_history_scan_orchestration.py", 315),
+            ("Pinned generic-api-key rule digest assertion line 315 (fb79e2eb).", "fb79e2eb4c" "a471356b41" "a4e605149b" "c906b7d47f", "security/tests/test_full_history_scan_orchestration.py", 315),
+            ("Historical generic-api-key rule pattern assertion line 315 (8d00c96d).", "8d00c96d08" "17be5aa643" "7be9cf10cc" "05c7314575", "security/tests/test_full_history_scan_orchestration.py", 315),
+            ("Pinned generic-api-key rule digest constant line 458 (6cb32e78).", "6cb32e784e" "ad2c2e7604" "093a8490e4" "d2cede46c0", "security/validate_gitleaks_allowlists.py", 458),
         ]
         entries = {entry.get("description"): entry for entry in self.config.get("allowlists", [])}
-        self.assertEqual(len(self.config.get("allowlists", [])), 44)
         self.assertEqual(len(specs), len({description for description, *_ in specs}))
         for description, commit, path, line_number in specs:
             with self.subTest(description=description):
@@ -296,6 +300,14 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
                 self.assertTrue(pattern.fullmatch(line), description)
                 self.assertTrue(pattern.fullmatch("\n" + line), description)
                 self.assertIsNone(pattern.fullmatch(line + "x"), description)
+        self.assertEqual(len(self.config.get("allowlists", [])), 48)
+
+    def test_proven_redundant_api_key_allowlist_is_retired_exactly(self):
+        retired = "Synthetic apiKey field value used only to assert sensitive-field rejection in one historical Durable Object test; exact commit, path, rule, and literal line only."
+        descriptions = [item.get("description") for item in self.config.get("allowlists", [])]
+        self.assertNotIn(retired, descriptions)
+        self.assertEqual(len(descriptions), 48)
+        self.assertFalse(validate_config(self.config, ROOT))
 
 
     def test_validator_rejects_non_literal_line_pattern(self):

@@ -1,4 +1,4 @@
-# MBREG1 Monotonic Revision Store Contract v1
+# MBREG1 Monotonic Revision Store Contract v2
 
 Status: provider-neutral interface contract; the B verifier now requires an injected store. No persistent B production store is supplied by this PR.
 
@@ -6,13 +6,20 @@ Status: provider-neutral interface contract; the B verifier now requires an inje
 
 A store exposes one operation:
 
-`acceptRevision({ revision, payloadDigest }) -> { outcome }`
+`acceptRevision({ registryId, trustDomain, revision, payloadDigest }) -> { outcome }`
 
+- `registryId` and `trustDomain`: immutable identifiers from trusted verifier configuration, never from the snapshot/request payload. The atomic state key is the full tuple `(registryId, trustDomain)`.
 - `revision`: positive safe integer from the already authenticated MBREG1 envelope.
 - `payloadDigest`: lowercase SHA-256 hex digest of the exact canonical signed payload bytes.
 - The backend MUST provide one linearizable atomic compare-and-advance operation. A read followed by a separate write is non-conforming.
 - The backend MUST durably commit before returning `ACCEPTED` or `IDEMPOTENT`.
 - Storage unavailability, timeout, transaction conflict not safely resolved, or durability uncertainty MUST fail closed; callers MUST NOT continue to key resolution or authorization.
+
+## Scope isolation (v2)
+
+- The verifier requires `registryId` and `trustDomain` at construction and freezes them as trusted configuration.
+- Every store call receives that configured pair. A persistent backend MUST key the floor by both identifiers inside its atomic transaction; a backend that ignores them is non-conforming.
+- The in-memory test double keys separate floors by the full pair. Existing v1 implementations/vectors prove only single-scope outcome semantics and are not multi-tenant conformant.
 
 ## Required outcomes
 
@@ -38,9 +45,9 @@ Rejected outcomes are security decisions, not transient success. The caller must
 
 ## Current B-side verifier binding
 
-`createAuthenticatedRegistryVerifier` now requires an injected object implementing `acceptRevision`. After MBREG1 canonical parsing, freshness checks, and root Ed25519 verification, the verifier computes SHA-256 over the exact canonical payload bytes and submits `{ revision, payloadDigest }` to the store. Only `ACCEPTED` and `IDEMPOTENT` proceed to snapshot branding and key resolution. Rollback, equivocation, malformed store results, and store exceptions fail closed.
+`createAuthenticatedRegistryVerifier` now requires an injected object implementing `acceptRevision`. After MBREG1 canonical parsing, freshness checks, and root Ed25519 verification, the verifier computes SHA-256 over the exact canonical payload bytes and submits `{ registryId, trustDomain, revision, payloadDigest }` to the store. The first two fields come only from the verifier's immutable trusted configuration. Only `ACCEPTED` and `IDEMPOTENT` proceed to snapshot branding and key resolution. Rollback, equivocation, malformed store results, and store exceptions fail closed.
 
-The tests use an in-memory store solely as a conformance double. No Cloudflare Durable Object, database, external monotonic authority, persistence, or failover implementation is included.
+The tests use an in-memory store solely as a conformance double, with independent floors keyed by `(registryId, trustDomain)` and adversarial cross-scope isolation coverage. No Cloudflare Durable Object, database, external monotonic authority, persistence, or failover implementation is included.
 
 ## Integration boundary
 

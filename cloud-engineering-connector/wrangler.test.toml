@@ -1,21 +1,23 @@
-name = "chat-gpt111"
+# TEST-ONLY local Vitest configuration. Do not deploy; no public endpoint or live Cloudflare resources are configured.
+name = "chat-gpt111-test-only"
 main = "index.js"
 compatibility_date = "2026-10-23"
 compatibility_flags = ["global_fetch_strictly_public"]
-workers_dev = true
+workers_dev = false
+preview_urls = false
 
 [vars]
 SERVICE_MODE = "cloud"
-OAUTH_ISSUER = "https://chat-gpt111.mohammadrezayaghoobi123.workers.dev"
+OAUTH_ISSUER = "https://test.invalid"
 MCP_RESOURCE_URL = "https://chat-gpt111.mohammadrezayaghoobi123.workers.dev/mcp"
 
 [[kv_namespaces]]
 binding = "OAUTH_KV"
-id = "3cc3207de5754d7cb968be0df9604cac"
+id = "00000000000000000000000000000001"
 
 [[ratelimits]]
 name = "MCP_RATE_LIMITER"
-namespace_id = "78294163"
+namespace_id = "0"
 
 [ratelimits.simple]
 limit = 60
@@ -52,16 +54,16 @@ class_name = "OrchestratorLedger"
 
 [env.staging.vars]
 SERVICE_MODE = "cloud"
-OAUTH_ISSUER = "https://chat-gpt111-staging.mohammadrezayaghoobi123.workers.dev"
+OAUTH_ISSUER = "https://staging.test.invalid"
 MCP_RESOURCE_URL = "https://chat-gpt111-staging.mohammadrezayaghoobi123.workers.dev/mcp"
 
 [[env.staging.kv_namespaces]]
 binding = "OAUTH_KV"
-id = "4a2b689d12f34f3e8348720c0637589d"
+id = "00000000000000000000000000000002"
 
 [[env.staging.ratelimits]]
 name = "MCP_RATE_LIMITER"
-namespace_id = "78294164"
+namespace_id = "1"
 
 [env.staging.ratelimits.simple]
 limit = 60

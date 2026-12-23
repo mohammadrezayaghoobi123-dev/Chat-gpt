@@ -7,13 +7,32 @@
  * durable journal transition to BOTH_COMMITTED.
  */
 const DIGEST = /^[0-9a-f]{64}$/;
+function isWellFormedUnicode(value) {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return false;
+      index += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return false;
+    }
+  }
+  return true;
+}
+
 const SCOPE_TEXT = value =>
   typeof value === "string" && value.length > 0 &&
-  value.length <= 256 && value.trim() === value;
+  value.length <= 256 && value.trim() === value && isWellFormedUnicode(value);
 
 export function canonicalTransactionJson(value) {
   if (value === null) return "null";
-  if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "string") {
+    if (!isWellFormedUnicode(value)) {
+      throw new TypeError("canonical JSON strings must contain valid Unicode scalar values.");
+    }
+    return JSON.stringify(value);
+  }
   if (typeof value === "number") {
     if (!Number.isSafeInteger(value)) {
       throw new TypeError("transaction numbers must be safe integers.");
@@ -26,7 +45,11 @@ export function canonicalTransactionJson(value) {
   if (value && typeof value === "object" &&
       (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)) {
     // JCS orders property names by UTF-16 code units; JS relational comparison is deterministic here.
-    return "{" + Object.keys(value).sort((left, right) => left < right ? -1 : left > right ? 1 : 0).map(key =>
+    const keys = Object.keys(value);
+    if (keys.some(key => !isWellFormedUnicode(key))) {
+      throw new TypeError("canonical JSON keys must contain valid Unicode scalar values.");
+    }
+    return "{" + keys.sort((left, right) => left < right ? -1 : left > right ? 1 : 0).map(key =>
       JSON.stringify(key) + ":" + canonicalTransactionJson(value[key])
     ).join(",") + "}";
   }

@@ -417,7 +417,7 @@ export async function createTaskAdmissionGrant(privateKeySet, activeKid, expecte
     return token;
   } catch (error) {
     const rejected = reject();
-    rejected.causeCode = typeof error?.code === "string" ? error.code : "ADMISSION_GRANT_INTERNAL";
+    rejected.causeCode = typeof error?.code === "string" ? error.code : typeof error?.name === "string" ? error.name : "ADMISSION_GRANT_INTERNAL";
     throw rejected;
   }
 }

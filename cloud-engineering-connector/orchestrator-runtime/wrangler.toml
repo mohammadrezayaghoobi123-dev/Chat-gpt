@@ -21,3 +21,10 @@ ORCHESTRATOR_LEDGER_ID = "orchestrator-ledger-v1"
 name = "ORCHESTRATOR_LEDGER"
 class_name = "OrchestratorLedger"
 script_name = "chat-gpt111-staging"
+
+# Revalidate current membership and task.create policy immediately before Ledger admission.
+# This is a separate Durable Object; no cross-DO atomic transaction is claimed.
+[[durable_objects.bindings]]
+name = "TENANT_DIRECTORY"
+class_name = "TenantDirectory"
+script_name = "chat-gpt111-staging"

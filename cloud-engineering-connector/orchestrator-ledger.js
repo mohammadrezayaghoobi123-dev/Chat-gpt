@@ -1973,13 +1973,15 @@ export class OrchestratorLedger extends DurableObject {
     if (archiverId !== "orchestrator-outbox-dlq-archiver") {
       return { recorded: false, reason: "INVALID_DEAD_LETTER_ARCHIVER" };
     }
-    let verifiedAssertion;
-    try {
-      verifiedAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, workerAssertion, {
-        subject: archiverId, role: "consumer", operation: "recordOutboxDeadLetter", nowMs: now,
-      });
-    } catch {
-      return { recorded: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+    const verifiedAssertion = await verifyOrchestratorTaskAssertion(this.env, workerAssertion, "recordOutboxDeadLetter", {
+      tenantId: "platform",
+      projectId: "outbox-dlq-archiver",
+      taskId: null,
+      actorId: archiverId,
+      now,
+    });
+    if (!verifiedAssertion) {
+      return { recorded: false, reason: "ORCHESTRATOR_REQUIRED" };
     }
     // Authenticate the archiver before inspecting untrusted payload content.
     // Consume its one-time assertion even when the authenticated body is rejected.

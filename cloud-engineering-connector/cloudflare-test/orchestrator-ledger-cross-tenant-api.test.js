@@ -329,6 +329,32 @@ describe("OrchestratorLedger cross-tenant API isolation", () => {
         "SELECT COUNT(*) AS count FROM orchestrator_claim_candidates WHERE task_id = ?",
         task.taskId,
       ).one().count).toBe(1);
+      const orchestratorAssertion = await createLedgerWorkerAssertion(keySet, "test", {
+        subject: "worker-a",
+        operation: "claimTask",
+        tenantId: task.tenantId,
+        projectId: task.projectId,
+        taskId: task.taskId,
+        nowMs: now + 2,
+      });
+      const claimed = await instance.claimTask({
+        taskId: task.taskId,
+        tenantId: task.tenantId,
+        projectId: task.projectId,
+        workerId: "worker-a",
+        workerAssertion: orchestratorAssertion,
+        leaseMs: 10_000,
+        now: now + 2,
+      });
+      expect(claimed).toMatchObject({ claimed: true, leaseGeneration: 1, workerId: "worker-a" });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_execution_leases WHERE task_id = ?",
+        task.taskId,
+      ).one().count).toBe(1);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_claim_candidates WHERE task_id = ?",
+        task.taskId,
+      ).one().count).toBe(0);
     });
   });
 

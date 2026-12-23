@@ -41,8 +41,14 @@ function receiptScope(event, leaseGeneration, envelopeSha256 = "c".repeat(64)) {
 }
 
 async function receiptAssertion(event, leaseGeneration, now, envelopeSha256 = "c".repeat(64)) {
-  return assertionFor(CONSUMER_ID, "consumer", "recordOutboxReceipt", now,
-    receiptScope(event, leaseGeneration, envelopeSha256));
+  return createOrchestratorOutboxReceiptAssertion(
+    KEY_SET,
+    "test",
+    { ...event, tenantId: event.tenantId ?? TENANT_ID, projectId: event.projectId ?? PROJECT_ID },
+    leaseGeneration,
+    now,
+    envelopeSha256,
+  );
 }
 
 function insertTaskAndOutbox(instance, { taskId, eventId, createdAt }) {
@@ -269,7 +275,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
 
       expect(substituted).toMatchObject({
         recorded: false,
-        reason: "AUTHENTICATED_WORKER_REQUIRED",
+        reason: "ORCHESTRATOR_REQUIRED",
       });
       expect(storedOutbox(instance, eventB.eventId)).toMatchObject({
         status: "IN_PROGRESS",

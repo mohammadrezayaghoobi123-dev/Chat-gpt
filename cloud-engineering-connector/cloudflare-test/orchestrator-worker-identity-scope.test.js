@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   createAgentWorkerAssertion,
+  createOrchestratorWorkerAssertion,
   createScheduledWorkerAssertion,
   verifyWorkerAssertion,
 } from "../orchestrator-worker-identity.js";
@@ -60,6 +61,52 @@ describe("task-scoped agent worker assertions", () => {
       operation: "transitionTask",
       taskId: null,
     })).rejects.toMatchObject({ code: "AUTHENTICATED_WORKER_REQUIRED" });
+  });
+});
+
+
+describe("Orchestrator Runtime delegated-actor assertions", () => {
+  const keySet = JSON.stringify({ test: "a".repeat(64) });
+  const base = {
+    subject: "orchestrator-runtime",
+    operation: "recordMessage",
+    tenantId: "tenant-alpha",
+    projectId: "project-red",
+    taskId: "task-42",
+    actorId: "agent-alpha",
+    nowMs: 1_800_000_000_000,
+  };
+
+  it("mints a v3 assertion bound to the exact delegated actor", async () => {
+    const token = await createOrchestratorWorkerAssertion(keySet, "test", base);
+    expect(token.startsWith("v3.")).toBe(true);
+    await expect(verifyWorkerAssertion(keySet, token, {
+      ...base,
+      role: "orchestrator",
+    })).resolves.toMatchObject({
+      subject: "orchestrator-runtime",
+      role: "orchestrator",
+      operation: "recordMessage",
+      actorId: "agent-alpha",
+      tenantId: "tenant-alpha",
+      projectId: "project-red",
+      taskId: "task-42",
+    });
+  });
+
+  it("rejects the same signed capability when a different actor is supplied", async () => {
+    const token = await createOrchestratorWorkerAssertion(keySet, "test", base);
+    await expect(verifyWorkerAssertion(keySet, token, {
+      ...base,
+      role: "orchestrator",
+      actorId: "agent-beta",
+    })).rejects.toMatchObject({ code: "AUTHENTICATED_WORKER_REQUIRED" });
+  });
+
+  it("refuses to mint an Orchestrator capability without an explicit delegated actor", async () => {
+    const { actorId: _actorId, ...withoutActor } = base;
+    await expect(createOrchestratorWorkerAssertion(keySet, "test", withoutActor))
+      .rejects.toMatchObject({ code: "AUTHENTICATED_WORKER_REQUIRED" });
   });
 });
 

@@ -257,8 +257,8 @@ class GitleaksNecessityContractTests(unittest.TestCase):
         reduced = build_necessity_config(config)
         original = config["allowlists"]
         remaining = reduced["allowlists"]
-        self.assertEqual(len(original), 49)
-        self.assertEqual(len(remaining), 17)
+        self.assertEqual(len(original), 48)
+        self.assertEqual(len(remaining), 16)
         removed = {
             entry["description"] for entry in original
         } - {

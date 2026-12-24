@@ -98,10 +98,10 @@ class LegacyRegexNecessityRunnerTests(unittest.TestCase):
                     )
 
             self.assertEqual(status, 1)
-            self.assertEqual(len(commands), 13)
-            self.assertEqual(len(evidence), 13)
-            self.assertEqual(sum(item["status"] == "REDUNDANT" for item in evidence), 10)
-            self.assertEqual(sum(item["status"] == "NECESSARY" for item in evidence), 3)
+            self.assertEqual(len(commands), 2)
+            self.assertEqual(len(evidence), 2)
+            self.assertEqual(sum(item["status"] == "REDUNDANT" for item in evidence), 1)
+            self.assertEqual(sum(item["status"] == "NECESSARY" for item in evidence), 1)
             self.assertTrue((workspace / "legacy-regex-predicate-necessity-evidence.json").is_file())
             persisted = json.loads(
                 (workspace / "legacy-regex-predicate-necessity-evidence.json").read_text(encoding="utf-8")

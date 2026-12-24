@@ -125,6 +125,7 @@ describe("persistent Tenant Directory", () => {
       projectId: "project-red",
       action: "project.read",
       policyVersion: "policy-v1",
+      policyRuleResourceDigest: resourceDigest,
     });
 
     const directoryStub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName("tenant-alpha"));
@@ -439,6 +440,7 @@ describe("persistent Tenant Directory", () => {
       membershipVersion: 1,
       policyScopeEpoch: 2,
       policyRuleVersion: 1,
+      policyRuleResourceDigest: exactDigest,
     });
 
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));

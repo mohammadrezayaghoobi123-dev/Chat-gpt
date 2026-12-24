@@ -665,4 +665,56 @@ describe("private Orchestrator Runtime Worker", () => {
     expect(ledgerCalls).toBe(0);
   });
 
+  it("fails closed when the live Tenant Directory rule resource digest differs from the signed grant", async () => {
+    const { task, taskDigest, idempotencyKey, inputHash, grant, publicKeySet } =
+      await makeTaskAdmissionFixture({
+        taskId: "task-directory-rule-digest",
+        idempotencyKey: "task-directory-rule-digest-idem",
+        inputHash: "b".repeat(64),
+        admissionId: "admission-directory-rule-digest",
+        jti: "admission-jti-directory-rule-digest",
+      });
+    let ledgerCalls = 0;
+    const ledger = {
+      async createTask() {
+        ledgerCalls += 1;
+        return { created: true };
+      },
+    };
+    const env = makeEnv(ledger, {
+      TASK_ADMISSION_PUBLIC_KEYS: publicKeySet,
+      TENANT_DIRECTORY: {
+        idFromName(name) { return name; },
+        get(id) {
+          return {
+            authorizeProjectAction(input) {
+              return {
+                principalId: input.principalId,
+                tenantId: input.tenantId,
+                projectId: input.projectId,
+                action: input.action,
+                resourceDigest: input.resourceDigest,
+                membershipId: "membership-42",
+                membershipVersion: 1,
+                policyScopeEpoch: 0,
+                effect: "allow",
+                decisionId: "policy-decision-42",
+                policyVersion: "task-create-policy-v1",
+                policyRuleVersion: 1,
+                policyRuleResourceDigest: "f".repeat(64),
+              };
+            },
+          };
+        },
+      },
+    });
+    const response = await runtime.fetch(await signedRequest({
+      operation: "createTask",
+      input: { task, idempotencyKey, inputHash, principalId: "principal-42", admissionGrant: grant },
+    }, env, "scheduler", "orchestrator-scheduler"), env);
+    expect(response.status).toBe(403);
+    expect(ledgerCalls).toBe(0);
+    expect(taskDigest).not.toBe("f".repeat(64));
+  });
+
 });

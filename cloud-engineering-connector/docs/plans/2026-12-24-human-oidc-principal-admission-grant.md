@@ -32,7 +32,6 @@
 - Modify: `cloud-engineering-connector/worker.js`
 - Modify: `cloud-engineering-connector/test/oauth-provider.test.js`
 - Modify: `cloud-engineering-connector/test/worker.test.js`
-- Modify: `cloud-engineering-connector/package.json` and lockfile only if a maintained JOSE dependency is required.
 
 **Interfaces:**
 - OIDC adapter consumes configured issuer/client ID/client secret/allowed endpoint origins and an injectable fetch implementation for deterministic tests.

@@ -71,6 +71,28 @@ class SingleExceptionNecessityTests(unittest.TestCase):
         mutated[0]["StartColumn"] += 1
         self.assertTrue(verify_necessity_report(mutated, manifest))
 
+    def test_gitleaks_v8301_end_column_is_exclusive_byte_offset(self):
+        manifest = runner.build_independent_source_manifest(ROOT)
+        record = manifest[0]
+        commit, path, line_number = next(iter(EXPECTED_LINE_EXCEPTIONS.values()))
+        source = subprocess.run(
+            ["git", "show", f"{commit}:{path}"],
+            cwd=ROOT, capture_output=True, text=True, check=True,
+        ).stdout.splitlines()
+        source_line = source[line_number - 1]
+        matches = list(re.finditer(runner.GENERIC_API_KEY_RULE_REGEX, source_line))
+        self.assertEqual(len(matches), 1)
+        match = matches[0]
+        self.assertEqual(
+            record["StartColumn"],
+            len(source_line[:match.start()].encode("utf-8")) + 1,
+        )
+        self.assertEqual(
+            record["EndColumn"],
+            len(source_line[:match.end()].encode("utf-8")),
+        )
+        self.assertEqual((record["StartColumn"], record["EndColumn"]), (11, 69))
+
     def test_runner_executes_one_isolated_scan_for_every_pinned_exception(self):
         independent_manifest = runner.build_independent_source_manifest(ROOT)
         oracle_by_key = {

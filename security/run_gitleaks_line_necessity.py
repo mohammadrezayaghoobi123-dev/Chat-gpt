@@ -36,8 +36,8 @@ def build_independent_source_manifest(repo_root: pathlib.Path) -> list[dict]:
 
     This oracle uses the upstream v8.30.1 generic-api-key regex pinned by its
     SHA-256 digest and never reads Gitleaks JSON. Gitleaks v8.30.1 records the
-    full regex-match byte span (not the secret capture-group span), with
-    one-based columns and an exclusive end column.
+    full regex-match byte span (not the secret capture-group span). Gitleaks
+    v8.30.1 uses a one-based start column and an exclusive end byte offset.
     """
     digest = hashlib.sha256(GENERIC_API_KEY_RULE_REGEX.encode("utf-8")).hexdigest()
     if digest != PINNED_RULE_PATTERN_DIGEST_SHA256:
@@ -72,7 +72,7 @@ def build_independent_source_manifest(repo_root: pathlib.Path) -> list[dict]:
             raise ValueError("pinned source line does not yield exactly one upstream rule match")
         match = matches[0]
         start_column = len(source_line[:match.start()].encode("utf-8")) + 1
-        end_column = len(source_line[:match.end()].encode("utf-8")) + 1
+        end_column = len(source_line[:match.end()].encode("utf-8"))
         manifest.append({
             "Commit": commit,
             "File": path,

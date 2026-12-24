@@ -57,7 +57,25 @@ class SingleExceptionNecessityTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     build_single_exception_necessity_config(malformed, description)
 
+    def test_independent_source_oracle_reconstructs_all_seven_coordinates(self):
+        manifest = runner.build_independent_source_manifest(ROOT)
+        self.assertEqual(len(manifest), len(EXPECTED_LINE_EXCEPTIONS))
+        fields = {
+            "Commit", "File", "RuleID", "StartLine",
+            "StartColumn", "EndLine", "EndColumn",
+        }
+        self.assertTrue(all(set(record) == fields for record in manifest))
+        self.assertTrue(all("Secret" not in record and "Match" not in record and "Line" not in record for record in manifest))
+        mutated = copy.deepcopy(manifest)
+        mutated[0]["StartColumn"] += 1
+        self.assertTrue(verify_necessity_report(mutated, manifest))
+
     def test_runner_executes_one_isolated_scan_for_every_pinned_exception(self):
+        independent_manifest = runner.build_independent_source_manifest(ROOT)
+        oracle_by_key = {
+            (record["Commit"], record["File"], record["StartLine"]): record
+            for record in independent_manifest
+        }
         commands = []
         real_subprocess_run = subprocess.run
 
@@ -75,6 +93,7 @@ class SingleExceptionNecessityTests(unittest.TestCase):
             self.assertEqual(len(removed), 1)
             description = next(iter(removed))
             commit, path, line_number = EXPECTED_LINE_EXCEPTIONS[description]
+            oracle = oracle_by_key[(commit, path, line_number)]
             log_option = next(item for item in command if item.startswith("--log-opts="))
             self.assertEqual(log_option, f"--log-opts={commit}^..{commit}")
             self.assertNotIn(" -- ", log_option)
@@ -85,9 +104,9 @@ class SingleExceptionNecessityTests(unittest.TestCase):
                     "File": path,
                     "RuleID": "generic-api-key",
                     "StartLine": line_number,
-                    "StartColumn": 2,
+                    "StartColumn": oracle["StartColumn"],
                     "EndLine": line_number,
-                    "EndColumn": 20,
+                    "EndColumn": oracle["EndColumn"],
                     "Secret": "SYNTHETIC_TEST_ONLY",
                 }]),
                 encoding="utf-8",

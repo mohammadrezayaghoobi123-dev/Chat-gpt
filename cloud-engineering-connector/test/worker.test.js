@@ -1004,7 +1004,7 @@ test("create_change_pr records the verified shared-bearer service principal with
     assert.equal(body.result.isError, undefined);
     assert.equal(JSON.parse(body.result.content[0].text).status, "draft_pull_request_created");
     assert.match(pullRequestBody.body, /Requesting principal: service:shared-mcp-bearer/);assert.match(pullRequestBody.body,/Tenant: tenant-test/);assert.match(pullRequestBody.body,/Project: project-test/);assert.match(pullRequestBody.body,/Authorization decision: test-decision/);
-    assert.match(pullRequestBody.body, /shared bearer; not a human identity/);
+    assert.match(pullRequestBody.body, /shared MCP service bearer; not a human identity/);
   } finally {
     globalThis.fetch = originalFetch;
   }

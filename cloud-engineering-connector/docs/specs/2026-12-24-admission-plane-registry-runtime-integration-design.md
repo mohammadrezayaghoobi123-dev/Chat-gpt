@@ -177,17 +177,19 @@ For legacy retries, permit only an exact match to an already-persisted Task, imm
 9. Run CI, Full History Secret Scan, npm audit, syntax/Wrangler checks and exact-head evidence on the final combined PR. No test is passed by inference.
 10. Keep all PRs Draft/Open/Unmerged; no live deployment until a separate Staging approval and fresh resource preflight.
 
-## 6. Decisions required before implementation
+## 6. Decisions and authorization gates
 
-1. **Admission mode policy:** approve two separate modes (human_oidc and scheduler_registry) with strict discriminated schemas and separate Ledger verification paths. Recommended because it preserves provenance and prevents one issuer's Grant being silently treated as the other.
-2. **Human Task creation caller:** explicitly authorize the MCP ingress role to call Runtime createHumanTask; do not reuse Scheduler role or create a public create_task MCP tool.
-3. **Scheduler caller:** preserve Scheduler's current role for prepareRegistryClaimForAdmission and createScheduledTask, but move all Ledger calls behind Runtime.
-4. **Registry lease policy:** retain no-auto-reclaim behavior after expiry until authoritative reconciliation proves the previous attempt's external effect status.
+1. **Admission mode policy — APPROVED FOR SOURCE IMPLEMENTATION:** keep separate `human_oidc` and `scheduler_registry` modes with strict discriminated schemas and separate Ledger verification paths. No cross-mode fallback.
+2. **Human Task creation caller — UNRESOLVED / NOT WIRED:** do not authorize a new MCP Task-creation caller until the exact production caller and its source provenance are identified. Do not create a public `create_task` tool or reuse Scheduler authority.
+3. **Scheduler caller — APPROVED:** preserve the existing Scheduler role for `prepareRegistryClaimForAdmission` and `createScheduledTask`; route these operations through the private Runtime and verify the Runtime-signed upstream actor proof at Ledger.
+4. **Registry lease policy — PRESERVE:** retain no-auto-reclaim behavior after expiry until authoritative reconciliation proves the previous attempt's external effect status.
+5. **Deployment and key custody — NOT AUTHORIZED:** source changes and CI on the feature branch are approved; provisioning keys, changing live bindings/namespaces, Staging deployment, merge and Production changes require separate explicit approval.
 
 ## 7. Acceptance criteria
 
-- Exactly one Ledger mutation boundary: Orchestrator Runtime.
+- Exactly one Ledger mutation boundary for Task Admission and Registry claim operations: Orchestrator Runtime.
 - Scheduler cannot bind directly to Ledger or possess Ledger worker assertion keys.
+- Existing MCP ingress membership-revocation fencing still calls Ledger directly; this is a separate mutation path discovered during implementation and remains an acceptance blocker until routed through Runtime or covered by a separately approved boundary.
 - MCP ingress cannot call scheduler-only operations.
 - Human and Scheduler/Registry admission modes are explicit, mutually exclusive, issuer-verified and fail closed.
 - Registry claim and reservation proofs bind tenant/project/task/environment/operation/outbox/attempt/request digest/generation/JTI.
@@ -198,12 +200,12 @@ For legacy retries, permit only an exact match to an already-persisted Task, imm
 
 ## 8. Safety boundary
 
-This document is design-only. It does not:
-- change runtime source, public/API contracts, database schema, Wrangler config or tests;
+Source implementation on the approved feature branch is authorized. This approval does not authorize live infrastructure actions. It does not:
+- change Main/default or Production source, public/API contracts, database schema, Wrangler config or tests outside the feature branch;
 - create or migrate a Durable Object namespace;
 - provision secrets or signing keys;
 - alter Cloudflare bindings, deploy Workers or perform authenticated Staging requests;
 - merge PR #779, #792, #788, #793 or any other PR;
 - write to Main/default or Production.
 
-**Current classification:** REGISTRY_SCHEDULER_PATH_IMPLEMENTED_ON_PR779 / HUMAN_OIDC_RUNTIME_PATH_IMPLEMENTED_ON_PR792 / BRANCHES_DIVERGED / DIRECT_SCHEDULER_TO_LEDGER_CONFLICTS_WITH_RUNTIME_AUTHORITY / ADMISSION_GRANT_ISSUERS_DIFFER / MCP_HUMAN_CALLER_NOT_WIRED / TENANTDIRECTORY_RPC_ISOLATION_PENDING_APPROVAL / DESIGN_ONLY / USER_APPROVAL_REQUIRED.
+**Current classification:** SOURCE_IMPLEMENTATION_IN_PROGRESS / SCHEDULER_TO_RUNTIME_ROUTING_PRESENT / RUNTIME_ASSERTION_VERIFIED_AT_LEDGER_BOUNDARY / MCP_OIDC_IDENTITY_AND_HUMAN_GRANT_ISSUER_PORTED / 550_CLOUDFLARE_TESTS_PASS_ON_CURRENT_HEAD / FULL_HISTORY_SECRET_SCAN_PASS_ON_CURRENT_HEAD / SCHEMA_V34_AND_ADMISSION_MODE_SEPARATION_NOT_IMPLEMENTED / HUMAN_TASK_CALLER_UNKNOWN_AND_FAIL_CLOSED / MCP_MEMBERSHIP_REVOCATION_LEDGER_MUTATION_STILL_DIRECT / TENANTDIRECTORY_RPC_ISOLATION_REQUIRES_SEPARATE_APPROVAL / NO_KEY_PROVISIONING_OR_DEPLOYMENT_AUTHORIZED.

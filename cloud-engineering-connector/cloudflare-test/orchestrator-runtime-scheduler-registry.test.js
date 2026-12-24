@@ -130,17 +130,17 @@ describe("private Runtime Scheduler/Registry capability boundary", () => {
       result: { registryRequired: false, claimed: false, reason: "REGISTRY_OPERATION_NOT_REQUIRED" },
     });
     expect(received).toMatchObject(scope);
-    expect(typeof received.schedulerAssertion).toBe("string");
+    expect(typeof received.runtimeAssertion).toBe("string");
     expect(typeof received.orchestratorAssertion).toBe("string");
 
-    await expect(verifyWorkerAssertion(LEDGER_HMAC_KEYS, received.schedulerAssertion, {
-      subject: "orchestrator-scheduler",
+    await expect(verifyWorkerAssertion(LEDGER_HMAC_KEYS, received.runtimeAssertion, {
+      subject: "orchestrator-runtime",
       role: "agent",
       operation: "prepareRegistryClaimForAdmission",
       ...scope,
       nowMs: Date.now(),
     })).resolves.toMatchObject({
-      subject: "orchestrator-scheduler",
+      subject: "orchestrator-runtime",
       role: "agent",
       operation: "prepareRegistryClaimForAdmission",
       ...scope,
@@ -250,7 +250,7 @@ describe("private Runtime Scheduler/Registry capability boundary", () => {
       task,
       idempotencyKey,
       inputHash,
-      workerId: "orchestrator-scheduler",
+      workerId: "orchestrator-runtime",
       admissionGrant: grant,
       schedulerAssertion: proofs.schedulerAssertion,
       directoryReceipt: proofs.directoryReceipt,
@@ -258,12 +258,12 @@ describe("private Runtime Scheduler/Registry capability boundary", () => {
     expect(received.workerAssertion).not.toContain(grant);
     expect(received.orchestratorAssertion).toBeDefined();
     await expect(verifyWorkerAssertion(LEDGER_HMAC_KEYS, received.workerAssertion, {
-      subject: "orchestrator-scheduler",
+      subject: "orchestrator-runtime",
       role: "system",
       operation: "createTask",
       nowMs: Date.now(),
     })).resolves.toMatchObject({
-      subject: "orchestrator-scheduler",
+      subject: "orchestrator-runtime",
       role: "system",
       operation: "createTask",
     });

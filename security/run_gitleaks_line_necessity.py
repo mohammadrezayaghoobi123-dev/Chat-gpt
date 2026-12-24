@@ -32,14 +32,64 @@ IDENTITY_FIELDS = (
 )
 
 
+def _added_fragment_line_index(
+    repo_root: pathlib.Path, commit: str, path: str, target_line: int
+) -> int:
+    """Return the zero-based added-line index in the exact -U0 Git hunk."""
+    result = subprocess.run(
+        [
+            "git", "show", "--format=", "--no-ext-diff", "--unified=0",
+            commit, "--", path,
+        ],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise ValueError("pinned historical Git diff is unavailable")
+
+    hunk = False
+    new_line = 0
+    added_index = 0
+    for patch_line in result.stdout.splitlines():
+        if patch_line.startswith("@@ "):
+            match = re.match(r"^@@ -\\d+(?:,\\d+)? \\+(\\d+)(?:,(\\d+))? @@", patch_line)
+            if match is None:
+                raise ValueError("historical Git diff contains a malformed hunk header")
+            hunk = True
+            new_line = int(match.group(1))
+            added_index = 0
+            continue
+        if not hunk:
+            continue
+        if patch_line.startswith("diff --git "):
+            hunk = False
+            continue
+        if patch_line.startswith("+") and not patch_line.startswith("+++"):
+            if new_line == target_line:
+                return added_index
+            new_line += 1
+            added_index += 1
+        elif patch_line.startswith("-") and not patch_line.startswith("---"):
+            continue
+        elif patch_line.startswith(" "):
+            if new_line == target_line:
+                raise ValueError("pinned finding is not on an added line")
+            new_line += 1
+        elif patch_line.startswith("\\\\"):
+            continue
+    raise ValueError("pinned source line is not present in the commit's added diff fragment")
+
+
 def build_independent_source_manifest(repo_root: pathlib.Path) -> list[dict]:
     """Reconstruct finding coordinates from pinned Git source using Go's RE2 engine.
 
-    Gitleaks v8.30.1 uses Go regexp byte offsets and its location() convention:
-    StartColumn is capture-group byte-start + 1; EndColumn is the capture-group's
-    exclusive byte-end offset, matching Gitleaks' reported secret coordinates.
-    The helper is independent of Gitleaks JSON and validates the upstream rule
-    digest before deriving any coordinates.
+    Gitleaks v8.30.1 locates the full regex match in the added-line fragment.
+    Its location() implementation retains the previous newline byte index, so
+    every added line after the first in a zero-context fragment is shifted by
+    one byte in both columns. This reproduces that pinned scanner behavior from
+    Git objects and the upstream regex, without using Gitleaks JSON.
     """
     digest = hashlib.sha256(GENERIC_API_KEY_RULE_REGEX.encode("utf-8")).hexdigest()
     if digest != PINNED_RULE_PATTERN_DIGEST_SHA256:
@@ -64,17 +114,25 @@ def build_independent_source_manifest(repo_root: pathlib.Path) -> list[dict]:
         lines = source.stdout.splitlines()
         if line_number > len(lines):
             raise ValueError("pinned source line is outside the historical object")
+        fragment_line_index = _added_fragment_line_index(
+            repo_root, commit, path, line_number
+        )
         source_records.append({
             "description": description,
             "commit": commit,
             "path": path,
             "line_number": line_number,
             "source_line": lines[line_number - 1],
+            "fragment_line_index": fragment_line_index,
         })
 
     helper = repo_root / "security" / "gitleaks_source_coordinate_oracle.go"
     payload = [
-        {"id": str(index), "line": item["source_line"]}
+        {
+            "id": str(index),
+            "line": item["source_line"],
+            "fragment_line_index": item["fragment_line_index"],
+        }
         for index, item in enumerate(source_records)
     ]
     environment = os.environ.copy()

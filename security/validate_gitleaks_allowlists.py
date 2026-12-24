@@ -503,7 +503,7 @@ def build_single_legacy_allowlist_necessity_config(config: dict, description: st
 def build_single_legacy_regex_necessity_config(
     config: dict, description: str, regex_index: int
 ) -> dict:
-    """Retain exactly one predicate from one trusted legacy entry, preserving every other policy scope."""
+    """Remove exactly one predicate from one trusted legacy entry, preserving every other policy scope."""
     if not isinstance(config, dict):
         raise ValueError("legacy regex necessity config must be a TOML table")
     allowlists = config.get("allowlists")

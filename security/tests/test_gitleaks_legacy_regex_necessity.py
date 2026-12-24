@@ -23,7 +23,7 @@ class LegacyRegexNecessityRunnerTests(unittest.TestCase):
                 raise AssertionError("unexpected subprocess command")
             commands.append(command)
             report_path = pathlib.Path(command[command.index("--report-path") + 1])
-            report_path.write_text("[]\\n", encoding="utf-8")
+            report_path.write_text("[]\n", encoding="utf-8")
             return subprocess.CompletedProcess(command, 0, "", "")
 
         with tempfile.TemporaryDirectory() as directory:

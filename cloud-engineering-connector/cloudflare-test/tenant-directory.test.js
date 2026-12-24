@@ -45,7 +45,7 @@ async function sha256(value) {
 
 
 
-const ADMISSION_NOW = 1_800_000_000_000;
+const ADMISSION_NOW = Date.now();
 const OIDC_PRINCIPAL_ID = "oidc:v1:" + "c".repeat(64);
 const admissionKeyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
 const admissionPrivateKeys = JSON.stringify({
@@ -140,7 +140,6 @@ async function issueAdmissionGrant(adapters, selectedTenantId, overrides = {}) {
     idempotencyKey: "idempotency-admission-issuer-01",
     inputHash: "a".repeat(64),
     expectedMembershipVersion: 1,
-    now: ADMISSION_NOW + 2,
     ...overrides,
   });
 }
@@ -1035,9 +1034,10 @@ describe("persistent Tenant Directory", () => {
       policyRuleResourceDigest: "*",
       policyDecisionId: policy.decisionId,
       admissionId: result.admissionId,
-      iat: Math.floor((ADMISSION_NOW + 2) / 1000),
-      exp: Math.floor((ADMISSION_NOW + 2) / 1000) + 300,
     });
+    expect(claims.iat).toBeGreaterThanOrEqual(Math.floor(ADMISSION_NOW / 1000));
+    expect(claims.iat).toBeLessThanOrEqual(Math.floor(Date.now() / 1000));
+    expect(claims.exp - claims.iat).toBe(300);
     expect(claims.jti).toMatch(/^jti-[a-f0-9]{32}$/);
     expect(decoded.keyId).toBe("test");
     expect(result.keyId).toBe("test");
@@ -1061,7 +1061,7 @@ describe("persistent Tenant Directory", () => {
       jti: claims.jti,
       issuedAt: claims.iat,
       expiresAt: claims.exp,
-      nowMs: ADMISSION_NOW + 2,
+      nowMs: Date.now(),
     })).resolves.toMatchObject({ sub: OIDC_PRINCIPAL_ID, taskDigest });
 
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
@@ -1139,7 +1139,6 @@ describe("persistent Tenant Directory", () => {
       idempotencyKey: "idempotency-service-rejected",
       inputHash: "a".repeat(64),
       expectedMembershipVersion: 1,
-      now: ADMISSION_NOW + 2,
     })).rejects.toMatchObject({ code: "TASK_ADMISSION_HUMAN_PRINCIPAL_REQUIRED" });
   });
 
@@ -1153,7 +1152,6 @@ describe("persistent Tenant Directory", () => {
       idempotencyKey: "idempotency-wrong-tenant",
       inputHash: "a".repeat(64),
       expectedMembershipVersion: 1,
-      now: ADMISSION_NOW + 2,
     })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCOPE_MISMATCH" });
   });
 
@@ -1177,7 +1175,7 @@ describe("persistent Tenant Directory", () => {
     const tenantId = "tenant-admission-issuer-invalid";
     const { adapters } = await provisionAdmissionFixture(tenantId);
     await expect(issueAdmissionGrant(adapters, tenantId, { now: 0 })).rejects.toMatchObject({
-      code: "INVALID_TENANT_DIRECTORY_INPUT",
+      code: "TENANT_DIRECTORY_CALLER_TIMESTAMP_FORBIDDEN",
     });
     await expect(issueAdmissionGrant(adapters, tenantId, { inputHash: "not-a-digest" })).rejects.toMatchObject({
       code: "INVALID_TENANT_DIRECTORY_INPUT",

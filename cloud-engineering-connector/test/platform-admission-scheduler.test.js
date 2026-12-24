@@ -8,7 +8,17 @@ import {
   verifyPlatformSchedulerAssertion,
 } from "../orchestrator-admission.js";
 import { canonicalJson } from "../orchestrator-protocol.js";
-import { verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
+import {
+  createAgentWorkerAssertion,
+  createScheduledWorkerAssertion,
+  verifyWorkerAssertion,
+} from "../orchestrator-worker-identity.js";
+import {
+  runtimeRequestDigest,
+  verifyRuntimeCallerAssertion,
+} from "../orchestrator-runtime/caller-identity.js";
+
+const RUNTIME_CALLER_KEY_SET = JSON.stringify({ scheduler: "cd".repeat(32) });
 
 async function digest(value) {
   const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
@@ -85,6 +95,66 @@ function makeQueueStub({ intent = null, completeError = null } = {}) {
 
 function queueBinding(queue) {
   return { idFromName: name => name, get: name => queue };
+}
+
+function runtimeBindings(ledger, ledgerHmacKey) {
+  const ledgerAssertionKeys = JSON.stringify({ "ledger-worker-test": ledgerHmacKey });
+  return {
+    ORCHESTRATOR_CALLER_ASSERTION_KEYS: RUNTIME_CALLER_KEY_SET,
+    ORCHESTRATOR_CALLER_ASSERTION_ACTIVE_KID: "scheduler",
+    ORCHESTRATOR_RUNTIME: {
+      async fetch(request) {
+        const body = await request.json();
+        const requestSha256 = await runtimeRequestDigest(body);
+        const caller = await verifyRuntimeCallerAssertion(
+          RUNTIME_CALLER_KEY_SET,
+          request.headers.get("x-orchestrator-caller-assertion"),
+          { operation: body.operation, requestSha256, nowMs: Date.now() },
+        );
+        assert.equal(caller.principalId, "orchestrator-scheduler");
+        assert.equal(caller.role, "scheduler");
+        if (body.operation === "prepareRegistryClaimForAdmission") {
+          const schedulerAssertion = await createAgentWorkerAssertion(
+            ledgerAssertionKeys,
+            "ledger-worker-test",
+            {
+              subject: "orchestrator-scheduler",
+              operation: "prepareRegistryClaimForAdmission",
+              tenantId: body.input.tenantId,
+              projectId: body.input.projectId,
+              taskId: body.input.taskId,
+              nowMs: Date.now(),
+            },
+          );
+          const result = await ledger.prepareRegistryClaimForAdmission({
+            ...body.input,
+            schedulerAssertion,
+          });
+          return Response.json({ result });
+        }
+        if (body.operation === "createScheduledTask") {
+          const workerAssertion = await createScheduledWorkerAssertion(
+            ledgerAssertionKeys,
+            "ledger-worker-test",
+            {
+              subject: "orchestrator-scheduler",
+              role: "system",
+              operation: "createTask",
+              nowMs: Date.now(),
+            },
+          );
+          const result = await ledger.createTask({
+            ...body.input,
+            now: Date.now(),
+            workerId: "orchestrator-scheduler",
+            workerAssertion,
+          });
+          return Response.json({ result });
+        }
+        return Response.json({ error: "operation_not_allowed" }, { status: 400 });
+      },
+    },
+  };
 }
 
 async function makeTestSchedulerAssertion(
@@ -250,16 +320,11 @@ async function runDirectoryConflict(fixture, queue, errorCode) {
         return Response.json({ error: { code: errorCode } }, { status: 409 });
       },
     },
-    LEDGER_WORKER_ASSERTION_KEYS: JSON.stringify({ "ledger-worker-test": fixture.ledgerHmacKey }),
-    LEDGER_WORKER_ASSERTION_ACTIVE_KID: "ledger-worker-test",
-    ORCHESTRATOR_LEDGER: {
-      idFromName: name => name,
-      get: name => ({
-        async prepareRegistryClaimForAdmission() {
-          return { registryRequired: false, claimed: false, reason: "REGISTRY_OPERATION_NOT_REQUIRED" };
-        },
-      }),
-    },
+    ...runtimeBindings({
+      async prepareRegistryClaimForAdmission() {
+        return { registryRequired: false, claimed: false, reason: "REGISTRY_OPERATION_NOT_REQUIRED" };
+      },
+    }, fixture.ledgerHmacKey),
   };
   await scheduler.scheduled({ type: "scheduled", scheduledTime: Date.now(), cron: "* * * * *" }, env);
 }
@@ -549,9 +614,7 @@ test("Registry claim, Directory reservation, authorization, Grant and Ledger adm
     PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({ "scheduler-key-test": { status: "active" } }),
     DIRECTORY_POLICY_SIGNER: directorySigner,
     PLATFORM_ADMISSION_SIGNER: platformSigner,
-    LEDGER_WORKER_ASSERTION_KEYS: JSON.stringify({ "ledger-worker-test": fixture.ledgerHmacKey }),
-    LEDGER_WORKER_ASSERTION_ACTIVE_KID: "ledger-worker-test",
-    ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ledger },
+    ...runtimeBindings(ledger, fixture.ledgerHmacKey),
   };
   await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, env);
   assert.deepEqual(order, [
@@ -620,7 +683,7 @@ test("Registry claim, Directory reservation, authorization, Grant and Ledger adm
   await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, {
     ...env,
     ADMISSION_INTENT_QUEUE: queueBinding(downgradeQueue),
-    ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => noRegistryLedger },
+    ...runtimeBindings(noRegistryLedger, fixture.ledgerHmacKey),
   });
   assert.deepEqual(order, ["ledger-no-registry"]);
   assert.deepEqual(downgradeQueue.state.released, {
@@ -730,9 +793,7 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
         }, { status: 201 });
       },
     },
-    LEDGER_WORKER_ASSERTION_KEYS: JSON.stringify({ "ledger-worker-test": fixture.ledgerHmacKey }),
-    LEDGER_WORKER_ASSERTION_ACTIVE_KID: "ledger-worker-test",
-    ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ledger },
+    ...runtimeBindings(ledger, fixture.ledgerHmacKey),
   };
   await scheduler.scheduled({ type: "scheduled", scheduledTime: Date.now(), cron: "* * * * *" }, env);
   assert.equal(typeof schedulerProof, "string");
@@ -797,14 +858,12 @@ test("Scheduler blocks a successful Ledger response when its immutable Admission
   const env = {
     ADMISSION_INTENT_QUEUE: queueBinding(queue),
     PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({ "scheduler-key-test": { status: "active" } }),
-    LEDGER_WORKER_ASSERTION_KEYS: JSON.stringify({ "ledger-worker-test": fixture.ledgerHmacKey }),
-    LEDGER_WORKER_ASSERTION_ACTIVE_KID: "ledger-worker-test",
-    ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ({
+    ...runtimeBindings({
       async prepareRegistryClaimForAdmission() {
         return { registryRequired: false, claimed: false, reason: "REGISTRY_OPERATION_NOT_REQUIRED" };
       },
       async createTask() { return { created: true, replay: false, task: fixture.task }; },
-    }) },
+    }, fixture.ledgerHmacKey),
   };
   await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, env);
   assert.equal(queue.state.completed, null);
@@ -884,9 +943,7 @@ test("reuses the exact stored Directory proof when Signer commits a Grant but it
         }, { status: 200 });
       },
     },
-    LEDGER_WORKER_ASSERTION_KEYS: JSON.stringify({ "ledger-worker-test": fixture.ledgerHmacKey }),
-    LEDGER_WORKER_ASSERTION_ACTIVE_KID: "ledger-worker-test",
-    ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ledger },
+    ...runtimeBindings(ledger, fixture.ledgerHmacKey),
   };
   await scheduler.scheduled({ type: "scheduled", scheduledTime: Date.now() }, env);
   assert.equal(directoryCalls, 1);
@@ -953,9 +1010,7 @@ test("retries expired stored proofs only when no Signer issue attempt was durabl
     const queue = makeQueueStub({ intent });
     const env = {
       ADMISSION_INTENT_QUEUE: queueBinding(queue),
-      LEDGER_WORKER_ASSERTION_KEYS: JSON.stringify({ "ledger-worker-test": fixture.ledgerHmacKey }),
-      LEDGER_WORKER_ASSERTION_ACTIVE_KID: "ledger-worker-test",
-      ORCHESTRATOR_LEDGER: { idFromName: name => name, get: name => ledger },
+      ...runtimeBindings(ledger, fixture.ledgerHmacKey),
     };
     await scheduler.scheduled({ type: "scheduled", scheduledTime: Date.now() }, env);
     return queue.state.released;
@@ -980,8 +1035,14 @@ test("fails closed on malformed Scheduler verify-only and revoked key metadata",
     const fixture = await schedulerSigningFixture();
     const queue = makeQueueStub({ intent: fixture.admissionIntent });
     let directoryCalls = 0;
+    const ledger = {
+      async prepareRegistryClaimForAdmission() {
+        return { registryRequired: false, claimed: false, reason: "REGISTRY_OPERATION_NOT_REQUIRED" };
+      },
+    };
     const env = {
       ADMISSION_INTENT_QUEUE: queueBinding(queue),
+      ...runtimeBindings(ledger, fixture.ledgerHmacKey),
       PLATFORM_ADMISSION_SCHEDULER_PRIVATE_KEYS: JSON.stringify({ "scheduler-key-test": fixture.schedulerPrivate }),
       PLATFORM_ADMISSION_SCHEDULER_ACTIVE_KID: "scheduler-key-test",
       PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({

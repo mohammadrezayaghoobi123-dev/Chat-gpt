@@ -152,7 +152,7 @@
   
   Expected: FAIL because schema v34 and the dual-shape migration are absent.
 
-- [ ] **Step 3: Implement the transactional v31 migration**
+- [ ] **Step 3: Implement the transactional v34 migration**
   
   Preflight source schema shape, row counts, foreign-key consistency and uniqueness conflicts before DDL. Build a canonical superset table, copy each source shape with a deterministic field map, preserve original fields, retain nullable missing evidence, verify row counts and unique keys, recreate immutable triggers/indexes, and swap the canonical table inside one transaction. If any preflight or copy check fails, roll back without changing the prior schema. Do not infer new admission mode from missing fields.
 

@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { transitionTask as transitionTaskCore, TASK_STATES, isTerminalTaskState } from "./orchestrator-core.js";
 import { assertAgentRoundLimit } from "./orchestrator-protocol.js";
 import { canonicalJson, sha256Canonical, validateMessageEnvelope } from "./orchestrator-protocol.js";
-import { createAgentWorkerAssertion, verifyWorkerAssertion } from "./orchestrator-worker-identity.js";
+import { createAgentWorkerAssertion, verifyOrchestratorWorkerAssertion, verifyWorkerAssertion } from "./orchestrator-worker-identity.js";
 import { verifyReviewerAssertion } from "./orchestrator-reviewer-identity.js";
 import { verifyMembershipRevocationTransition } from "./orchestrator-authorization-transition.js";
 import { verifyTenantMembershipAssertion } from "./orchestrator-membership-identity.js";
@@ -3256,7 +3256,7 @@ export class OrchestratorLedger extends DurableObject {
 
   async createTask({
     task, idempotencyKey, inputHash, now, workerId, workerAssertion,
-    schedulerAssertion, directoryReceipt, admissionGrant,
+    schedulerAssertion, directoryReceipt, admissionGrant, orchestratorAssertion,
   } = {}) {
     if (!task || !hasTenantProjectScope(task.tenantId, task.projectId)) {
       return { created: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };
@@ -3270,7 +3270,7 @@ export class OrchestratorLedger extends DurableObject {
     if (typeof admissionGrant !== "string" || admissionGrant.length === 0) {
       return { created: false, reason: "TASK_ADMISSION_REQUIRED" };
     }
-    if (workerId !== "orchestrator-scheduler") {
+    if (workerId !== "orchestrator-runtime") {
       return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
     }
 
@@ -3286,12 +3286,37 @@ export class OrchestratorLedger extends DurableObject {
       };
     }
 
+    const preflightNowMs = Date.now();
+    let verifiedRuntimeAssertion;
+    try {
+      verifiedRuntimeAssertion = await verifyOrchestratorWorkerAssertion(
+        this.env?.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS,
+        orchestratorAssertion,
+        {
+          subject: "orchestrator-runtime",
+          role: "orchestrator",
+          operation: "createScheduledTask",
+          actorId: "orchestrator-scheduler",
+          actorRole: "scheduler",
+          tenantId: normalizedTask.tenantId,
+          projectId: normalizedTask.projectId,
+          taskId: normalizedTask.taskId,
+          nowMs: preflightNowMs,
+        },
+      );
+      if (verifiedRuntimeAssertion.actorRole !== "scheduler" ||
+          verifiedRuntimeAssertion.actorId !== "orchestrator-scheduler") {
+        throw fail("Runtime actor provenance is invalid.", "AUTHENTICATED_WORKER_REQUIRED");
+      }
+    } catch {
+      return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+    }
+
     let verifiedAdmission;
     let grantDigest;
     let taskDigest;
     let idempotencyKeyDigest;
     let admissionKeyId;
-    let preflightNowMs;
     try {
       const decoded = decodeTaskAdmissionGrantClaims(admissionGrant);
       admissionKeyId = decoded.keyId;
@@ -3313,7 +3338,6 @@ export class OrchestratorLedger extends DurableObject {
       taskDigest = await taskAdmissionDigest(normalizedTask);
       idempotencyKeyDigest = await admissionTextDigest(idempotencyKey);
       grantDigest = await taskAdmissionGrantDigest(admissionGrant);
-      preflightNowMs = Date.now();
       const requestDigest = await taskAdmissionRequestDigest({
         principalId: decoded.claims.sub,
         tenantId: normalizedTask.tenantId,
@@ -3433,7 +3457,7 @@ export class OrchestratorLedger extends DurableObject {
         this.env?.LEDGER_WORKER_ASSERTION_KEYS,
         workerAssertion,
         {
-          subject: "orchestrator-scheduler",
+          subject: "orchestrator-runtime",
           role: "system",
           operation: "createTask",
           nowMs: preflightNowMs,
@@ -5300,7 +5324,7 @@ export class OrchestratorLedger extends DurableObject {
     });
   }
 
-  async prepareRegistryClaimForAdmission({ tenantId, projectId, taskId, schedulerAssertion } = {}) {
+  async prepareRegistryClaimForAdmission({ tenantId, projectId, taskId, runtimeAssertion, orchestratorAssertion } = {}) {
     if (!hasTenantProjectScope(tenantId, projectId)) {
       return { registryRequired: false, claimed: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };
     }
@@ -5316,8 +5340,25 @@ export class OrchestratorLedger extends DurableObject {
 
     const trustedNowMs = Date.now();
     try {
-      await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, schedulerAssertion, {
-        subject: "orchestrator-scheduler",
+      const verifiedRuntime = await verifyOrchestratorWorkerAssertion(
+        this.env?.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS,
+        orchestratorAssertion,
+        {
+          subject: "orchestrator-runtime",
+          role: "orchestrator",
+          operation: "prepareRegistryClaimForAdmission",
+          actorId: "orchestrator-scheduler",
+          actorRole: "scheduler",
+          tenantId,
+          projectId,
+          taskId,
+          nowMs: trustedNowMs,
+        },
+      );
+      if (verifiedRuntime.actorId !== "orchestrator-scheduler" ||
+          verifiedRuntime.actorRole !== "scheduler") throw fail("Runtime actor provenance is invalid.");
+      await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, runtimeAssertion, {
+        subject: "orchestrator-runtime",
         role: "agent",
         operation: "prepareRegistryClaimForAdmission",
         tenantId,
@@ -5326,7 +5367,7 @@ export class OrchestratorLedger extends DurableObject {
         nowMs: trustedNowMs,
       });
     } catch {
-      return { registryRequired: true, claimed: false, reason: "AUTHENTICATED_SCHEDULER_REQUIRED" };
+      return { registryRequired: true, claimed: false, reason: "AUTHENTICATED_RUNTIME_REQUIRED" };
     }
 
     let directoryAdapters;

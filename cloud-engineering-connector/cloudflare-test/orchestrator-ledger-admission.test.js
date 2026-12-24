@@ -1313,7 +1313,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         taskId,
       ).one();
       expect(migrated).toEqual({ action: "", resource_digest: "" });
-      expect(instance.ping().schemaVersion).toBe(33);
+      expect(instance.ping().schemaVersion).toBe(34);
       expect(sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 16",
       ).one().count).toBe(1);
@@ -2092,6 +2092,13 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       ).toArray().map(column => column.name));
       expect(instance.ping().schemaVersion).toBe(34);
       expect(instance.ping().ok).toBe(true);
+      const dependentReceiptTriggers = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' " +
+          "AND tbl_name != 'orchestrator_task_admission_receipts' " +
+          "AND instr(sql, 'orchestrator_task_admission_receipts') > 0",
+      ).toArray();
+      expect(dependentReceiptTriggers.length).toBeGreaterThan(0);
+      expect(dependentReceiptTriggers.every(trigger => !trigger.sql.includes("v33_backup"))).toBe(true);
       expect(columns.has("admission_mode")).toBe(true);
       expect(columns.has("receipt_id")).toBe(true);
       expect(columns.has("evidence_json")).toBe(true);

@@ -257,14 +257,14 @@ class GitleaksNecessityContractTests(unittest.TestCase):
         reduced = build_necessity_config(config)
         original = config["allowlists"]
         remaining = reduced["allowlists"]
-        self.assertEqual(len(original), 49)
+        self.assertEqual(len(original), 50)
         self.assertEqual(len(remaining), 16)
         removed = {
             entry["description"] for entry in original
         } - {
             entry["description"] for entry in remaining
         }
-        self.assertEqual(len(removed), 33)
+        self.assertEqual(len(removed), 34)
         self.assertEqual(removed, set(EXPECTED_LINE_EXCEPTIONS))
         with tempfile.TemporaryDirectory() as directory:
             output = pathlib.Path(directory) / "necessity.toml"
@@ -288,7 +288,7 @@ class GitleaksNecessityContractTests(unittest.TestCase):
                 EXPECTED_LINE_EXCEPTIONS.values(), start=1
             )
         ]
-        self.assertEqual(len(manifest), 33)
+        self.assertEqual(len(manifest), 34)
         self.assertEqual(verify_necessity_report(manifest, manifest), [])
         self.assertTrue(verify_necessity_report(manifest[:-1], manifest))
         duplicate_report = manifest + [manifest[0]]

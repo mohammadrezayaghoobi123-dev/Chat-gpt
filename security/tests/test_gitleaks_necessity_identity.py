@@ -87,7 +87,7 @@ class GitleaksNecessityIdentityTests(unittest.TestCase):
 
     def test_manifest_must_bind_all_pinned_source_records(self):
         manifest = self.manifest()
-        self.assertEqual(len(manifest), 33)
+        self.assertEqual(len(manifest), 34)
         self.assertEqual(verify_necessity_report(manifest, manifest), [])
         self.assertTrue(verify_necessity_report(manifest[:-1], manifest))
         changed = copy.deepcopy(manifest)

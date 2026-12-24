@@ -36,8 +36,8 @@ class SingleExceptionNecessityTests(unittest.TestCase):
         reduced = build_single_exception_necessity_config(self.config, description)
         original = self.config["allowlists"]
         remaining = reduced["allowlists"]
-        self.assertEqual(len(original), 49)
-        self.assertEqual(len(remaining), 48)
+        self.assertEqual(len(original), 50)
+        self.assertEqual(len(remaining), 49)
         self.assertEqual(
             {entry["description"] for entry in original}
             - {entry["description"] for entry in remaining},
@@ -172,7 +172,7 @@ class SingleExceptionNecessityTests(unittest.TestCase):
         ]
         description = descriptions[0]
         reduced = build_single_legacy_allowlist_necessity_config(self.config, description)
-        self.assertEqual(len(reduced["allowlists"]), 48)
+        self.assertEqual(len(reduced["allowlists"]), 49)
         self.assertEqual(
             {item["description"] for item in self.config["allowlists"]}
             - {item["description"] for item in reduced["allowlists"]},

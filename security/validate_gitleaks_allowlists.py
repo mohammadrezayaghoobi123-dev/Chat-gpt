@@ -57,8 +57,9 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Historical generic-api-key rule pattern assertion line 315 (8d00c96d).": ("8d00c96d08" "17be5aa643" "7be9cf10cc" "05c7314575", "security/tests/test_full_history_scan_orchestration.py", 315),
     "Pinned generic-api-key rule digest constant line 458 (6cb32e78).": ("6cb32e784e" "ad2c2e7604" "093a8490e4" "d2cede46c0", "security/validate_gitleaks_allowlists.py", 458),
     "Pinned Gitleaks rule digest in independent source oracle line 28 (a72a50f7).": ("a72a50f796" "99b2cfc2a0" "597e1e987c" "b544a7d1f4", "security/run_gitleaks_line_necessity.py", 28),
+    "Historical synthetic admission idempotency key line 94 (5cffd43).": ("5cffd43fab795a1e4462d5a57afb3237374fedeb", "cloud-engineering-connector/cloudflare-test/orchestrator-ledger-admission-receipt.test.js", 94),
 }
-EXPECTED_ALLOWLIST_COUNT = 49
+EXPECTED_ALLOWLIST_COUNT = 50
 RETIRED_REDUNDANT_ALLOWLISTS = {
     "Synthetic apiKey field value used only to assert sensitive-field rejection in one historical Durable Object test; exact commit, path, rule, and literal line only.": {
         "targetRules": ["generic-api-key"],

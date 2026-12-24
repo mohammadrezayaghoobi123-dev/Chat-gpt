@@ -273,6 +273,7 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             ("Pinned generic-api-key rule digest assertion line 315 (fb79e2eb).", "fb79e2eb4c" "a471356b41" "a4e605149b" "c906b7d47f", "security/tests/test_full_history_scan_orchestration.py", 315),
             ("Historical generic-api-key rule pattern assertion line 315 (8d00c96d).", "8d00c96d08" "17be5aa643" "7be9cf10cc" "05c7314575", "security/tests/test_full_history_scan_orchestration.py", 315),
             ("Pinned generic-api-key rule digest constant line 458 (6cb32e78).", "6cb32e784e" "ad2c2e7604" "093a8490e4" "d2cede46c0", "security/validate_gitleaks_allowlists.py", 458),
+            ("Historical synthetic admission idempotency key line 94 (5cffd43).", "5cffd43fab795a1e4462d5a57afb3237374fedeb", "cloud-engineering-connector/cloudflare-test/orchestrator-ledger-admission-receipt.test.js", 94),
         ]
         entries = {entry.get("description"): entry for entry in self.config.get("allowlists", [])}
         self.assertEqual(len(specs), len({description for description, *_ in specs}))
@@ -300,13 +301,13 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
                 self.assertTrue(pattern.fullmatch(line), description)
                 self.assertTrue(pattern.fullmatch("\n" + line), description)
                 self.assertIsNone(pattern.fullmatch(line + "x"), description)
-        self.assertEqual(len(self.config.get("allowlists", [])), 49)
+        self.assertEqual(len(self.config.get("allowlists", [])), 50)
 
     def test_proven_redundant_api_key_allowlist_is_retired_exactly(self):
         retired = "Synthetic apiKey field value used only to assert sensitive-field rejection in one historical Durable Object test; exact commit, path, rule, and literal line only."
         descriptions = [item.get("description") for item in self.config.get("allowlists", [])]
         self.assertNotIn(retired, descriptions)
-        self.assertEqual(len(descriptions), 49)
+        self.assertEqual(len(descriptions), 50)
         self.assertFalse(validate_config(self.config, ROOT))
 
 

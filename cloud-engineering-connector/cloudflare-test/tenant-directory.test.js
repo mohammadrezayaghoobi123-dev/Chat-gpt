@@ -8,6 +8,13 @@ import {
 } from "../identity/tenant-context.js";
 import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
+import {
+  admissionTextDigest,
+  decodeTaskAdmissionGrantClaims,
+  taskAdmissionDigest,
+  taskAdmissionGrantDigest,
+  verifyTaskAdmissionGrant,
+} from "../orchestrator-admission.js";
 
 function adaptersFor(selectedTenantId) {
   return createTenantDirectoryAdapters(env.TENANT_DIRECTORY, selectedTenantId);
@@ -34,6 +41,108 @@ async function adminAssertion(keySet, operation, tenantId, projectId, nowMs, tar
 async function sha256(value) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+
+
+const ADMISSION_NOW = 1_800_000_000_000;
+const OIDC_PRINCIPAL_ID = "oidc:v1:" + "c".repeat(64);
+const admissionKeyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+const admissionPrivateKeys = JSON.stringify({
+  test: await crypto.subtle.exportKey("jwk", admissionKeyPair.privateKey),
+});
+const admissionPublicKeys = JSON.stringify({
+  test: await crypto.subtle.exportKey("jwk", admissionKeyPair.publicKey),
+});
+
+async function configureAdmissionSigner(selectedTenantId, activeKid = "test", privateKeySet = admissionPrivateKeys) {
+  const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(selectedTenantId));
+  await runInDurableObject(stub, instance => {
+    instance.env.TENANT_DIRECTORY_ADMISSION_SIGNING_PRIVATE_KEYS = privateKeySet;
+    instance.env.TENANT_DIRECTORY_ADMISSION_ACTIVE_KID = activeKid;
+  });
+}
+
+function makeAdmissionTask(taskId, tenantId, projectId, now = ADMISSION_NOW) {
+  return {
+    taskId,
+    tenantId,
+    projectId,
+    state: "SCHEDULED",
+    version: 1,
+    createdAt: now,
+    updatedAt: now,
+    executorId: "worker-admission-issuer-test",
+    agentRound: 0,
+  };
+}
+
+async function provisionAdmissionFixture(selectedTenantId, {
+  status = "active",
+  allow = true,
+  configureSigner = true,
+  activeKid = "test",
+} = {}) {
+  const adapters = adaptersFor(selectedTenantId);
+  const adminKeys = JSON.stringify({ test: "c".repeat(64) });
+  await configureDirectory(selectedTenantId, adminKeys);
+  await adapters.provisioningStore.upsertMembership({
+    assertion: await adminAssertion(adminKeys, "upsertMembership", selectedTenantId, null, ADMISSION_NOW, {
+      principalId: OIDC_PRINCIPAL_ID,
+      membershipId: "membership-admission-human",
+      role: "tenant-member",
+      status,
+      expectedVersion: 0,
+    }),
+    tenantId: selectedTenantId,
+    principalId: OIDC_PRINCIPAL_ID,
+    membershipId: "membership-admission-human",
+    role: "tenant-member",
+    status,
+    expectedVersion: 0,
+    now: ADMISSION_NOW,
+  });
+  let policy = null;
+  if (allow) {
+    policy = await adapters.provisioningStore.upsertProjectPolicy({
+      assertion: await adminAssertion(adminKeys, "upsertProjectPolicy", selectedTenantId, "project-admission", ADMISSION_NOW + 1, {
+        projectId: "project-admission",
+        principalId: OIDC_PRINCIPAL_ID,
+        action: "task.create",
+        resourceDigest: "*",
+        effect: "allow",
+        policyVersion: "task-admission-policy-v1",
+        status: "active",
+        expectedVersion: 0,
+      }),
+      tenantId: selectedTenantId,
+      projectId: "project-admission",
+      principalId: OIDC_PRINCIPAL_ID,
+      action: "task.create",
+      resourceDigest: "*",
+      effect: "allow",
+      policyVersion: "task-admission-policy-v1",
+      status: "active",
+      expectedVersion: 0,
+      now: ADMISSION_NOW + 1,
+    });
+  }
+  if (configureSigner) await configureAdmissionSigner(selectedTenantId, activeKid);
+  return { adapters, policy };
+}
+
+async function issueAdmissionGrant(adapters, selectedTenantId, overrides = {}) {
+  const task = overrides.task ?? makeAdmissionTask("task-admission-issuer-01", selectedTenantId, "project-admission");
+  return adapters.admissionGrantStore.issueTaskAdmissionGrant({
+    tenantId: selectedTenantId,
+    principalId: OIDC_PRINCIPAL_ID,
+    task,
+    idempotencyKey: "idempotency-admission-issuer-01",
+    inputHash: "a".repeat(64),
+    expectedMembershipVersion: 1,
+    now: ADMISSION_NOW + 2,
+    ...overrides,
+  });
 }
 
 describe("persistent Tenant Directory", () => {
@@ -894,6 +1003,188 @@ describe("persistent Tenant Directory", () => {
       policy: { status: "active", version: Number.MAX_SAFE_INTEGER },
       auditCount: beforeRevocation.auditCount,
       epoch: beforeRevocation.epoch,
+    });
+  });
+
+
+  it("issues a short-lived Ed25519 Grant from the verified human Principal and current task.create policy", async () => {
+    const tenantId = "tenant-admission-issuer-allow";
+    const { adapters, policy } = await provisionAdmissionFixture(tenantId);
+    const task = makeAdmissionTask("task-admission-issuer-allow", tenantId, "project-admission");
+    const idempotencyKey = "idempotency-admission-issuer-allow";
+    const inputHash = "a".repeat(64);
+    const result = await issueAdmissionGrant(adapters, tenantId, { task, idempotencyKey, inputHash });
+    const decoded = decodeTaskAdmissionGrantClaims(result.grant);
+    const claims = decoded.claims;
+    const taskDigest = await taskAdmissionDigest(task);
+    const idempotencyKeyDigest = await admissionTextDigest(idempotencyKey);
+    expect(claims).toMatchObject({
+      iss: "tenant-directory",
+      aud: "orchestrator-ledger",
+      sub: OIDC_PRINCIPAL_ID,
+      tenantId,
+      projectId: "project-admission",
+      taskId: task.taskId,
+      taskDigest,
+      idempotencyKeyDigest,
+      inputHash,
+      membershipId: "membership-admission-human",
+      membershipVersion: 1,
+      policyScopeEpoch: 1,
+      policyRuleVersion: 1,
+      policyRuleResourceDigest: "*",
+      policyDecisionId: policy.decisionId,
+      admissionId: result.admissionId,
+      iat: Math.floor((ADMISSION_NOW + 2) / 1000),
+      exp: Math.floor((ADMISSION_NOW + 2) / 1000) + 300,
+    });
+    expect(claims.jti).toMatch(/^jti-[a-f0-9]{32}$/);
+    expect(decoded.keyId).toBe("test");
+    expect(result.keyId).toBe("test");
+    expect(result.expiresAt).toBe(claims.exp);
+
+    await expect(verifyTaskAdmissionGrant(admissionPublicKeys, result.grant, {
+      principalId: OIDC_PRINCIPAL_ID,
+      tenantId,
+      projectId: "project-admission",
+      taskId: task.taskId,
+      taskDigest,
+      idempotencyKeyDigest,
+      inputHash,
+      membershipId: "membership-admission-human",
+      membershipVersion: 1,
+      policyScopeEpoch: 1,
+      policyRuleVersion: 1,
+      policyRuleResourceDigest: "*",
+      policyDecisionId: policy.decisionId,
+      admissionId: result.admissionId,
+      jti: claims.jti,
+      issuedAt: claims.iat,
+      expiresAt: claims.exp,
+      nowMs: ADMISSION_NOW + 2,
+    })).resolves.toMatchObject({ sub: OIDC_PRINCIPAL_ID, taskDigest });
+
+    const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+    await runInDurableObject(stub, instance => {
+      const events = instance.ctx.storage.sql.exec(
+        "SELECT operation, actor_id, target_digest, details_json FROM tenant_directory_audit_events WHERE operation='issueTaskAdmissionGrant' ORDER BY sequence",
+      ).toArray();
+      expect(events).toHaveLength(1);
+      expect(events[0].actor_id).toBe(OIDC_PRINCIPAL_ID);
+      const details = JSON.parse(events[0].details_json);
+      expect(details.grantDigest).toBe(events[0].target_digest);
+      expect(details.admissionId).toBe(result.admissionId);
+      expect(details.jti).toBe(claims.jti);
+      expect(JSON.stringify(events)).not.toContain(result.grant);
+      expect(JSON.stringify(events)).not.toContain(admissionPrivateKeys);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='tenant_directory_admission_grants'",
+      ).toArray()).toHaveLength(0);
+    });
+  });
+
+  it("generates a distinct JTI for every issued Grant and keeps both issuance audit events append-only", async () => {
+    const tenantId = "tenant-admission-issuer-jti";
+    const { adapters } = await provisionAdmissionFixture(tenantId);
+    const first = await issueAdmissionGrant(adapters, tenantId);
+    const second = await issueAdmissionGrant(adapters, tenantId);
+    const firstClaims = decodeTaskAdmissionGrantClaims(first.grant).claims;
+    const secondClaims = decodeTaskAdmissionGrantClaims(second.grant).claims;
+    expect(firstClaims.jti).not.toBe(secondClaims.jti);
+    expect(first.admissionId).not.toBe(second.admissionId);
+    const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+    await runInDurableObject(stub, instance => {
+      const events = instance.ctx.storage.sql.exec(
+        "SELECT event_id, operation FROM tenant_directory_audit_events WHERE operation='issueTaskAdmissionGrant' ORDER BY sequence",
+      ).toArray();
+      expect(events).toHaveLength(2);
+      expect(() => instance.ctx.storage.sql.exec(
+        "DELETE FROM tenant_directory_audit_events WHERE event_id=?",
+        events[0].event_id,
+      )).toThrow();
+    });
+  });
+
+  it("fails closed when task.create policy denies or membership is not active", async t => {
+    await t.test("default deny", async () => {
+      const tenantId = "tenant-admission-issuer-deny";
+      const { adapters } = await provisionAdmissionFixture(tenantId, { allow: false });
+      await expect(issueAdmissionGrant(adapters, tenantId)).rejects.toMatchObject({
+        code: "TASK_ADMISSION_DENIED",
+      });
+    });
+    await t.test("suspended membership", async () => {
+      const tenantId = "tenant-admission-issuer-suspended";
+      const { adapters } = await provisionAdmissionFixture(tenantId, { status: "suspended" });
+      await expect(issueAdmissionGrant(adapters, tenantId)).rejects.toMatchObject({
+        code: "TASK_ADMISSION_DENIED",
+      });
+    });
+  });
+
+  it("rejects stale membership, non-human Principals, and tenant scope substitution", async t => {
+    const tenantId = "tenant-admission-issuer-boundary";
+    const { adapters } = await provisionAdmissionFixture(tenantId);
+    await t.test("stale membership version", async () => {
+      await expect(issueAdmissionGrant(adapters, tenantId, { expectedMembershipVersion: 2 })).rejects.toMatchObject({
+        code: "TENANT_DIRECTORY_MEMBERSHIP_VERSION_STALE",
+      });
+    });
+    await t.test("shared service bearer is not a human Principal", async () => {
+      await expect(adapters.admissionGrantStore.issueTaskAdmissionGrant({
+        tenantId,
+        principalId: "service:shared-mcp-bearer",
+        task: makeAdmissionTask("task-admission-service-rejected", tenantId, "project-admission"),
+        idempotencyKey: "idempotency-service-rejected",
+        inputHash: "a".repeat(64),
+        expectedMembershipVersion: 1,
+        now: ADMISSION_NOW + 2,
+      })).rejects.toMatchObject({ code: "TASK_ADMISSION_HUMAN_PRINCIPAL_REQUIRED" });
+    });
+    await t.test("wrong TenantDirectory scope", async () => {
+      await expect(adapters.admissionGrantStore.issueTaskAdmissionGrant({
+        tenantId: "tenant-other",
+        principalId: OIDC_PRINCIPAL_ID,
+        task: makeAdmissionTask("task-admission-wrong-tenant", tenantId, "project-admission"),
+        idempotencyKey: "idempotency-wrong-tenant",
+        inputHash: "a".repeat(64),
+        expectedMembershipVersion: 1,
+        now: ADMISSION_NOW + 2,
+      })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCOPE_MISMATCH" });
+    });
+  });
+
+  it("fails closed when signing keys are missing, active key is unknown, or request bindings are invalid", async t => {
+    await t.test("missing private key configuration", async () => {
+      const tenantId = "tenant-admission-issuer-no-key";
+      const { adapters } = await provisionAdmissionFixture(tenantId, { configureSigner: false });
+      await expect(issueAdmissionGrant(adapters, tenantId)).rejects.toMatchObject({
+        code: "TENANT_DIRECTORY_ADMISSION_SIGNING_UNAVAILABLE",
+      });
+    });
+    await t.test("unknown active key id", async () => {
+      const tenantId = "tenant-admission-issuer-unknown-kid";
+      const { adapters } = await provisionAdmissionFixture(tenantId, { activeKid: "missing" });
+      await expect(issueAdmissionGrant(adapters, tenantId)).rejects.toMatchObject({
+        code: "TENANT_DIRECTORY_ADMISSION_SIGNING_FAILED",
+      });
+    });
+    await t.test("invalid time and input hash", async () => {
+      const tenantId = "tenant-admission-issuer-invalid";
+      const { adapters } = await provisionAdmissionFixture(tenantId);
+      await expect(issueAdmissionGrant(adapters, tenantId, { now: 0 })).rejects.toMatchObject({
+        code: "INVALID_TENANT_DIRECTORY_INPUT",
+      });
+      await expect(issueAdmissionGrant(adapters, tenantId, { inputHash: "not-a-digest" })).rejects.toMatchObject({
+        code: "INVALID_TENANT_DIRECTORY_INPUT",
+      });
+    });
+    await t.test("Task tenant mismatch", async () => {
+      const tenantId = "tenant-admission-issuer-task-scope";
+      const { adapters } = await provisionAdmissionFixture(tenantId);
+      await expect(issueAdmissionGrant(adapters, tenantId, {
+        task: makeAdmissionTask("task-admission-wrong-scope", "tenant-other", "project-admission"),
+      })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCOPE_MISMATCH" });
     });
   });
 

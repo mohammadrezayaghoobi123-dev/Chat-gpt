@@ -98,8 +98,9 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
         idempotencyKey: "clock-first-task-key",
         inputHash: "1".repeat(64),
         now,
-        workerId: "orchestrator-scheduler",
+        workerId: "orchestrator-runtime",
         workerAssertion: originalAssertion,
+        orchestratorAssertion: firstProof.orchestratorAssertion,
         schedulerAssertion: firstProof.proofs.schedulerAssertion,
         directoryReceipt: firstProof.proofs.directoryReceipt,
         admissionGrant: firstProof.admissionGrant,
@@ -130,8 +131,9 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
         idempotencyKey: "clock-replayed-task-key",
         inputHash: "3".repeat(64),
         now: rolledBackNow,
-        workerId: "orchestrator-scheduler",
+        workerId: "orchestrator-runtime",
         workerAssertion: originalAssertion,
+        orchestratorAssertion: replayProof.orchestratorAssertion,
         schedulerAssertion: replayProof.proofs.schedulerAssertion,
         directoryReceipt: replayProof.proofs.directoryReceipt,
         admissionGrant: replayProof.admissionGrant,
@@ -148,7 +150,7 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
       ).one().count).toBe(0);
       expect(sql.exec(
         "SELECT last_seen_ms FROM orchestrator_ledger_clock WHERE clock_domain = ?",
-        "worker:orchestrator-scheduler",
+        "worker:orchestrator-runtime",
       ).one().last_seen_ms).toBe(forwardNow);
       clock.mockRestore();
     });
@@ -370,8 +372,9 @@ describe("OrchestratorLedger signed worker clock-skew boundaries", () => {
           idempotencyKey: "key-" + scenario.taskId,
           inputHash: "f".repeat(64),
           now: requestNow,
-          workerId: "orchestrator-scheduler",
+          workerId: "orchestrator-runtime",
           workerAssertion: proofs.workerAssertion,
+          orchestratorAssertion: proofs.orchestratorAssertion,
           schedulerAssertion: proofs.proofs.schedulerAssertion,
           directoryReceipt: proofs.proofs.directoryReceipt,
           admissionGrant: proofs.admissionGrant,

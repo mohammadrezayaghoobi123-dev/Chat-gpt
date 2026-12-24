@@ -13,13 +13,13 @@ const EXECUTABLE = new Set([
   "lower-revision-after-current-head",
   "same-revision-different-digest",
   "concurrent-advance-rebase-stale-predecessor",
+  "policy-mismatch-rejected-before-store-mutation",
 ]);
 const DEFERRED = new Set([
   "root-key-rotation-preserves-floor",
   "primary-restored-below-witness",
   "witness-restored-below-primary",
   "both-stores-restored-below-independent-checkpoint",
-  "policy-mismatch-rejected-before-store-mutation",
 ]);
 
 const digest = value => createHash("sha256").update(value, "utf8").digest("hex");
@@ -247,7 +247,10 @@ test("shared fixture partition matches all twelve scenario ids", () => {
   assert.equal([...EXECUTABLE].filter(id => DEFERRED.has(id)).length, 0);
 });
 
-for (const scenarioId of [...EXECUTABLE].filter(id => id !== "concurrent-advance-rebase-stale-predecessor").sort()) {
+for (const scenarioId of [...EXECUTABLE].filter(id => ![
+  "concurrent-advance-rebase-stale-predecessor",
+  "policy-mismatch-rejected-before-store-mutation",
+].includes(id)).sort()) {
   test(`shared vector executes against real B orchestrator: ${scenarioId}`, async () => {
     const scenario = FIXTURE.scenarios.find(item => item.id === scenarioId);
     const harness = await makeHarness(scenario);

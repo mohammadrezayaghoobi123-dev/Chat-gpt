@@ -56,8 +56,10 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Pinned generic-api-key rule digest assertion line 315 (fb79e2eb).": ("fb79e2eb4c" "a471356b41" "a4e605149b" "c906b7d47f", "security/tests/test_full_history_scan_orchestration.py", 315),
     "Historical generic-api-key rule pattern assertion line 315 (8d00c96d).": ("8d00c96d08" "17be5aa643" "7be9cf10cc" "05c7314575", "security/tests/test_full_history_scan_orchestration.py", 315),
     "Pinned generic-api-key rule digest constant line 458 (6cb32e78).": ("6cb32e784e" "ad2c2e7604" "093a8490e4" "d2cede46c0", "security/validate_gitleaks_allowlists.py", 458),
+    "Pinned Gitleaks rule digest in independent source oracle line 28 (a72a50f7).": ("a72a50f796" "99b2cfc2a0" "597e1e987c" "b544a7d1f4", "security/run_gitleaks_line_necessity.py", 28),
+    "Historical synthetic admission idempotency key line 94 (5cffd43).": ("5cffd43fab795a1e4462d5a57afb3237374fedeb", "cloud-engineering-connector/cloudflare-test/orchestrator-ledger-admission-receipt.test.js", 94),
 }
-EXPECTED_ALLOWLIST_COUNT = 48
+EXPECTED_ALLOWLIST_COUNT = 50
 RETIRED_REDUNDANT_ALLOWLISTS = {
     "Synthetic apiKey field value used only to assert sensitive-field rejection in one historical Durable Object test; exact commit, path, rule, and literal line only.": {
         "targetRules": ["generic-api-key"],
@@ -66,6 +68,39 @@ RETIRED_REDUNDANT_ALLOWLISTS = {
         "paths": [r"^cloud-engineering-connector/cloudflare-test/orchestrator-ledger\.test\.js$"],
         "regexTarget": "line",
         "regexes": [r'''apiKey\s*:\s*["']must-not-persist["']'''],
+    },
+}
+RETIRED_REDUNDANT_LEGACY_REGEXES = {
+    "Synthetic idempotency test values, restricted to exact literals in one historical test file and commit.": {
+        "targetRules": ["generic-api-key"],
+        "condition": "AND",
+        "commits": ["af1d557bd1de6b38856e931272130774130caca4"],
+        "paths": [r"^cloud-engineering-connector/test/worker\.test\.js$"],
+        "regexTarget": "line",
+        "source_path": "cloud-engineering-connector/test/worker.test.js",
+        "source_lines": [33, 90, 167, 194, 813, 887, 916, 947],
+        "regexes": [
+            r'''idempotency_key\s*:\s*["']worker-test-key-["']''',
+            r'''idempotency_key\s*:\s*["']case-normalization-key-0001["']''',
+            r'''idempotency_key\s*:\s*["']worker-recovery-0001["']''',
+            r'''idempotency_key\s*:\s*["']branch-recovery-422-key-001["']''',
+            r'''idempotency_key\s*:\s*["']fixed-commit-date-test-0001["']''',
+            r'''idempotency_key\s*:\s*["']unknown-commit-replay-0001["']''',
+            r'''idempotency_key\s*:\s*["']unknown-tree-replay-0001["']''',
+            r'''idempotency_key\s*:\s*["']unknown-treewritten-replay-01["']''',
+        ],
+    },
+    "Synthetic Queue-consumer event and idempotency identifiers in one historical unit-test commit; exact commit, file, and literals only.": {
+        "targetRules": ["generic-api-key"],
+        "condition": "AND",
+        "commits": ["6dd3ef5270b89a8b76efaecf0f5c519d4dfe8eae"],
+        "paths": [r"^cloud-engineering-connector/test/worker\.test\.js$"],
+        "regexTarget": "line",
+        "source_path": "cloud-engineering-connector/test/worker.test.js",
+        "source_lines": [1497],
+        "regexes": [
+            r'''eventId\s*:\s*["']evt-consumer-00000001["']''',
+        ],
     },
 }
 TRUSTED_BASELINE_COMMIT = "919b19ca3d" "3887352cde" "f06b03c668" "ead04fbce7"
@@ -154,18 +189,63 @@ def validate_config(config: dict, repo_root: pathlib.Path) -> list[str]:
         if actual != expected_entry:
             errors.append("retired allowlist baseline scope differs from the reviewed retirement record")
             return errors
+    for description, retirement in RETIRED_REDUNDANT_LEGACY_REGEXES.items():
+        matches = [entry for entry in baseline_legacy if entry.get("description") == description]
+        if len(matches) != 1:
+            errors.append("retired regex entry is not uniquely present in the immutable baseline")
+            return errors
+        baseline_entry = matches[0]
+        expected_scope = {
+            key: value for key, value in retirement.items()
+            if key not in {"regexes", "source_path", "source_lines"}
+        }
+        actual_scope = {key: baseline_entry.get(key) for key in expected_scope}
+        retired_patterns = retirement.get("regexes")
+        source_lines = retirement.get("source_lines")
+        source_path = retirement.get("source_path")
+        if (
+            actual_scope != expected_scope
+            or not isinstance(retired_patterns, list)
+            or not retired_patterns
+            or len(retired_patterns) != len(set(retired_patterns))
+            or not isinstance(source_lines, list)
+            or len(source_lines) != len(retired_patterns)
+            or not isinstance(source_path, str)
+            or len(baseline_entry.get("regexes", [])) <= len(retired_patterns)
+            or any(pattern not in baseline_entry.get("regexes", []) for pattern in retired_patterns)
+            or re.fullmatch(expected_scope["paths"][0], source_path) is None
+        ):
+            errors.append("retired regex record differs from its immutable baseline scope or predicate inventory")
+            return errors
+        for pattern, line_number in zip(retired_patterns, source_lines):
+            source_line = _source_line_at(repo_root, retirement["commits"][0], source_path, line_number)
+            if source_line is None or re.search(pattern, source_line) is None:
+                errors.append("retired regex is not bound to its exact historical source line")
+                return errors
+
     current_legacy = [
         entry for entry in allowlists
         if entry.get("description") not in EXPECTED_FIXTURES
         and entry.get("description") not in EXPECTED_LINE_EXCEPTIONS
         and entry.get("description") not in retired_descriptions
     ]
-    expected_current_legacy = [
+    expected_current_legacy = copy.deepcopy([
         entry for entry in baseline_legacy
         if entry.get("description") not in retired_descriptions
-    ]
+    ])
+    for entry in expected_current_legacy:
+        retirement = RETIRED_REDUNDANT_LEGACY_REGEXES.get(entry.get("description"))
+        if retirement:
+            retired_patterns = set(retirement["regexes"])
+            entry["regexes"] = [
+                pattern for pattern in entry.get("regexes", [])
+                if pattern not in retired_patterns
+            ]
+            if not entry["regexes"]:
+                errors.append("regex retirement would leave an active legacy allowlist without a predicate")
+                return errors
     if len(baseline_legacy) != 15 or len(current_legacy) != 14 or current_legacy != expected_current_legacy:
-        errors.append("legacy main allowlists changed beyond the exact reviewed redundant retirement")
+        errors.append("legacy main allowlists changed beyond the exact reviewed allowlist and predicate retirements")
         return errors
 
     descriptions = [entry.get("description") for entry in allowlists]
@@ -495,6 +575,89 @@ def build_single_legacy_allowlist_necessity_config(config: dict, description: st
     ]
     if len(reduced["allowlists"]) != EXPECTED_ALLOWLIST_COUNT - 1:
         raise ValueError("legacy necessity config must remove exactly one allowlist")
+    return reduced
+
+
+def build_isolated_legacy_regex_necessity_config(
+    config: dict, description: str, regex_index: int | None
+) -> dict:
+    """Isolate one trusted legacy entry and remove one predicate without cross-entry masking."""
+    if not isinstance(config, dict):
+        raise ValueError("legacy regex necessity config must be a TOML table")
+    allowlists = config.get("allowlists")
+    if not isinstance(allowlists, list) or any(not isinstance(item, dict) for item in allowlists):
+        raise ValueError("legacy regex necessity allowlists must be an array of tables")
+    descriptions = [item.get("description") for item in allowlists]
+    if len(descriptions) != len(set(descriptions)) or len(allowlists) != EXPECTED_ALLOWLIST_COUNT:
+        raise ValueError("legacy regex necessity policy inventory is not exact")
+    excluded = set(EXPECTED_FIXTURES) | set(EXPECTED_LINE_EXCEPTIONS)
+    legacy = [item for item in allowlists if item.get("description") not in excluded]
+    if len(legacy) != 14:
+        raise ValueError("legacy regex necessity inventory must contain exactly 14 active entries")
+    target = next((item for item in legacy if item.get("description") == description), None)
+    if target is None:
+        raise ValueError("requested entry is not one of the trusted legacy allowlists")
+    regexes = target.get("regexes")
+    if not isinstance(regexes, list) or not regexes or any(not isinstance(item, str) or not item for item in regexes):
+        raise ValueError("trusted legacy entry has no valid regex predicate inventory")
+    reduced = copy.deepcopy(config)
+    if regex_index is None:
+        reduced["allowlists"] = []
+        return reduced
+    if type(regex_index) is not int or not 0 <= regex_index < len(regexes):
+        raise ValueError("requested legacy regex index is outside the pinned predicate inventory")
+    if len(regexes) <= 1:
+        raise ValueError("cannot remove the final regex while retaining commit/path allowlist scope")
+    isolated = copy.deepcopy(target)
+    isolated["regexes"] = [
+        pattern for index, pattern in enumerate(regexes) if index != regex_index
+    ]
+    reduced["allowlists"] = [isolated]
+    return reduced
+
+
+def build_single_legacy_regex_necessity_config(
+    config: dict, description: str, regex_index: int
+) -> dict:
+    """Remove exactly one predicate from one trusted legacy entry, preserving every other policy scope."""
+    if not isinstance(config, dict):
+        raise ValueError("legacy regex necessity config must be a TOML table")
+    allowlists = config.get("allowlists")
+    if not isinstance(allowlists, list) or any(not isinstance(item, dict) for item in allowlists):
+        raise ValueError("legacy regex necessity allowlists must be an array of tables")
+    descriptions = [item.get("description") for item in allowlists]
+    if len(descriptions) != len(set(descriptions)) or len(allowlists) != EXPECTED_ALLOWLIST_COUNT:
+        raise ValueError("legacy regex necessity policy inventory is not exact")
+    excluded = set(EXPECTED_FIXTURES) | set(EXPECTED_LINE_EXCEPTIONS)
+    legacy = [item for item in allowlists if item.get("description") not in excluded]
+    if len(legacy) != 14:
+        raise ValueError("legacy regex necessity inventory must contain exactly 14 active entries")
+    target = next((item for item in legacy if item.get("description") == description), None)
+    if target is None:
+        raise ValueError("requested entry is not one of the trusted legacy allowlists")
+    regexes = target.get("regexes")
+    if not isinstance(regexes, list) or not regexes or any(not isinstance(item, str) or not item for item in regexes):
+        raise ValueError("trusted legacy entry has no valid regex predicate inventory")
+    if type(regex_index) is not int or not 0 <= regex_index < len(regexes):
+        raise ValueError("requested legacy regex index is outside the pinned predicate inventory")
+    if len(regexes) <= 1:
+        raise ValueError("cannot remove the final regex while retaining commit/path allowlist scope")
+    reduced = copy.deepcopy(config)
+    selected = next(item for item in reduced["allowlists"] if item.get("description") == description)
+    selected["regexes"] = [
+        pattern for index, pattern in enumerate(regexes) if index != regex_index
+    ]
+    for field in ("commits", "paths", "targetRules", "condition", "regexTarget"):
+        if selected.get(field) != target.get(field):
+            raise ValueError("legacy regex necessity isolation changed a trusted scope")
+    if (
+        len(reduced["allowlists"]) != EXPECTED_ALLOWLIST_COUNT
+        or selected["regexes"] != [
+            pattern for index, pattern in enumerate(regexes) if index != regex_index
+        ]
+        or len(selected["regexes"]) != len(regexes) - 1
+    ):
+        raise ValueError("legacy regex necessity isolation retained an invalid policy shape")
     return reduced
 
 

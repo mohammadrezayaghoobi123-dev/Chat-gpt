@@ -120,4 +120,12 @@ mkdir -m 700 "$legacy_necessity_workspace"
   --repo-root . \
   --workspace "$legacy_necessity_workspace"
 
+legacy_regex_necessity_workspace="$workspace/legacy-regex-necessity"
+mkdir -m 700 "$legacy_regex_necessity_workspace"
+"$PYTHON_BIN" security/run_gitleaks_legacy_regex_necessity.py \
+  --gitleaks-bin "$GITLEAKS_BIN" \
+  --config .gitleaks.toml \
+  --repo-root . \
+  --workspace "$legacy_regex_necessity_workspace"
+
 echo "full-history baseline: PASS"

@@ -10,7 +10,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "security"))
-from validate_gitleaks_allowlists import EXPECTED_FIXTURES, EXPECTED_LINE_EXCEPTIONS, _source_fixture_line, validate_config
+from validate_gitleaks_allowlists import EXPECTED_FIXTURES, EXPECTED_LINE_EXCEPTIONS, RETIRED_REDUNDANT_LEGACY_REGEXES, _source_fixture_line, build_isolated_legacy_regex_necessity_config, build_single_legacy_regex_necessity_config, validate_config
 
 
 class GitleaksAllowlistIntegrityTests(unittest.TestCase):
@@ -273,6 +273,7 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             ("Pinned generic-api-key rule digest assertion line 315 (fb79e2eb).", "fb79e2eb4c" "a471356b41" "a4e605149b" "c906b7d47f", "security/tests/test_full_history_scan_orchestration.py", 315),
             ("Historical generic-api-key rule pattern assertion line 315 (8d00c96d).", "8d00c96d08" "17be5aa643" "7be9cf10cc" "05c7314575", "security/tests/test_full_history_scan_orchestration.py", 315),
             ("Pinned generic-api-key rule digest constant line 458 (6cb32e78).", "6cb32e784e" "ad2c2e7604" "093a8490e4" "d2cede46c0", "security/validate_gitleaks_allowlists.py", 458),
+            ("Historical synthetic admission idempotency key line 94 (5cffd43).", "5cffd43fab795a1e4462d5a57afb3237374fedeb", "cloud-engineering-connector/cloudflare-test/orchestrator-ledger-admission-receipt.test.js", 94),
         ]
         entries = {entry.get("description"): entry for entry in self.config.get("allowlists", [])}
         self.assertEqual(len(specs), len({description for description, *_ in specs}))
@@ -300,13 +301,13 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
                 self.assertTrue(pattern.fullmatch(line), description)
                 self.assertTrue(pattern.fullmatch("\n" + line), description)
                 self.assertIsNone(pattern.fullmatch(line + "x"), description)
-        self.assertEqual(len(self.config.get("allowlists", [])), 48)
+        self.assertEqual(len(self.config.get("allowlists", [])), 50)
 
     def test_proven_redundant_api_key_allowlist_is_retired_exactly(self):
         retired = "Synthetic apiKey field value used only to assert sensitive-field rejection in one historical Durable Object test; exact commit, path, rule, and literal line only."
         descriptions = [item.get("description") for item in self.config.get("allowlists", [])]
         self.assertNotIn(retired, descriptions)
-        self.assertEqual(len(descriptions), 48)
+        self.assertEqual(len(descriptions), 50)
         self.assertFalse(validate_config(self.config, ROOT))
 
 
@@ -393,6 +394,76 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             if entry.get("description") not in EXPECTED_FIXTURES
         ]
         self.assertEqual(len(legacy_allowlists), 15)
+
+
+    def test_each_legacy_regex_predicate_can_be_removed_without_scope_drift(self):
+        excluded = set(EXPECTED_FIXTURES) | set(EXPECTED_LINE_EXCEPTIONS)
+        legacy = [entry for entry in self.config["allowlists"] if entry.get("description") not in excluded]
+        multi = [entry for entry in legacy if len(entry.get("regexes", [])) > 1]
+        self.assertEqual(len(multi), 1)
+        self.assertEqual(sum(len(entry["regexes"]) for entry in multi), 2)
+        original = copy.deepcopy(self.config)
+        for entry in multi:
+            for index, pattern in enumerate(entry["regexes"]):
+                with self.subTest(description=entry["description"], regex_index=index):
+                    isolated = build_single_legacy_regex_necessity_config(self.config, entry["description"], index)
+                    selected = next(item for item in isolated["allowlists"] if item.get("description") == entry["description"])
+                    self.assertEqual(selected["regexes"], [value for i, value in enumerate(entry["regexes"]) if i != index])
+                    self.assertNotIn(pattern, selected["regexes"])
+                    for field in ("commits", "paths", "targetRules", "condition", "regexTarget"):
+                        self.assertEqual(selected.get(field), entry.get(field))
+                    self.assertEqual(len(isolated["allowlists"]), 50)
+        self.assertEqual(self.config, original)
+
+    def test_retired_legacy_regexes_are_exact_and_source_bound(self):
+        self.assertEqual(validate_config(self.config, ROOT), [])
+        for description, retirement in RETIRED_REDUNDANT_LEGACY_REGEXES.items():
+            for pattern in retirement["regexes"]:
+                with self.subTest(description=description, pattern=pattern):
+                    mutated = copy.deepcopy(self.config)
+                    active = next(
+                        item for item in mutated["allowlists"]
+                        if item.get("description") == description
+                    )
+                    active["regexes"].append(pattern)
+                    self.assertTrue(validate_config(mutated, ROOT))
+
+    def test_isolated_legacy_regex_scan_excludes_other_allowlists(self):
+        entry = next(item for item in self.config["allowlists"] if len(item.get("regexes", [])) > 1)
+        original = copy.deepcopy(self.config)
+        isolated = build_isolated_legacy_regex_necessity_config(
+            self.config, entry["description"], 0
+        )
+        self.assertEqual(len(isolated["allowlists"]), 1)
+        selected = isolated["allowlists"][0]
+        self.assertEqual(selected["description"], entry["description"])
+        self.assertEqual(selected["regexes"], entry["regexes"][1:])
+        for field in ("commits", "paths", "targetRules", "condition", "regexTarget"):
+            self.assertEqual(selected.get(field), entry.get(field))
+
+        final_removed = build_isolated_legacy_regex_necessity_config(
+            self.config, entry["description"], None
+        )
+        self.assertEqual(final_removed["allowlists"], [])
+        self.assertEqual(self.config, original)
+
+    def test_legacy_regex_necessity_rejects_out_of_range_and_non_legacy_entries(self):
+        entry = next(item for item in self.config["allowlists"] if len(item.get("regexes", [])) > 1)
+        with self.assertRaises(ValueError):
+            build_single_legacy_regex_necessity_config(self.config, entry["description"], len(entry["regexes"]))
+        fixture = next(item for item in self.config["allowlists"] if item.get("description") in EXPECTED_FIXTURES)
+        with self.assertRaises(ValueError):
+            build_single_legacy_regex_necessity_config(self.config, fixture["description"], 0)
+
+        single = copy.deepcopy(self.config)
+        single_entry = next(
+            item for item in single["allowlists"]
+            if item.get("description") == entry["description"]
+        )
+        single_entry["regexes"] = [single_entry["regexes"][0]]
+        with self.assertRaisesRegex(ValueError, "final regex"):
+            build_single_legacy_regex_necessity_config(single, entry["description"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

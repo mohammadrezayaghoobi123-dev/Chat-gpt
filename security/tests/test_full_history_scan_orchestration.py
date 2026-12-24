@@ -66,6 +66,10 @@ exit "$status"
 set -euo pipefail
 validator="$1"
 shift
+if [[ "$validator" == *"legacy_regex"* ]]; then
+  echo legacy-regex-necessity-runner >> "$CALL_LOG"
+  exit "${LEGACY_REGEX_NECESSITY_RUNNER_STATUS:-0}"
+fi
 if [[ "$validator" == *"legacy"* ]]; then
   echo legacy-necessity-runner >> "$CALL_LOG"
   exit "${LEGACY_NECESSITY_RUNNER_STATUS:-0}"
@@ -219,7 +223,7 @@ esac
         self.assertNotIn("NECESSITY_NOT_RUN", result.stdout)
         self.assertEqual(
             self.calls(),
-            ["gitleaks-baseline", "validator-baseline", "necessity-runner", "legacy-necessity-runner"],
+            ["gitleaks-baseline", "validator-baseline", "necessity-runner", "legacy-necessity-runner", "legacy-regex-necessity-runner"],
         )
         self.assert_temp_workspace_cleaned()
 
@@ -229,6 +233,16 @@ esac
         self.assertEqual(
             self.calls(),
             ["gitleaks-baseline", "validator-baseline", "necessity-runner"],
+        )
+        self.assertNotIn("full-history baseline: PASS", result.stdout)
+        self.assert_temp_workspace_cleaned()
+
+    def test_legacy_regex_necessity_failure_fails_the_full_history_gate_closed(self):
+        result = self.run_orchestrator(LEGACY_REGEX_NECESSITY_RUNNER_STATUS=1)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(
+            self.calls(),
+            ["gitleaks-baseline", "validator-baseline", "necessity-runner", "legacy-necessity-runner", "legacy-regex-necessity-runner"],
         )
         self.assertNotIn("full-history baseline: PASS", result.stdout)
         self.assert_temp_workspace_cleaned()
@@ -251,20 +265,20 @@ class GitleaksNecessityContractTests(unittest.TestCase):
         self.assertTrue(verify_baseline_report({}))
         self.assertTrue(verify_baseline_report(None))
 
-    def test_necessity_config_removes_only_the_exact_thirty_two_line_exceptions(self):
+    def test_necessity_config_removes_only_the_exact_pinned_line_exceptions(self):
         with (ROOT / ".gitleaks.toml").open("rb") as handle:
             config = tomllib.load(handle)
         reduced = build_necessity_config(config)
         original = config["allowlists"]
         remaining = reduced["allowlists"]
-        self.assertEqual(len(original), 48)
+        self.assertEqual(len(original), 50)
         self.assertEqual(len(remaining), 16)
         removed = {
             entry["description"] for entry in original
         } - {
             entry["description"] for entry in remaining
         }
-        self.assertEqual(len(removed), 32)
+        self.assertEqual(len(removed), 34)
         self.assertEqual(removed, set(EXPECTED_LINE_EXCEPTIONS))
         with tempfile.TemporaryDirectory() as directory:
             output = pathlib.Path(directory) / "necessity.toml"
@@ -288,7 +302,7 @@ class GitleaksNecessityContractTests(unittest.TestCase):
                 EXPECTED_LINE_EXCEPTIONS.values(), start=1
             )
         ]
-        self.assertEqual(len(manifest), 32)
+        self.assertEqual(len(manifest), 34)
         self.assertEqual(verify_necessity_report(manifest, manifest), [])
         self.assertTrue(verify_necessity_report(manifest[:-1], manifest))
         duplicate_report = manifest + [manifest[0]]

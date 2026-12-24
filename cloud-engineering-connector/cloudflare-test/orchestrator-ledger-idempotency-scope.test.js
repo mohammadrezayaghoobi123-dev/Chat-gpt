@@ -177,6 +177,7 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
           now,
           workerId: "orchestrator-scheduler",
           workerAssertion,
+          admissionGrant,
         });
       };
 

@@ -2854,7 +2854,7 @@ export class OrchestratorLedger extends DurableObject {
         CREATE TABLE orchestrator_task_admission_receipts (
           receipt_row_id INTEGER PRIMARY KEY AUTOINCREMENT,
           receipt_id TEXT UNIQUE,
-          admission_mode TEXT NOT NULL CHECK(admission_mode IN ('legacy_platform_admission','legacy_human_oidc','scheduler_registry','human_oidc')),
+          admission_mode TEXT CHECK(admission_mode IS NULL OR admission_mode IN ('legacy_platform_admission','legacy_human_oidc','scheduler_registry','human_oidc')),
           issuer TEXT,
           admission_id TEXT NOT NULL UNIQUE,
           jti TEXT UNIQUE,

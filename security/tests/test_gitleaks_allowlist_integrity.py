@@ -283,9 +283,11 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             ("Historical synthetic scheduler idempotency identifier line 118 (da274eb8); exact commit, path, rule, and source line only.", "da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 118),
             ("Historical synthetic scheduler idempotency identifier line 160 (da274eb8); exact commit, path, rule, and source line only.", "da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 160),
             ("Historical synthetic scheduler idempotency identifier line 181 (da274eb8); exact commit, path, rule, and source line only.", "da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
+            ("Historical scanner fingerprint constant line 28 (a72a50f7); public rule digest.", "a72a50f79699b2cfc2a0597e1e987cb544a7d1f4", "security/run_gitleaks_line_necessity.py", 28),
+            ("Synthetic admission request identifier line 94 (5cffd43f); test-only value.", "5cffd43fab795a1e4462d5a57afb3237374fedeb", "cloud-engineering-connector/cloudflare-test/orchestrator-ledger-admission-receipt.test.js", 94),
         ]
         entries = {entry.get("description"): entry for entry in self.config.get("allowlists", [])}
-        self.assertEqual(len(self.config.get("allowlists", [])), 49)
+        self.assertEqual(len(self.config.get("allowlists", [])), 51)
         self.assertEqual(len(specs), len({description for description, *_ in specs}))
         for description, commit, path, line_number in specs:
             with self.subTest(description=description):

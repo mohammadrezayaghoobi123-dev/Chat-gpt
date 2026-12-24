@@ -1016,13 +1016,13 @@ test("create_change_pr records the verified shared-bearer service principal with
 test("OAuth MCP handler accepts only the identity bound to the provider-authenticated user", async () => {
  const handler=createOAuthApiHandler();
  const request=rpc("tools/list");
- const missing=await handler.fetch(request,env,{auth:{userId:"some-user",scope:["mcp:read"]},props:{}});
+ const missing=await handler.fetch(request,env,{auth:{userId:"some-user",audience:"https://example.test/mcp",scope:["mcp:read"]},props:{}});
  assert.equal(missing.status,401);
  const identity={authenticated:true,issuer:"https://id.example.test",subject:"oauth-human-1",email:"human@example.test",emailVerified:true};
  const principal=await resolvePrincipal({credential:null,authenticator:{async authenticate(){return identity}}});
- const mismatch=await handler.fetch(request,env,{auth:{userId:"another-principal",scope:["mcp:read"]},props:{identity}});
+ const mismatch=await handler.fetch(request,env,{auth:{userId:"another-principal",audience:"https://example.test/mcp",scope:["mcp:read"]},props:{identity}});
  assert.equal(mismatch.status,401);
- const valid=await handler.fetch(request,env,{auth:{userId:principal.id,scope:["mcp:read"]},props:{identity}});
+ const valid=await handler.fetch(request,env,{auth:{userId:principal.id,audience:"https://example.test/mcp",scope:["mcp:read"]},props:{identity}});
  assert.equal(valid.status,200);
  const body=await valid.json();
  assert.equal(body.result.tools.some(tool=>tool.name==="create_change_pr"),true);
@@ -1033,7 +1033,7 @@ test("OAuth MCP handler enforces read and write scopes before invoking tools", a
  const identity={authenticated:true,issuer:"https://id.example.test",subject:"oauth-human-2",email:"human2@example.test",emailVerified:true};
  const principal=await resolvePrincipal({credential:null,authenticator:{async authenticate(){return identity}}});
  const readDenied=await handler.fetch(rpc("tools/list"),env,{
-  auth:{userId:principal.id,scope:[]},
+  auth:{userId:principal.id,audience:"https://example.test/mcp",scope:[]},
   props:{identity},
  });
  assert.equal(readDenied.status,403);
@@ -1048,7 +1048,7 @@ test("OAuth MCP handler enforces read and write scopes before invoking tools", a
   },
  });
  const writeDenied=await handler.fetch(writeRequest,env,{
-  auth:{userId:principal.id,scope:["mcp:read"]},
+  auth:{userId:principal.id,audience:"https://example.test/mcp",scope:["mcp:read"]},
   props:{identity},
  });
  assert.equal(writeDenied.status,403);
@@ -1076,7 +1076,7 @@ test("verified OIDC human with mcp:write passes the service-only gate and reache
     summary:"Human principal should pass the OAuth scope gate.",
     files:[{path:"docs/human-write-scope.md",content:"test"}],
    },
-  }),{...env,TENANT_DIRECTORY:humanDirectory,GITHUB_TOKEN:"test-token"},{auth:{userId:principal.id,scope:["mcp:read","mcp:write"]},props:{identity}});
+  }),{...env,TENANT_DIRECTORY:humanDirectory,GITHUB_TOKEN:"test-token"},{auth:{userId:principal.id,audience:"https://example.test/mcp",scope:["mcp:read","mcp:write"]},props:{identity}});
   const body=await response.json();
   assert.equal(response.status,200);
   assert.equal(body.result.isError,true);

@@ -251,13 +251,13 @@ class GitleaksNecessityContractTests(unittest.TestCase):
         self.assertTrue(verify_baseline_report({}))
         self.assertTrue(verify_baseline_report(None))
 
-    def test_necessity_config_removes_only_the_exact_thirty_two_line_exceptions(self):
+    def test_necessity_config_removes_only_the_exact_pinned_line_exceptions(self):
         with (ROOT / ".gitleaks.toml").open("rb") as handle:
             config = tomllib.load(handle)
         reduced = build_necessity_config(config)
         original = config["allowlists"]
         remaining = reduced["allowlists"]
-        self.assertEqual(len(original), 48)
+        self.assertEqual(len(original), 49)
         self.assertEqual(len(remaining), 16)
         removed = {
             entry["description"] for entry in original
@@ -288,7 +288,7 @@ class GitleaksNecessityContractTests(unittest.TestCase):
                 EXPECTED_LINE_EXCEPTIONS.values(), start=1
             )
         ]
-        self.assertEqual(len(manifest), 32)
+        self.assertEqual(len(manifest), 33)
         self.assertEqual(verify_necessity_report(manifest, manifest), [])
         self.assertTrue(verify_necessity_report(manifest[:-1], manifest))
         duplicate_report = manifest + [manifest[0]]

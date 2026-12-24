@@ -54,8 +54,12 @@ def run_regex_necessity_matrix(
         "Synthetic Queue-consumer event and idempotency identifiers in one historical unit-test commit; exact commit, file, and literals only.": 2,
     }
     observed_inventory = {entry.get("description"): len(entry["regexes"]) for entry in multi}
-    if len(legacy) != 14 or observed_inventory != expected_inventory:
-        print("FAIL: multi-regex legacy predicate inventory changed", file=sys.stderr)
+    if (
+        len(legacy) != 14
+        or observed_inventory != expected_inventory
+        or any(len(entry.get("commits", [])) != 1 for entry in multi)
+    ):
+        print("FAIL: multi-regex legacy predicate or commit-scope inventory changed", file=sys.stderr)
         return 1, []
     total = sum(len(entry["regexes"]) * len(entry.get("commits", [])) for entry in multi)
     if total != 13:

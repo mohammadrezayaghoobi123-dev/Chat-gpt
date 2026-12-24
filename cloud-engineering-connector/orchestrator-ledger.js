@@ -2871,7 +2871,7 @@ export class OrchestratorLedger extends DurableObject {
         CREATE TABLE orchestrator_task_admission_receipts (
           receipt_row_id INTEGER PRIMARY KEY AUTOINCREMENT,
           receipt_id TEXT UNIQUE,
-          admission_mode TEXT CHECK(admission_mode IS NULL OR admission_mode IN ('legacy_platform_admission','legacy_human_oidc','scheduler_registry','human_oidc')),
+          admission_mode TEXT NOT NULL CHECK(admission_mode IN ('legacy_platform_admission','legacy_human_oidc','scheduler_registry','human_oidc')),
           issuer TEXT,
           admission_id TEXT NOT NULL UNIQUE,
           jti TEXT UNIQUE,
@@ -3753,6 +3753,7 @@ export class OrchestratorLedger extends DurableObject {
       const reusedGrant = sql.exec(
         "SELECT admission_id, jti, task_id FROM orchestrator_task_admission_receipts " +
           "WHERE admission_id = ? OR jti = ? OR task_id = ?",
+        verifiedAdmission.registryLinkageDigest ? "scheduler_registry" : "legacy_platform_admission",
         verifiedAdmission.admissionId, verifiedAdmission.jti, normalizedTask.taskId,
       ).toArray()[0];
       if (reusedGrant) {
@@ -3768,7 +3769,7 @@ export class OrchestratorLedger extends DurableObject {
 
       sql.exec(
         "INSERT INTO orchestrator_task_admission_receipts (" +
-          "admission_id, jti, task_id, tenant_id, project_id, principal_id, action, resource_digest, task_digest, " +
+          "admission_mode, admission_id, jti, task_id, tenant_id, project_id, principal_id, action, resource_digest, task_digest, " +
           "idempotency_key_digest, input_hash, membership_id, membership_version, " +
           "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
           "issued_at, expires_at, key_id, grant_digest, registry_linkage_digest, created_at" +

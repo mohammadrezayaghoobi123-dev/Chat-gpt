@@ -80,6 +80,18 @@ Runtime's explicit OPERATIONS allowlist includes createTask, claimTask, transiti
 
 Separate green CI runs on each branch cannot prove cross-branch integration. PR #779 exact head 08783e68db0946ff2cb1fb032c98b2f42b40de0e has Cloud Engineering Connector CI and Full History Secret Scan success. PR #792 exact head 5150374ab3a3541bf6a8f7d13fb612a4bd33c40a has 255/255 tests and Full History Secret Scan success. No combined-head test has been run.
 
+### 2.4 Ledger Admission Receipt schemas are incompatible
+
+A second source-level incompatibility was found by comparing the exact PR #779 and PR #792 Ledger blobs.
+
+PR #779 (blob `1d61700b6796246e0c86afc6ca1f12285da148c1`) uses a receipt schema keyed by `admission_id`, with a unique `jti`, `action`, `resource_digest`, `registry_linkage_digest` and `created_at`. Its Task Admission flow is the Platform Admission Signer path.
+
+PR #792 (blob `90c345924ce8a708905b8bb082a76c6c03fb2a4f`) uses a different schema keyed by `receipt_id`, with `issuer`, `admission_jti`, `grant_sha256`, `rechecked_at`, `recheck_decision_id`, `consumed_at`, `evidence_json`, `evidence_sha256`, `replay_fingerprint_sha256` and `audit_event_id`. Its Task Admission flow is the TenantDirectory OIDC Grant path.
+
+These are not additive changes to one table. Copying either entire Ledger file over the other would discard a distinct receipt contract, and reusing a Grant verifier without a migration would make replay/idempotency behavior ambiguous. The integration therefore needs a new, explicit superset receipt contract and a transactional, lossless migration that preserves every existing field and classifies legacy evidence without fabricating missing recheck/evidence fields. New writes must include an explicit signed admission mode; legacy rows must remain marked as legacy and must not be silently promoted to either new mode.
+
+**Implementation-base ruling:** use PR #779 head `08783e68db0946ff2cb1fb032c98b2f42b40de0e` as the implementation base because it contains the later Registry/Scheduler pipeline and Ledger schema through the Registry claim migrations. Forward-port the OIDC human issuer and Runtime behavior from PR #792 into that code line. Do not start from the smaller PR #792 Ledger and attempt to reconstruct the later Registry schema/migrations.
+
 ## 3. Root-cause classification
 
 1. **Authority split:** Scheduler currently binds Ledger directly and creates Ledger worker assertions itself; Runtime is intended to be the only Ledger mutation gateway.
@@ -87,7 +99,7 @@ Separate green CI runs on each branch cannot prove cross-branch integration. PR 
 3. **Runtime API gap:** Runtime does not expose a Registry Claim preparation operation and its current createTask policy is Scheduler-only.
 4. **Human caller gap:** No production MCP source call site was found that sends the OIDC human Grant to Runtime. No public create_task tool should be invented as a shortcut.
 5. **TenantDirectory custody gap:** PR #793 proposes a dedicated TenantDirectory Worker and named RPC entrypoints. Both the Scheduler/Registry and Runtime paths still need to consume that boundary without direct DO binding access.
-6. **Cross-DO uncertainty:** Ledger intent persistence, TenantDirectory claim, Directory reservation, Platform Signer issue, and Ledger Task commit are separate durability boundaries. A timeout after any boundary is UNKNOWN until exact replay/reconciliation evidence is retrieved.
+6. **Cross-DO uncertainty:** Ledger intent persistence, TenantDirectory claim, Directory reservation, Platform Signer issue, and Ledger Task commit are separate durability boundaries. A timeout after any boundary is UNKNOWN until exact replay/reconciliation evidence is retrieved.\n7. **Receipt schema incompatibility:** PR #779 and PR #792 define different immutable Admission Receipt schemas and different replay keys. A lossless schema migration and explicit legacy classification are required before the two Grant modes can share one Ledger.
 
 ## 4. Recommended target architecture
 
@@ -142,12 +154,16 @@ Retain the existing durable-intent pattern:
 
 A lost response after a committed remote step is UNKNOWN. Retry must reuse the exact same idempotency/claim identity and retrieve authoritative evidence. Do not mint a new claim generation, new Grant, or new request ID until reconciliation proves the previous step did not commit. Expired leases require authoritative reconciliation; no automatic lease takeover.
 
+### 4.5 Unified immutable Admission Receipt contract
+
+The implementation must migrate the PR #779 receipt table to a canonical superset that preserves the Platform Admission fields (`action`, `resource_digest`, `registry_linkage_digest`) and the OIDC evidence fields (`issuer`, `admission_jti`, `grant_sha256`, `rechecked_at`, `recheck_decision_id`, `consumed_at`, `evidence_json`, `evidence_sha256`, `replay_fingerprint_sha256`, `audit_event_id`). Migration must run transactionally, preflight row counts and uniqueness conflicts, preserve all original values, and never synthesize missing evidence. Historical Platform receipts without OIDC recheck evidence remain explicitly legacy-classified; they are not upgraded to `human_oidc`. New receipts bind `admission_mode` to the signed Grant and immutable Audit metadata.
+
 ## 5. Implementation sequence after approval
 
-1. Freeze a combined source base that includes PR #779's Scheduler/Registry logic, PR #792's Runtime/OIDC logic and PR #788's independent Ledger Grant verification. Pin exact parent SHAs; do not merge any PR.
+1. Create a new feature branch from PR #779 exact head `08783e68db0946ff2cb1fb032c98b2f42b40de0e`, then forward-port PR #792's OIDC/Runtime changes and PR #788's independent Grant verification. Preserve the newer Registry schema and source; pin exact parent SHAs; do not merge any PR.
 2. Add contract tests first (RED) for both admission modes, issuer separation, Runtime-only Ledger authority, upstream caller binding and mixed-mode rejection.
 3. Add Runtime role-scoped operations and capability translation. Remove Scheduler direct Ledger DO binding and direct Ledger worker-key access only after equivalent Runtime path tests pass.
-4. Add strict mode-specific Ledger validators while preserving existing Task/Receipt/Audit atomicity and one-time JTI consumption.
+4. Add a transactional, lossless migration to the unified immutable Admission Receipt superset; preflight duplicate task/admission/JTI/idempotency keys and preserve legacy rows without fabricating missing evidence. Then add strict mode-specific Ledger validators while preserving Task/Receipt/Audit atomicity and one-time JTI consumption.
 5. Route Registry Claim/Reservation through dedicated TenantDirectory named RPC entrypoints from PR #793's approved architecture. Keep TenantDirectory private key isolated.
 6. Reconcile Directory Policy Signer and Platform Admission Signer contracts with the selected scheduler mode. Do not delete the Platform Admission Signer or silently switch issuer.
 7. Add real integration tests across Scheduler → Runtime → TenantDirectory → Directory Policy Signer → Platform Admission Signer → Ledger using real Durable Objects, not stubs alone.

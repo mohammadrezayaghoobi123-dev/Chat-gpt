@@ -80,8 +80,8 @@ async function signedTokenWithJsonWhitespace() {
         continue;
       }
       if (character === '"') inString = true;
-      else if (character === ",") result += "\\t\\r\\n ";
-      else if (character === ":") result += " \\t";
+      else if (character === ",") result += "\t\r\n ";
+      else if (character === ":") result += " \t";
     }
     return result;
   };

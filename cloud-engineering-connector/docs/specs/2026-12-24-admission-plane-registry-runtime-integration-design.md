@@ -1,8 +1,8 @@
 # Admission Plane and Registry-to-Runtime Integration — Design v1
 
 **Date:** 2026-12-24  
-**Status:** ENGINEERING DESIGN — AWAITING USER APPROVAL  
-**Scope:** Source architecture reconciliation only. No runtime implementation, key provisioning, binding mutation, migration, deployment or Production change is authorized by this document.
+**Status:** APPROVED FOR SOURCE IMPLEMENTATION — DEPLOYMENT AND KEY PROVISIONING NOT AUTHORIZED  
+**Scope:** Source implementation on the approved feature branch is authorized. Key provisioning, live binding mutation, namespace creation/transfer, database migration execution, deployment, merge and Production change remain outside this approval and require separate authorization.
 
 ## 1. Executive finding
 

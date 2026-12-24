@@ -123,6 +123,7 @@ describe("TenantDirectory human Task Admission Grant", () => {
       admissionId: result.admissionId, jti: claims.jti, issuedAt: claims.iat,
       expiresAt: claims.exp, nowMs: Date.now(),
     })).resolves.toMatchObject({ admissionMode: "human_oidc", sub: OIDC_PRINCIPAL_ID });
+    const expectedGrantDigest = await taskAdmissionGrantDigest(result.grant);
     const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
     await runInDurableObject(stub, instance => {
       const events = instance.ctx.storage.sql.exec(
@@ -135,7 +136,7 @@ describe("TenantDirectory human Task Admission Grant", () => {
       expect(details.admissionMode).toBe("human_oidc");
       expect(JSON.stringify(events)).not.toContain(result.grant);
       expect(JSON.stringify(events)).not.toContain(privateKeys);
-      expect(await taskAdmissionGrantDigest(result.grant)).toBe(details.grantDigest);
+      expect(expectedGrantDigest).toBe(details.grantDigest);
     });
   });
 

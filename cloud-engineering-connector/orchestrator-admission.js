@@ -506,7 +506,7 @@ export async function verifyTaskAdmissionGrant(publicKeySet, token, expected) {
     if (!valid) throw reject();
 
     const nowSeconds = Math.floor(expected.nowMs / 1000);
-    if (claims.exp <= nowSeconds ||
+    if ((!expected.allowExpiredForLedgerClockCheck && claims.exp <= nowSeconds) ||
         claims.iat > nowSeconds + MAX_FUTURE_SKEW_SECONDS ||
         claims.exp <= claims.iat ||
         claims.exp - claims.iat > MAX_GRANT_LIFETIME_SECONDS) throw reject();

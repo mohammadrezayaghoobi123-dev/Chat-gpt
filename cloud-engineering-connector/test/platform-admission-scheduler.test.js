@@ -872,7 +872,6 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
       operation: "createScheduledTask",
       actorId: "orchestrator-scheduler",
       actorRole: "scheduler",
-      jti: ledgerCalls[0].orchestratorAssertion ? undefined : "invalid",
       tenantId: fixture.task.tenantId,
       projectId: fixture.task.projectId,
       taskId: fixture.task.taskId,

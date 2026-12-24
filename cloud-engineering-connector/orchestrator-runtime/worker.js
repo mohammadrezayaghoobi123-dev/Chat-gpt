@@ -351,7 +351,8 @@ function buildCapability(operation, input, scope) {
 }
 
 function ledgerInputFor(operation, input, actorId, workerAssertion, now) {
-  const common = { ...input, workerAssertion, now };
+  const { admissionGrant: _admissionGrant, ...nonAdmissionInput } = input;
+  const common = { ...nonAdmissionInput, workerAssertion, now };
   if (operation === "createTask") {
     const { principalId: _principalId, ...taskInput } = input;
     return { ...taskInput, workerId: actorId, workerAssertion, now };

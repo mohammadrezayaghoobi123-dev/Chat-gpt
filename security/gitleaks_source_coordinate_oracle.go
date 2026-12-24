@@ -52,14 +52,16 @@ func main() {
 
 	output := make([]outputRecord, 0, len(records))
 	for _, record := range records {
-		matches := pattern.FindAllStringIndex(record.Line, -1)
-		if len(matches) != 1 {
+		matches := pattern.FindAllStringSubmatchIndex(record.Line, -1)
+		if len(matches) != 1 || len(matches[0]) < 4 || matches[0][2] < 0 || matches[0][3] <= matches[0][2] {
 			fail()
 		}
+		// Gitleaks reports the captured secret group's byte offsets, not the
+		// surrounding full-regex match. Group 1 is pinned by the upstream rule.
 		output = append(output, outputRecord{
 			ID:          record.ID,
-			StartColumn: matches[0][0] + 1,
-			EndColumn:   matches[0][1],
+			StartColumn: matches[0][2] + 1,
+			EndColumn:   matches[0][3],
 		})
 	}
 

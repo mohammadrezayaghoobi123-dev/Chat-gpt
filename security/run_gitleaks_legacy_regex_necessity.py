@@ -144,7 +144,7 @@ def run_regex_necessity_matrix(
     temporary_path = workspace / ".legacy-regex-predicate-necessity-evidence.tmp"
     try:
         temporary_path.write_text(
-            json.dumps(evidence, sort_keys=True, separators=(",", ":")) + "\\n",
+            json.dumps(evidence, sort_keys=True, separators=(",", ":")) + "\n",
             encoding="utf-8",
         )
         temporary_path.replace(evidence_path)

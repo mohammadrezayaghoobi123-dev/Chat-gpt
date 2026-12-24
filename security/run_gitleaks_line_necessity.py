@@ -25,7 +25,7 @@ sys.path.insert(0, str(ROOT / "security"))
 # The digest is independently checked before this regex is used as the
 # source-coordinate oracle; it is not obtained from a Gitleaks scan report.
 GENERIC_API_KEY_RULE_REGEX = r'''(?i)[\w.-]{0,50}?(?:access|auth|(?-i:[Aa]pi|API)|credential|creds|key|passw(?:or)?d|secret|token)(?:[ \t\w.-]{0,20})[\s'"]{0,3}(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'"\s=]{0,5}([\w.=-]{10,150}|[a-z0-9][a-z0-9+/]{11,}={0,3})(?:[\x60'"\s;]|\\[nr]|$)'''
-GENERIC_API_KEY_RULE_REGEX_SHA256 = "7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa"
+PINNED_RULE_PATTERN_DIGEST_SHA256 = "7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa"
 IDENTITY_FIELDS = (
     "Commit", "File", "RuleID", "StartLine", "StartColumn", "EndLine", "EndColumn"
 )
@@ -40,7 +40,7 @@ def build_independent_source_manifest(repo_root: pathlib.Path) -> list[dict]:
     one-based columns and an exclusive end column.
     """
     digest = hashlib.sha256(GENERIC_API_KEY_RULE_REGEX.encode("utf-8")).hexdigest()
-    if digest != GENERIC_API_KEY_RULE_REGEX_SHA256:
+    if digest != PINNED_RULE_PATTERN_DIGEST_SHA256:
         raise ValueError("pinned upstream generic-api-key regex digest mismatch")
     try:
         pattern = re.compile(GENERIC_API_KEY_RULE_REGEX)

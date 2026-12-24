@@ -1,4 +1,4 @@
-import { authorizationErrorRedirect } from "@cloudflare/workers-oauth-provider";
+import { AuthorizationError, authorizationErrorRedirect } from "@cloudflare/workers-oauth-provider";
 import { resolvePrincipal } from "./tenant-context.js";
 import {
   buildOidcAuthorizationUrl,
@@ -50,7 +50,7 @@ function callbackUri(env) {
   return new URL("/callback", issuer.origin).toString();
 }
 
-function renderConsentPage({ handle, clientId, redirectUri, requestedScopes }) {
+function renderConsentPage({ handle, clientName, clientId, redirectUri, requestedScopes }) {
   const scopes = [
     ["mcp:read", "Read project metadata and files"],
     ["mcp:write", "Create proposed changes and Draft pull requests"],
@@ -93,16 +93,22 @@ async function beginAuthorization(request, env) {
     authRequest = await oauth.parseAuthRequest(request);
   } catch (error) {
     if (error?.redirectTo) return Response.redirect(error.redirectTo, 302);
-    return response("Authorization request rejected.", 400, {
-      "content-type": "text/plain; charset=utf-8",
-    });
+    if (error instanceof AuthorizationError) {
+      return response("Authorization request rejected.", 400, {
+        "content-type": "text/plain; charset=utf-8",
+      });
+    }
+    throw error;
   }
+  const client = await oauth.lookupClient(authRequest.clientId);
   const consent = await oauth.beginConsent(authRequest);
   const requestedScopes = Array.isArray(authRequest.scope) ? authRequest.scope : [];
+  const clientName = client?.clientName || client?.client_name || client?.name || authRequest.clientId;
   const headers = new Headers(consent.headers);
   headers.set("content-type", "text/html; charset=utf-8");
   return response(renderConsentPage({
     handle: consent.handle,
+    clientName,
     clientId: authRequest.clientId,
     redirectUri: authRequest.redirectUri,
     requestedScopes,
@@ -235,7 +241,12 @@ export function createOAuthAuthorizationHandler() {
           });
         }
         return response("Not found.", 404, { "content-type": "text/plain; charset=utf-8" });
-      } catch {
+      } catch (error) {
+        if (error instanceof AuthorizationError) {
+          return response("Authorization transaction rejected.", 400, {
+            "content-type": "text/plain; charset=utf-8",
+          });
+        }
         return response("OIDC authorization failed.", 503, {
           "content-type": "text/plain; charset=utf-8",
         });

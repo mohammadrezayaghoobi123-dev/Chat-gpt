@@ -87,11 +87,9 @@ class SingleExceptionNecessityTests(unittest.TestCase):
         commands = []
         real_subprocess_run = subprocess.run
 
-        def fake_gitleaks(command, *, cwd, capture_output, text, check):
-            if command and command[0] == "git":
-                return real_subprocess_run(
-                    command, cwd=cwd, capture_output=capture_output, text=text, check=check
-                )
+        def fake_gitleaks(command, **kwargs):
+            if not command or command[0] != "gitleaks-test-double":
+                return real_subprocess_run(command, **kwargs)
             commands.append(command)
             config_path = pathlib.Path(command[command.index("--config") + 1])
             with config_path.open("rb") as handle:
@@ -142,11 +140,9 @@ class SingleExceptionNecessityTests(unittest.TestCase):
         expected = independent_manifest[0]
         real_subprocess_run = subprocess.run
 
-        def fake_gitleaks(command, *, cwd, capture_output, text, check):
-            if command and command[0] == "git":
-                return real_subprocess_run(
-                    command, cwd=cwd, capture_output=capture_output, text=text, check=check
-                )
+        def fake_gitleaks(command, **kwargs):
+            if not command or command[0] != "gitleaks-test-double":
+                return real_subprocess_run(command, **kwargs)
             report_path = pathlib.Path(command[command.index("--report-path") + 1])
             report_path.write_text(json.dumps([{
                 "Commit": expected["Commit"],
@@ -214,11 +210,9 @@ class SingleExceptionNecessityTests(unittest.TestCase):
         commands = []
         real_subprocess_run = subprocess.run
 
-        def fake_gitleaks(command, *, cwd, capture_output, text, check):
-            if command and command[0] == "git":
-                return real_subprocess_run(
-                    command, cwd=cwd, capture_output=capture_output, text=text, check=check
-                )
+        def fake_gitleaks(command, **kwargs):
+            if not command or command[0] != "gitleaks-test-double":
+                return real_subprocess_run(command, **kwargs)
             commands.append(command)
             config_path = pathlib.Path(command[command.index("--config") + 1])
             with config_path.open("rb") as handle:

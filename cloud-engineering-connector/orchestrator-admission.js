@@ -355,8 +355,8 @@ function validateClaimsInput(expected, allowExpired = false) {
   }
 }
 
-function claimsForSigning(expected) {
-  validateClaimsInput(expected);
+function claimsForSigning(expected, allowExpired = false) {
+  validateClaimsInput(expected, allowExpired);
   return {
     v: 1,
     iss: "tenant-directory",
@@ -466,7 +466,7 @@ export function decodeTaskAdmissionGrantClaims(token) {
 
 function verifyExpectedClaims(claims, expected) {
   validateClaimsInput(expected, expected.allowExpiredForLedgerClockCheck === true);
-  const expectedClaims = claimsForSigning(expected);
+  const expectedClaims = claimsForSigning(expected, expected.allowExpiredForLedgerClockCheck === true);
   for (const key of CLAIM_KEYS) {
     if (claims[key] !== expectedClaims[key]) throw reject();
   }

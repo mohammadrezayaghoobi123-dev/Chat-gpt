@@ -103,14 +103,34 @@ def run_regex_necessity_matrix(
                 except OSError:
                     print(f"FAIL: legacy regex scan {scan_index}/{total}: scanner unavailable", file=sys.stderr)
                     return 2, []
-                if result.returncode != 2 or not report_path.is_file():
-                    print(f"FAIL: legacy regex scan {scan_index}/{total}: isolated predicate did not produce a finding", file=sys.stderr)
+                if result.returncode not in {0, 2} or not report_path.is_file():
+                    print(f"FAIL: legacy regex scan {scan_index}/{total}: scanner execution or report failure", file=sys.stderr)
                     return 1, []
                 try:
                     with report_path.open("r", encoding="utf-8") as handle:
                         report = json.load(handle)
                 except (OSError, UnicodeDecodeError, json.JSONDecodeError):
                     print(f"FAIL: legacy regex scan {scan_index}/{total}: report invalid", file=sys.stderr)
+                    return 1, []
+                if not isinstance(report, list):
+                    print(f"FAIL: legacy regex scan {scan_index}/{total}: report is not a JSON array", file=sys.stderr)
+                    return 1, []
+                if result.returncode == 0:
+                    if report:
+                        print(f"FAIL: legacy regex scan {scan_index}/{total}: clean exit returned non-empty findings", file=sys.stderr)
+                        return 1, []
+                    evidence.append({
+                        "entry_id": entry_id, "regex_index": regex_index,
+                        "commit": commit, "status": "REDUNDANT", "finding_count": 0,
+                        "findings": [],
+                    })
+                    print(
+                        f"LEGACY_REGEX_PREDICATE_REDUNDANT {scan_index}/{total} "
+                        f"entry={entry_id} predicate={regex_index + 1}"
+                    )
+                    continue
+                if not report:
+                    print(f"FAIL: legacy regex scan {scan_index}/{total}: finding exit returned an empty report", file=sys.stderr)
                     return 1, []
                 errors = verify_legacy_allowlist_necessity_report(
                     report, commit=commit, entry=expected_entry, repo_root=repo_root
@@ -131,7 +151,7 @@ def run_regex_necessity_matrix(
                     })
                 evidence.append({
                     "entry_id": entry_id, "regex_index": regex_index,
-                    "commit": commit, "finding_count": len(identities),
+                    "commit": commit, "status": "NECESSARY", "finding_count": len(identities),
                     "findings": identities,
                 })
                 print(
@@ -150,6 +170,14 @@ def run_regex_necessity_matrix(
     except OSError:
         print("FAIL: legacy regex predicate evidence could not be persisted", file=sys.stderr)
         return 2, []
+    redundant = sum(item.get("status") == "REDUNDANT" for item in evidence)
+    if redundant:
+        print(
+            f"FAIL: {redundant}/{len(evidence)} legacy regex predicates are redundant "
+            "or masked by another active allowlist; review and retire exact entries before PASS.",
+            file=sys.stderr,
+        )
+        return 1, evidence
     return 0, evidence
 
 
@@ -168,6 +196,9 @@ def main() -> int:
     )
     if status == 0:
         print(f"LEGACY_REGEX_PREDICATE_NECESSITY: PASS predicates={len(evidence)}")
+    elif evidence and any(item.get("status") == "REDUNDANT" for item in evidence):
+        redundant = sum(item.get("status") == "REDUNDANT" for item in evidence)
+        print(f"LEGACY_REGEX_PREDICATE_NECESSITY: FAIL predicates={len(evidence)} redundant={redundant}")
     return status
 
 

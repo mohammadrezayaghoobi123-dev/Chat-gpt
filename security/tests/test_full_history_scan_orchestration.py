@@ -66,6 +66,14 @@ exit "$status"
 set -euo pipefail
 validator="$1"
 shift
+if [[ "$validator" == *"legacy_regex"* ]]; then
+  echo legacy-regex-necessity-runner >> "$CALL_LOG"
+  exit "${LEGACY_REGEX_NECESSITY_RUNNER_STATUS:-0}"
+fi
+if [[ "$validator" == *"legacy"* ]]; then
+  echo legacy-necessity-runner >> "$CALL_LOG"
+  exit "${LEGACY_NECESSITY_RUNNER_STATUS:-0}"
+fi
 case "${1:-}" in
   --baseline-report)
     echo validator-baseline >> "$CALL_LOG"
@@ -79,6 +87,10 @@ case "${1:-}" in
   --necessity-report)
     echo validator-necessity >> "$CALL_LOG"
     exit "${NECESSITY_VALIDATOR_STATUS:-0}"
+    ;;
+  --gitleaks-bin)
+    echo necessity-runner >> "$CALL_LOG"
+    exit "${NECESSITY_RUNNER_STATUS:-0}"
     ;;
   *)
     echo "unexpected validator arguments" >&2
@@ -204,27 +216,45 @@ esac
         self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-baseline"])
         self.assert_temp_workspace_cleaned()
 
-    def test_legacy_necessity_proof_is_explicitly_not_run_without_reviewed_manifest(self):
-        result = self.run_orchestrator()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("NECESSITY_NOT_RUN", result.stdout)
-        self.assertIn("UNKNOWN", result.stdout)
-        self.assertEqual(self.calls(), ["gitleaks-baseline", "validator-baseline"])
-        arguments = self.args_log.read_text(encoding="utf-8").splitlines()
-        self.assertEqual(arguments.count("--log-opts=--all"), 1, arguments)
-        self.assertNotIn("--necessity-report", arguments)
-        self.assertNotIn("--necessity-config", arguments)
-        self.assert_temp_workspace_cleaned()
-
-    def test_successful_baseline_scan_does_not_claim_necessity_proof(self):
+    def test_clean_baseline_invokes_the_causal_necessity_runner(self):
         result = self.run_orchestrator()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("full-history baseline: PASS", result.stdout)
-        self.assertIn("NECESSITY_NOT_RUN", result.stdout)
+        self.assertNotIn("NECESSITY_NOT_RUN", result.stdout)
         self.assertEqual(
             self.calls(),
-            ["gitleaks-baseline", "validator-baseline"],
+            ["gitleaks-baseline", "validator-baseline", "necessity-runner", "legacy-necessity-runner", "legacy-regex-necessity-runner"],
         )
+        self.assert_temp_workspace_cleaned()
+
+    def test_necessity_runner_failure_fails_the_full_history_gate_closed(self):
+        result = self.run_orchestrator(NECESSITY_RUNNER_STATUS=1)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(
+            self.calls(),
+            ["gitleaks-baseline", "validator-baseline", "necessity-runner"],
+        )
+        self.assertNotIn("full-history baseline: PASS", result.stdout)
+        self.assert_temp_workspace_cleaned()
+
+    def test_legacy_regex_necessity_failure_fails_the_full_history_gate_closed(self):
+        result = self.run_orchestrator(LEGACY_REGEX_NECESSITY_RUNNER_STATUS=1)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(
+            self.calls(),
+            ["gitleaks-baseline", "validator-baseline", "necessity-runner", "legacy-necessity-runner", "legacy-regex-necessity-runner"],
+        )
+        self.assertNotIn("full-history baseline: PASS", result.stdout)
+        self.assert_temp_workspace_cleaned()
+
+    def test_legacy_necessity_failure_fails_the_full_history_gate_closed(self):
+        result = self.run_orchestrator(LEGACY_NECESSITY_RUNNER_STATUS=1)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(
+            self.calls(),
+            ["gitleaks-baseline", "validator-baseline", "necessity-runner", "legacy-necessity-runner"],
+        )
+        self.assertNotIn("full-history baseline: PASS", result.stdout)
         self.assert_temp_workspace_cleaned()
 
 
@@ -235,19 +265,20 @@ class GitleaksNecessityContractTests(unittest.TestCase):
         self.assertTrue(verify_baseline_report({}))
         self.assertTrue(verify_baseline_report(None))
 
-    def test_necessity_config_removes_only_the_exact_thirty_two_line_exceptions(self):
+    def test_necessity_config_removes_only_the_exact_pinned_line_exceptions(self):
         with (ROOT / ".gitleaks.toml").open("rb") as handle:
             config = tomllib.load(handle)
         reduced = build_necessity_config(config)
         original = config["allowlists"]
         remaining = reduced["allowlists"]
-        self.assertEqual(len(original), 49)
-        self.assertEqual(len(remaining), 17)
+        self.assertEqual(len(original), 50)
+        self.assertEqual(len(remaining), 16)
         removed = {
             entry["description"] for entry in original
         } - {
             entry["description"] for entry in remaining
         }
+        self.assertEqual(len(removed), 34)
         self.assertEqual(removed, set(EXPECTED_LINE_EXCEPTIONS))
         with tempfile.TemporaryDirectory() as directory:
             output = pathlib.Path(directory) / "necessity.toml"
@@ -255,7 +286,8 @@ class GitleaksNecessityContractTests(unittest.TestCase):
             reparsed = tomllib.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(reparsed, reduced)
 
-    def test_necessity_report_requires_exactly_twenty_seven_unique_full_coordinate_findings(self):
+    def test_synthetic_manifest_comparison_rejects_duplicate_and_mutated_records(self):
+        # Synthetic validator-contract data only; this is not causal or production evidence.
         manifest = [
             {
                 "Commit": commit,
@@ -270,6 +302,7 @@ class GitleaksNecessityContractTests(unittest.TestCase):
                 EXPECTED_LINE_EXCEPTIONS.values(), start=1
             )
         ]
+        self.assertEqual(len(manifest), 34)
         self.assertEqual(verify_necessity_report(manifest, manifest), [])
         self.assertTrue(verify_necessity_report(manifest[:-1], manifest))
         duplicate_report = manifest + [manifest[0]]

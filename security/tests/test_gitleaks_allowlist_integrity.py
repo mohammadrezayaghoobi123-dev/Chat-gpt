@@ -10,7 +10,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "security"))
-from validate_gitleaks_allowlists import EXPECTED_FIXTURES, EXPECTED_LINE_EXCEPTIONS, _source_fixture_line, validate_config
+from validate_gitleaks_allowlists import EXPECTED_FIXTURES, EXPECTED_LINE_EXCEPTIONS, RETIRED_REDUNDANT_LEGACY_REGEXES, _source_fixture_line, build_isolated_legacy_regex_necessity_config, build_single_legacy_regex_necessity_config, validate_config
 
 
 class GitleaksAllowlistIntegrityTests(unittest.TestCase):
@@ -241,11 +241,41 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
 
     def test_historical_false_positive_exceptions_are_atomic_and_line_exact(self):
         specs = [
-            (description, commit, path, line_number)
-            for description, (commit, path, line_number) in EXPECTED_LINE_EXCEPTIONS.items()
+            ("Historical Owner command idempotency fixture line 397 (167b6764).", "167b676479" "f855a92d63" "b2aca575b8" "798128c143", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 397),
+            ("Historical Owner command idempotency fixture line 516 (a5f3a65d).", "a5f3a65dbe" "8e41d09c5d" "23131beca4" "eb73342fb2", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 516),
+            ("Historical Owner command idempotency fixture line 516 (93214555).", "93214555f5" "aa752a670c" "1c7c9a6d5f" "7b58f41cdf", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 516),
+            ("Historical Owner command idempotency fixture line 397 (5a750037).", "5a750037bc" "1bec098184" "b7890f66b4" "07582b94d8", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 397),
+            ("Historical Owner command idempotency fixture line 516 (5a750037).", "5a750037bc" "1bec098184" "b7890f66b4" "07582b94d8", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 516),
+            ("Historical Owner command idempotency fixture line 516 (b12a3e06).", "b12a3e068c" "8cba44039c" "f478f17481" "4fc1d8f6b5", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 516),
+            ("Synthetic Router previous-marker key in historical rotation test line 1805 (ab525a63).", "ab525a6394" "8822e195cc" "74f63c3a6b" "4340f705db", "tools/9router-review/review.test.mjs", 1805),
+            ("Public ICU signing metadata line 32 (3082b80f).", "3082b80fba" "f71685827b" "a63de882c3" "d93083b96f", "docs/MASTER_BRAIN_GATE2P_R1U17_ICU79_SIGNING_IDENTITY_CANDIDATE_RECONCILIATION_2026-11-16.md", 32),
+            ("Public ICU signing metadata line 70 (3082b80f).", "3082b80fba" "f71685827b" "a63de882c3" "d93083b96f", "docs/MASTER_BRAIN_GATE2P_R1U17_ICU79_SIGNING_IDENTITY_CANDIDATE_RECONCILIATION_2026-11-16.md", 70),
+            ("Historical Owner command idempotency fixture line 1904 (0222e99d).", "0222e99d94" "1ded0910ae" "4252f66b9d" "fb1dd39025", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 1904),
+            ("Historical Owner command idempotency fixture line 1260 (75ca4409).", "75ca440948" "7e887279b4" "5b66563c34" "6015ce2342", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 1260),
+            ("Synthetic API_KEY placeholder comment line 1402 (04d76f8f).", "04d76f8fd7" "34eaf4053c" "86461e1204" "caf18d9c9c", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 1402),
+            ("Computed scheduler idempotency identifier line 277 (2729a325).", "2729a32599" "1c989cbab1" "82967135aa" "76f864ac29", "cloud-engineering-connector/worker.js", 277),
+            ("Public Staging OAuth KV namespace ID in historical contract test line 147 (1523614e).", "1523614ee8" "9cf99fc31a" "6731b57eee" "d6fbf25bc2", "cloud-engineering-connector/test/staging-release-contract.test.js", 147),
+            ("Public Staging OAuth KV namespace ID in historical release contract line 192 (e06a5cc6).", "e06a5cc6de" "17c3538916" "b687939899" "aa3e0b7915", "cloud-engineering-connector/staging-release-contract.js", 192),
+            ("Synthetic Scheduler crash-loop idempotency fixture line 546 (49fac6b5).", "49fac6b519" "fcc69f4825" "d6a4c7cc2b" "8b6c3c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js", 546),
+            ("Synthetic Scheduler crash-loop idempotency fixture line 567 (49fac6b5).", "49fac6b519" "fcc69f4825" "d6a4c7cc2b" "8b6c3c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js", 567),
+            ("Synthetic Gitleaks test marker line 11 (61b8d4cb).", "61b8d4cbab" "25414695f5" "1fc1569b9e" "7f2155f003", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
+            ("Synthetic Gitleaks test marker line 11 (3c54bb9e).", "3c54bb9e2c" "7e211c70df" "aa1597ad73" "72e73186c1", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
+            ("Public Git commit identifier in revalidation evidence line 112 (3694e1ad).", "3694e1ada1" "f02acead5e" "ba2e334315" "3489c00f60", "docs/project-state/LIVE_REVALIDATION_2026-12-07.md", 112),
+            ("Synthetic Scheduler idempotency test inventory line 259 (b5715086).", "b571508615" "f552787108" "3100ec08c6" "8d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 259),
+            ("Synthetic Scheduler idempotency test inventory line 260 (b5715086).", "b571508615" "f552787108" "3100ec08c6" "8d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 260),
+            ("Synthetic Scheduler forged-intake test inventory line 261 (b5715086).", "b571508615" "f552787108" "3100ec08c6" "8d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 261),
+            ("Synthetic Scheduler idempotency test value line 118 (da274eb8).", "da274eb8ed" "472c543465" "205384df05" "72f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 118),
+            ("Synthetic Scheduler fetch idempotency test value line 160 (da274eb8).", "da274eb8ed" "472c543465" "205384df05" "72f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 160),
+            ("Synthetic Scheduler forged-intake idempotency test value line 181 (da274eb8).", "da274eb8ed" "472c543465" "205384df05" "72f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
+            ("Non-secret claim-key selector code line 222 (95910c4e).", "95910c4e8f" "ce4906359e" "da25935734" "64c79f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
+            ("Public Git commit identifier in OIDC execution ledger line 155 (1614dc26).", "1614dc2685" "1bcf393853" "09d4883f99" "0a44d75fcd", "docs/security/2026-12-18-worker-access-oidc-integration-execution-ledger.md", 155),
+            ("Pinned generic-api-key rule digest assertion line 315 (a0eacc02).", "a0eacc0256" "82d4f5dc17" "4a8f1344e3" "bb67974d23", "security/tests/test_full_history_scan_orchestration.py", 315),
+            ("Pinned generic-api-key rule digest assertion line 315 (fb79e2eb).", "fb79e2eb4c" "a471356b41" "a4e605149b" "c906b7d47f", "security/tests/test_full_history_scan_orchestration.py", 315),
+            ("Historical generic-api-key rule pattern assertion line 315 (8d00c96d).", "8d00c96d08" "17be5aa643" "7be9cf10cc" "05c7314575", "security/tests/test_full_history_scan_orchestration.py", 315),
+            ("Pinned generic-api-key rule digest constant line 458 (6cb32e78).", "6cb32e784e" "ad2c2e7604" "093a8490e4" "d2cede46c0", "security/validate_gitleaks_allowlists.py", 458),
+            ("Historical synthetic admission idempotency key line 94 (5cffd43).", "5cffd43fab795a1e4462d5a57afb3237374fedeb", "cloud-engineering-connector/cloudflare-test/orchestrator-ledger-admission-receipt.test.js", 94),
         ]
         entries = {entry.get("description"): entry for entry in self.config.get("allowlists", [])}
-        self.assertEqual(len(self.config.get("allowlists", [])), 49)
         self.assertEqual(len(specs), len({description for description, *_ in specs}))
         for description, commit, path, line_number in specs:
             with self.subTest(description=description):
@@ -271,6 +301,14 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
                 self.assertTrue(pattern.fullmatch(line), description)
                 self.assertTrue(pattern.fullmatch("\n" + line), description)
                 self.assertIsNone(pattern.fullmatch(line + "x"), description)
+        self.assertEqual(len(self.config.get("allowlists", [])), 50)
+
+    def test_proven_redundant_api_key_allowlist_is_retired_exactly(self):
+        retired = "Synthetic apiKey field value used only to assert sensitive-field rejection in one historical Durable Object test; exact commit, path, rule, and literal line only."
+        descriptions = [item.get("description") for item in self.config.get("allowlists", [])]
+        self.assertNotIn(retired, descriptions)
+        self.assertEqual(len(descriptions), 50)
+        self.assertFalse(validate_config(self.config, ROOT))
 
 
     def test_validator_rejects_non_literal_line_pattern(self):
@@ -357,37 +395,74 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
         ]
         self.assertEqual(len(legacy_allowlists), 15)
 
-    def test_five_historical_metadata_matches_are_pinned_line_exact(self):
-        expected = {
-            "Historical regex-fingerprint metadata line 315 (fb79e2eb).": ("fb79e2eb4ca471356b41a4e605149bc906b7d47f", "security/tests/test_full_history_scan_orchestration.py", 315),
-            "Historical regex-fingerprint metadata line 315 (8d00c96d).": ("8d00c96d0817be5aa6437be9cf10cc05c7314575", "security/tests/test_full_history_scan_orchestration.py", 315),
-            "Historical regex-fingerprint metadata line 315 (a0eacc02).": ("a0eacc025682d4f5dc174a8f1344e3bb67974d23", "security/tests/test_full_history_scan_orchestration.py", 315),
-            "Historical regex-fingerprint metadata line 458 (6cb32e78).": ("6cb32e784ead2c2e7604093a8490e4d2cede46c0", "security/validate_gitleaks_allowlists.py", 458),
-            "Public Git commit SHA in historical OIDC execution-ledger evidence line 155 (1614dc26).": ("1614dc26851bcf39385309d4883f990a44d75fcd", "docs/security/2026-12-18-worker-access-oidc-integration-execution-ledger.md", 155),
-        }
-        entries = {entry.get("description"): entry for entry in self.config.get("allowlists", [])}
-        self.assertEqual(len(self.config.get("allowlists", [])), 49)
-        for description, (commit, path, line_number) in expected.items():
-            with self.subTest(description=description):
-                entry = entries.get(description)
-                self.assertIsNotNone(entry)
-                self.assertEqual(entry.get("targetRules"), ["generic-api-key"])
-                self.assertEqual(entry.get("condition"), "AND")
-                self.assertEqual(entry.get("commits"), [commit])
-                escaped_path = path.replace(".", r"\.")
-                self.assertEqual(entry.get("paths"), [f"^{escaped_path}$"])
-                self.assertEqual(entry.get("regexTarget"), "line")
-                source = subprocess.run(
-                    ["git", "show", f"{commit}:{path}"], cwd=ROOT,
-                    capture_output=True, text=True, check=True,
-                ).stdout.splitlines()
-                line = source[line_number - 1]
-                regexes = entry.get("regexes", [])
-                self.assertEqual(len(regexes), 1)
-                pattern = re.compile(regexes[0])
-                self.assertTrue(pattern.fullmatch(line))
-                self.assertTrue(pattern.fullmatch("\n" + line))
-                self.assertIsNone(pattern.fullmatch(line + "x"))
+
+    def test_each_legacy_regex_predicate_can_be_removed_without_scope_drift(self):
+        excluded = set(EXPECTED_FIXTURES) | set(EXPECTED_LINE_EXCEPTIONS)
+        legacy = [entry for entry in self.config["allowlists"] if entry.get("description") not in excluded]
+        multi = [entry for entry in legacy if len(entry.get("regexes", [])) > 1]
+        self.assertEqual(len(multi), 1)
+        self.assertEqual(sum(len(entry["regexes"]) for entry in multi), 2)
+        original = copy.deepcopy(self.config)
+        for entry in multi:
+            for index, pattern in enumerate(entry["regexes"]):
+                with self.subTest(description=entry["description"], regex_index=index):
+                    isolated = build_single_legacy_regex_necessity_config(self.config, entry["description"], index)
+                    selected = next(item for item in isolated["allowlists"] if item.get("description") == entry["description"])
+                    self.assertEqual(selected["regexes"], [value for i, value in enumerate(entry["regexes"]) if i != index])
+                    self.assertNotIn(pattern, selected["regexes"])
+                    for field in ("commits", "paths", "targetRules", "condition", "regexTarget"):
+                        self.assertEqual(selected.get(field), entry.get(field))
+                    self.assertEqual(len(isolated["allowlists"]), 50)
+        self.assertEqual(self.config, original)
+
+    def test_retired_legacy_regexes_are_exact_and_source_bound(self):
+        self.assertEqual(validate_config(self.config, ROOT), [])
+        for description, retirement in RETIRED_REDUNDANT_LEGACY_REGEXES.items():
+            for pattern in retirement["regexes"]:
+                with self.subTest(description=description, pattern=pattern):
+                    mutated = copy.deepcopy(self.config)
+                    active = next(
+                        item for item in mutated["allowlists"]
+                        if item.get("description") == description
+                    )
+                    active["regexes"].append(pattern)
+                    self.assertTrue(validate_config(mutated, ROOT))
+
+    def test_isolated_legacy_regex_scan_excludes_other_allowlists(self):
+        entry = next(item for item in self.config["allowlists"] if len(item.get("regexes", [])) > 1)
+        original = copy.deepcopy(self.config)
+        isolated = build_isolated_legacy_regex_necessity_config(
+            self.config, entry["description"], 0
+        )
+        self.assertEqual(len(isolated["allowlists"]), 1)
+        selected = isolated["allowlists"][0]
+        self.assertEqual(selected["description"], entry["description"])
+        self.assertEqual(selected["regexes"], entry["regexes"][1:])
+        for field in ("commits", "paths", "targetRules", "condition", "regexTarget"):
+            self.assertEqual(selected.get(field), entry.get(field))
+
+        final_removed = build_isolated_legacy_regex_necessity_config(
+            self.config, entry["description"], None
+        )
+        self.assertEqual(final_removed["allowlists"], [])
+        self.assertEqual(self.config, original)
+
+    def test_legacy_regex_necessity_rejects_out_of_range_and_non_legacy_entries(self):
+        entry = next(item for item in self.config["allowlists"] if len(item.get("regexes", [])) > 1)
+        with self.assertRaises(ValueError):
+            build_single_legacy_regex_necessity_config(self.config, entry["description"], len(entry["regexes"]))
+        fixture = next(item for item in self.config["allowlists"] if item.get("description") in EXPECTED_FIXTURES)
+        with self.assertRaises(ValueError):
+            build_single_legacy_regex_necessity_config(self.config, fixture["description"], 0)
+
+        single = copy.deepcopy(self.config)
+        single_entry = next(
+            item for item in single["allowlists"]
+            if item.get("description") == entry["description"]
+        )
+        single_entry["regexes"] = [single_entry["regexes"][0]]
+        with self.assertRaisesRegex(ValueError, "final regex"):
+            build_single_legacy_regex_necessity_config(single, entry["description"], 0)
 
 
 if __name__ == "__main__":

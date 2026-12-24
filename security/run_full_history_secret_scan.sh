@@ -5,11 +5,13 @@ umask 077
 GITLEAKS_BIN="${GITLEAKS_BIN:-/tmp/gitleaks-8.30.1/gitleaks}"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 VALIDATOR_SCRIPT="${VALIDATOR_SCRIPT:-security/validate_gitleaks_allowlists.py}"
+NECESSITY_RUNNER_SCRIPT="${NECESSITY_RUNNER_SCRIPT:-security/run_gitleaks_line_necessity.py}"
+LEGACY_NECESSITY_RUNNER_SCRIPT="${LEGACY_NECESSITY_RUNNER_SCRIPT:-security/run_gitleaks_legacy_necessity.py}"
 TEMP_ROOT="${TMPDIR:-${RUNNER_TEMP:-/tmp}}"
 workspace="$(mktemp -d "${TEMP_ROOT%/}/gitleaks-history.XXXXXXXX")"
 full_report="$workspace/full-history-redacted.json"
-# The previous one-scan/13-line diagnostic is not the reviewed 16-scan
-# legacy allowlist matrix and must not be reported as a necessity proof.
+# Necessity evidence must be derived from the active claim-evidence model.
+# No preset scan count or aggregate-only result can prove exception necessity.
 trap 'rm -rf "$workspace"' EXIT
 
 if "$GITLEAKS_BIN" git --config .gitleaks.toml --redact --exit-code 2 \
@@ -102,5 +104,28 @@ if [ ! -s "$full_report" ]; then
 fi
 "$PYTHON_BIN" "$VALIDATOR_SCRIPT" --baseline-report "$full_report"
 
+necessity_workspace="$workspace/necessity"
+mkdir -m 700 "$necessity_workspace"
+"$PYTHON_BIN" "$NECESSITY_RUNNER_SCRIPT" \
+  --gitleaks-bin "$GITLEAKS_BIN" \
+  --config .gitleaks.toml \
+  --repo-root . \
+  --workspace "$necessity_workspace"
+
+legacy_necessity_workspace="$workspace/legacy-necessity"
+mkdir -m 700 "$legacy_necessity_workspace"
+"$PYTHON_BIN" "$LEGACY_NECESSITY_RUNNER_SCRIPT" \
+  --gitleaks-bin "$GITLEAKS_BIN" \
+  --config .gitleaks.toml \
+  --repo-root . \
+  --workspace "$legacy_necessity_workspace"
+
+legacy_regex_necessity_workspace="$workspace/legacy-regex-necessity"
+mkdir -m 700 "$legacy_regex_necessity_workspace"
+"$PYTHON_BIN" security/run_gitleaks_legacy_regex_necessity.py \
+  --gitleaks-bin "$GITLEAKS_BIN" \
+  --config .gitleaks.toml \
+  --repo-root . \
+  --workspace "$legacy_regex_necessity_workspace"
+
 echo "full-history baseline: PASS"
-echo "NECESSITY_NOT_RUN: UNKNOWN — independent full-coordinate oracle and the reviewed 16-scan legacy allowlist matrix are not implemented. No allowlist necessity PASS is claimed."

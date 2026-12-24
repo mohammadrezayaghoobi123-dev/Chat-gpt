@@ -319,7 +319,7 @@ function validateJwkShape(jwk, privateKey) {
   if (jwk.use !== undefined && jwk.use !== "sig") throw reject();
 }
 
-function validateClaimsInput(expected) {
+function validateClaimsInput(expected, allowExpired = false) {
   if (!isRecord(expected)) throw reject();
   const now = expected.nowMs;
   if (now !== undefined && (!Number.isSafeInteger(now) || now < 1)) throw reject();
@@ -351,7 +351,7 @@ function validateClaimsInput(expected) {
   if (now !== undefined) {
     const nowSeconds = Math.floor(now / 1000);
     if (expected.issuedAt > nowSeconds + MAX_FUTURE_SKEW_SECONDS ||
-        expected.expiresAt <= nowSeconds) throw reject();
+        (!allowExpired && expected.expiresAt <= nowSeconds)) throw reject();
   }
 }
 
@@ -465,7 +465,7 @@ export function decodeTaskAdmissionGrantClaims(token) {
 }
 
 function verifyExpectedClaims(claims, expected) {
-  validateClaimsInput(expected);
+  validateClaimsInput(expected, expected.allowExpiredForLedgerClockCheck === true);
   const expectedClaims = claimsForSigning(expected);
   for (const key of CLAIM_KEYS) {
     if (claims[key] !== expectedClaims[key]) throw reject();

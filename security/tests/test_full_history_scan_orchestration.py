@@ -264,7 +264,7 @@ class GitleaksNecessityContractTests(unittest.TestCase):
         } - {
             entry["description"] for entry in remaining
         }
-        self.assertEqual(len(removed), 32)
+        self.assertEqual(len(removed), 33)
         self.assertEqual(removed, set(EXPECTED_LINE_EXCEPTIONS))
         with tempfile.TemporaryDirectory() as directory:
             output = pathlib.Path(directory) / "necessity.toml"

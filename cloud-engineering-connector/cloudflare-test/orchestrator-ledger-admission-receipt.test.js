@@ -432,6 +432,95 @@ describe("OrchestratorLedger atomic Task Admission receipts", () => {
     });
   });
 
+  it("independently rejects each missing v15 uniqueness and foreign-key constraint", async () => {
+    const cases = [
+      {
+        name: "issuer and Admission JTI uniqueness",
+        mutate: schema => schema.replace(/,\s*UNIQUE\(issuer, admission_jti\)/, ""),
+      },
+      {
+        name: "Task ID uniqueness",
+        mutate: schema => schema.replace(
+          "task_id TEXT NOT NULL UNIQUE REFERENCES",
+          "task_id TEXT NOT NULL REFERENCES",
+        ),
+      },
+      {
+        name: "audit event ID uniqueness",
+        mutate: schema => schema.replace(
+          "audit_event_id TEXT NOT NULL UNIQUE REFERENCES",
+          "audit_event_id TEXT NOT NULL REFERENCES",
+        ),
+      },
+      {
+        name: "Task foreign key",
+        mutate: schema => schema.replace(
+          " REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT",
+          "",
+        ),
+      },
+      {
+        name: "audit event foreign key",
+        mutate: schema => schema.replace(
+          " REFERENCES orchestrator_audit_events(event_id) ON DELETE RESTRICT",
+          "",
+        ),
+      },
+    ];
+
+    for (const [index, testCase] of cases.entries()) {
+      const ledger = ledgerFor(`admission-receipt-schema-drift-${index}`);
+      await runInDurableObject(ledger, async instance => {
+        const { result } = await createTask(instance, {
+          task: makeTask(`admission-schema-drift-task-${index}`),
+          idempotencyKey: `admission-schema-drift-key-${index}`,
+        });
+        expect(result.created).toBe(true);
+        const sql = instance.ctx.storage.sql;
+        const originalSchema = sql.exec(
+          "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'orchestrator_task_admission_receipts'",
+        ).toArray()[0]?.sql;
+        expect(originalSchema).toBeTruthy();
+        const driftedSchema = testCase.mutate(originalSchema);
+        expect(driftedSchema).not.toBe(originalSchema);
+
+        sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_update");
+        sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_delete");
+        sql.exec("DROP INDEX orchestrator_task_admission_receipts_by_scope");
+        sql.exec(`
+          CREATE TABLE orchestrator_task_admission_receipts_backup AS
+          SELECT * FROM orchestrator_task_admission_receipts
+        `);
+        sql.exec("DROP TABLE orchestrator_task_admission_receipts");
+        sql.exec(driftedSchema);
+        sql.exec(`
+          INSERT INTO orchestrator_task_admission_receipts
+          SELECT * FROM orchestrator_task_admission_receipts_backup
+        `);
+        sql.exec("DROP TABLE orchestrator_task_admission_receipts_backup");
+        sql.exec(
+          "CREATE INDEX orchestrator_task_admission_receipts_by_scope ON orchestrator_task_admission_receipts(tenant_id, project_id, task_id)",
+        );
+        sql.exec(`
+          CREATE TRIGGER orchestrator_task_admission_receipts_no_update
+          BEFORE UPDATE ON orchestrator_task_admission_receipts
+          BEGIN SELECT RAISE(ABORT, 'Task Admission receipts are immutable'); END
+        `);
+        sql.exec(`
+          CREATE TRIGGER orchestrator_task_admission_receipts_no_delete
+          BEFORE DELETE ON orchestrator_task_admission_receipts
+          BEGIN SELECT RAISE(ABORT, 'Task Admission receipts are immutable'); END
+        `);
+
+        expect(
+          () => instance.ensureSchema(),
+          `schema drift must be rejected when ${testCase.name} is absent`,
+        ).toThrow(/schema v15 is incomplete or was altered/i);
+        expect(count(sql, "orchestrator_task_admission_receipts")).toBe(1);
+      });
+    }
+  });
+
   it("rolls back all v15 schema objects when the migration marker cannot be recorded", async () => {
     const ledger = ledgerFor("admission-receipt-migration-atomicity");
     await runInDurableObject(ledger, async instance => {

@@ -219,7 +219,7 @@ describe("OrchestratorLedger atomic Task Admission receipts", () => {
       const conflicting = await createTask(instance, {
         task,
         idempotencyKey: "admission-jti-conflict-key",
-        evidenceOverrides: { grantSha256: "f".repeat(64) },
+        evidenceOverrides: { admissionId: "admission-jti-conflict-different" },
       });
       expect(first.result.created).toBe(true);
       expect(conflicting.result).toMatchObject({

@@ -130,10 +130,10 @@ async function createTask(instance, {
   evidenceOverrides = {},
 } = {}) {
   instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
-  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_VERIFY_PUBLIC_KEYS = publicKeySet;
   const { evidence, workerAssertion, admissionGrant, publicKeySet } = await makeAssertion(
     task, idempotencyKey, inputHash, now, evidenceOverrides,
   );
+  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_VERIFY_PUBLIC_KEYS = publicKeySet;
   const result = await instance.createTask({
     task,
     idempotencyKey,

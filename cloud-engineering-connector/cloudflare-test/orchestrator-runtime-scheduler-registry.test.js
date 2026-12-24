@@ -1,4 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
+import { createTaskAdmissionGrant, admissionTextDigest, taskAdmissionDigest } from "../orchestrator-admission.js";
+import { createPlatformAdmissionProofFixture } from "./platform-admission-proof-fixture.js";
 import runtime from "../orchestrator-runtime/worker.js";
 import {
   createRuntimeCallerAssertion,
@@ -133,6 +135,131 @@ describe("private Runtime Scheduler/Registry capability boundary", () => {
       actorRole: "scheduler",
       jti: signed.caller.jti,
       ...scope,
+    });
+  });
+
+  it("verifies the Platform Grant and exact Scheduler/Directory proofs before forwarding scheduled admission", async () => {
+    const nowMs = Date.now();
+    const issuedAt = Math.floor(nowMs / 1000) - 1;
+    const grantPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+    const privateJwk = await crypto.subtle.exportKey("jwk", grantPair.privateKey);
+    const publicJwk = await crypto.subtle.exportKey("jwk", grantPair.publicKey);
+    delete privateJwk.alg;
+    delete publicJwk.alg;
+    delete publicJwk.d;
+    const grantPrivateKeys = JSON.stringify({ test: privateJwk });
+    const grantPublicKeys = JSON.stringify({ test: publicJwk });
+    const task = {
+      taskId: "task-runtime-scheduled-01",
+      tenantId: "tenant-runtime-scheduled",
+      projectId: "project-runtime-scheduled",
+      state: "SCHEDULED",
+      version: 1,
+      createdAt: nowMs - 100,
+      updatedAt: nowMs - 50,
+      executorId: "worker-runtime-scheduled",
+      agentRound: 0,
+    };
+    const idempotencyKey = "runtime-scheduled-idempotency";
+    const inputHash = "e".repeat(64);
+    const taskDigest = await taskAdmissionDigest(task);
+    const claims = {
+      principalId: "principal-runtime-scheduler",
+      tenantId: task.tenantId,
+      projectId: task.projectId,
+      taskId: task.taskId,
+      taskDigest,
+      idempotencyKeyDigest: await admissionTextDigest(idempotencyKey),
+      inputHash,
+      membershipId: "membership-runtime-scheduler",
+      membershipVersion: 1,
+      policyScopeEpoch: 1,
+      policyRuleVersion: 1,
+      policyRuleResourceDigest: "*",
+      policyDecisionId: "policy-runtime-scheduler",
+      action: "task.create",
+      resourceDigest: taskDigest,
+      admissionId: "admission-runtime-scheduler",
+      signerKeysetVersion: 1,
+      jti: "admission-jti-runtime-scheduler-0001",
+      issuedAt,
+      expiresAt: issuedAt + 60,
+    };
+    const proofs = await createPlatformAdmissionProofFixture(claims, nowMs);
+    const grant = await createTaskAdmissionGrant(grantPrivateKeys, "test", claims, proofs);
+    let received;
+    const ledger = {
+      async createTask(input) {
+        received = input;
+        return { created: true, taskId: task.taskId };
+      },
+    };
+    const env = makeEnv(ledger, {
+      ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS: grantPublicKeys,
+      ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY: JSON.stringify({
+        keysetVersion: 1,
+        keyStatusSet: { test: { status: "active" } },
+      }),
+      PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS: proofs.trustedSchedulerPublicKeys,
+      PLATFORM_ADMISSION_DIRECTORY_PUBLIC_KEYS: proofs.trustedDirectoryPublicKeys,
+    });
+    const body = {
+      operation: "createScheduledTask",
+      input: {
+        task,
+        idempotencyKey,
+        inputHash,
+        admissionGrant: grant,
+        schedulerAssertion: proofs.schedulerAssertion,
+        directoryReceipt: proofs.directoryReceipt,
+      },
+    };
+    const signed = await signedRequest(body, "scheduler", "orchestrator-scheduler");
+    const response = await runtime.fetch(signed.request, env);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      result: { created: true, taskId: task.taskId },
+    });
+    expect(received).toMatchObject({
+      task,
+      idempotencyKey,
+      inputHash,
+      workerId: "orchestrator-scheduler",
+      admissionGrant: grant,
+      schedulerAssertion: proofs.schedulerAssertion,
+      directoryReceipt: proofs.directoryReceipt,
+    });
+    expect(received.workerAssertion).not.toContain(grant);
+    expect(received.orchestratorAssertion).toBeDefined();
+    await expect(verifyWorkerAssertion(LEDGER_HMAC_KEYS, received.workerAssertion, {
+      subject: "orchestrator-scheduler",
+      role: "system",
+      operation: "createTask",
+      nowMs: Date.now(),
+    })).resolves.toMatchObject({
+      subject: "orchestrator-scheduler",
+      role: "system",
+      operation: "createTask",
+    });
+    await expect(verifyOrchestratorWorkerAssertion(LEDGER_PUBLIC_KEYS, received.orchestratorAssertion, {
+      subject: "orchestrator-runtime",
+      role: "orchestrator",
+      operation: "createScheduledTask",
+      actorId: "orchestrator-scheduler",
+      actorRole: "scheduler",
+      jti: signed.caller.jti,
+      tenantId: task.tenantId,
+      projectId: task.projectId,
+      taskId: task.taskId,
+      nowMs: Date.now(),
+    })).resolves.toMatchObject({
+      actorId: "orchestrator-scheduler",
+      actorRole: "scheduler",
+      jti: signed.caller.jti,
+      tenantId: task.tenantId,
+      projectId: task.projectId,
+      taskId: task.taskId,
     });
   });
 

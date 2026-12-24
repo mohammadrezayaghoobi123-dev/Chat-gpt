@@ -7,7 +7,7 @@ workers_dev = false
 preview_urls = false
 
 [vars]
-ORCHESTRATOR_LEDGER_ID = "orchestrator-ledger-v1"
+ORCHESTRATOR_LEDGER_ID = "platform-task-admission-global-v1"
 ORCHESTRATOR_LEDGER_SIGNING_ACTIVE_KID = "active"
 LEDGER_WORKER_ASSERTION_ACTIVE_KID = "active"
 

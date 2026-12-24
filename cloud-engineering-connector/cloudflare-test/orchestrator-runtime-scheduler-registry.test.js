@@ -32,6 +32,7 @@ beforeAll(async () => {
 
 function makeEnv(ledger, overrides = {}) {
   return {
+    ORCHESTRATOR_LEDGER_ID: "platform-task-admission-global-v1",
     ORCHESTRATOR_CALLER_ASSERTION_KEYS: CALLER_KEYS,
     ORCHESTRATOR_LEDGER_SIGNING_PRIVATE_KEYS: LEDGER_PRIVATE_KEYS,
     ORCHESTRATOR_LEDGER_SIGNING_ACTIVE_KID: "test",
@@ -82,6 +83,30 @@ async function signedRequest(body, role, principalId) {
 }
 
 describe("private Runtime Scheduler/Registry capability boundary", () => {
+  it("fails closed when configured Ledger identity drifts from the existing Scheduler Ledger", async () => {
+    let ledgerCalls = 0;
+    const ledger = {
+      async prepareRegistryClaimForAdmission() {
+        ledgerCalls += 1;
+        return { registryRequired: false, claimed: false, reason: "REGISTRY_OPERATION_NOT_REQUIRED" };
+      },
+    };
+    const env = makeEnv(ledger, { ORCHESTRATOR_LEDGER_ID: "orchestrator-ledger-v1" });
+    const body = {
+      operation: "prepareRegistryClaimForAdmission",
+      input: {
+        tenantId: "tenant-runtime-registry",
+        projectId: "project-runtime-registry",
+        taskId: "task-runtime-registry",
+      },
+    };
+    const signed = await signedRequest(body, "scheduler", "orchestrator-scheduler");
+    const response = await runtime.fetch(signed.request, env);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: "runtime_unavailable" });
+    expect(ledgerCalls).toBe(0);
+  });
+
   it("translates a verified Scheduler Registry-preparation call into exact Ledger-scoped assertions", async () => {
     const scope = {
       tenantId: "tenant-runtime-registry",

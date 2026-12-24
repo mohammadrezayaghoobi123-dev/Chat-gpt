@@ -17,7 +17,7 @@ import {
 } from "./caller-identity.js";
 
 const ROUTE = "/internal/v1/ledger";
-const LEDGER_OBJECT_NAME = "orchestrator-ledger-v1";
+const LEDGER_OBJECT_NAME = "platform-task-admission-global-v1";
 const MAX_REQUEST_BYTES = 64 * 1024;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const HUMAN_PRINCIPAL = /^oidc:v1:[a-f0-9]{64}$/;
@@ -153,6 +153,11 @@ async function readJsonLimited(request) {
 }
 
 function ledgerFromEnvironment(env) {
+  if (env?.ORCHESTRATOR_LEDGER_ID !== LEDGER_OBJECT_NAME) {
+    throw Object.assign(new Error("Ledger object identity is not configured for the existing Scheduler Ledger."), {
+      status: 503,
+    });
+  }
   const binding = env?.ORCHESTRATOR_LEDGER;
   if (!binding || typeof binding.idFromName !== "function" || typeof binding.get !== "function") {
     throw Object.assign(new Error("Ledger binding is unavailable."), { status: 503 });

@@ -3,6 +3,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createAuthenticatedRegistryVerifier } from "../security-gate-registry-snapshot.js";
 
+const witnessFixture = JSON.parse(readFileSync(
+  new URL("./fixtures/mbreg1-witness-transaction-v2.json", import.meta.url),
+  "utf8",
+));
+
 const vector = JSON.parse(readFileSync(
   new URL("../test-vectors/mbreg1-v1-authenticated-registry-test-vector.json", import.meta.url),
   "utf8",
@@ -389,4 +394,46 @@ test("fails closed when witness cannot finalize authenticated registry snapshot"
   await assert.rejects(verifier.verifySnapshot(vector.envelope, { nowMs }), /witness unavailable/i);
   assert.ok(transaction.calls.some(call => call[0] === "witness-pending"));
   assert.ok(!transaction.calls.some(call => call[0] === "both-committed"));
+});
+
+
+test("rejects policy mismatch before any primary, witness, or journal mutation", async () => {
+  const scenario = witnessFixture.scenarios.find(item =>
+    item.id === "policy-mismatch-rejected-before-store-mutation");
+  assert.ok(scenario, "shared policy-mismatch scenario must exist");
+  const policyOperation = scenario.operations.find(item =>
+    item.verifier?.operation === "validate-trusted-policy");
+  assert.ok(policyOperation, "shared policy-mismatch operation must exist");
+  assert.notEqual(policyOperation.candidate.policyId, policyOperation.trustedPolicyId);
+  assert.deepEqual(scenario.expected.expectedPrimaryState, scenario.initial.primary);
+  assert.deepEqual(scenario.expected.expectedWitnessState, scenario.initial.witness);
+  const transaction = makeWitnessTransaction();
+  transaction.config.createCandidate = async input => ({
+    protocol: "MBREG1",
+    registryId: input.registryId,
+    trustDomain: input.trustDomain,
+    revision: input.revision,
+    payloadDigest: input.payloadDigest,
+    predecessorCheckpointDigest: null,
+    predecessorWitnessSequence: 0,
+    rootKeyId: input.rootKeyId,
+    policyId: policyOperation.candidate.policyId,
+  });
+  const primaryCalls = [];
+  const verifier = makeVerifier({
+    revisionStore: {
+      async acceptRevision(candidate) {
+        primaryCalls.push(candidate);
+        return { outcome: "ACCEPTED" };
+      },
+    },
+    witnessTransaction: transaction.config,
+    requireIndependentWitness: true,
+  });
+  await assert.rejects(
+    verifier.verifySnapshot(vector.envelope, { nowMs }),
+    /candidate does not match authenticated snapshot/i,
+  );
+  assert.deepEqual(primaryCalls, []);
+  assert.deepEqual(transaction.calls, []);
 });

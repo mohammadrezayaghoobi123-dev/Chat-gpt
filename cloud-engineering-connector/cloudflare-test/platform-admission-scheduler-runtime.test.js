@@ -61,7 +61,7 @@ async function makeIntent() {
 
 describe("Scheduler private Runtime integration", () => {
   it("routes Registry preparation through a role-authenticated Runtime without touching the Ledger binding", async () => {
-    const queueName = "scheduler-runtime-boundary-" + crypto.randomUUID();
+    const queueName = "platform-admission-intent-global-v1";
     const queue = env.ADMISSION_INTENT_QUEUE.get(
       env.ADMISSION_INTENT_QUEUE.idFromName(queueName),
     );

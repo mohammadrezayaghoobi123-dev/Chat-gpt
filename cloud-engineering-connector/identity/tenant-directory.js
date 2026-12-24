@@ -6596,7 +6596,7 @@ export class TenantDirectory extends DurableObject {
       throw fail("TENANT_DIRECTORY_ADMISSION_SIGNING_UNAVAILABLE", "Tenant Directory Admission signing is not configured.");
     }
 
-    const decision = this.authorizeProjectAction({
+    const decision = await this.authorizeProjectAction({
       tenantId,
       principalId,
       projectId,

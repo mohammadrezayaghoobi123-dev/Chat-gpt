@@ -35,6 +35,14 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
   delete publicJwk.d;
   const privateKeys = JSON.stringify({ test: privateJwk });
   const publicKeys = JSON.stringify({ test: publicJwk });
+  const runtimePair = await crypto.subtle.generateKey(
+    { name: "Ed25519" }, true, ["sign", "verify"],
+  );
+  const runtimePrivateJwk = await crypto.subtle.exportKey("jwk", runtimePair.privateKey);
+  const runtimePublicJwk = await crypto.subtle.exportKey("jwk", runtimePair.publicKey);
+  delete runtimePublicJwk.d;
+  const runtimePrivateKeys = JSON.stringify({ runtime: runtimePrivateJwk });
+  const runtimePublicKeys = JSON.stringify({ runtime: runtimePublicJwk });
   const task = {
     taskId: taskId ?? "task-admission-" + suffix,
     tenantId: tenantId ?? "tenant-admission-" + suffix,
@@ -81,6 +89,8 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     inputHash: hash,
     publicKeys,
     privateKeys,
+    runtimePrivateKeys,
+    runtimePublicKeys,
     keyPolicy: { keysetVersion: 1, keyStatusSet: { test: { status: "active" } } },
     grant,
     claims,
@@ -91,7 +101,7 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
 
 async function workerAssertion(now) {
   return createScheduledWorkerAssertion(WORKER_KEYS, "test", {
-    subject: "orchestrator-scheduler",
+    subject: "orchestrator-runtime",
     role: "system",
     operation: "createTask",
     nowMs: now,
@@ -227,13 +237,29 @@ async function createTask(instance, fixture, overrides = {}) {
       overrides.keyPolicy ?? fixture.keyPolicy,
     );
   }
+  instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = fixture.runtimePublicKeys;
+  const task = overrides.task ?? fixture.task;
+  const orchestratorAssertion = overrides.orchestratorAssertion ?? await createOrchestratorWorkerAssertion(
+    fixture.runtimePrivateKeys, "runtime", {
+      subject: "orchestrator-runtime",
+      operation: "createScheduledTask",
+      actorId: "orchestrator-scheduler",
+      actorRole: "scheduler",
+      jti: "scheduler-caller-jti-" + crypto.randomUUID(),
+      tenantId: task.tenantId,
+      projectId: task.projectId,
+      taskId: task.taskId,
+      nowMs: now,
+    },
+  );
   return instance.createTask({
-    task: overrides.task ?? fixture.task,
+    task,
     idempotencyKey: overrides.idempotencyKey ?? fixture.idempotencyKey,
     inputHash: overrides.inputHash ?? fixture.inputHash,
     now,
-    workerId: "orchestrator-scheduler",
+    workerId: "orchestrator-runtime",
     workerAssertion: overrides.workerAssertion ?? await workerAssertion(now),
+    orchestratorAssertion,
     schedulerAssertion: overrides.schedulerAssertion ?? fixture.proofs.schedulerAssertion,
     directoryReceipt: overrides.directoryReceipt ?? fixture.proofs.directoryReceipt,
     ...(overrides.withoutGrant ? {} : { admissionGrant: overrides.grant ?? fixture.grant }),
@@ -2000,47 +2026,11 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
 
   it("accepts scheduled Task creation only through a verified Runtime assertion, not a Runtime-minted Scheduler identity", async () => {
     const fixture = await makeAdmissionFixture({ suffix: "runtime-only-ledger-boundary" });
-    const runtimePair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
-    const runtimePrivateJwk = await crypto.subtle.exportKey("jwk", runtimePair.privateKey);
-    const runtimePublicJwk = await crypto.subtle.exportKey("jwk", runtimePair.publicKey);
-    const runtimePrivateKeys = JSON.stringify({ runtime: runtimePrivateJwk });
-    const runtimePublicKeys = JSON.stringify({ runtime: runtimePublicJwk });
     const ledger = ledgerFor("runtime-only-ledger-boundary-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(fixture.keyPolicy);
-      instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = runtimePublicKeys;
-      const now = Date.now();
-      const workerAssertion = await createScheduledWorkerAssertion(WORKER_KEYS, "test", {
-        subject: "orchestrator-runtime",
-        role: "system",
-        operation: "createTask",
-        nowMs: now,
-      });
-      const orchestratorAssertion = await createOrchestratorWorkerAssertion(runtimePrivateKeys, "runtime", {
-        subject: "orchestrator-runtime",
-        operation: "createScheduledTask",
-        actorId: "orchestrator-scheduler",
-        actorRole: "scheduler",
-        jti: "scheduler-caller-jti-" + crypto.randomUUID(),
-        tenantId: fixture.task.tenantId,
-        projectId: fixture.task.projectId,
-        taskId: fixture.task.taskId,
-        nowMs: now,
-      });
-      const result = await instance.createTask({
-        task: fixture.task,
-        idempotencyKey: fixture.idempotencyKey,
-        inputHash: fixture.inputHash,
-        now,
-        workerId: "orchestrator-runtime",
-        workerAssertion,
-        orchestratorAssertion,
-        schedulerAssertion: fixture.proofs.schedulerAssertion,
-        directoryReceipt: fixture.proofs.directoryReceipt,
-        admissionGrant: fixture.grant,
-      });
+      const result = await createTask(instance, fixture);
       expect(result.created).toBe(true);
       expect(result.admissionReceipt).toBeDefined();
     });

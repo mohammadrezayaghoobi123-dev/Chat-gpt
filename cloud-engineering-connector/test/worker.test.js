@@ -1085,3 +1085,24 @@ test("verified OIDC human with mcp:write passes the service-only gate and reache
   assert.equal(calls,1);
  }finally{globalThis.fetch=originalFetch}
 });
+
+
+
+test("OAuth-enabled Worker handles MCP CORS preflight before resource-token validation", async () => {
+ const response=await worker.fetch(req("/mcp",{
+  method:"OPTIONS",
+  headers:{
+   origin:"https://client.example.test",
+   "access-control-request-method":"POST",
+   "access-control-request-headers":"authorization,content-type",
+  },
+ }),{
+  ...env,
+  MCP_ALLOWED_ORIGINS:"https://client.example.test",
+  OAUTH_ISSUER:"https://connector.example.test",
+  MCP_RESOURCE_URL:"https://connector.example.test/mcp",
+  OAUTH_KV:{},
+ });
+ assert.equal(response.status,204);
+ assert.equal(response.headers.get("access-control-allow-origin"),"https://client.example.test");
+});

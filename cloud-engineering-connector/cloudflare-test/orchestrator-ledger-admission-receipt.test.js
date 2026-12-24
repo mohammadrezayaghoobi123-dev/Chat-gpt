@@ -11,6 +11,13 @@ import {
 
 const NOW = 1_800_000_000_000;
 const WORKER_ID = "orchestrator-scheduler";
+const tenantDirectoryPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+const tenantDirectoryPrivateKeys = JSON.stringify({
+  test: await crypto.subtle.exportKey("jwk", tenantDirectoryPair.privateKey),
+});
+const tenantDirectoryPublicKeys = JSON.stringify({
+  test: await crypto.subtle.exportKey("jwk", tenantDirectoryPair.publicKey),
+});
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -65,13 +72,39 @@ async function makeEvidence(task, idempotencyKey, inputHash, now, overrides = {}
     recheckedAt: now,
     recheckDecisionId: policyDecisionId,
     issuedAt: Math.floor(now / 1000) - 1,
-    expiresAt: Math.floor(now / 1000) + 300,
+    expiresAt: Math.floor(now / 1000) + 299,
     ...overrides,
   });
 }
 
 async function makeAssertion(task, idempotencyKey, inputHash, now, evidenceOverrides = {}) {
-  const evidence = await makeEvidence(task, idempotencyKey, inputHash, now, evidenceOverrides);
+  const evidenceBase = await makeEvidence(task, idempotencyKey, inputHash, now);
+  const admissionGrant = await createTaskAdmissionGrant(tenantDirectoryPrivateKeys, "test", {
+    principalId: evidenceBase.principalId,
+    tenantId: evidenceBase.tenantId,
+    projectId: evidenceBase.projectId,
+    taskId: evidenceBase.taskId,
+    taskDigest: evidenceBase.taskDigest,
+    idempotencyKeyDigest: evidenceBase.idempotencyKeyDigest,
+    inputHash: evidenceBase.inputHash,
+    membershipId: evidenceBase.membershipId,
+    membershipVersion: evidenceBase.membershipVersion,
+    policyScopeEpoch: evidenceBase.policyScopeEpoch,
+    policyRuleVersion: evidenceBase.policyRuleVersion,
+    policyRuleResourceDigest: evidenceBase.policyRuleResourceDigest,
+    policyDecisionId: evidenceBase.policyDecisionId,
+    admissionId: evidenceBase.admissionId,
+    jti: evidenceBase.jti,
+    issuedAt: evidenceBase.issuedAt,
+    expiresAt: evidenceBase.expiresAt,
+    nowMs: now,
+  });
+  const evidence = Object.freeze({
+    ...evidenceBase,
+    keyId: "test",
+    grantSha256: await taskAdmissionGrantDigest(admissionGrant),
+    ...evidenceOverrides,
+  });
   const workerAssertion = await createOrchestratorWorkerAssertion(
     TEST_ORCHESTRATOR_PRIVATE_KEYS,
     "test",
@@ -86,7 +119,7 @@ async function makeAssertion(task, idempotencyKey, inputHash, now, evidenceOverr
       nowMs: now,
     },
   );
-  return { evidence, workerAssertion };
+  return { evidence, workerAssertion, admissionGrant, publicKeySet: tenantDirectoryPublicKeys };
 }
 
 async function createTask(instance, {
@@ -96,7 +129,7 @@ async function createTask(instance, {
   now = NOW,
   evidenceOverrides = {},
 } = {}) {
-  instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
+  instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;\n  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_VERIFY_PUBLIC_KEYS = publicKeySet;
   const { evidence, workerAssertion } = await makeAssertion(
     task, idempotencyKey, inputHash, now, evidenceOverrides,
   );
@@ -295,7 +328,7 @@ describe("OrchestratorLedger atomic Task Admission receipts", () => {
       const task = makeTask("admission-concurrent-task");
       const first = await makeAssertion(task, "admission-concurrent-key", "b".repeat(64), NOW);
       const second = await makeAssertion(task, "admission-concurrent-key", "b".repeat(64), NOW);
-      const request = workerAssertion => instance.createTask({
+      const request = (workerAssertion, admissionGrant) => instance.createTask({
         task,
         idempotencyKey: "admission-concurrent-key",
         inputHash: "b".repeat(64),

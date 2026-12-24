@@ -365,6 +365,7 @@ describe("OrchestratorLedger signed worker clock-skew boundaries", () => {
           inputHash: "f".repeat(64),
           now,
           workerKeySet: keySet,
+          runtimeAssertionNow: requestNow,
         });
         clock.mockReturnValue(requestNow);
         const result = await instance.createTask({

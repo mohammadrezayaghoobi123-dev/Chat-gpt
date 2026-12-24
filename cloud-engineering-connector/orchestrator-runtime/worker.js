@@ -256,7 +256,7 @@ async function createScheduledTask(input, caller, env, ledger, nowMs) {
     throw Object.assign(new Error("Ledger worker assertion signing is unavailable."), { status: 503 });
   }
   const workerAssertion = await createScheduledWorkerAssertion(ledgerAssertionKeys, ledgerAssertionKid, {
-    subject: "orchestrator-scheduler",
+    subject: "orchestrator-runtime",
     role: "system",
     operation: "createTask",
     nowMs,
@@ -286,7 +286,7 @@ async function createScheduledTask(input, caller, env, ledger, nowMs) {
     idempotencyKey,
     inputHash,
     now: nowMs,
-    workerId: "orchestrator-scheduler",
+    workerId: "orchestrator-runtime",
     workerAssertion,
     schedulerAssertion: input.schedulerAssertion,
     directoryReceipt: input.directoryReceipt,
@@ -305,8 +305,8 @@ async function prepareRegistryClaimForAdmission(input, caller, env, ledger, nowM
       typeof assertionKid !== "string" || !IDENTIFIER.test(assertionKid)) {
     throw Object.assign(new Error("Ledger worker assertion signing is unavailable."), { status: 503 });
   }
-  const schedulerAssertion = await createAgentWorkerAssertion(assertionKeys, assertionKid, {
-    subject: "orchestrator-scheduler",
+  const runtimeAssertion = await createAgentWorkerAssertion(assertionKeys, assertionKid, {
+    subject: "orchestrator-runtime",
     operation: "prepareRegistryClaimForAdmission",
     tenantId,
     projectId,
@@ -337,7 +337,7 @@ async function prepareRegistryClaimForAdmission(input, caller, env, ledger, nowM
     tenantId,
     projectId,
     taskId,
-    schedulerAssertion,
+    runtimeAssertion,
     orchestratorAssertion,
   });
 }

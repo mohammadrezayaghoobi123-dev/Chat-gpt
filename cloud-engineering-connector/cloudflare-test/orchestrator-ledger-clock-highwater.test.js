@@ -25,14 +25,14 @@ function task(taskId, now) {
 
 async function createScheduledTask(instance, keySet, { taskId, now, idempotencyKey }) {
   const scheduledTask = task(taskId, now);
-  const assertion = await createOrchestratorTaskCreationAssertion(keySet, "test", scheduledTask, now, "orchestrator-scheduler", { idempotencyKey, inputHash: "a".repeat(64) });
+  const { workerAssertion, admissionGrant } = await createOrchestratorTaskCreationAssertion(keySet, "test", scheduledTask, now, "orchestrator-scheduler", { idempotencyKey, inputHash: "a".repeat(64) });
   return instance.createTask({
     task: scheduledTask,
     idempotencyKey,
     inputHash: "a".repeat(64),
     now,
     workerId: "orchestrator-scheduler",
-    workerAssertion: assertion,
+    workerAssertion,\n    admissionGrant,
   });
 }
 
@@ -98,7 +98,7 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
       instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
 
       const firstTask = task("clock-first-task", now);
-      const originalAssertion = await createOrchestratorTaskCreationAssertion(keySet, "test", firstTask, now, "orchestrator-scheduler", { idempotencyKey: "clock-first-task-key", inputHash: "1".repeat(64) });
+      const { workerAssertion: originalAssertion,\n        admissionGrant: originalAdmissionGrant, admissionGrant: originalAdmissionGrant } = await createOrchestratorTaskCreationAssertion(keySet, "test", firstTask, now, "orchestrator-scheduler", { idempotencyKey: "clock-first-task-key", inputHash: "1".repeat(64) });
       const first = await instance.createTask({
         task: firstTask,
         idempotencyKey: "clock-first-task-key",
@@ -225,7 +225,7 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
 
       const rolledBackNow = now - 4_000;
       const skewTask = task("clock-skew-accepted-task", rolledBackNow);
-      const assertion = await createOrchestratorTaskCreationAssertion(keySet, "test", skewTask, rolledBackNow, "orchestrator-scheduler", { idempotencyKey: "clock-skew-accepted-task-key", inputHash: "4".repeat(64) });
+      const { workerAssertion: assertion,\n        admissionGrant, admissionGrant } = await createOrchestratorTaskCreationAssertion(keySet, "test", skewTask, rolledBackNow, "orchestrator-scheduler", { idempotencyKey: "clock-skew-accepted-task-key", inputHash: "4".repeat(64) });
       const result = await instance.createTask({
         task: skewTask,
         idempotencyKey: "clock-skew-accepted-task-key",
@@ -347,7 +347,7 @@ describe("OrchestratorLedger signed worker clock-skew boundaries", () => {
         instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
         const requestNow = now + scenario.deltaMs;
         const scenarioTask = task(scenario.taskId, requestNow);
-        const workerAssertion = await createOrchestratorTaskCreationAssertion(keySet, "test", scenarioTask, now, "orchestrator-scheduler", { idempotencyKey: "key-" + scenario.taskId, inputHash: "f".repeat(64) });
+        const { workerAssertion, admissionGrant } = await createOrchestratorTaskCreationAssertion(keySet, "test", scenarioTask, now, "orchestrator-scheduler", { idempotencyKey: "key-" + scenario.taskId, inputHash: "f".repeat(64) });
 
         const result = await instance.createTask({
           task: scenarioTask,

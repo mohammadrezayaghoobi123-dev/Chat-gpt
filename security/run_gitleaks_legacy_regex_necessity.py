@@ -76,10 +76,9 @@ def run_regex_necessity_matrix(
             except (OSError, ValueError):
                 print("FAIL: one legacy regex predicate could not be isolated", file=sys.stderr)
                 return 1, []
-            isolated_entry = next(
-                item for item in reduced["allowlists"]
-                if item.get("description") == description
-            )
+            # Remove exactly one predicate, then prove the resulting finding is
+            # caused by that removed predicate while all other predicates remain active.
+            expected_entry = {**entry, "regexes": [entry["regexes"][regex_index]]}
             for commit in entry["commits"]:
                 scan_index += 1
                 parent = subprocess.run(
@@ -114,7 +113,7 @@ def run_regex_necessity_matrix(
                     print(f"FAIL: legacy regex scan {scan_index}/{total}: report invalid", file=sys.stderr)
                     return 1, []
                 errors = verify_legacy_allowlist_necessity_report(
-                    report, commit=commit, entry=isolated_entry, repo_root=repo_root
+                    report, commit=commit, entry=expected_entry, repo_root=repo_root
                 )
                 if errors:
                     print(f"FAIL: legacy regex scan {scan_index}/{total}: {errors[0]}", file=sys.stderr)

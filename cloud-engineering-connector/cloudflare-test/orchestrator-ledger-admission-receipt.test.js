@@ -78,7 +78,10 @@ async function makeEvidence(task, idempotencyKey, inputHash, now, overrides = {}
 }
 
 async function makeAssertion(task, idempotencyKey, inputHash, now, evidenceOverrides = {}) {
-  const evidenceBase = await makeEvidence(task, idempotencyKey, inputHash, now);
+  const evidenceBase = Object.freeze({
+    ...(await makeEvidence(task, idempotencyKey, inputHash, now)),
+    ...evidenceOverrides,
+  });
   const admissionGrant = await createTaskAdmissionGrant(tenantDirectoryPrivateKeys, "test", {
     principalId: evidenceBase.principalId,
     tenantId: evidenceBase.tenantId,
@@ -103,7 +106,6 @@ async function makeAssertion(task, idempotencyKey, inputHash, now, evidenceOverr
     ...evidenceBase,
     keyId: "test",
     grantSha256: await taskAdmissionGrantDigest(admissionGrant),
-    ...evidenceOverrides,
   });
   const workerAssertion = await createOrchestratorWorkerAssertion(
     TEST_ORCHESTRATOR_PRIVATE_KEYS,

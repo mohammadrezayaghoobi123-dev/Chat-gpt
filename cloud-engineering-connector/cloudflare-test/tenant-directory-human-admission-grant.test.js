@@ -100,6 +100,18 @@ describe("TenantDirectory human Task Admission Grant", () => {
     const task = makeTask("task-human-grant-allow", tenantId, "project-human");
     const idempotencyKey = "idempotency-human-grant-allow";
     const inputHash = "a".repeat(64);
+    const taskDigestBeforeIssue = await taskAdmissionDigest(task);
+    const decisionBeforeIssue = await adapters.authorizationStore.authorizeProjectAction({
+      tenantId, principalId: OIDC_PRINCIPAL_ID, projectId: "project-human",
+      action: "task.create", resourceDigest: taskDigestBeforeIssue, expectedMembershipVersion: 1,
+    });
+    expect(decisionBeforeIssue).toMatchObject({
+      principalId: OIDC_PRINCIPAL_ID, tenantId, projectId: "project-human",
+      action: "task.create", resourceDigest: taskDigestBeforeIssue,
+      membershipId: "membership-human-admission", membershipVersion: 1,
+      effect: "allow", policyScopeEpoch: 1, policyRuleVersion: 1,
+      policyRuleResourceDigest: "*", decisionId: policy.decisionId,
+    });
     const result = await issue(adapters, tenantId, { task, idempotencyKey, inputHash });
     const claims = decodeHumanTaskAdmissionGrantClaims(result.grant).claims;
     const taskDigest = await taskAdmissionDigest(task);
@@ -161,6 +173,11 @@ describe("TenantDirectory human Task Admission Grant", () => {
     await expect(issue(adapters, tenantId, { now: 1 }))
       .rejects.toMatchObject({ code: "TENANT_DIRECTORY_CALLER_TIMESTAMP_FORBIDDEN" });
     const noSigner = await provision("tenant-human-grant-no-signer", { signer: false });
+    const noSignerStub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName("tenant-human-grant-no-signer"));
+    await runInDurableObject(noSignerStub, instance => {
+      instance.env.TENANT_DIRECTORY_ADMISSION_SIGNING_PRIVATE_KEYS = "";
+      instance.env.TENANT_DIRECTORY_ADMISSION_ACTIVE_KID = "";
+    });
     await expect(issue(noSigner.adapters, "tenant-human-grant-no-signer"))
       .rejects.toMatchObject({ code: "TENANT_DIRECTORY_ADMISSION_SIGNING_UNAVAILABLE" });
   });

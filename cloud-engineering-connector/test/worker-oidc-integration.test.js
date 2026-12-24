@@ -66,6 +66,10 @@ test("OIDC human without mcp:write cannot create a Draft PR", async () => {
     params: { name: "create_change_pr", arguments: {} },
   }), environment(), await oauthContext());
   assert.equal(response.status, 403);
+  const challenge = response.headers.get("www-authenticate") || "";
+  assert.match(challenge, /error="insufficient_scope"/);
+  assert.match(challenge, /scope="mcp:read mcp:write"/);
+  assert.match(challenge, /resource_metadata="https:\/\/connector\.example\.test\/\.well-known\/oauth-protected-resource\/mcp"/);
 });
 
 test("OIDC human cannot use the service-only Task intake tool", async () => {

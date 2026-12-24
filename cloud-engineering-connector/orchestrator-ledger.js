@@ -796,7 +796,7 @@ export class OrchestratorLedger extends DurableObject {
         "orchestrator_task_admission_receipts_no_delete",
       ];
       const triggers = sql.exec(
-        "SELECT name, tbl_name FROM sqlite_master WHERE type = 'trigger' AND name IN (?, ?)",
+        "SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'trigger' AND name IN (?, ?)",
         ...triggerNames,
       ).toArray();
 
@@ -810,11 +810,13 @@ export class OrchestratorLedger extends DurableObject {
           "idempotency_key_digest", "input_hash", "membership_id", "membership_version",
           "policy_scope_epoch", "policy_rule_version", "policy_rule_resource_digest",
           "policy_decision_id", "rechecked_at", "recheck_decision_id", "issued_at",
-          "expires_at", "consumed_at", "evidence_json", "evidence_sha256", "audit_event_id",
+          "expires_at", "consumed_at", "evidence_json", "evidence_sha256", "replay_fingerprint_sha256", "audit_event_id",
         ];
         if (!table || requiredColumns.some(column => !columns.has(column)) ||
             triggers.length !== 2 || triggers.some(trigger =>
-              !triggerNames.includes(trigger.name) || trigger.tbl_name !== "orchestrator_task_admission_receipts")) {
+              !triggerNames.includes(trigger.name) || trigger.tbl_name !== "orchestrator_task_admission_receipts" ||
+              !trigger.sql?.includes("BEFORE") || !trigger.sql?.includes("RAISE(ABORT") || !trigger.sql?.includes("immutable")) ||
+            !sql.exec("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'orchestrator_task_admission_receipts_by_scope'").toArray()[0]) {
           throw fail("Task Admission receipt schema v15 is incomplete or was altered.", "SCHEMA_MIGRATION_INVALID");
         }
         return;
@@ -851,6 +853,7 @@ export class OrchestratorLedger extends DurableObject {
           consumed_at INTEGER NOT NULL CHECK(consumed_at > 0),
           evidence_json TEXT NOT NULL CHECK(json_valid(evidence_json)),
           evidence_sha256 TEXT NOT NULL CHECK(length(evidence_sha256) = 64),
+          replay_fingerprint_sha256 TEXT NOT NULL CHECK(length(replay_fingerprint_sha256) = 64),
           audit_event_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_audit_events(event_id) ON DELETE RESTRICT,
           UNIQUE(issuer, admission_jti)
         )
@@ -1052,6 +1055,7 @@ export class OrchestratorLedger extends DurableObject {
     let idempotencyKeyDigest;
     let evidenceJson;
     let evidenceSha256;
+    let replayFingerprintSha256;
     let receiptId;
     let auditEventId;
     let auditDetailsJson;
@@ -1071,8 +1075,10 @@ export class OrchestratorLedger extends DurableObject {
         return { created: false, reason: "ADMISSION_EVIDENCE_MISMATCH" };
       }
       evidenceJson = canonicalJson(evidence);
-      const { recheckedAt: _recheckedAt, ...evidenceReplayProjection } = evidence;
-      evidenceSha256 = await sha256Canonical(evidenceReplayProjection);
+      const evidenceReplayProjection = { ...evidence };
+      delete evidenceReplayProjection.recheckedAt;
+      evidenceSha256 = await sha256Canonical(evidence);
+      replayFingerprintSha256 = await sha256Canonical(evidenceReplayProjection);
       receiptId = "admission-receipt-" + evidence.grantSha256;
       auditEventId = "task-admission-" + evidence.grantSha256;
       auditDetailsJson = serializeBounded({
@@ -1098,6 +1104,7 @@ export class OrchestratorLedger extends DurableObject {
         recheckedAt: evidence.recheckedAt,
         recheckDecisionId: evidence.recheckDecisionId,
         evidenceSha256,
+        replayFingerprintSha256,
       }, "Task Admission audit details");
     } catch (error) {
       return { created: false, reason: typeof error?.code === "string" ? error.code : "INVALID_ADMISSION_EVIDENCE" };
@@ -1170,12 +1177,14 @@ export class OrchestratorLedger extends DurableObject {
           let storedEvidenceProjection = null;
           try {
             const storedEvidence = parseJson(existingReceipt.evidence_json, "Task Admission receipt evidence");
-            const { recheckedAt: _storedRecheckedAt, ...stableStoredEvidence } = storedEvidence;
+            const stableStoredEvidence = { ...storedEvidence };
+            delete stableStoredEvidence.recheckedAt;
             storedEvidenceProjection = canonicalJson(stableStoredEvidence);
           } catch {
             storedEvidenceProjection = null;
           }
-          const { recheckedAt: _currentRecheckedAt, ...stableCurrentEvidence } = evidence;
+          const stableCurrentEvidence = { ...evidence };
+          delete stableCurrentEvidence.recheckedAt;
           const exactEvidence = storedEvidenceProjection === canonicalJson(stableCurrentEvidence);
           const exactReceipt = existingReceipt.receipt_id === receiptId &&
             existingReceipt.grant_sha256 === evidence.grantSha256 &&
@@ -1188,10 +1197,13 @@ export class OrchestratorLedger extends DurableObject {
             existingReceipt.idempotency_key_digest === idempotencyKeyDigest &&
             existingReceipt.input_hash === inputHash &&
             exactEvidence &&
-            existingReceipt.evidence_sha256 === evidenceSha256;
+            existingReceipt.replay_fingerprint_sha256 === replayFingerprintSha256;
           const exactTask = existingTask &&
             existingTask.input_hash === inputHash &&
             existingTask.idempotency_key === scopedIdempotencyKey;
+          const existingAuditDetails = existingAudit
+            ? parseJson(existingAudit.details_json, "Task Admission audit details")
+            : null;
           const exactAudit = existingAudit &&
             existingAudit.task_id === evidence.taskId &&
             existingAudit.actor_id === evidence.principalId &&
@@ -1199,7 +1211,8 @@ export class OrchestratorLedger extends DurableObject {
             existingAudit.event_type === "TASK_ADMISSION_ACCEPTED" &&
             existingAudit.tenant_id === evidence.tenantId &&
             existingAudit.project_id === evidence.projectId &&
-            parseJson(existingAudit.details_json, "Task Admission audit details").evidenceSha256 === evidenceSha256;
+            existingAuditDetails.evidenceSha256 === existingReceipt.evidence_sha256 &&
+            existingAuditDetails.replayFingerprintSha256 === replayFingerprintSha256;
           if (!exactReceipt) {
             return { result: { created: false, conflict: true, reason: "ADMISSION_JTI_REPLAY_CONFLICT" } };
           }
@@ -1324,7 +1337,7 @@ export class OrchestratorLedger extends DurableObject {
           normalizedTask.projectId,
         );
         sql.exec(
-          "INSERT INTO orchestrator_task_admission_receipts (receipt_id, issuer, key_id, admission_jti, grant_sha256, admission_id, principal_id, tenant_id, project_id, task_id, task_digest, idempotency_key_digest, input_hash, membership_id, membership_version, policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, rechecked_at, recheck_decision_id, issued_at, expires_at, consumed_at, evidence_json, evidence_sha256, audit_event_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "INSERT INTO orchestrator_task_admission_receipts (receipt_id, issuer, key_id, admission_jti, grant_sha256, admission_id, principal_id, tenant_id, project_id, task_id, task_digest, idempotency_key_digest, input_hash, membership_id, membership_version, policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, rechecked_at, recheck_decision_id, issued_at, expires_at, consumed_at, evidence_json, evidence_sha256, replay_fingerprint_sha256, audit_event_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
           receiptId,
           evidence.issuer,
           evidence.keyId,
@@ -1351,6 +1364,7 @@ export class OrchestratorLedger extends DurableObject {
           Math.floor(consumedNowMs / 1000),
           evidenceJson,
           evidenceSha256,
+          replayFingerprintSha256,
           auditEventId,
         );
         return { result: { created: true, task: normalizedTask } };

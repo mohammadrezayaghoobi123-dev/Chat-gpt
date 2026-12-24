@@ -140,7 +140,9 @@ describe("OrchestratorLedger atomic Task Admission receipts", () => {
         task_id: evidence.taskId,
       });
       expect(JSON.parse(receipt.evidence_json)).toEqual(evidence);
+      expect(receipt.evidence_sha256).toBe(await sha256Canonical(evidence));
       expect(receipt.evidence_sha256).toMatch(/^[a-f0-9]{64}$/);
+      expect(receipt.replay_fingerprint_sha256).toMatch(/^[a-f0-9]{64}$/);
       expect(count(sql, "orchestrator_tasks")).toBe(1);
       expect(count(sql, "orchestrator_task_admission_receipts")).toBe(1);
       expect(count(sql, "orchestrator_audit_events")).toBe(1);

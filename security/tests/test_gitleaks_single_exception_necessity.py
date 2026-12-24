@@ -71,6 +71,17 @@ class SingleExceptionNecessityTests(unittest.TestCase):
         mutated[0]["StartColumn"] += 1
         self.assertTrue(verify_necessity_report(mutated, manifest))
 
+    def test_oracle_reconstructs_zero_context_added_fragment_offsets(self):
+        path = "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js"
+        replaced_line_commit = "167b676479f855a92d63b2aca575b8798128c143"
+        added_hunk_commit = "5a750037bc1bec098184b7890f66b407582b94d8"
+        self.assertEqual(
+            runner._added_fragment_line_index(ROOT, replaced_line_commit, path, 397), 0
+        )
+        self.assertGreater(
+            runner._added_fragment_line_index(ROOT, added_hunk_commit, path, 397), 0
+        )
+
     def test_gitleaks_v8301_go_re2_coordinates_match_two_distinct_historical_shapes(self):
         manifest = runner.build_independent_source_manifest(ROOT)
         # A replaced line and a newly-added line exercise different Go RE2 match offsets.

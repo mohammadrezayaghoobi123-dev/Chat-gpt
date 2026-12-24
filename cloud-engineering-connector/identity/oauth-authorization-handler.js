@@ -17,10 +17,9 @@ const SECURITY_HEADERS = Object.freeze({
 });
 
 function response(body, status = 200, headers = {}) {
-  return new Response(body, {
-    status,
-    headers: { ...SECURITY_HEADERS, ...headers },
-  });
+  const merged = new Headers(SECURITY_HEADERS);
+  new Headers(headers).forEach((value, name) => merged.set(name, value));
+  return new Response(body, { status, headers: merged });
 }
 
 function escapeHtml(value) {
@@ -100,15 +99,14 @@ async function beginAuthorization(request, env) {
   }
   const consent = await oauth.beginConsent(authRequest);
   const requestedScopes = Array.isArray(authRequest.scope) ? authRequest.scope : [];
+  const headers = new Headers(consent.headers);
+  headers.set("content-type", "text/html; charset=utf-8");
   return response(renderConsentPage({
     handle: consent.handle,
     clientId: authRequest.clientId,
     redirectUri: authRequest.redirectUri,
     requestedScopes,
-  }), 200, {
-    ...Object.fromEntries(consent.headers.entries()),
-    "content-type": "text/html; charset=utf-8",
-  });
+  }), 200, headers);
 }
 
 async function finishAuthorization(request, env) {
@@ -122,14 +120,14 @@ async function finishAuthorization(request, env) {
   }
   if (form.get("decision") !== "approve") {
     const denied = await oauth.denyConsent(request, handle);
-    return redirectResponse(denied.headers, denied.headers.get("location") || "");
+    return response(null, 302, denied.headers);
   }
   const scopes = [...new Set(form.getAll("scope").filter(
     value => value === "mcp:read" || value === "mcp:write",
   ))];
   if (!scopes.includes("mcp:read")) {
     const denied = await oauth.denyConsent(request, handle);
-    return redirectResponse(denied.headers, denied.headers.get("location") || "");
+    return response(null, 302, denied.headers);
   }
 
   const approved = await oauth.approveConsent(request, handle, { scope: scopes });

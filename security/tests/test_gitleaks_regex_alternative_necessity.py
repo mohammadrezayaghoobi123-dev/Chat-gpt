@@ -34,8 +34,9 @@ class RegexAlternativeNecessityTests(unittest.TestCase):
         self.assertEqual(actual, runner.EXPECTED_MULTI_REGEX_ENTRIES)
         self.assertEqual(sum(actual.values()), 13)
 
-    def test_every_alternative_has_a_unique_historical_source_line(self):
+    def test_source_inventory_identifies_exactly_one_redundant_alternative(self):
         witnessed = 0
+        redundant = set()
         for description, expected_count in runner.EXPECTED_MULTI_REGEX_ENTRIES.items():
             entry = self.entries[description]
             path = runner._literal_path(entry["paths"][0])
@@ -47,9 +48,15 @@ class RegexAlternativeNecessityTests(unittest.TestCase):
             for index, removed in enumerate(entry["regexes"]):
                 remaining = entry["regexes"][:index] + entry["regexes"][index + 1:]
                 candidates = runner._unique_candidate_line_numbers(lines, removed, remaining)
-                self.assertTrue(candidates, f"{description} alternative {index + 1} has no unique line")
-                witnessed += 1
-        self.assertEqual(witnessed, 13)
+                key = (description, index + 1)
+                if key in runner.EXPECTED_REDUNDANT_REGEX_ALTERNATIVES:
+                    self.assertFalse(candidates, f"{description} alternative {index + 1} unexpectedly has a unique line")
+                    redundant.add(key)
+                else:
+                    self.assertTrue(candidates, f"{description} alternative {index + 1} has no unique line")
+                    witnessed += 1
+        self.assertEqual(redundant, runner.EXPECTED_REDUNDANT_REGEX_ALTERNATIVES)
+        self.assertEqual(witnessed, 12)
 
     def test_verifier_accepts_only_the_removed_alternative_on_exact_scope(self):
         description = next(iter(runner.EXPECTED_MULTI_REGEX_ENTRIES))
@@ -134,7 +141,8 @@ class RegexAlternativeNecessityTests(unittest.TestCase):
                     } for line_number in sorted(candidates)]
                     report_path = pathlib.Path(command[command.index("--report-path") + 1])
                     report_path.write_text(json.dumps(report), encoding="utf-8")
-                    return subprocess.CompletedProcess(command, 2, "", "")
+                    exit_code = 0 if not candidates else 2
+                    return subprocess.CompletedProcess(command, exit_code, "", "")
                 return real_run(command, **kwargs)
 
             with mock.patch.object(runner.subprocess, "run", side_effect=fake_run):
@@ -144,8 +152,9 @@ class RegexAlternativeNecessityTests(unittest.TestCase):
                     repo_root=ROOT,
                     workspace=workspace,
                 )
-            self.assertEqual(status, 0)
+            self.assertEqual(status, 1)
             self.assertEqual(len(evidence), 13)
+            self.assertEqual(sum(item.get("status") == "REDUNDANT" for item in evidence), 1)
             self.assertTrue((workspace / "regex-alternative-causal-necessity-evidence.json").is_file())
 
     def test_runner_fails_closed_when_an_alternative_is_not_causally_necessary(self):

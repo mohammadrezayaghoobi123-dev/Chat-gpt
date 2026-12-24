@@ -35,7 +35,7 @@ EXPECTED_MULTI_REGEX_ENTRIES = {
     "Synthetic Queue-consumer event and idempotency identifiers in one historical unit-test commit; exact commit, file, and literals only.": 2,
 }
 EXPECTED_MULTI_REGEX_ALTERNATIVES = 13
-
+EXPECTED_REDUNDANT_REGEX_ALTERNATIVES = {\n    ("Synthetic Queue-consumer event and idempotency identifiers in one historical unit-test commit; exact commit, file, and literals only.", 1),\n}\n
 
 def _git_object_exists(repo_root: pathlib.Path, revision: str) -> bool:
     result = subprocess.run(
@@ -201,9 +201,6 @@ def run_regex_alternative_necessity_matrix(
         for alternative_index, removed_pattern in enumerate(patterns):
             remaining = patterns[:alternative_index] + patterns[alternative_index + 1:]
             candidates = _unique_candidate_line_numbers(source_lines, removed_pattern, remaining)
-            if not candidates:
-                print("FAIL: a legacy regex alternative has no unique source-line witness", file=sys.stderr)
-                return 1, []
             plan.append({
                 "description": description,
                 "entry": entry,
@@ -217,6 +214,7 @@ def run_regex_alternative_necessity_matrix(
 
     workspace.mkdir(mode=0o700, parents=True, exist_ok=True)
     evidence: list[dict] = []
+    redundant_count = 0
     total = len(plan)
     for scan_index, item in enumerate(plan, start=1):
         description = item["description"]
@@ -256,18 +254,46 @@ def run_regex_alternative_necessity_matrix(
         except OSError:
             print("FAIL: Gitleaks could not execute a regex-alternative scan", file=sys.stderr)
             return 2, []
-        if result.returncode != 2 or not report_path.is_file():
-            print(
-                f"FAIL: regex-alternative scan {scan_index}/{total} expected scoped finding(s); "
-                f"scanner exit={result.returncode}",
-                file=sys.stderr,
-            )
+        if not report_path.is_file():
+            print(f"FAIL: regex-alternative scan {scan_index}/{total} produced no report", file=sys.stderr)
             return 1, []
         try:
             with report_path.open("r", encoding="utf-8") as handle:
                 report = json.load(handle)
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             print("FAIL: regex-alternative report is invalid", file=sys.stderr)
+            return 1, []
+
+        if not item["candidate_line_numbers"]:
+            if result.returncode == 0 and report == []:
+                redundant_count += 1
+                evidence.append({
+                    "entry_id": suffix,
+                    "alternative_index": alternative_index + 1,
+                    "commit": item["commit"],
+                    "candidate_line_count": 0,
+                    "finding_count": 0,
+                    "status": "REDUNDANT",
+                    "findings": [],
+                })
+                print(
+                    f"LEGACY_REGEX_ALTERNATIVE_REDUNDANT {scan_index}/{total} "
+                    f"entry={suffix} alternative={alternative_index + 1} scanner_exit=0",
+                    file=sys.stderr,
+                )
+                continue
+            print(
+                f"FAIL: regex-alternative scan {scan_index}/{total} has no independent source-line witness "
+                f"but scanner exit={result.returncode}",
+                file=sys.stderr,
+            )
+            return 1, []
+        if result.returncode != 2 or not report:
+            print(
+                f"FAIL: regex-alternative scan {scan_index}/{total} expected scoped finding(s); "
+                f"scanner exit={result.returncode}",
+                file=sys.stderr,
+            )
             return 1, []
 
         isolated_entry = copy.deepcopy(item["entry"])
@@ -307,6 +333,7 @@ def run_regex_alternative_necessity_matrix(
         evidence.append({
             "entry_id": suffix,
             "alternative_index": alternative_index + 1,
+            "status": "NECESSARY",
             "commit": item["commit"],
             "candidate_line_count": len(item["candidate_line_numbers"]),
             "finding_count": len(identities),
@@ -329,6 +356,13 @@ def run_regex_alternative_necessity_matrix(
     except OSError:
         print("FAIL: regex-alternative evidence could not be persisted", file=sys.stderr)
         return 2, []
+    if redundant_count:
+        print(
+            f"LEGACY_REGEX_PREDICATE_NECESSITY: REDUNDANT alternatives={redundant_count} "
+            f"total={total}; retire exact redundant predicates before claiming PASS",
+            file=sys.stderr,
+        )
+        return 1, evidence
     return 0, evidence
 
 

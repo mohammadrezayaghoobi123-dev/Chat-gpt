@@ -311,7 +311,8 @@ describe("private Orchestrator Runtime Worker", () => {
     expect(await response.json()).toEqual({ result: { created: true, taskId: task.taskId } });
     expect(received.workerId).toBe("orchestrator-scheduler");
     expect(received.task).toEqual(task);
-    expect(received).not.toHaveProperty("admissionGrant");
+    expect(received.admissionGrant).toBe(grant);
+    expect(received.workerAssertion).not.toContain(grant);
     expect(received).not.toHaveProperty("principalId");
     await expect(verifyOrchestratorWorkerAssertion(LEDGER_PUBLIC_KEYS, received.workerAssertion, {
       subject: "orchestrator-runtime",
@@ -355,6 +356,8 @@ describe("private Orchestrator Runtime Worker", () => {
       recheckDecisionId: "policy-decision-42",
     });
     expect(verified.admissionEvidence.recheckedAt).toEqual(expect.any(Number));
+    expect(verified.admissionEvidence).not.toHaveProperty("admissionGrant");
+    expect(JSON.stringify(verified)).not.toContain(grant);
   });
 
   it("fails closed when Task Admission is missing or does not match the Task", async () => {

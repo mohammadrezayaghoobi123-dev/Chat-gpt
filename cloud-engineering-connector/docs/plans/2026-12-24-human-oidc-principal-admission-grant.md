@@ -78,7 +78,7 @@ Run the identical focused command, then `npm run test:node`. Expected: all OIDC,
 **Interfaces:**
 - Add `TenantDirectory.issueTaskAdmissionGrant(input)`.
 - Add adapter `admissionGrantStore.issueTaskAdmissionGrant(input)`.
-- Input: `principalId`, `tenantId`, `projectId`, `taskId`, `taskDigest`, `idempotencyKeyDigest`, `inputHash`, `expectedMembershipVersion`, and `now`.
+- Input: `principalId`, `tenantId`, Task projection, `idempotencyKey`, `inputHash`, and `expectedMembershipVersion`. TenantDirectory derives time from its own clock and rejects any caller-supplied timestamp.
 - Output: `{ grant, admissionId, expiresAt, keyId }`; do not return private key material or store the raw Grant.
 - Key config: `TENANT_DIRECTORY_ADMISSION_SIGNING_PRIVATE_KEYS` and `TENANT_DIRECTORY_ADMISSION_ACTIVE_KID`.
 
@@ -94,7 +94,7 @@ Expected: the new tests fail because TenantDirectory and its adapter do not yet 
 
 - [ ] **Step 3: Implement issuer using existing canonical Grant contract**
 
-Reuse `createTaskAdmissionGrant` from `orchestrator-admission.js`; do not create a second token format. Re-read membership and policy through the existing authoritative TenantDirectory decision path, bind the exact membership/policy snapshot, generate admission ID/JTI server-side, cap lifetime at 300 seconds, and sign outside `transactionSync`. Missing private key configuration fails closed. Keep raw Grant transient and do not write new schema or durable Grant rows.
+Reuse `createTaskAdmissionGrant` from `orchestrator-admission.js`; do not create a second token format. Re-read membership and policy through the existing authoritative TenantDirectory decision path, bind the exact membership/policy snapshot, generate admission ID/JTI server-side, cap lifetime at 300 seconds using the TenantDirectory clock, reject caller-supplied time, and sign outside `transactionSync`. Missing private key configuration fails closed. Keep raw Grant transient and do not write new schema or durable Grant rows.
 
 - [ ] **Step 4: Verify green**
 

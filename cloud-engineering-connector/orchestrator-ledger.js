@@ -2785,6 +2785,173 @@ export class OrchestratorLedger extends DurableObject {
       throw fail("Schema version 33 requires durable immutable validation request idempotency storage.", "LEDGER_SCHEMA_CORRUPT");
     }
 
+    // Schema v34: losslessly reconcile the PR #779 Platform and PR #792 OIDC
+    // immutable receipt shapes. Legacy evidence is classified, never synthesized.
+    this.ctx.storage.transactionSync(() => {
+      const applied = sql.exec("SELECT 1 FROM orchestrator_schema_migrations WHERE version = 34").toArray().length > 0;
+      const table = sql.exec("SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts'").toArray()[0];
+      const columns = new Set(sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray().map(row => row.name));
+      const requiredV34 = ["receipt_row_id","receipt_id","admission_mode","issuer","jti","admission_jti","grant_digest","grant_sha256","rechecked_at","recheck_decision_id","consumed_at","evidence_json","evidence_sha256","replay_fingerprint_sha256","audit_event_id","admission_id","registry_linkage_digest","created_at"];
+      const triggerNames = sql.exec("SELECT name FROM sqlite_master WHERE type='trigger' AND name IN ('orchestrator_task_admission_receipts_no_update','orchestrator_task_admission_receipts_no_delete','orchestrator_task_admission_receipts_no_replace')").toArray();
+      const linkageDdl = "registry_linkage_digest TEXT CHECK(registry_linkage_digest IS NULL OR (length(registry_linkage_digest) = 64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*'))";
+      if (applied) {
+        if (!table || requiredV34.some(name => !columns.has(name)) || triggerNames.length !== 3 || !String(table.sql).includes(linkageDdl)) {
+          throw fail("Schema version 34 is recorded but canonical Admission Receipt storage is damaged.", "LEDGER_SCHEMA_CORRUPT");
+        }
+        return;
+      }
+      if (!table) throw fail("Schema v34 cannot find the Admission Receipt table.", "LEDGER_SCHEMA_CORRUPT");
+      const platformShape = ["admission_id","jti","grant_digest","created_at"].every(name => columns.has(name));
+      const humanShape = ["receipt_id","issuer","admission_jti","grant_sha256","rechecked_at","recheck_decision_id","consumed_at","evidence_json","evidence_sha256","replay_fingerprint_sha256","audit_event_id"].every(name => columns.has(name));
+      if (platformShape === humanShape) throw fail("Schema v34 cannot unambiguously classify the existing Admission Receipt shape.", "LEDGER_SCHEMA_CORRUPT");
+
+      const rows = sql.exec("SELECT * FROM orchestrator_task_admission_receipts").toArray();
+      const seen = new Map(["admission_id","task_id","scope_idempotency","receipt_id","jti","issuer_jti"].map(key => [key,new Set()]));
+      for (const row of rows) {
+        const human = humanShape;
+        const required = ["admission_id","principal_id","tenant_id","project_id","task_id","task_digest","idempotency_key_digest","input_hash","membership_id","membership_version","policy_scope_epoch","policy_rule_version","policy_rule_resource_digest","policy_decision_id","issued_at","expires_at","key_id"];
+        if (required.some(name => row[name] === null || row[name] === undefined)) throw fail("Schema v34 found a receipt missing canonical identity or authorization evidence.", "LEDGER_SCHEMA_CORRUPT");
+        if (human) {
+          let evidence;
+          try { evidence = JSON.parse(row.evidence_json); } catch { throw fail("Schema v34 refuses malformed historical OIDC evidence.", "LEDGER_SCHEMA_CORRUPT"); }
+          if (row.issuer !== "oidc:v1" || typeof row.receipt_id !== "string" || !row.receipt_id ||
+              typeof row.admission_jti !== "string" || !row.admission_jti ||
+              typeof row.grant_sha256 !== "string" || !SHA256.test(row.grant_sha256) ||
+              !Number.isSafeInteger(row.rechecked_at) || row.rechecked_at < 1 ||
+              typeof row.recheck_decision_id !== "string" || !row.recheck_decision_id ||
+              !Number.isSafeInteger(row.consumed_at) || row.consumed_at < 1 ||
+              !evidence || typeof evidence !== "object" || Array.isArray(evidence) ||
+              typeof row.evidence_sha256 !== "string" || !SHA256.test(row.evidence_sha256) ||
+              typeof row.replay_fingerprint_sha256 !== "string" || !SHA256.test(row.replay_fingerprint_sha256) ||
+              typeof row.audit_event_id !== "string" || !row.audit_event_id) {
+            throw fail("Schema v34 refuses incomplete or unrecognized historical OIDC evidence.", "LEDGER_SCHEMA_CORRUPT");
+          }
+        } else if (typeof row.jti !== "string" || !row.jti || typeof row.grant_digest !== "string" ||
+            !SHA256.test(row.grant_digest) || !Number.isSafeInteger(row.created_at) || row.created_at < 1) {
+          throw fail("Schema v34 refuses incomplete historical Platform Admission evidence.", "LEDGER_SCHEMA_CORRUPT");
+        }
+        const identities = [
+          ["admission_id",row.admission_id],
+          ["task_id",row.task_id],
+          ["scope_idempotency",row.tenant_id+"\u0000"+row.project_id+"\u0000"+row.idempotency_key_digest],
+          ["receipt_id",human?row.receipt_id:null],
+          ["jti",human?null:row.jti],
+          ["issuer_jti",human?row.issuer+"\u0000"+row.admission_jti:null],
+        ];
+        for (const [key,value] of identities) {
+          if (value === null || value === undefined) continue;
+          if (seen.get(key).has(value)) throw fail("Schema v34 found a uniqueness conflict in historical Admission Receipts.", "LEDGER_SCHEMA_CORRUPT");
+          seen.get(key).add(value);
+        }
+      }
+
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_update");
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_delete");
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_replace");
+      sql.exec("DROP INDEX IF EXISTS orchestrator_task_admission_receipts_by_scope");
+      sql.exec("ALTER TABLE orchestrator_task_admission_receipts RENAME TO orchestrator_task_admission_receipts_v33_backup");
+      sql.exec(\`
+        CREATE TABLE orchestrator_task_admission_receipts (
+          receipt_row_id INTEGER PRIMARY KEY AUTOINCREMENT,
+          receipt_id TEXT UNIQUE,
+          admission_mode TEXT NOT NULL CHECK(admission_mode IN ('legacy_platform_admission','legacy_human_oidc','scheduler_registry','human_oidc')),
+          issuer TEXT,
+          admission_id TEXT NOT NULL UNIQUE,
+          jti TEXT UNIQUE,
+          admission_jti TEXT,
+          task_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT,
+          tenant_id TEXT NOT NULL,
+          project_id TEXT NOT NULL,
+          principal_id TEXT NOT NULL,
+          action TEXT NOT NULL DEFAULT '' CHECK(action = '' OR length(action) BETWEEN 1 AND 128),
+          resource_digest TEXT NOT NULL DEFAULT '' CHECK(resource_digest = '' OR (length(resource_digest) = 64 AND resource_digest NOT GLOB '*[^0-9a-f]*')),
+          task_digest TEXT NOT NULL CHECK(length(task_digest) = 64 AND task_digest NOT GLOB '*[^0-9a-f]*'),
+          idempotency_key_digest TEXT NOT NULL CHECK(length(idempotency_key_digest) = 64 AND idempotency_key_digest NOT GLOB '*[^0-9a-f]*'),
+          input_hash TEXT NOT NULL CHECK(length(input_hash) = 64 AND input_hash NOT GLOB '*[^0-9a-f]*'),
+          membership_id TEXT NOT NULL,
+          membership_version INTEGER NOT NULL CHECK(membership_version > 0),
+          policy_scope_epoch INTEGER NOT NULL CHECK(policy_scope_epoch >= 0),
+          policy_rule_version INTEGER NOT NULL CHECK(policy_rule_version > 0),
+          policy_rule_resource_digest TEXT NOT NULL,
+          policy_decision_id TEXT NOT NULL,
+          rechecked_at INTEGER,
+          recheck_decision_id TEXT,
+          issued_at INTEGER NOT NULL CHECK(issued_at > 0),
+          expires_at INTEGER NOT NULL CHECK(expires_at > issued_at),
+          consumed_at INTEGER,
+          key_id TEXT NOT NULL,
+          grant_digest TEXT CHECK(grant_digest IS NULL OR (length(grant_digest) = 64 AND grant_digest NOT GLOB '*[^0-9a-f]*')),
+          grant_sha256 TEXT CHECK(grant_sha256 IS NULL OR (length(grant_sha256) = 64 AND grant_sha256 NOT GLOB '*[^0-9a-f]*')),
+          evidence_json TEXT CHECK(evidence_json IS NULL OR json_valid(evidence_json)),
+          evidence_sha256 TEXT CHECK(evidence_sha256 IS NULL OR (length(evidence_sha256) = 64 AND evidence_sha256 NOT GLOB '*[^0-9a-f]*')),
+          replay_fingerprint_sha256 TEXT CHECK(replay_fingerprint_sha256 IS NULL OR (length(replay_fingerprint_sha256) = 64 AND replay_fingerprint_sha256 NOT GLOB '*[^0-9a-f]*')),
+          audit_event_id TEXT UNIQUE REFERENCES orchestrator_audit_events(event_id) ON DELETE RESTRICT,
+          registry_linkage_digest TEXT CHECK(registry_linkage_digest IS NULL OR (length(registry_linkage_digest) = 64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*')),
+          created_at INTEGER,
+          UNIQUE(tenant_id, project_id, idempotency_key_digest),
+          UNIQUE(issuer, admission_jti)
+        )
+      \`);
+      const insertColumns = ["receipt_id","admission_mode","issuer","admission_id","jti","admission_jti","task_id","tenant_id","project_id","principal_id","action","resource_digest","task_digest","idempotency_key_digest","input_hash","membership_id","membership_version","policy_scope_epoch","policy_rule_version","policy_rule_resource_digest","policy_decision_id","rechecked_at","recheck_decision_id","issued_at","expires_at","consumed_at","key_id","grant_digest","grant_sha256","evidence_json","evidence_sha256","replay_fingerprint_sha256","audit_event_id","registry_linkage_digest","created_at"];
+      for (const row of rows) {
+        const human = humanShape;
+        const values = {
+          receipt_id:human?row.receipt_id:null, admission_mode:human?"legacy_human_oidc":"legacy_platform_admission",
+          issuer:human?row.issuer:null, admission_id:row.admission_id, jti:human?null:row.jti,
+          admission_jti:human?row.admission_jti:null, task_id:row.task_id, tenant_id:row.tenant_id,
+          project_id:row.project_id, principal_id:row.principal_id, action:row.action??"",
+          resource_digest:row.resource_digest??"", task_digest:row.task_digest,
+          idempotency_key_digest:row.idempotency_key_digest, input_hash:row.input_hash,
+          membership_id:row.membership_id, membership_version:row.membership_version,
+          policy_scope_epoch:row.policy_scope_epoch, policy_rule_version:row.policy_rule_version,
+          policy_rule_resource_digest:row.policy_rule_resource_digest, policy_decision_id:row.policy_decision_id,
+          rechecked_at:human?row.rechecked_at:null, recheck_decision_id:human?row.recheck_decision_id:null,
+          issued_at:row.issued_at, expires_at:row.expires_at, consumed_at:human?row.consumed_at:null,
+          key_id:row.key_id, grant_digest:human?null:row.grant_digest,
+          grant_sha256:human?row.grant_sha256:null, evidence_json:human?row.evidence_json:null,
+          evidence_sha256:human?row.evidence_sha256:null,
+          replay_fingerprint_sha256:human?row.replay_fingerprint_sha256:null,
+          audit_event_id:human?row.audit_event_id:null,
+          registry_linkage_digest:row.registry_linkage_digest??null,
+          created_at:human?null:row.created_at,
+        };
+        sql.exec("INSERT INTO orchestrator_task_admission_receipts ("+insertColumns.join(",")+") VALUES ("+insertColumns.map(()=>"?").join(",")+")", ...insertColumns.map(name=>values[name]));
+      }
+      const migratedCount = sql.exec("SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts").one().count;
+      if (migratedCount !== rows.length) throw fail("Schema v34 migration did not preserve the exact receipt row count.", "LEDGER_SCHEMA_CORRUPT");
+      sql.exec("DROP TABLE orchestrator_task_admission_receipts_v33_backup");
+      sql.exec("CREATE INDEX orchestrator_task_admission_receipts_by_scope ON orchestrator_task_admission_receipts(tenant_id, project_id, task_id)");
+      sql.exec(\`
+        CREATE TRIGGER orchestrator_task_admission_receipts_no_update
+        BEFORE UPDATE ON orchestrator_task_admission_receipts
+        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
+      \`);
+      sql.exec(\`
+        CREATE TRIGGER orchestrator_task_admission_receipts_no_delete
+        BEFORE DELETE ON orchestrator_task_admission_receipts
+        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
+      \`);
+      sql.exec(\`
+        CREATE TRIGGER orchestrator_task_admission_receipts_no_replace
+        BEFORE INSERT ON orchestrator_task_admission_receipts
+        WHEN EXISTS (
+          SELECT 1 FROM orchestrator_task_admission_receipts AS existing
+          WHERE existing.admission_id = NEW.admission_id OR existing.task_id = NEW.task_id
+            OR (existing.tenant_id = NEW.tenant_id AND existing.project_id = NEW.project_id AND existing.idempotency_key_digest = NEW.idempotency_key_digest)
+            OR (NEW.receipt_id IS NOT NULL AND existing.receipt_id = NEW.receipt_id)
+            OR (NEW.jti IS NOT NULL AND existing.jti = NEW.jti)
+            OR (NEW.issuer IS NOT NULL AND NEW.admission_jti IS NOT NULL AND existing.issuer = NEW.issuer AND existing.admission_jti = NEW.admission_jti)
+        )
+        BEGIN SELECT RAISE(ABORT, 'Task Admission receipt identity cannot be replaced'); END
+      \`);
+      sql.exec("INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (34, ?, ?)", Date.now(), "Reconcile PR779 Platform and PR792 OIDC immutable Admission Receipts into a lossless superset with explicit legacy classifications");
+    });
+    const v34Columns = new Set(sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray().map(row => row.name));
+    if (!["receipt_row_id","receipt_id","admission_mode","issuer","jti","admission_jti","grant_digest","grant_sha256","rechecked_at","recheck_decision_id","consumed_at","evidence_json","evidence_sha256","replay_fingerprint_sha256","audit_event_id","admission_id","registry_linkage_digest","created_at"].every(name => v34Columns.has(name)) ||
+        !sql.exec("SELECT 1 FROM orchestrator_schema_migrations WHERE version = 34").toArray().length) {
+      throw fail("Schema version 34 requires the canonical immutable Admission Receipt superset.", "LEDGER_SCHEMA_CORRUPT");
+    }
+
   }
 
   ping() {
@@ -2834,6 +3001,15 @@ export class OrchestratorLedger extends DurableObject {
     const admissionReceiptLinkageIntegrity = admissionReceiptTableSql.includes(
       "registry_linkage_digest TEXT CHECK(registry_linkage_digest IS NULL OR (length(registry_linkage_digest) = 64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*'))",
     );
+    const admissionReceiptColumns = new Set(sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray().map(row => row.name));
+    const admissionReceiptV34Triggers = sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN ('orchestrator_task_admission_receipts_no_update','orchestrator_task_admission_receipts_no_delete','orchestrator_task_admission_receipts_no_replace')",
+    ).toArray();
+    const admissionReceiptV34Integrity =
+      ["receipt_row_id","receipt_id","admission_mode","issuer","jti","admission_jti","grant_digest","grant_sha256","rechecked_at","recheck_decision_id","consumed_at","evidence_json","evidence_sha256","replay_fingerprint_sha256","audit_event_id","created_at"]
+        .every(name => admissionReceiptColumns.has(name)) &&
+      admissionReceiptV34Triggers.length === 3 &&
+      sql.exec("SELECT 1 FROM orchestrator_schema_migrations WHERE version = 34").toArray().length === 1;
     const admissionKeysetIntegrity =
       hasExpectedAdmissionKeysetTable(sql) && hasExpectedAdmissionKeysetTriggers(sql);
     const validationReceiptTriggers = sql.exec(
@@ -2891,14 +3067,15 @@ export class OrchestratorLedger extends DurableObject {
     ].every(column => completionReceiptColumns.has(column));
     return {
       ok: Number(result.ok) === 1 && requiredTablesOk && reconciliationIndexOk &&
-        registryClaimIntentIntegrity && admissionReceiptLinkageIntegrity && admissionKeysetIntegrity && completionReviewChallengeNonce && completionReviewReceipts &&
+        registryClaimIntentIntegrity && admissionReceiptLinkageIntegrity && admissionReceiptV34Integrity && admissionKeysetIntegrity && completionReviewChallengeNonce && completionReviewReceipts &&
         membershipFenceIntegrity && leaseRenewalReceiptIntegrity &&
         provisionalCompletionAuthorizationIntegrity && reviewerProvenanceIntegrity &&
         validationReceiptIntegrity && validationRequestIdempotencyIntegrity,
-      schemaVersion: 33,
+      schemaVersion: 34,
       storage: {
         requiredTables: requiredTablesOk,
         admissionReceiptLinkageIntegrity,
+        admissionReceiptV34Integrity,
         completionReviewLeases,
         completionReviewReceipts,
         provisionalCompletionAuthorizationIntegrity,

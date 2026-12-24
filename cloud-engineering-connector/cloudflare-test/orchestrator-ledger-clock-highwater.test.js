@@ -106,6 +106,7 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
         now,
         workerId: "orchestrator-scheduler",
         workerAssertion: originalAssertion,
+        admissionGrant: originalAdmissionGrant,
       });
       expect(first.created).toBe(true);
 
@@ -233,6 +234,7 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
         now: rolledBackNow,
         workerId: "orchestrator-scheduler",
         workerAssertion: assertion,
+        admissionGrant,
       });
       expect(result.created).toBe(true);
       const consumed = instance.ctx.storage.sql.exec(
@@ -356,6 +358,7 @@ describe("OrchestratorLedger signed worker clock-skew boundaries", () => {
           now: requestNow,
           workerId: "orchestrator-scheduler",
           workerAssertion,
+          admissionGrant,
         });
 
         if (scenario.expectedCreated) {

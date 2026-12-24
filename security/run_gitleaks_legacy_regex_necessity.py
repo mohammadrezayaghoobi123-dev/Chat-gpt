@@ -59,8 +59,8 @@ def run_regex_necessity_matrix(
         print("FAIL: multi-regex legacy predicate or commit-scope inventory changed", file=sys.stderr)
         return 1, []
     total = sum(len(entry["regexes"]) * len(entry.get("commits", [])) for entry in multi)
-    if total != 13:
-        print("FAIL: expected exactly 13 pinned legacy regex predicates", file=sys.stderr)
+    if total != 2:
+        print("FAIL: expected exactly 2 pinned remaining legacy regex predicates", file=sys.stderr)
         return 1, []
 
     workspace.mkdir(mode=0o700, parents=True, exist_ok=True)

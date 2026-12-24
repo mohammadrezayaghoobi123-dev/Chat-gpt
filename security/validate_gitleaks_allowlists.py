@@ -500,6 +500,44 @@ def build_single_legacy_allowlist_necessity_config(config: dict, description: st
     return reduced
 
 
+def build_isolated_legacy_regex_necessity_config(
+    config: dict, description: str, regex_index: int | None
+) -> dict:
+    """Isolate one trusted legacy entry and remove one predicate without cross-entry masking."""
+    if not isinstance(config, dict):
+        raise ValueError("legacy regex necessity config must be a TOML table")
+    allowlists = config.get("allowlists")
+    if not isinstance(allowlists, list) or any(not isinstance(item, dict) for item in allowlists):
+        raise ValueError("legacy regex necessity allowlists must be an array of tables")
+    descriptions = [item.get("description") for item in allowlists]
+    if len(descriptions) != len(set(descriptions)) or len(allowlists) != EXPECTED_ALLOWLIST_COUNT:
+        raise ValueError("legacy regex necessity policy inventory is not exact")
+    excluded = set(EXPECTED_FIXTURES) | set(EXPECTED_LINE_EXCEPTIONS)
+    legacy = [item for item in allowlists if item.get("description") not in excluded]
+    if len(legacy) != 14:
+        raise ValueError("legacy regex necessity inventory must contain exactly 14 active entries")
+    target = next((item for item in legacy if item.get("description") == description), None)
+    if target is None:
+        raise ValueError("requested entry is not one of the trusted legacy allowlists")
+    regexes = target.get("regexes")
+    if not isinstance(regexes, list) or not regexes or any(not isinstance(item, str) or not item for item in regexes):
+        raise ValueError("trusted legacy entry has no valid regex predicate inventory")
+    reduced = copy.deepcopy(config)
+    if regex_index is None:
+        reduced["allowlists"] = []
+        return reduced
+    if type(regex_index) is not int or not 0 <= regex_index < len(regexes):
+        raise ValueError("requested legacy regex index is outside the pinned predicate inventory")
+    if len(regexes) <= 1:
+        raise ValueError("cannot remove the final regex while retaining commit/path allowlist scope")
+    isolated = copy.deepcopy(target)
+    isolated["regexes"] = [
+        pattern for index, pattern in enumerate(regexes) if index != regex_index
+    ]
+    reduced["allowlists"] = [isolated]
+    return reduced
+
+
 def build_single_legacy_regex_necessity_config(
     config: dict, description: str, regex_index: int
 ) -> dict:

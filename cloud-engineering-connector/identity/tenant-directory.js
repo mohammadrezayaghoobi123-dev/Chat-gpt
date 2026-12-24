@@ -500,6 +500,14 @@ export class TenantDirectory extends DurableObject {
     if (!task || typeof task !== "object" || Array.isArray(task)) {
       throw fail("INVALID_TENANT_DIRECTORY_INPUT", "task must be a Task projection.");
     }
+    let taskDigest;
+    let idempotencyKeyDigest;
+    try {
+      taskDigest = await taskAdmissionDigest(task);
+      idempotencyKeyDigest = await admissionTextDigest(input?.idempotencyKey);
+    } catch {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Task or idempotency binding is invalid.");
+    }
     const taskTenantId = identifier(task.tenantId, "task.tenantId");
     const projectId = identifier(task.projectId, "task.projectId");
     const taskId = identifier(task.taskId, "task.taskId");
@@ -519,15 +527,6 @@ export class TenantDirectory extends DurableObject {
     if (typeof privateKeySet !== "string" || privateKeySet.length < 1 ||
         typeof activeKid !== "string" || !/^[A-Za-z0-9_-]{1,32}$/.test(activeKid)) {
       throw fail("TENANT_DIRECTORY_ADMISSION_SIGNING_UNAVAILABLE", "Tenant Directory Admission signing is not configured.");
-    }
-
-    let taskDigest;
-    let idempotencyKeyDigest;
-    try {
-      taskDigest = await taskAdmissionDigest(task);
-      idempotencyKeyDigest = await admissionTextDigest(input?.idempotencyKey);
-    } catch {
-      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Task or idempotency binding is invalid.");
     }
 
     const decision = this.authorizeProjectAction({
@@ -554,6 +553,7 @@ export class TenantDirectory extends DurableObject {
     }
 
     const issuedAt = Math.floor(now / 1000);
+    if (issuedAt < 1) throw fail("INVALID_TENANT_DIRECTORY_INPUT", "now is outside the supported Grant time range.");
     const expiresAt = issuedAt + 300;
     const admissionId = "admission-" + crypto.randomUUID();
     const jti = "jti-" + crypto.randomUUID().replace(/-/g, "");

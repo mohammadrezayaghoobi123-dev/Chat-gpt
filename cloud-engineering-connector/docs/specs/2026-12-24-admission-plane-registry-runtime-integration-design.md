@@ -158,6 +158,12 @@ A lost response after a committed remote step is UNKNOWN. Retry must reuse the e
 
 The implementation must migrate the PR #779 receipt table to a canonical superset that preserves the Platform Admission fields (`action`, `resource_digest`, `registry_linkage_digest`) and the OIDC evidence fields (`issuer`, `admission_jti`, `grant_sha256`, `rechecked_at`, `recheck_decision_id`, `consumed_at`, `evidence_json`, `evidence_sha256`, `replay_fingerprint_sha256`, `audit_event_id`). Migration must run transactionally, preflight row counts and uniqueness conflicts, preserve all original values, and never synthesize missing evidence. Historical Platform receipts without OIDC recheck evidence remain explicitly legacy-classified; they are not upgraded to `human_oidc`. New receipts bind `admission_mode` to the signed Grant and immutable Audit metadata.
 
+### 4.6 Legacy receipt and Grant compatibility
+
+The new mode-specific methods must not let a legacy, mode-less Grant authorize a new Task. Existing PR #779 receipts represent the historical Platform Admission contract and must be retained as `legacy_platform_admission`; they are not silently promoted to the new `scheduler_registry` mode. Existing PR #792 receipts with complete TenantDirectory evidence may be classified as `human_oidc` only after exact issuer and evidence validation.
+
+For legacy retries, permit only an exact match to an already-persisted Task, immutable Receipt and Grant digest. A legacy Grant without an explicit signed `admissionMode` must never create a new Task. New Platform Admission Grants must sign `admissionMode=scheduler_registry`; new TenantDirectory human Grants must sign `admissionMode=human_oidc`. Unknown, missing or mixed mode claims fail closed for new writes.
+
 ## 5. Implementation sequence after approval
 
 1. Create a new feature branch from PR #779 exact head `08783e68db0946ff2cb1fb032c98b2f42b40de0e`, then forward-port PR #792's OIDC/Runtime changes and PR #788's independent Grant verification. Preserve the newer Registry schema and source; pin exact parent SHAs; do not merge any PR.

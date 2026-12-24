@@ -2133,10 +2133,13 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?",
         fixture.task.taskId,
       ).one();
-      const auditEvent = sql.exec(
-        "SELECT event_id FROM orchestrator_audit_events WHERE task_id = ? ORDER BY sequence DESC LIMIT 1",
-        fixture.task.taskId,
-      ).one();
+      const auditEventId = "migration-audit-" + crypto.randomUUID();
+      sql.exec(
+        "INSERT INTO orchestrator_audit_events (event_id, task_id, actor_id, actor_role, event_type, details_json, previous_hash, event_hash, created_at, tenant_id, project_id) VALUES (?, ?, ?, 'principal', 'TASK_ADMISSION_ACCEPTED', ?, NULL, ?, ?, ?, ?)",
+        auditEventId, taskReceipt.task_id, taskReceipt.principal_id,
+        JSON.stringify({ source: "historical-oidc-migration-fixture" }),
+        "e".repeat(64), Date.now(), taskReceipt.tenant_id, taskReceipt.project_id,
+      );
       original = {
         receiptId: "oidc-receipt-" + crypto.randomUUID(),
         issuer: "oidc:v1",
@@ -2164,7 +2167,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         evidenceJson: JSON.stringify({ issuer: "oidc:v1", principalId: taskReceipt.principal_id }),
         evidenceSha256: "c".repeat(64),
         replayFingerprintSha256: "d".repeat(64),
-        auditEventId: auditEvent.event_id,
+        auditEventId,
       };
       sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_update");
       sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_delete");

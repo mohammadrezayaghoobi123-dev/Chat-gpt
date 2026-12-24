@@ -100,7 +100,7 @@ async function makeAssertion(task, idempotencyKey, inputHash, now, evidenceOverr
     jti: evidenceBase.jti,
     issuedAt: evidenceBase.issuedAt,
     expiresAt: evidenceBase.expiresAt,
-    nowMs: now,
+    nowMs: Math.min(now, (evidenceBase.expiresAt - 1) * 1000),
   });
   const evidence = Object.freeze({
     ...evidenceBase,

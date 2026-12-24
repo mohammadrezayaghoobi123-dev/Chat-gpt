@@ -262,9 +262,9 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
             actorId: "orchestrator-scheduler",
             actorRole: "scheduler",
             jti: "scheduler-caller-jti-" + crypto.randomUUID(),
-            tenantId,
-            projectId,
-            taskId,
+            tenantId: task.tenantId,
+            projectId: task.projectId,
+            taskId: task.taskId,
             nowMs: now,
           },
         );

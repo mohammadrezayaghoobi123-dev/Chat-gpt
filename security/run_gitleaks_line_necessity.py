@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import json
 import pathlib
+import re
 import subprocess
 import sys
 import tomllib
@@ -19,11 +20,79 @@ import tomllib
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "security"))
 
+
+# Pinned from gitleaks/gitleaks v8.30.1 config/gitleaks.toml.
+# The digest is independently checked before this regex is used as the
+# source-coordinate oracle; it is not obtained from a Gitleaks scan report.
+GENERIC_API_KEY_RULE_REGEX = r'''(?i)[\\w.-]{0,50}?(?:access|auth|(?-i:[Aa]pi|API)|credential|creds|key|passw(?:or)?d|secret|token)(?:[ \\t\\w.-]{0,20})[\\s'\"]{0,3}(?:=|>|:{1,3}=|\\|\\||:|=>|\\?=|,)[\\x60'\"\\s=]{0,5}([\\w.=-]{10,150}|[a-z0-9][a-z0-9+/]{11,}={0,3})(?:[\\x60'\"\\s;]|\\\\[nr]|$)'''
+GENERIC_API_KEY_RULE_REGEX_SHA256 = "7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa"
+IDENTITY_FIELDS = (
+    "Commit", "File", "RuleID", "StartLine", "StartColumn", "EndLine", "EndColumn"
+)
+
+
+def build_independent_source_manifest(repo_root: pathlib.Path) -> list[dict]:
+    """Reconstruct all seven finding coordinates from pinned Git source objects.
+
+    This oracle uses the upstream v8.30.1 generic-api-key regex pinned by its
+    SHA-256 digest and never reads Gitleaks JSON. Gitleaks v8.30.1 records the
+    full regex-match byte span (not the secret capture-group span), with
+    one-based columns and an exclusive end column.
+    """
+    digest = hashlib.sha256(GENERIC_API_KEY_RULE_REGEX.encode("utf-8")).hexdigest()
+    if digest != GENERIC_API_KEY_RULE_REGEX_SHA256:
+        raise ValueError("pinned upstream generic-api-key regex digest mismatch")
+    try:
+        pattern = re.compile(GENERIC_API_KEY_RULE_REGEX)
+    except re.error as exc:
+        raise ValueError("pinned upstream generic-api-key regex is invalid") from exc
+
+    manifest: list[dict] = []
+    for description, (commit, path, line_number) in EXPECTED_LINE_EXCEPTIONS.items():
+        if (re.fullmatch(r"[0-9a-f]{40}", commit) is None or not path or
+                path.startswith("/") or "\\\\" in path or
+                any(part in {"", ".", ".."} for part in path.split("/")) or
+                type(line_number) is not int or line_number < 1):
+            raise ValueError("pinned source coordinate is malformed")
+        source = subprocess.run(
+            ["git", "show", f"{commit}:{path}"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if source.returncode != 0:
+            raise ValueError("pinned historical source object is unavailable")
+        lines = source.stdout.splitlines()
+        if line_number > len(lines):
+            raise ValueError("pinned source line is outside the historical object")
+        source_line = lines[line_number - 1]
+        matches = list(pattern.finditer(source_line))
+        if len(matches) != 1:
+            raise ValueError("pinned source line does not yield exactly one upstream rule match")
+        match = matches[0]
+        start_column = len(source_line[:match.start()].encode("utf-8")) + 1
+        end_column = len(source_line[:match.end()].encode("utf-8")) + 1
+        manifest.append({
+            "Commit": commit,
+            "File": path,
+            "RuleID": "generic-api-key",
+            "StartLine": line_number,
+            "StartColumn": start_column,
+            "EndLine": line_number,
+            "EndColumn": end_column,
+        })
+    errors = verify_necessity_report(manifest, manifest)
+    if errors:
+        raise ValueError("independent source manifest failed structural validation")
+    return manifest
+
 from validate_gitleaks_allowlists import (  # noqa: E402
     EXPECTED_LINE_EXCEPTIONS,
     build_single_exception_necessity_config,
     canonical_finding_identity,
     verify_single_exception_necessity_report,
+    verify_necessity_report,
     write_toml_config,
 )
 
@@ -54,6 +123,15 @@ def run_necessity_matrix(
         return 2, []
 
     workspace.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        independent_manifest = build_independent_source_manifest(repo_root)
+    except (OSError, ValueError):
+        print("FAIL: independent source-coordinate oracle could not be reconstructed", file=sys.stderr)
+        return 1, []
+    independent_by_description = {
+        description: record
+        for description, record in zip(EXPECTED_LINE_EXCEPTIONS, independent_manifest, strict=True)
+    }
     evidence: list[dict] = []
     total = len(EXPECTED_LINE_EXCEPTIONS)
 
@@ -121,6 +199,10 @@ def run_necessity_matrix(
             return 1, []
 
         identity = canonical_finding_identity(report[0])
+        expected_identity = canonical_finding_identity(independent_by_description[description])
+        if identity != expected_identity:
+            print(f"FAIL: necessity {index}/{total}: scanner coordinates disagree with independent source oracle", file=sys.stderr)
+            return 1, []
         assert identity is not None
         evidence.append({
             "description": description,
@@ -137,6 +219,15 @@ def run_necessity_matrix(
             f"commit={identity[0]} path={identity[1]} rule={identity[2]} "
             f"start={identity[3]}:{identity[4]} end={identity[5]}:{identity[6]}"
         )
+
+    observed_manifest = [
+        {field: item[field] for field in IDENTITY_FIELDS}
+        for item in evidence
+    ]
+    oracle_errors = verify_necessity_report(observed_manifest, independent_manifest)
+    if oracle_errors:
+        print("FAIL: independent full-coordinate oracle comparison failed", file=sys.stderr)
+        return 1, []
 
     manifest_path = workspace / "causal-necessity-evidence.json"
     temporary_path = workspace / ".causal-necessity-evidence.tmp"
@@ -168,7 +259,7 @@ def main() -> int:
     )
     if status == 0:
         print(f"CAUSAL_NECESSITY_PASS total={len(evidence)}")
-        print("INDEPENDENT_FULL_COORDINATE_ORACLE: UNKNOWN")
+        print(f"INDEPENDENT_FULL_COORDINATE_ORACLE: PASS total={len(evidence)}")
         print("LEGACY_ALLOWLIST_NECESSITY: UNKNOWN")
     return status
 

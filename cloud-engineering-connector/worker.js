@@ -134,6 +134,7 @@ async function createChangePr(args,env,principal,scopes=[]){
   authorizationStore:directory.authorizationStore,
  });
 
+ const principalProvenance=principal.type==="human"?"verified OIDC human identity":"shared MCP service bearer; not a human identity";
  const repo=await github(env,base);
  const baseRef=await github(env,base+"/git/ref/heads/"+encodeURIComponent(baseBranch).replace(/%2F/g,"/"));
  const parentSha=baseRef.object.sha;
@@ -155,7 +156,7 @@ async function createChangePr(args,env,principal,scopes=[]){
    title:safeTitle,
    body:args.summary.trim().replace(/@/g,"@\u200b")+
     "\n\n---\nGenerated as a reviewable proposal. No branch was merged automatically. Run and inspect CI before merging."+
-    "\nRequesting principal: "+principal.id+" ("+principal.type+"; shared bearer; not a human identity)."+
+    "\nRequesting principal: "+principal.id+" ("+principal.type+"; "+principalProvenance+")."+
     "\nTenant: "+tenantContext.tenantId+
     "\nProject: "+args.project_id+
     "\nMembership: "+tenantContext.membershipId+

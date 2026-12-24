@@ -432,6 +432,46 @@ describe("OrchestratorLedger atomic Task Admission receipts", () => {
     });
   });
 
+  it("fails closed when v15 unique and foreign-key constraints are removed after migration", async () => {
+    const ledger = ledgerFor("admission-receipt-schema-constraint-drift");
+    await runInDurableObject(ledger, async instance => {
+      const { result } = await createTask(instance, {
+        task: makeTask("admission-schema-drift-task"),
+        idempotencyKey: "admission-schema-drift-key",
+      });
+      expect(result.created).toBe(true);
+      const sql = instance.ctx.storage.sql;
+
+      sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_update");
+      sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_delete");
+      sql.exec("DROP INDEX orchestrator_task_admission_receipts_by_scope");
+      sql.exec(`
+        CREATE TABLE orchestrator_task_admission_receipts_unconstrained AS
+        SELECT * FROM orchestrator_task_admission_receipts
+      `);
+      sql.exec("DROP TABLE orchestrator_task_admission_receipts");
+      sql.exec(
+        "ALTER TABLE orchestrator_task_admission_receipts_unconstrained RENAME TO orchestrator_task_admission_receipts",
+      );
+      sql.exec(
+        "CREATE INDEX orchestrator_task_admission_receipts_by_scope ON orchestrator_task_admission_receipts(tenant_id, project_id, task_id)",
+      );
+      sql.exec(`
+        CREATE TRIGGER orchestrator_task_admission_receipts_no_update
+        BEFORE UPDATE ON orchestrator_task_admission_receipts
+        BEGIN SELECT RAISE(ABORT, 'Task Admission receipts are immutable'); END
+      `);
+      sql.exec(`
+        CREATE TRIGGER orchestrator_task_admission_receipts_no_delete
+        BEFORE DELETE ON orchestrator_task_admission_receipts
+        BEGIN SELECT RAISE(ABORT, 'Task Admission receipts are immutable'); END
+      `);
+
+      expect(() => instance.ensureSchema()).toThrow(/schema v15 is incomplete or was altered/i);
+      expect(count(sql, "orchestrator_task_admission_receipts")).toBe(1);
+    });
+  });
+
   it("rolls back all v15 schema objects when the migration marker cannot be recorded", async () => {
     const ledger = ledgerFor("admission-receipt-migration-atomicity");
     await runInDurableObject(ledger, async instance => {

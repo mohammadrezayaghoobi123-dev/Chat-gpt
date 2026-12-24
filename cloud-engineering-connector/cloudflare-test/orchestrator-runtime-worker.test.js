@@ -434,6 +434,25 @@ describe("private Orchestrator Runtime Worker", () => {
     expect(calls).toBe(0);
   });
 
+  it("never forwards an Admission Grant to non-createTask Ledger operations", async () => {
+    let received;
+    const ledger = {
+      async claimOutbox(input) {
+        received = input;
+        return { claimed: false, reason: "NO_OUTBOX_AVAILABLE" };
+      },
+    };
+    const grant = "ad1.test.transient-bearer-material";
+    const env = makeEnv(ledger);
+    const response = await runtime.fetch(await signedRequest({
+      operation: "claimOutbox",
+      input: { leaseMs: 10_000, admissionGrant: grant },
+    }, env, "outbox_publisher", "orchestrator-outbox-publisher"), env);
+
+    expect(response.status).toBe(200);
+    expect(received).not.toHaveProperty("admissionGrant");
+  });
+
   it("uses a fixed system principal and reserved scope for Outbox Publisher operations", async () => {
     let received;
     const ledger = {

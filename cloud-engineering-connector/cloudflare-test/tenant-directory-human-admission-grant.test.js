@@ -5,6 +5,7 @@ import { createTenantDirectoryAdminAssertion } from "../identity/tenant-director
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 import {
   admissionTextDigest,
+  createHumanTaskAdmissionGrant,
   decodeHumanTaskAdmissionGrantClaims,
   taskAdmissionDigest,
   taskAdmissionGrantDigest,
@@ -112,6 +113,25 @@ describe("TenantDirectory human Task Admission Grant", () => {
       effect: "allow", policyScopeEpoch: 1, policyRuleVersion: 1,
       policyRuleResourceDigest: "*", decisionId: policy.decisionId,
     });
+    const diagnosticNowMs = Date.now();
+    const diagnosticIssuedAt = Math.floor(diagnosticNowMs / 1000);
+    const diagnosticGrant = await createHumanTaskAdmissionGrant(privateKeys, "test", {
+      admissionMode: "human_oidc", principalId: OIDC_PRINCIPAL_ID, tenantId,
+      projectId: "project-human", taskId: task.taskId,
+      taskDigest: taskDigestBeforeIssue,
+      idempotencyKeyDigest: await admissionTextDigest(idempotencyKey),
+      inputHash, membershipId: decisionBeforeIssue.membershipId,
+      membershipVersion: decisionBeforeIssue.membershipVersion,
+      policyScopeEpoch: decisionBeforeIssue.policyScopeEpoch,
+      policyRuleVersion: decisionBeforeIssue.policyRuleVersion,
+      policyRuleResourceDigest: decisionBeforeIssue.policyRuleResourceDigest,
+      policyDecisionId: decisionBeforeIssue.decisionId,
+      admissionId: "admission-diagnostic-human",
+      jti: "jti-diagnostic-human-admission-0001",
+      issuedAt: diagnosticIssuedAt, expiresAt: diagnosticIssuedAt + 300,
+      nowMs: diagnosticNowMs,
+    });
+    expect(await taskAdmissionGrantDigest(diagnosticGrant)).toMatch(/^[a-f0-9]{64}$/);
     const result = await issue(adapters, tenantId, { task, idempotencyKey, inputHash });
     const claims = decodeHumanTaskAdmissionGrantClaims(result.grant).claims;
     const taskDigest = await taskAdmissionDigest(task);

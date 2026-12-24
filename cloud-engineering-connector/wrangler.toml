@@ -46,6 +46,10 @@ type = "durable-object"
 storage = "sqlite"
 
 [env.staging.vars]
+# OIDC non-secret configuration: OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_ALLOWED_ENDPOINT_ORIGINS (JSON array of explicit HTTPS origins).
+# OIDC_CLIENT_SECRET must be provisioned only as a Worker secret; supported profile is RS256 plus client_secret_basic.
+# TenantDirectory Grant signing requires TENANT_DIRECTORY_ADMISSION_SIGNING_PRIVATE_KEYS as a Worker secret and TENANT_DIRECTORY_ADMISSION_ACTIVE_KID as a non-secret selector. No key is provisioned here.
+# KEY-CUSTODY LIMIT: TenantDirectory Durable Object and MCP ingress share this Worker script. Worker secrets are not per-DO isolated; do not provision the TenantDirectory signing key until this trust boundary is explicitly resolved.
 # Required non-secret variable for independent Task Admission verification: ORCHESTRATOR_LEDGER_ADMISSION_VERIFY_PUBLIC_KEYS (TenantDirectory Ed25519 public JWKs keyed by kid; separate from Runtime TASK_ADMISSION_PUBLIC_KEYS). No value is provisioned by this PR; missing or invalid configuration must fail closed.
 # Required non-secret variable: ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS (Ed25519 public JWKs only; private d fields are rejected). Never place signing private keys in this public MCP Worker.
 # LEDGER_OWNER_ASSERTION_KEYS is intentionally NOT provisioned: Owner-command HMAC proof key custody remains blocked pending asymmetric/independent verification.

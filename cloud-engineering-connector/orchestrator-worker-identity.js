@@ -330,3 +330,5 @@ export function validateWorkerAssertionSigningConfig(keySet, activeKid) {
     return false;
   }
 }
+
+export { createOrchestratorWorkerAssertion, verifyOrchestratorWorkerAssertion } from "./orchestrator-runtime/ledger-assertion.js";

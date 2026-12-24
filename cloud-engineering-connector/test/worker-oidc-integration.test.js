@@ -63,7 +63,7 @@ test("OIDC human cannot use the service-only Task intake tool", async () => {
   const handler = createOAuthApiHandler();
   const response = await handler.fetch(request({
     jsonrpc: "2.0", id: 3, method: "tools/call",
-    params: { name: "task_submit", arguments: {} },
+    params: { name: "task_submit", arguments: { tenant_id: "tenant-oidc-test", project_id: "project-oidc-test", task_id: "task-oidc-test", title: "Test task", description: "Must remain service-only.", idempotency_key: "idempotency-oidc-test" } },
   }), environment(), {
     props: { identity: oidcIdentity() },
     auth: { scope: ["mcp:read", "mcp:write"] },

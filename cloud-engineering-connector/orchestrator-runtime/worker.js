@@ -265,8 +265,8 @@ async function validateTaskAdmission(input, env, nowMs) {
       issuedAt: verifiedClaims.iat,
       expiresAt: verifiedClaims.exp,
     });
-    const { principalId: _principalId, ...ledgerInput } = input;
-    return { ...ledgerInput, task, admissionEvidence, admissionGrant: grant };
+    const { admissionGrant: _admissionGrant, principalId: _principalId, ...ledgerInput } = input;
+    return { ...ledgerInput, task, admissionEvidence };
   } catch (error) {
     if (error?.status === 403 || error?.status === 503) throw error;
     throw Object.assign(new Error("Task Admission grant is invalid or does not match the Task."), { status: 403 });
@@ -353,7 +353,7 @@ function buildCapability(operation, input, scope) {
 function ledgerInputFor(operation, input, actorId, workerAssertion, now) {
   const common = { ...input, workerAssertion, now };
   if (operation === "createTask") {
-    const { principalId: _principalId, ...taskInput } = input;
+    const { admissionGrant: _admissionGrant, principalId: _principalId, ...taskInput } = input;
     return { ...taskInput, workerId: actorId, workerAssertion, now };
   }
   if (operation === "claimGitHubDelivery") return common;

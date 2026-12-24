@@ -32,7 +32,7 @@ describe("OrchestratorLedger validation receipt schema v32", () => {
     await runInDurableObject(ledger, async instance => {
       const sql = instance.ctx.storage.sql;
       const tables = new Set(sql.exec("SELECT name FROM sqlite_master WHERE type='table'").toArray().map(row => row.name));
-      expect(instance.ping().schemaVersion).toBe(33);
+      expect(instance.ping().schemaVersion).toBe(34);
       expect(instance.ping().storage.validationReceiptIntegrity).toBe(true);
       expect(tables.has("orchestrator_validation_key_policy_high_water")).toBe(true);
       expect(tables.has("orchestrator_validation_receipts")).toBe(true);
@@ -227,7 +227,7 @@ describe("OrchestratorLedger validation receipt schema v32", () => {
         "mbv-CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
       )).toThrow();
       instance.ensureSchema();
-      expect(instance.ping().schemaVersion).toBe(33);
+      expect(instance.ping().schemaVersion).toBe(34);
     });
   });
 

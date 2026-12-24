@@ -496,6 +496,10 @@ export class TenantDirectory extends DurableObject {
       throw fail("TASK_ADMISSION_HUMAN_PRINCIPAL_REQUIRED", "A verified OIDC human Principal is required.");
     }
     const tenantId = identifier(input?.tenantId, "tenantId");
+    if (Object.prototype.hasOwnProperty.call(input, "now")) {
+      throw fail("TENANT_DIRECTORY_CALLER_TIMESTAMP_FORBIDDEN", "Grant time is derived from the Tenant Directory clock.");
+    }
+    const now = timestamp(Date.now());
     const task = input?.task;
     if (!task || typeof task !== "object" || Array.isArray(task)) {
       throw fail("INVALID_TENANT_DIRECTORY_INPUT", "task must be a Task projection.");
@@ -518,7 +522,6 @@ export class TenantDirectory extends DurableObject {
     if (!Number.isSafeInteger(expectedMembershipVersion) || expectedMembershipVersion < 1) {
       throw fail("INVALID_TENANT_DIRECTORY_INPUT", "expectedMembershipVersion must be a positive safe integer.");
     }
-    const now = timestamp(input?.now);
     if (typeof input?.inputHash !== "string" || !SHA256.test(input.inputHash)) {
       throw fail("INVALID_TENANT_DIRECTORY_INPUT", "inputHash must be a SHA-256 digest.");
     }

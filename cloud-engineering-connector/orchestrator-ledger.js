@@ -2833,10 +2833,10 @@ export class OrchestratorLedger extends DurableObject {
         const identities = [
           ["admission_id",row.admission_id],
           ["task_id",row.task_id],
-          ["scope_idempotency",row.tenant_id+"\u0000"+row.project_id+"\u0000"+row.idempotency_key_digest],
+          ["scope_idempotency",JSON.stringify([row.tenant_id,row.project_id,row.idempotency_key_digest])],
           ["receipt_id",human?row.receipt_id:null],
           ["jti",human?null:row.jti],
-          ["issuer_jti",human?row.issuer+"\u0000"+row.admission_jti:null],
+          ["issuer_jti",human?JSON.stringify([row.issuer,row.admission_jti]):null],
         ];
         for (const [key,value] of identities) {
           if (value === null || value === undefined) continue;

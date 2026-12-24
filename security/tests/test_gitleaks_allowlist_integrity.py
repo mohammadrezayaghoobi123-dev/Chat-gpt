@@ -10,7 +10,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "security"))
-from validate_gitleaks_allowlists import EXPECTED_FIXTURES, EXPECTED_LINE_EXCEPTIONS, _source_fixture_line, build_single_legacy_regex_necessity_config, validate_config
+from validate_gitleaks_allowlists import EXPECTED_FIXTURES, EXPECTED_LINE_EXCEPTIONS, _source_fixture_line, build_isolated_legacy_regex_necessity_config, build_single_legacy_regex_necessity_config, validate_config
 
 
 class GitleaksAllowlistIntegrityTests(unittest.TestCase):
@@ -413,6 +413,25 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
                     for field in ("commits", "paths", "targetRules", "condition", "regexTarget"):
                         self.assertEqual(selected.get(field), entry.get(field))
                     self.assertEqual(len(isolated["allowlists"]), 50)
+        self.assertEqual(self.config, original)
+
+    def test_isolated_legacy_regex_scan_excludes_other_allowlists(self):
+        entry = next(item for item in self.config["allowlists"] if len(item.get("regexes", [])) > 1)
+        original = copy.deepcopy(self.config)
+        isolated = build_isolated_legacy_regex_necessity_config(
+            self.config, entry["description"], 0
+        )
+        self.assertEqual(len(isolated["allowlists"]), 1)
+        selected = isolated["allowlists"][0]
+        self.assertEqual(selected["description"], entry["description"])
+        self.assertEqual(selected["regexes"], entry["regexes"][1:])
+        for field in ("commits", "paths", "targetRules", "condition", "regexTarget"):
+            self.assertEqual(selected.get(field), entry.get(field))
+
+        final_removed = build_isolated_legacy_regex_necessity_config(
+            self.config, entry["description"], None
+        )
+        self.assertEqual(final_removed["allowlists"], [])
         self.assertEqual(self.config, original)
 
     def test_legacy_regex_necessity_rejects_out_of_range_and_non_legacy_entries(self):

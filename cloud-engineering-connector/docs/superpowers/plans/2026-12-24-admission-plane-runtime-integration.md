@@ -140,17 +140,17 @@
 
 **Interfaces:**
 - Consumes: PR #779 receipt schema (`admission_id`, `jti`, `action`, `resource_digest`, `registry_linkage_digest`, `created_at`) and PR #792 receipt schema (`receipt_id`, `issuer`, `admission_jti`, `grant_sha256`, `rechecked_at`, `recheck_decision_id`, `consumed_at`, `evidence_json`, `evidence_sha256`, `replay_fingerprint_sha256`, `audit_event_id`).
-- Produces: schema v31 canonical superset with explicit `admission_mode`, preserved source fields, immutable constraints and deterministic legacy classification.
+- Produces: schema v34 canonical superset (the PR #779 Ledger is currently at schema v33) with explicit `admission_mode`, preserved source fields, immutable constraints and deterministic legacy classification.
 
 - [ ] **Step 1: Add failing migration tests**
   
-  Create fixtures for both historical table shapes. Assert exact row-count preservation, exact preservation of all source columns, correct unique constraints, immutable triggers, tenant/project/idempotency scope, rollback on duplicate task/admission/JTI/idempotency conflicts, and that absent recheck/evidence fields remain NULL rather than synthesized. Assert legacy Platform rows classify as `legacy_platform_admission`; complete verified TenantDirectory rows classify as `human_oidc`; unprovable rows remain `legacy_unclassified`.
+  Create fixtures for both historical table shapes. Assert exact row-count preservation, exact preservation of all source columns, correct unique constraints, immutable triggers, tenant/project/idempotency scope, rollback on duplicate task/admission/JTI/idempotency conflicts, and that absent recheck/evidence fields remain NULL rather than synthesized. Assert legacy Platform rows classify as `legacy_platform_admission`; historical TenantDirectory rows without a signed mode claim classify as `legacy_human_oidc`; only newly verified mode-bearing Grants classify as `human_oidc`; unprovable rows remain `legacy_unclassified`.
 
 - [ ] **Step 2: Verify the focused tests fail for the expected reason**
   
   Run: `npx vitest run --config vitest.config.js cloudflare-test/orchestrator-ledger-admission-receipt-migration.test.js`
   
-  Expected: FAIL because schema v31 and the dual-shape migration are absent.
+  Expected: FAIL because schema v34 and the dual-shape migration are absent.
 
 - [ ] **Step 3: Implement the transactional v31 migration**
   

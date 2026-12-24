@@ -32,7 +32,8 @@ async function createScheduledTask(instance, keySet, { taskId, now, idempotencyK
     inputHash: "a".repeat(64),
     now,
     workerId: "orchestrator-scheduler",
-    workerAssertion,\n    admissionGrant,
+    workerAssertion,
+    admissionGrant,
   });
 }
 
@@ -98,7 +99,7 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
       instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
 
       const firstTask = task("clock-first-task", now);
-      const { workerAssertion: originalAssertion,\n        admissionGrant: originalAdmissionGrant, admissionGrant: originalAdmissionGrant } = await createOrchestratorTaskCreationAssertion(keySet, "test", firstTask, now, "orchestrator-scheduler", { idempotencyKey: "clock-first-task-key", inputHash: "1".repeat(64) });
+      const { workerAssertion: originalAssertion, admissionGrant: originalAdmissionGrant } = await createOrchestratorTaskCreationAssertion(keySet, "test", firstTask, now, "orchestrator-scheduler", { idempotencyKey: "clock-first-task-key", inputHash: "1".repeat(64) });
       const first = await instance.createTask({
         task: firstTask,
         idempotencyKey: "clock-first-task-key",
@@ -226,7 +227,7 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
 
       const rolledBackNow = now - 4_000;
       const skewTask = task("clock-skew-accepted-task", rolledBackNow);
-      const { workerAssertion: assertion,\n        admissionGrant, admissionGrant } = await createOrchestratorTaskCreationAssertion(keySet, "test", skewTask, rolledBackNow, "orchestrator-scheduler", { idempotencyKey: "clock-skew-accepted-task-key", inputHash: "4".repeat(64) });
+      const { workerAssertion: assertion, admissionGrant } = await createOrchestratorTaskCreationAssertion(keySet, "test", skewTask, rolledBackNow, "orchestrator-scheduler", { idempotencyKey: "clock-skew-accepted-task-key", inputHash: "4".repeat(64) });
       const result = await instance.createTask({
         task: skewTask,
         idempotencyKey: "clock-skew-accepted-task-key",

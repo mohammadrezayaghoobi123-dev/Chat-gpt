@@ -92,9 +92,9 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
             actorId: "orchestrator-scheduler",
             actorRole: "scheduler",
             jti: "scheduler-caller-jti-" + crypto.randomUUID(),
-            tenantId,
-            projectId,
-            taskId,
+            tenantId: task.tenantId,
+            projectId: task.projectId,
+            taskId: task.taskId,
             nowMs: now,
           },
         );
@@ -235,6 +235,7 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
       const keySet = JSON.stringify({ test: "f".repeat(64) });
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = authority.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = authority.runtimePublicKeys;
       const create = async taskId => {
         const task = {
           taskId,

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import worker from "../worker.js";
+import worker, { createOAuthApiHandler } from "../worker.js";
+import { resolvePrincipal } from "../identity/tenant-context.js";
 const tenantDirectory={idFromName:name=>name,get:name=>({
  async getActiveMembership(input){return{tenantId:input.tenantId,principalId:input.principalId,membershipId:"test-membership",role:"service-operator",status:"active",version:1}},
  async authorizeProjectAction(input){return{...input,membershipId:"test-membership",membershipVersion:input.expectedMembershipVersion,policyScopeEpoch:1,policyRuleVersion:1,effect:"allow",decisionId:"test-decision",policyVersion:"test-policy-v1"}}
@@ -1004,8 +1005,104 @@ test("create_change_pr records the verified shared-bearer service principal with
     assert.equal(body.result.isError, undefined);
     assert.equal(JSON.parse(body.result.content[0].text).status, "draft_pull_request_created");
     assert.match(pullRequestBody.body, /Requesting principal: service:shared-mcp-bearer/);assert.match(pullRequestBody.body,/Tenant: tenant-test/);assert.match(pullRequestBody.body,/Project: project-test/);assert.match(pullRequestBody.body,/Authorization decision: test-decision/);
-    assert.match(pullRequestBody.body, /shared bearer; not a human identity/);
+    assert.match(pullRequestBody.body, /shared MCP service bearer; not a human identity/);
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+
+
+test("OAuth MCP handler accepts only the identity bound to the provider-authenticated user", async () => {
+ const handler=createOAuthApiHandler();
+ const request=rpc("tools/list");
+ const missing=await handler.fetch(request,env,{auth:{userId:"some-user",audience:"https://example.test/mcp",scope:["mcp:read"]},props:{}});
+ assert.equal(missing.status,401);
+ const identity={authenticated:true,issuer:"https://id.example.test",subject:"oauth-human-1",email:"human@example.test",emailVerified:true};
+ const principal=await resolvePrincipal({credential:null,authenticator:{async authenticate(){return identity}}});
+ const mismatch=await handler.fetch(request,env,{auth:{userId:"another-principal",audience:"https://example.test/mcp",scope:["mcp:read"]},props:{identity}});
+ assert.equal(mismatch.status,401);
+ const valid=await handler.fetch(request,env,{auth:{userId:principal.id,audience:"https://example.test/mcp",scope:["mcp:read"]},props:{identity}});
+ assert.equal(valid.status,200);
+ const body=await valid.json();
+ assert.equal(body.result.tools.some(tool=>tool.name==="create_change_pr"),true);
+});
+
+test("OAuth MCP handler enforces read and write scopes before invoking tools", async () => {
+ const handler=createOAuthApiHandler();
+ const identity={authenticated:true,issuer:"https://id.example.test",subject:"oauth-human-2",email:"human2@example.test",emailVerified:true};
+ const principal=await resolvePrincipal({credential:null,authenticator:{async authenticate(){return identity}}});
+ const readDenied=await handler.fetch(rpc("tools/list"),env,{
+  auth:{userId:principal.id,audience:"https://example.test/mcp",scope:[]},
+  props:{identity},
+ });
+ assert.equal(readDenied.status,403);
+ const writeRequest=rpc("tools/call",{
+  name:"create_change_pr",
+  arguments:{
+   owner:"mohammadrezayaghoobi123-dev",
+   repo:"Chat-gpt",
+   title:"Human scope test",
+   summary:"Validate mcp:write enforcement.",
+   files:[{path:"docs/human-scope-test.md",content:"test"}],
+  },
+ });
+ const writeDenied=await handler.fetch(writeRequest,env,{
+  auth:{userId:principal.id,audience:"https://example.test/mcp",scope:["mcp:read"]},
+  props:{identity},
+ });
+ assert.equal(writeDenied.status,403);
+ assert.equal(writeDenied.headers.get("www-authenticate")?.includes("mcp:write"),true);
+});
+
+test("verified OIDC human with mcp:write passes the service-only gate and reaches tenant policy", async () => {
+ const handler=createOAuthApiHandler();
+ const identity={authenticated:true,issuer:"https://id.example.test",subject:"oauth-human-3",email:"human3@example.test",emailVerified:true};
+ const principal=await resolvePrincipal({credential:null,authenticator:{async authenticate(){return identity}}});
+ const humanDirectory={idFromName:name=>name,get:name=>({
+  async getActiveMembership(input){return{tenantId:input.tenantId,principalId:input.principalId,membershipId:"human-membership",role:"tenant-member",status:"active",version:1}},
+  async authorizeProjectAction(input){return{...input,membershipId:"human-membership",membershipVersion:input.expectedMembershipVersion,policyScopeEpoch:1,policyRuleVersion:1,policyRuleResourceDigest:input.resourceDigest,effect:"allow",decisionId:"human-policy-decision",policyVersion:"human-policy-v1"}}
+ })};
+ const originalFetch=globalThis.fetch;
+ let calls=0;
+ globalThis.fetch=async()=>{calls+=1;throw new Error("reached GitHub adapter")};
+ try{
+  const response=await handler.fetch(rpc("tools/call",{
+   name:"create_change_pr",
+   arguments:{
+    owner:"mohammadrezayaghoobi123-dev",
+    repo:"Chat-gpt",
+    title:"Human write-scope test",
+    summary:"Human principal should pass the OAuth scope gate.",
+    files:[{path:"docs/human-write-scope.md",content:"test"}],
+   },
+  }),{...env,TENANT_DIRECTORY:humanDirectory,GITHUB_TOKEN:"test-token"},{auth:{userId:principal.id,audience:"https://example.test/mcp",scope:["mcp:read","mcp:write"]},props:{identity}});
+  const body=await response.json();
+  assert.equal(response.status,200);
+  assert.equal(body.result.isError,true);
+  assert.match(body.result.content[0].text,/reached GitHub adapter/);
+  assert.doesNotMatch(body.result.content[0].text,/requires an authenticated service principal/);
+  assert.equal(calls,1);
+ }finally{globalThis.fetch=originalFetch}
+});
+
+
+
+test("OAuth-enabled Worker handles MCP CORS preflight before resource-token validation", async () => {
+ const response=await worker.fetch(req("/mcp",{
+  method:"OPTIONS",
+  headers:{
+   origin:"https://client.example.test",
+   "access-control-request-method":"POST",
+   "access-control-request-headers":"authorization,content-type",
+  },
+ }),{
+  ...env,
+  MCP_ALLOWED_ORIGINS:"https://client.example.test",
+  OAUTH_ISSUER:"https://connector.example.test",
+  MCP_RESOURCE_URL:"https://connector.example.test/mcp",
+  OAUTH_KV:{},
+ });
+ assert.equal(response.status,204);
+ assert.equal(response.headers.get("access-control-allow-origin"),"https://client.example.test");
 });

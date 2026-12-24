@@ -1,8 +1,12 @@
+import { env } from "cloudflare:workers";
+import { runInDurableObject } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import runtime from "../orchestrator-runtime/worker.js";
 import { verifyOrchestratorWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createTaskAdmissionGrant, admissionTextDigest, taskAdmissionDigest, taskAdmissionGrantDigest } from "../orchestrator-admission.js";
 import { createRuntimeCallerAssertion, runtimeRequestDigest, verifyRuntimeCallerAssertion } from "../orchestrator-runtime/caller-identity.js";
+import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
+import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
 let LEDGER_PRIVATE_KEYS;
@@ -142,6 +146,108 @@ async function makeTaskAdmissionFixture({ taskId, idempotencyKey, inputHash, adm
     nowMs: now,
   });
   return { task, taskDigest, idempotencyKey, inputHash, grant, publicKeySet };
+}
+
+
+
+async function makeTenantDirectoryIssuedAdmissionFixture() {
+  const tenantId = "tenant-runtime-issued-grant";
+  const principalId = "oidc:v1:" + "d".repeat(64);
+  const adminKeys = JSON.stringify({ test: "e".repeat(64) });
+  const signingPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const privateKeys = JSON.stringify({ test: await crypto.subtle.exportKey("jwk", signingPair.privateKey) });
+  const publicKeys = JSON.stringify({ test: await crypto.subtle.exportKey("jwk", signingPair.publicKey) });
+  const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
+  await runInDurableObject(stub, instance => {
+    instance.env.TENANT_DIRECTORY_ADMIN_ASSERTION_KEYS = adminKeys;
+    instance.env.TENANT_DIRECTORY_ADMISSION_SIGNING_PRIVATE_KEYS = privateKeys;
+    instance.env.TENANT_DIRECTORY_ADMISSION_ACTIVE_KID = "test";
+  });
+  const directory = createTenantDirectoryAdapters(env.TENANT_DIRECTORY, tenantId);
+  const now = Date.now();
+  const membership = {
+    principalId,
+    membershipId: "membership-runtime-human",
+    role: "tenant-member",
+    status: "active",
+    expectedVersion: 0,
+  };
+  const membershipAssertion = await createTenantDirectoryAdminAssertion(adminKeys, "test", {
+    subject: "tenant-directory-provisioner",
+    operation: "upsertMembership",
+    tenantId,
+    projectId: null,
+    nowMs: now,
+    target: membership,
+  });
+  await directory.provisioningStore.upsertMembership({
+    assertion: membershipAssertion,
+    tenantId,
+    principalId,
+    membershipId: membership.membershipId,
+    role: membership.role,
+    status: membership.status,
+    expectedVersion: 0,
+    now,
+  });
+
+  const policy = {
+    projectId: "project-runtime-issued",
+    principalId,
+    action: "task.create",
+    resourceDigest: "*",
+    effect: "allow",
+    policyVersion: "runtime-issued-task-policy-v1",
+    status: "active",
+    expectedVersion: 0,
+  };
+  const policyAssertion = await createTenantDirectoryAdminAssertion(adminKeys, "test", {
+    subject: "tenant-directory-provisioner",
+    operation: "upsertProjectPolicy",
+    tenantId,
+    projectId: policy.projectId,
+    nowMs: now + 1,
+    target: policy,
+  });
+  const policyResult = await directory.provisioningStore.upsertProjectPolicy({
+    assertion: policyAssertion,
+    tenantId,
+    ...policy,
+    now: now + 1,
+  });
+
+  const task = {
+    taskId: "task-runtime-issued-grant",
+    tenantId,
+    projectId: policy.projectId,
+    state: "SCHEDULED",
+    version: 1,
+    createdAt: now - 100,
+    updatedAt: now - 50,
+    executorId: "worker-runtime-issued-grant",
+    agentRound: 0,
+  };
+  const idempotencyKey = "runtime-issued-grant-idempotency";
+  const inputHash = "f".repeat(64);
+  const issued = await directory.admissionGrantStore.issueTaskAdmissionGrant({
+    tenantId,
+    principalId,
+    task,
+    idempotencyKey,
+    inputHash,
+    expectedMembershipVersion: 1,
+  });
+  return {
+    tenantId,
+    principalId,
+    task,
+    idempotencyKey,
+    inputHash,
+    grant: issued.grant,
+    admissionId: issued.admissionId,
+    publicKeys,
+    policyDecisionId: policyResult.decisionId,
+  };
 }
 
 describe("private Orchestrator Runtime Worker", () => {
@@ -737,6 +843,77 @@ describe("private Orchestrator Runtime Worker", () => {
     expect(response.status).toBe(403);
     expect(ledgerCalls).toBe(0);
     expect(taskDigest).not.toBe("f".repeat(64));
+  });
+
+
+  it("issues a Grant from the real TenantDirectory and forwards that exact token through Runtime", async () => {
+    const fixture = await makeTenantDirectoryIssuedAdmissionFixture();
+    let received;
+    const ledger = {
+      async createTask(input) {
+        received = input;
+        return { created: true, taskId: fixture.task.taskId };
+      },
+    };
+    const runtimeEnv = makeEnv(ledger, {
+      TASK_ADMISSION_PUBLIC_KEYS: fixture.publicKeys,
+      TENANT_DIRECTORY: env.TENANT_DIRECTORY,
+    });
+    const body = {
+      operation: "createTask",
+      input: {
+        task: fixture.task,
+        idempotencyKey: fixture.idempotencyKey,
+        inputHash: fixture.inputHash,
+        principalId: fixture.principalId,
+        admissionGrant: fixture.grant,
+      },
+    };
+    const response = await runtime.fetch(
+      await signedRequest(body, runtimeEnv, "scheduler", "orchestrator-scheduler"),
+      runtimeEnv,
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      result: { created: true, taskId: fixture.task.taskId },
+    });
+    expect(received.admissionGrant).toBe(fixture.grant);
+    expect(received.task).toEqual(fixture.task);
+    expect(received.workerAssertion).not.toContain(fixture.grant);
+    expect(received).not.toHaveProperty("principalId");
+
+    const verified = await verifyOrchestratorWorkerAssertion(LEDGER_PUBLIC_KEYS, received.workerAssertion, {
+      subject: "orchestrator-runtime",
+      role: "orchestrator",
+      operation: "createTask",
+      tenantId: fixture.tenantId,
+      projectId: fixture.task.projectId,
+      taskId: fixture.task.taskId,
+      actorId: "orchestrator-scheduler",
+      nowMs: Date.now(),
+    });
+    expect(verified.admissionEvidence).toMatchObject({
+      issuer: "tenant-directory",
+      keyId: "test",
+      admissionId: fixture.admissionId,
+      principalId: fixture.principalId,
+      tenantId: fixture.tenantId,
+      projectId: fixture.task.projectId,
+      taskId: fixture.task.taskId,
+      taskDigest: await taskAdmissionDigest(fixture.task),
+      idempotencyKeyDigest: await admissionTextDigest(fixture.idempotencyKey),
+      inputHash: fixture.inputHash,
+      membershipId: "membership-runtime-human",
+      membershipVersion: 1,
+      policyScopeEpoch: 1,
+      policyRuleVersion: 1,
+      policyRuleResourceDigest: "*",
+      policyDecisionId: fixture.policyDecisionId,
+      recheckDecisionId: fixture.policyDecisionId,
+      grantSha256: await taskAdmissionGrantDigest(fixture.grant),
+    });
+    expect(verified.admissionEvidence).not.toHaveProperty("admissionGrant");
+    expect(JSON.stringify(verified)).not.toContain(fixture.grant);
   });
 
 });

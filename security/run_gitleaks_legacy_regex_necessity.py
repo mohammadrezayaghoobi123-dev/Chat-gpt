@@ -67,18 +67,31 @@ def run_regex_necessity_matrix(
     for entry in multi:
         description = entry["description"]
         entry_id = hashlib.sha256(description.encode("utf-8")).hexdigest()[:16]
-        for regex_index, _pattern in enumerate(entry["regexes"]):
+        original_patterns = list(entry["regexes"])
+        if len(set(original_patterns)) != len(original_patterns):
+            print("FAIL: duplicate predicates make deterministic retirement ambiguous", file=sys.stderr)
+            return 1, []
+        for original_index, pattern in enumerate(original_patterns):
+            current_entry = next(
+                item for item in config["allowlists"]
+                if item.get("description") == description
+            )
+            current_patterns = current_entry.get("regexes")
+            if not isinstance(current_patterns, list) or pattern not in current_patterns:
+                print("FAIL: legacy regex necessity state lost a pinned predicate", file=sys.stderr)
+                return 1, []
+            current_index = current_patterns.index(pattern)
             try:
-                reduced = build_single_legacy_regex_necessity_config(config, description, regex_index)
-                suffix = f"{entry_id}-{regex_index:02d}"
+                reduced = build_single_legacy_regex_necessity_config(config, description, current_index)
+                suffix = f"{entry_id}-{original_index:02d}"
                 diagnostic_config = workspace / f"config-{suffix}.toml"
                 write_toml_config(reduced, diagnostic_config)
             except (OSError, ValueError):
                 print("FAIL: one legacy regex predicate could not be isolated", file=sys.stderr)
                 return 1, []
             # Remove exactly one predicate, then prove the resulting finding is
-            # caused by that removed predicate while all other predicates remain active.
-            expected_entry = {**entry, "regexes": [entry["regexes"][regex_index]]}
+            # caused by that predicate while every other active predicate remains.
+            expected_entry = {**entry, "regexes": [pattern]}
             for commit in entry["commits"]:
                 scan_index += 1
                 parent = subprocess.run(
@@ -120,14 +133,15 @@ def run_regex_necessity_matrix(
                         print(f"FAIL: legacy regex scan {scan_index}/{total}: clean exit returned non-empty findings", file=sys.stderr)
                         return 1, []
                     evidence.append({
-                        "entry_id": entry_id, "regex_index": regex_index,
+                        "entry_id": entry_id, "regex_index": original_index,
                         "commit": commit, "status": "REDUNDANT", "finding_count": 0,
                         "findings": [],
                     })
                     print(
                         f"LEGACY_REGEX_PREDICATE_REDUNDANT {scan_index}/{total} "
-                        f"entry={entry_id} predicate={regex_index + 1}"
+                        f"entry={entry_id} predicate={original_index + 1}"
                     )
+                    config = reduced
                     continue
                 if not report:
                     print(f"FAIL: legacy regex scan {scan_index}/{total}: finding exit returned an empty report", file=sys.stderr)
@@ -156,7 +170,7 @@ def run_regex_necessity_matrix(
                 })
                 print(
                     f"LEGACY_REGEX_PREDICATE_PASS {scan_index}/{total} "
-                    f"entry={entry_id} predicate={regex_index + 1} findings={len(identities)}"
+                    f"entry={entry_id} predicate={original_index + 1} findings={len(identities)}"
                 )
 
     evidence_path = workspace / "legacy-regex-predicate-necessity-evidence.json"

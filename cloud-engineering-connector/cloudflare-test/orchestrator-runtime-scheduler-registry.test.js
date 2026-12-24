@@ -136,14 +136,7 @@ describe("private Runtime Scheduler/Registry capability boundary", () => {
     });
   });
 
-  it("rejects MCP ingress from the Scheduler-only Registry preparation operation before Ledger access", async () => {
-    let calls = 0;
-    const ledger = {
-      async prepareRegistryClaimForAdmission() {
-        calls += 1;
-        return { registryRequired: false, claimed: false, reason: "REGISTRY_OPERATION_NOT_REQUIRED" };
-      },
-    };
+  it("does not mint MCP-ingress assertions for the Scheduler-only Registry operation", async () => {
     const body = {
       operation: "prepareRegistryClaimForAdmission",
       input: {
@@ -152,11 +145,14 @@ describe("private Runtime Scheduler/Registry capability boundary", () => {
         taskId: "task-runtime-registry",
       },
     };
-    const signed = await signedRequest(body, "mcp_ingress", "oidc:v1:" + "d".repeat(64));
-    const response = await runtime.fetch(signed.request, makeEnv(ledger));
-    expect(response.status).toBe(403);
-    expect(await response.json()).toEqual({ error: "caller_not_authorized" });
-    expect(calls).toBe(0);
+    const requestSha256 = await runtimeRequestDigest(body);
+    await expect(createRuntimeCallerAssertion(CALLER_KEYS, "mcp_ingress", {
+      principalId: "oidc:v1:" + "d".repeat(64),
+      role: "mcp_ingress",
+      operation: "prepareRegistryClaimForAdmission",
+      requestSha256,
+      nowMs: Date.now(),
+    })).rejects.toMatchObject({ code: "RUNTIME_CALLER_ASSERTION_REJECTED" });
   });
 
   it("rejects Scheduler authority from the human-only Task admission operation", async () => {

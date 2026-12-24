@@ -512,6 +512,56 @@ describe("OrchestratorLedger atomic Task Admission receipts", () => {
   });
 
 
+  it("fails closed when the Ledger-owned TenantDirectory public-key set is missing", async () => {
+    const ledger = ledgerFor("admission-receipt-missing-ledger-keyset");
+    await runInDurableObject(ledger, async instance => {
+      const task = makeTask("admission-missing-keyset-task");
+      const idempotencyKey = "admission-missing-keyset-key";
+      const inputHash = "9".repeat(64);
+      const { workerAssertion, admissionGrant } = await makeAssertion(task, idempotencyKey, inputHash, NOW);
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
+      delete instance.env.ORCHESTRATOR_LEDGER_ADMISSION_VERIFY_PUBLIC_KEYS;
+
+      const result = await instance.createTask({
+        task, idempotencyKey, inputHash, now: NOW, workerId: WORKER_ID,
+        workerAssertion, admissionGrant,
+      });
+      expect(result).toMatchObject({ created: false, reason: "ADMISSION_GRANT_INVALID" });
+      const sql = instance.ctx.storage.sql;
+      expect(count(sql, "orchestrator_tasks")).toBe(0);
+      expect(count(sql, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(count(sql, "orchestrator_audit_events")).toBe(0);
+    });
+  });
+
+  it("persists only Grant digests and bounded evidence, never the raw Grant", async () => {
+    const ledger = ledgerFor("admission-receipt-no-raw-grant-persistence");
+    await runInDurableObject(ledger, async instance => {
+      const created = await createTask(instance, {
+        task: makeTask("admission-no-raw-grant-task"),
+        idempotencyKey: "admission-no-raw-grant-key",
+      });
+      expect(created.result.created).toBe(true);
+      const sql = instance.ctx.storage.sql;
+      const taskRow = sql.exec(
+        "SELECT task_json FROM orchestrator_tasks WHERE task_id = ?",
+        "admission-no-raw-grant-task",
+      ).one();
+      const receiptRow = sql.exec(
+        "SELECT evidence_json FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        "admission-no-raw-grant-task",
+      ).one();
+      const auditRow = sql.exec(
+        "SELECT details_json FROM orchestrator_audit_events WHERE task_id = ?",
+        "admission-no-raw-grant-task",
+      ).one();
+      expect(taskRow.task_json).not.toContain(created.admissionGrant);
+      expect(receiptRow.evidence_json).not.toContain(created.admissionGrant);
+      expect(auditRow.details_json).not.toContain(created.admissionGrant);
+      expect(receiptRow.evidence_json).toContain(created.evidence.grantSha256);
+    });
+  });
+
   it("rejects an attacker-signed Grant even when Orchestrator evidence is valid", async () => {
     const ledger = ledgerFor("admission-receipt-forged-tenant-directory-grant");
     await runInDurableObject(ledger, async instance => {

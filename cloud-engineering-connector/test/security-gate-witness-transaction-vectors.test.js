@@ -529,3 +529,59 @@ test("concurrent advance, stale predecessor rejection, and exact rebase vector",
   assert.equal(scenario.expected.oldRequestIdAuthorization, false);
   assert.equal(records.get(candidateK11Old.requestId).state, "PRIMARY_COMMITTED_WITNESS_PENDING");
 });
+
+
+for (const invalidRecord of [
+  {
+    label: "unknown journal state",
+    record: { state: "RECOVERY_PENDING_UNKNOWN", requestId: "MATCH_CANDIDATE" },
+    expectedError: /unknown or unsafe transaction state/,
+  },
+  {
+    label: "journal request identity mismatch",
+    record: { state: "NEW", requestId: "mbreg1-identity-mismatch" },
+    expectedError: /journaled transaction identity does not match this request/,
+  },
+]) {
+  test(`fail closed before store mutation when journal returns ${invalidRecord.label}`, async () => {
+    const scenario = FIXTURE.scenarios.find(item => item.id === "first-advance");
+    const harness = await makeHarness(scenario);
+    let primaryCalls = 0;
+    let witnessCalls = 0;
+    const candidate = harness.candidate;
+    const record = {
+      ...invalidRecord.record,
+      requestId: invalidRecord.record.requestId === "MATCH_CANDIDATE"
+        ? candidate.requestId
+        : invalidRecord.record.requestId,
+    };
+    const journal = {
+      async begin() { return record; },
+      async markPrimaryCommitted() { throw new Error("must not mutate journal after invalid begin record"); },
+      async markWitnessPending() { throw new Error("must not mutate journal after invalid begin record"); },
+      async markBothCommitted() { throw new Error("must not finalize an invalid journal record"); },
+    };
+
+    await assert.rejects(
+      commitMonotonicRevisionWithWitness({
+        candidate,
+        trustedScope: Object.freeze({
+          registryId: FIXTURE.defaultIdentity.registryId,
+          trustDomain: FIXTURE.defaultIdentity.trustDomain,
+        }),
+        primaryStore: {
+          async acceptRevision() { primaryCalls += 1; return { outcome: "ACCEPTED" }; },
+        },
+        witness: {
+          async compareAndAdvance() { witnessCalls += 1; return { outcome: "ADVANCED" }; },
+        },
+        journal,
+        verifyCheckpoint: async () => false,
+      }),
+      invalidRecord.expectedError,
+    );
+
+    assert.equal(primaryCalls, 0, "invalid journal evidence must not reach the primary store");
+    assert.equal(witnessCalls, 0, "invalid journal evidence must not reach the witness store");
+  });
+}

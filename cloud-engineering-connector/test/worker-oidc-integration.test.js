@@ -1,0 +1,84 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createOAuthApiHandler } from "../worker.js";
+
+function oidcIdentity() {
+  return {
+    authenticated: true,
+    issuer: "https://id.example.test",
+    subject: "subject-human-worker-01",
+    email: "human@example.test",
+    emailVerified: true,
+  };
+}
+
+function request(body) {
+  return new Request("https://connector.example.test/mcp", {
+    method: "POST",
+    headers: {
+      origin: "https://client.example",
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      "cf-connecting-ip": "203.0.113.10",
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+function environment() {
+  return {
+    MCP_ALLOWED_ORIGINS: "https://client.example",
+    PUBLIC_READ_ONLY: "false",
+    MCP_RATE_LIMITER: { async limit() { return { success: true }; } },
+  };
+}
+
+test("OIDC API handler authenticates the provider-verified human without a shared MCP bearer", async () => {
+  const handler = createOAuthApiHandler();
+  const response = await handler.fetch(request({
+    jsonrpc: "2.0", id: 1, method: "initialize",
+    params: { protocolVersion: "2025-11-25" },
+  }), environment(), {
+    props: { identity: oidcIdentity() },
+    auth: { scope: ["mcp:read"] },
+  });
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  assert.equal(payload.result.serverInfo.name, "cloud-engineering-connector");
+});
+
+test("OIDC human without mcp:write cannot create a Draft PR", async () => {
+  const handler = createOAuthApiHandler();
+  const response = await handler.fetch(request({
+    jsonrpc: "2.0", id: 2, method: "tools/call",
+    params: { name: "create_change_pr", arguments: {} },
+  }), environment(), {
+    props: { identity: oidcIdentity() },
+    auth: { scope: ["mcp:read"] },
+  });
+  assert.equal(response.status, 403);
+});
+
+test("OIDC human cannot use the service-only Task intake tool", async () => {
+  const handler = createOAuthApiHandler();
+  const response = await handler.fetch(request({
+    jsonrpc: "2.0", id: 3, method: "tools/call",
+    params: { name: "task_submit", arguments: {} },
+  }), environment(), {
+    props: { identity: oidcIdentity() },
+    auth: { scope: ["mcp:read", "mcp:write"] },
+  });
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  assert.equal(payload.result.isError, true);
+  assert.match(payload.result.content[0].text, /task_submit requires the authenticated shared-bearer service principal/);
+});
+
+test("OIDC API handler fails closed when provider identity or authorization context is missing", async () => {
+  const handler = createOAuthApiHandler();
+  const response = await handler.fetch(request({
+    jsonrpc: "2.0", id: 4, method: "initialize",
+    params: { protocolVersion: "2025-11-25" },
+  }), environment(), { props: {}, auth: { scope: ["mcp:read"] } });
+  assert.equal(response.status, 401);
+});

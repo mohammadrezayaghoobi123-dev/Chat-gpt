@@ -127,16 +127,32 @@ test("Scheduler signer bindings resolve to isolated root and staging Worker serv
   assertServiceTarget(scheduler, "DIRECTORY_POLICY_SIGNER", serviceName(directorySigner, true), true);
 });
 
-test("Scheduler and signer Durable Object bindings have their required migrations and Ledger targets", () => {
+test("Scheduler routes Ledger operations through private Runtime and Runtime retains the canonical Ledger binding", () => {
   const root = read("wrangler.toml");
   const scheduler = read("platform-admission-scheduler/wrangler.toml");
+  const runtime = read("orchestrator-runtime/wrangler.toml");
   const signer = read("platform-admission-signer/wrangler.toml");
   const directorySigner = read("platform-admission-directory-signer/wrangler.toml");
 
-  assertDurableObjectBinding(scheduler, "[[durable_objects.bindings]]",
-    "ORCHESTRATOR_LEDGER", "OrchestratorLedger", "chat-gpt111");
-  assertDurableObjectBinding(scheduler, "[[env.staging.durable_objects.bindings]]",
+  assertWorkerExists("orchestrator-runtime");
+  assertServiceTarget(scheduler, "ORCHESTRATOR_RUNTIME", "chat-gpt111-orchestrator-runtime");
+  assertServiceTarget(scheduler, "ORCHESTRATOR_RUNTIME", serviceName(runtime), true);
+  assert.equal(
+    durableObjectBindings(scheduler, "[[durable_objects.bindings]]")
+      .some(entry => entry.name === "ORCHESTRATOR_LEDGER"),
+    false,
+    "Scheduler must not bind the Ledger Durable Object directly",
+  );
+  assert.equal(
+    durableObjectBindings(scheduler, "[[env.staging.durable_objects.bindings]]")
+      .some(entry => entry.name === "ORCHESTRATOR_LEDGER"),
+    false,
+    "Staging Scheduler must not bind the Ledger Durable Object directly",
+  );
+  assertDurableObjectBinding(runtime, "[[durable_objects.bindings]]",
     "ORCHESTRATOR_LEDGER", "OrchestratorLedger", "chat-gpt111-staging");
+  assert.match(runtime, /ORCHESTRATOR_LEDGER_ID\s*=\s*"platform-task-admission-global-v1"/,
+    "Runtime must reuse the existing Scheduler Ledger object identity");
 
   assert.match(signer, /name\s*=\s*"ISSUANCE_REGISTRY"[\s\S]*?class_name\s*=\s*"AdmissionIssuanceRegistry"/);
   assert.match(signer, /new_sqlite_classes\s*=\s*\["AdmissionIssuanceRegistry"\]/);

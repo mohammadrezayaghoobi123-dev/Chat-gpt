@@ -524,6 +524,8 @@ def build_single_legacy_regex_necessity_config(
         raise ValueError("trusted legacy entry has no valid regex predicate inventory")
     if type(regex_index) is not int or not 0 <= regex_index < len(regexes):
         raise ValueError("requested legacy regex index is outside the pinned predicate inventory")
+    if len(regexes) <= 1:
+        raise ValueError("cannot remove the final regex while retaining commit/path allowlist scope")
     reduced = copy.deepcopy(config)
     selected = next(item for item in reduced["allowlists"] if item.get("description") == description)
     selected["regexes"] = [

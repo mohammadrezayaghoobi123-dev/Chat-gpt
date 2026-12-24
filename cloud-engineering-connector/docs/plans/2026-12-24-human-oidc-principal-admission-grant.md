@@ -39,7 +39,7 @@
 - Authorization handler consumes OAuth provider helpers (`parseAuthRequest`, `beginConsent`, `approveConsent`, `denyConsent`, `beginUpstream`, `finishUpstream`, `completeAuthorization`) and returns only safe redirects or local errors.
 - OAuth resource handler consumes identity from provider-authenticated `ctx.props` and scope from `ctx.auth`; it does not read identity from the request body or arbitrary headers.
 
-- [ ] **Step 1: Add focused failing OIDC and identity-boundary tests**
+- [x] **Step 1: Add focused OIDC and identity-boundary tests**
 
 Cover valid ID token; wrong signature; wrong issuer/audience/nonce; expired/future token; missing subject; unverified email; unsupported algorithm; unknown `kid`; discovery issuer mismatch; disallowed endpoint origin; redirect response; oversized body; timeout; state replay; wrong browser binding; and PKCE verifier mismatch. Add Worker tests proving a body/header `principalId` cannot override provider identity, OIDC tokens produce a human Principal, and the legacy shared bearer remains a service Principal.
 
@@ -49,19 +49,19 @@ Run: `npm run test:node -- --test-name-pattern="OIDC|OAuth|Principal|identity"`
 
 Expected: focused tests fail only because the OIDC verifier/authorization handler and trusted `ctx.props` path do not yet exist.
 
-- [ ] **Step 3: Implement OIDC discovery, code exchange, ID-token verification, and authorization handler**
+- [x] **Step 3: Implement OIDC discovery, code exchange, ID-token verification, and authorization handler**
 
 Use platform Web Crypto for RS256 signature verification; no custom signature primitive is implemented. The current token-endpoint client authentication profile is client_secret_basic; other methods fail closed. Require canonical HTTPS issuer, exact discovery issuer match, explicit HTTPS endpoint-origin allowlist, no redirects, bounded network time/body, S256 PKCE, random nonce, exact issuer/audience/subject/time/nonce claims, and verified email. Use the Cloudflare OAuth provider's browser-bound one-time consent/upstream helpers. Derive `userId` through the existing `resolvePrincipal` algorithm. Store only minimal identity claims in provider-encrypted props; never persist upstream credentials or raw ID tokens.
 
-- [ ] **Step 4: Wire OAuth resource handling without breaking the service bearer**
+- [x] **Step 4: Wire OAuth resource handling without breaking the service bearer**
 
 Route OAuth authorization/token/discovery/callback endpoints through the configured provider. Route existing shared-bearer MCP requests through the legacy service-principal path. Route OAuth-protected MCP requests through the provider API handler and pass only its authenticated identity props and scopes into the request handler. Enforce `mcp:read` baseline and require `mcp:write` for `create_change_pr`. Missing OIDC/OAuth configuration returns non-cacheable 503; no downgrade to caller-supplied identity.
 
-- [ ] **Step 5: Verify green and regressions**
+- [x] **Step 5: Verify green and regressions**
 
 Run the identical focused command, then `npm run test:node`. Expected: all OIDC, OAuth-provider, Worker, tenant-context and existing Node tests pass. Run `node --check` for every changed module.
 
-- [ ] **Step 6: Commit the independently passing deliverable**
+- [x] **Step 6: Commit the independently passing deliverable**
 
 `feat: authenticate MCP human principals through OIDC`
 
@@ -82,7 +82,7 @@ Run the identical focused command, then `npm run test:node`. Expected: all OIDC,
 - Output: `{ grant, admissionId, expiresAt, keyId, auditEventId }`; do not return private key material or store the raw Grant.
 - Key config: `TENANT_DIRECTORY_ADMISSION_SIGNING_PRIVATE_KEYS` and `TENANT_DIRECTORY_ADMISSION_ACTIVE_KID`.
 
-- [ ] **Step 1: Add focused failing Durable Object tests**
+- [x] **Step 1: Add focused Durable Object tests**
 
 Provision test-only Ed25519 JWK keys inside the test instance. Prove a Grant can be issued only for active membership and an exact `task.create` allow decision; decode and verify every claim; prove deny/default-deny, stale membership, malformed digest, wrong tenant/project, missing key config, invalid active kid and invalid timestamp fail closed. Prove two Grants have distinct JTIs and raw Grant/private key are absent from durable tables and audit rows.
 
@@ -92,15 +92,15 @@ Run: `npm run test:do -- --run cloudflare-test/tenant-directory.test.js`
 
 Expected: the new tests fail because TenantDirectory and its adapter do not yet expose Grant issuance.
 
-- [ ] **Step 3: Implement issuer using existing canonical Grant contract**
+- [x] **Step 3: Implement issuer using existing canonical Grant contract**
 
 Reuse `createTaskAdmissionGrant` from `orchestrator-admission.js`; do not create a second token format. Re-read membership and policy through the existing authoritative TenantDirectory decision path, bind the exact membership/policy snapshot, generate admission ID/JTI server-side, cap lifetime at 300 seconds using the TenantDirectory clock, reject caller-supplied time, and sign outside `transactionSync`. Missing private key configuration fails closed. Keep raw Grant transient and do not write new schema or durable Grant rows.
 
-- [ ] **Step 4: Verify green**
+- [x] **Step 4: Verify green**
 
 Run the identical focused command, then `npm run test:do`. Expected: the new issuer tests and all existing TenantDirectory migration, policy epoch, audit immutability and tenant-isolation tests pass.
 
-- [ ] **Step 5: Commit the independently passing deliverable**
+- [x] **Step 5: Commit the independently passing deliverable**
 
 `feat: issue Task Admission Grants from TenantDirectory`
 
@@ -120,7 +120,7 @@ Run the identical focused command, then `npm run test:do`. Expected: the new iss
 - Ledger continues to receive the same original Grant only as a transient private `createTask` argument and independently verifies it.
 - No new caller or Scheduler path is assumed unless a concrete source call site is discovered and tested.
 
-- [ ] **Step 1: Add failing cross-component tests**
+- [x] **Step 1: Add cross-component TenantDirectory→Runtime test**
 
 Issue a real test Grant from the TenantDirectory Durable Object and send the original token through the Runtime Worker. Assert the exact token reaches a Ledger stub only as the transient createTask argument, is absent from the Orchestrator assertion, and Runtime rechecks the real TenantDirectory policy. Ledger's independent verification/atomicity is separately covered by PR #788; this integration test does not claim a live Ledger commit.
 
@@ -130,15 +130,15 @@ Run: `npm run test:do -- --run cloudflare-test/orchestrator-runtime-worker.test.
 
 Expected: cross-component test fails before the TenantDirectory issuer exists. Execution note: a clean red run for this Task 3 test was not captured; the test was added after the issuer implementation.
 
-- [ ] **Step 3: Implement only the missing internal handoff**
+- [x] **Step 3: Inspect for the internal handoff; do not invent a route when no source caller exists**
 
 Wire the TenantDirectory issuer adapter into the existing authenticated orchestration caller path only if that exact path exists in source and its caller identity is independently verified. Do not invent a public route or trust Scheduler-supplied `principalId`. If no real source caller exists, retain the tested issuer API and explicitly classify end-to-end delivery as not implemented rather than adding an unsafe route.
 
-- [ ] **Step 4: Verify green and complete repository checks**
+- [x] **Step 4: Verify green and complete repository checks**
 
 Run focused tests, then `npm test`, `npm run check`, `npm audit`, Wrangler dry-runs for connector, Staging config and private Runtime. Confirm exact PR head CI and secret-scan status after all commits.
 
-- [ ] **Step 5: Commit and open/update Draft PR**
+- [x] **Step 5: Commit and update Draft PR**
 
 `test: prove TenantDirectory Grant delivery through Runtime and Ledger`
 

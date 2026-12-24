@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
-import { createAgentWorkerAssertion, createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createAgentWorkerAssertion, createOrchestratorWorkerAssertion, createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createPlatformAdmissionProofFixture } from "./platform-admission-proof-fixture.js";
 import {
   admissionTextDigest,
@@ -1997,5 +1997,54 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       }));
     });
   });
+
+  it("accepts scheduled Task creation only through a verified Runtime assertion, not a Runtime-minted Scheduler identity", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "runtime-only-ledger-boundary" });
+    const runtimePair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+    const runtimePrivateJwk = await crypto.subtle.exportKey("jwk", runtimePair.privateKey);
+    const runtimePublicJwk = await crypto.subtle.exportKey("jwk", runtimePair.publicKey);
+    const runtimePrivateKeys = JSON.stringify({ runtime: runtimePrivateJwk });
+    const runtimePublicKeys = JSON.stringify({ runtime: runtimePublicJwk });
+    const ledger = ledgerFor("runtime-only-ledger-boundary-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(fixture.keyPolicy);
+      instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = runtimePublicKeys;
+      const now = Date.now();
+      const workerAssertion = await createScheduledWorkerAssertion(WORKER_KEYS, "test", {
+        subject: "orchestrator-runtime",
+        role: "system",
+        operation: "createTask",
+        nowMs: now,
+      });
+      const orchestratorAssertion = await createOrchestratorWorkerAssertion(runtimePrivateKeys, "runtime", {
+        subject: "orchestrator-runtime",
+        operation: "createScheduledTask",
+        actorId: "orchestrator-scheduler",
+        actorRole: "scheduler",
+        jti: "scheduler-caller-jti-" + crypto.randomUUID(),
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        taskId: fixture.task.taskId,
+        nowMs: now,
+      });
+      const result = await instance.createTask({
+        task: fixture.task,
+        idempotencyKey: fixture.idempotencyKey,
+        inputHash: fixture.inputHash,
+        now,
+        workerId: "orchestrator-runtime",
+        workerAssertion,
+        orchestratorAssertion,
+        schedulerAssertion: fixture.proofs.schedulerAssertion,
+        directoryReceipt: fixture.proofs.directoryReceipt,
+        admissionGrant: fixture.grant,
+      });
+      expect(result.created).toBe(true);
+      expect(result.admissionReceipt).toBeDefined();
+    });
+  });
+
 
 });

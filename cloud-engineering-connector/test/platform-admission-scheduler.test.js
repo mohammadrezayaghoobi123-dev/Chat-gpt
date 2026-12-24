@@ -10,7 +10,9 @@ import {
 import { canonicalJson } from "../orchestrator-protocol.js";
 import {
   createAgentWorkerAssertion,
+  createOrchestratorWorkerAssertion,
   createScheduledWorkerAssertion,
+  verifyOrchestratorWorkerAssertion,
   verifyWorkerAssertion,
 } from "../orchestrator-worker-identity.js";
 import {
@@ -19,6 +21,14 @@ import {
 } from "../orchestrator-runtime/caller-identity.js";
 
 const RUNTIME_CALLER_KEY_SET = JSON.stringify({ scheduler: "cd".repeat(32) });
+const RUNTIME_SIGNING_PAIR = await crypto.subtle.generateKey(
+  { name: "Ed25519" }, true, ["sign", "verify"],
+);
+const RUNTIME_SIGNING_PRIVATE_JWK = await crypto.subtle.exportKey("jwk", RUNTIME_SIGNING_PAIR.privateKey);
+const RUNTIME_SIGNING_PRIVATE_KEYS = JSON.stringify({ runtime: RUNTIME_SIGNING_PRIVATE_JWK });
+const RUNTIME_SIGNING_PUBLIC_JWK = await crypto.subtle.exportKey("jwk", RUNTIME_SIGNING_PAIR.publicKey);
+delete RUNTIME_SIGNING_PUBLIC_JWK.d;
+const RUNTIME_SIGNING_PUBLIC_KEYS = JSON.stringify({ runtime: RUNTIME_SIGNING_PUBLIC_JWK });
 
 async function digest(value) {
   const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
@@ -126,9 +136,25 @@ function runtimeBindings(ledger, ledgerHmacKey) {
               nowMs: Date.now(),
             },
           );
+          const orchestratorAssertion = await createOrchestratorWorkerAssertion(
+            RUNTIME_SIGNING_PRIVATE_KEYS,
+            "runtime",
+            {
+              subject: "orchestrator-runtime",
+              operation: "prepareRegistryClaimForAdmission",
+              actorId: caller.principalId,
+              actorRole: caller.role,
+              jti: caller.jti,
+              tenantId: body.input.tenantId,
+              projectId: body.input.projectId,
+              taskId: body.input.taskId,
+              nowMs: Date.now(),
+            },
+          );
           const result = await ledger.prepareRegistryClaimForAdmission({
             ...body.input,
             runtimeAssertion,
+            orchestratorAssertion,
           });
           return Response.json({ result });
         }
@@ -143,11 +169,27 @@ function runtimeBindings(ledger, ledgerHmacKey) {
               nowMs: Date.now(),
             },
           );
+          const orchestratorAssertion = await createOrchestratorWorkerAssertion(
+            RUNTIME_SIGNING_PRIVATE_KEYS,
+            "runtime",
+            {
+              subject: "orchestrator-runtime",
+              operation: "createScheduledTask",
+              actorId: caller.principalId,
+              actorRole: caller.role,
+              jti: caller.jti,
+              tenantId: body.input.task.tenantId,
+              projectId: body.input.task.projectId,
+              taskId: body.input.task.taskId,
+              nowMs: Date.now(),
+            },
+          );
           const result = await ledger.createTask({
             ...body.input,
             now: Date.now(),
             workerId: "orchestrator-runtime",
             workerAssertion,
+            orchestratorAssertion,
           });
           return Response.json({ result });
         }
@@ -503,9 +545,9 @@ test("Registry claim, Directory reservation, authorization, Grant and Ledger adm
       order.push("ledger-claim");
       const verified = await verifyWorkerAssertion(
         JSON.stringify({ "ledger-worker-test": fixture.ledgerHmacKey }),
-        input.schedulerAssertion,
+        input.runtimeAssertion,
         {
-          subject: "orchestrator-scheduler",
+          subject: "orchestrator-runtime",
           role: "agent",
           operation: "prepareRegistryClaimForAdmission",
           tenantId: fixture.task.tenantId,
@@ -515,6 +557,22 @@ test("Registry claim, Directory reservation, authorization, Grant and Ledger adm
         },
       );
       assert.equal(verified.operation, "prepareRegistryClaimForAdmission");
+      const runtime = await verifyOrchestratorWorkerAssertion(
+        RUNTIME_SIGNING_PUBLIC_KEYS,
+        input.orchestratorAssertion,
+        {
+          subject: "orchestrator-runtime",
+          role: "orchestrator",
+          operation: "prepareRegistryClaimForAdmission",
+          actorId: "orchestrator-scheduler",
+          actorRole: "scheduler",
+          tenantId: fixture.task.tenantId,
+          projectId: fixture.task.projectId,
+          taskId: fixture.task.taskId,
+          nowMs: Date.now(),
+        },
+      );
+      assert.equal(runtime.actorId, "orchestrator-scheduler");
       return {
         registryRequired: true,
         claimed: true,
@@ -802,9 +860,25 @@ test("only scheduled handler mints PSA1, obtains Directory Receipt, issues Grant
   assert.equal(typeof signerRequest.directoryReceipt, "string");
   assert.equal(signerRequest.expected.membershipId, "membership-scheduler-test");
   assert.equal(ledgerCalls.length, 1);
-  assert.equal(ledgerCalls[0].workerId, "orchestrator-scheduler");
+  assert.equal(ledgerCalls[0].workerId, "orchestrator-runtime");
   assert.equal(typeof ledgerCalls[0].workerAssertion, "string");
   assert.equal(ledgerCalls[0].workerAssertion.startsWith("v1."), true);
+  await verifyOrchestratorWorkerAssertion(
+    RUNTIME_SIGNING_PUBLIC_KEYS,
+    ledgerCalls[0].orchestratorAssertion,
+    {
+      subject: "orchestrator-runtime",
+      role: "orchestrator",
+      operation: "createScheduledTask",
+      actorId: "orchestrator-scheduler",
+      actorRole: "scheduler",
+      jti: ledgerCalls[0].orchestratorAssertion ? undefined : "invalid",
+      tenantId: fixture.task.tenantId,
+      projectId: fixture.task.projectId,
+      taskId: fixture.task.taskId,
+      nowMs: Date.now(),
+    },
+  );
   assert.equal(ledgerCalls[0].task.taskId, fixture.task.taskId);
   assert.equal(ledgerCalls[0].schedulerAssertion, schedulerProof);
   assert.equal(ledgerCalls[0].directoryReceipt, signerRequest.directoryReceipt);

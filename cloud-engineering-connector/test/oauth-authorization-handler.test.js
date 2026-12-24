@@ -115,7 +115,7 @@ test("GET /authorize renders a browser-bound consent page with escaped client de
   assert.equal(begun, 1);
   assert.match(html, /&lt;untrusted client&gt;/);
   assert.doesNotMatch(html, /<untrusted client>/);
-  assert.match(html, /https://client.example.test/callback/);
+  assert.equal(html.includes("https://client.example.test/callback"), true);
   assert.match(html, /mcp:read/);
   assert.match(html, /mcp:write/);
   assert.match(response.headers.get("set-cookie"), /__Host-consent-test=bound/);

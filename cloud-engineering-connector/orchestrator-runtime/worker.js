@@ -1,7 +1,16 @@
 import {
   createAgentWorkerAssertion,
   createOrchestratorWorkerAssertion,
+  createScheduledWorkerAssertion,
 } from "../orchestrator-worker-identity.js";
+import {
+  admissionTextDigest,
+  decodeTaskAdmissionGrantClaims,
+  normalizeTaskForAdmission,
+  taskAdmissionDigest,
+  verifyPlatformAdmissionProofs,
+  verifyTaskAdmissionGrant,
+} from "../orchestrator-admission.js";
 import {
   runtimeRequestDigest,
   verifyRuntimeCallerAssertion,
@@ -47,6 +56,34 @@ function requireRecord(value, field) {
     throw Object.assign(new TypeError(field + " must be an object."), { status: 400 });
   }
   return value;
+}
+
+function assertExactKeys(input, required, field = "input") {
+  const actual = Object.keys(input).sort();
+  const expected = [...required].sort();
+  if (actual.length !== expected.length ||
+      actual.some((key, index) => key !== expected[index])) {
+    throw Object.assign(new TypeError(field + " contains missing or unexpected fields."), { status: 400 });
+  }
+}
+
+function readAdmissionKeyPolicy(env) {
+  const publicKeys = env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS;
+  const policyText = env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY;
+  if (typeof publicKeys !== "string" || publicKeys.length < 1 ||
+      typeof policyText !== "string" || policyText.length < 1 || policyText.length > 8192) {
+    throw Object.assign(new Error("Platform Admission verification configuration is unavailable."), { status: 503 });
+  }
+  let policy;
+  try { policy = JSON.parse(policyText); } catch {
+    throw Object.assign(new Error("Platform Admission key policy is invalid."), { status: 503 });
+  }
+  if (!isRecord(policy) || Object.keys(policy).length !== 2 ||
+      !Number.isSafeInteger(policy.keysetVersion) || policy.keysetVersion < 1 ||
+      !isRecord(policy.keyStatusSet)) {
+    throw Object.assign(new Error("Platform Admission key policy is invalid."), { status: 503 });
+  }
+  return { publicKeys, policy };
 }
 
 function authorizeCaller(operation, input, caller) {
@@ -124,6 +161,129 @@ function ledgerFromEnvironment(env) {
   const ledger = binding.get(id);
   if (!ledger) throw Object.assign(new Error("Ledger binding is unavailable."), { status: 503 });
   return ledger;
+}
+
+async function createScheduledTask(input, caller, env, ledger, nowMs) {
+  assertExactKeys(input, [
+    "task", "idempotencyKey", "inputHash", "admissionGrant",
+    "schedulerAssertion", "directoryReceipt",
+  ]);
+  let task;
+  let decoded;
+  try {
+    task = normalizeTaskForAdmission(input.task);
+    decoded = decodeTaskAdmissionGrantClaims(input.admissionGrant);
+  } catch {
+    throw Object.assign(new Error("Platform Admission Grant or Task is invalid."), { status: 403 });
+  }
+  const idempotencyKey = requireIdentifier(input.idempotencyKey, "input.idempotencyKey");
+  const inputHash = input.inputHash;
+  if (typeof inputHash !== "string" || !/^[a-f0-9]{64}$/.test(inputHash) ||
+      typeof input.schedulerAssertion !== "string" || input.schedulerAssertion.length < 1 ||
+      typeof input.directoryReceipt !== "string" || input.directoryReceipt.length < 1) {
+    throw Object.assign(new Error("Scheduled admission proof envelope is invalid."), { status: 403 });
+  }
+  const claims = decoded.claims;
+  const taskDigest = await taskAdmissionDigest(task);
+  const idempotencyKeyDigest = await admissionTextDigest(idempotencyKey);
+  const expected = {
+    principalId: claims.sub,
+    tenantId: task.tenantId,
+    projectId: task.projectId,
+    taskId: task.taskId,
+    taskDigest,
+    action: claims.action,
+    resourceDigest: claims.resourceDigest,
+    idempotencyKeyDigest,
+    inputHash,
+    membershipId: claims.membershipId,
+    membershipVersion: claims.membershipVersion,
+    policyScopeEpoch: claims.policyScopeEpoch,
+    policyRuleVersion: claims.policyRuleVersion,
+    policyRuleResourceDigest: claims.policyRuleResourceDigest,
+    policyDecisionId: claims.policyDecisionId,
+    admissionId: claims.admissionId,
+    ...(claims.registryLinkageDigest === undefined ? {} : {
+      registryLinkageDigest: claims.registryLinkageDigest,
+    }),
+    requestDigest: claims.requestDigest,
+    schedulerAssertionDigest: claims.schedulerAssertionDigest,
+    directoryReceiptDigest: claims.directoryReceiptDigest,
+    signerKeysetVersion: claims.signerKeysetVersion,
+    jti: claims.jti,
+    issuedAt: claims.iat,
+    expiresAt: claims.exp,
+    nowMs,
+  };
+  const schedulerPublicKeys = env.PLATFORM_ADMISSION_SCHEDULER_PUBLIC_KEYS;
+  const directoryPublicKeys = env.PLATFORM_ADMISSION_DIRECTORY_PUBLIC_KEYS;
+  if (typeof schedulerPublicKeys !== "string" || schedulerPublicKeys.length < 1 ||
+      typeof directoryPublicKeys !== "string" || directoryPublicKeys.length < 1) {
+    throw Object.assign(new Error("Platform Admission proof verification keys are unavailable."), { status: 503 });
+  }
+  try {
+    const proofs = await verifyPlatformAdmissionProofs({
+      trustedSchedulerPublicKeys: schedulerPublicKeys,
+      trustedDirectoryPublicKeys: directoryPublicKeys,
+      schedulerAssertion: input.schedulerAssertion,
+      directoryReceipt: input.directoryReceipt,
+      nowMs,
+    }, expected);
+    if (proofs.requestDigest !== claims.requestDigest ||
+        proofs.schedulerAssertionDigest !== claims.schedulerAssertionDigest ||
+        proofs.directoryReceiptDigest !== claims.directoryReceiptDigest) {
+      throw new Error("Platform Admission proof digest mismatch.");
+    }
+    const keyPolicy = readAdmissionKeyPolicy(env);
+    await verifyTaskAdmissionGrant(keyPolicy.publicKeys, input.admissionGrant, expected, keyPolicy.policy);
+  } catch (error) {
+    if (error?.status === 503) throw error;
+    throw Object.assign(new Error("Platform Admission Grant or signed proofs are invalid."), { status: 403 });
+  }
+  const ledgerAssertionKeys = env.LEDGER_WORKER_ASSERTION_KEYS;
+  const ledgerAssertionKid = env.LEDGER_WORKER_ASSERTION_ACTIVE_KID;
+  if (typeof ledgerAssertionKeys !== "string" || ledgerAssertionKeys.length < 1 ||
+      typeof ledgerAssertionKid !== "string" || !IDENTIFIER.test(ledgerAssertionKid)) {
+    throw Object.assign(new Error("Ledger worker assertion signing is unavailable."), { status: 503 });
+  }
+  const workerAssertion = await createScheduledWorkerAssertion(ledgerAssertionKeys, ledgerAssertionKid, {
+    subject: "orchestrator-scheduler",
+    role: "system",
+    operation: "createTask",
+    nowMs,
+  });
+  const privateKeySet = env.ORCHESTRATOR_LEDGER_SIGNING_PRIVATE_KEYS;
+  const activeKid = env.ORCHESTRATOR_LEDGER_SIGNING_ACTIVE_KID;
+  if (typeof privateKeySet !== "string" || privateKeySet.length < 1 ||
+      typeof activeKid !== "string" || !IDENTIFIER.test(activeKid)) {
+    throw Object.assign(new Error("Runtime signing is unavailable."), { status: 503 });
+  }
+  const orchestratorAssertion = await createOrchestratorWorkerAssertion(privateKeySet, activeKid, {
+    subject: "orchestrator-runtime",
+    operation: "createScheduledTask",
+    tenantId: task.tenantId,
+    projectId: task.projectId,
+    taskId: task.taskId,
+    actorId: caller.principalId,
+    actorRole: caller.role,
+    jti: caller.jti,
+    nowMs,
+  });
+  if (typeof ledger.createTask !== "function") {
+    throw Object.assign(new Error("Ledger scheduled Task operation is unavailable."), { status: 503 });
+  }
+  return ledger.createTask({
+    task,
+    idempotencyKey,
+    inputHash,
+    now: nowMs,
+    workerId: "orchestrator-scheduler",
+    workerAssertion,
+    schedulerAssertion: input.schedulerAssertion,
+    directoryReceipt: input.directoryReceipt,
+    admissionGrant: input.admissionGrant,
+    orchestratorAssertion,
+  });
 }
 
 async function prepareRegistryClaimForAdmission(input, caller, env, ledger, nowMs) {
@@ -217,11 +377,13 @@ async function dispatch(request, env) {
   }
   const ledger = ledgerFromEnvironment(env);
   if (operation === "prepareRegistryClaimForAdmission") {
+    assertExactKeys(input, ["tenantId", "projectId", "taskId"]);
     const result = await prepareRegistryClaimForAdmission(input, { ...caller, ...actor }, env, ledger, nowMs);
     return json({ result });
   }
   if (operation === "createScheduledTask") {
-    return json({ error: "scheduler_admission_not_ready" }, 503);
+    const result = await createScheduledTask(input, { ...caller, ...actor }, env, ledger, nowMs);
+    return json({ result });
   }
   if (operation === "createHumanTask") {
     return json({ error: "tenant_directory_private_rpc_not_approved" }, 503);

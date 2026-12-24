@@ -17,6 +17,7 @@ from validate_gitleaks_allowlists import (  # noqa: E402
     EXPECTED_FIXTURES,
     EXPECTED_LINE_EXCEPTIONS,
     build_single_legacy_regex_necessity_config,
+    build_single_legacy_allowlist_necessity_config,
     canonical_finding_identity,
     verify_legacy_allowlist_necessity_report,
     write_toml_config,
@@ -81,16 +82,23 @@ def run_regex_necessity_matrix(
                 print("FAIL: legacy regex necessity state lost a pinned predicate", file=sys.stderr)
                 return 1, []
             current_index = current_patterns.index(pattern)
+            last_predicate = len(current_patterns) == 1
             try:
-                reduced = build_single_legacy_regex_necessity_config(config, description, current_index)
+                if last_predicate:
+                    # Removing the last regex must remove the entire allowlist;
+                    # leaving commit/path alone would broaden the exemption.
+                    reduced = build_single_legacy_allowlist_necessity_config(config, description)
+                else:
+                    reduced = build_single_legacy_regex_necessity_config(config, description, current_index)
                 suffix = f"{entry_id}-{original_index:02d}"
                 diagnostic_config = workspace / f"config-{suffix}.toml"
                 write_toml_config(reduced, diagnostic_config)
             except (OSError, ValueError):
                 print("FAIL: one legacy regex predicate could not be isolated", file=sys.stderr)
                 return 1, []
-            # Remove exactly one predicate, then prove the resulting finding is
-            # caused by that predicate while every other active predicate remains.
+            # Remove one predicate while retaining every other active predicate.
+            # For the last predicate, remove the complete entry to avoid an empty
+            # regex allowlist that would retain only commit/path criteria.
             expected_entry = {**entry, "regexes": [pattern]}
             for commit in entry["commits"]:
                 scan_index += 1
@@ -131,6 +139,13 @@ def run_regex_necessity_matrix(
                 if result.returncode == 0:
                     if report:
                         print(f"FAIL: legacy regex scan {scan_index}/{total}: clean exit returned non-empty findings", file=sys.stderr)
+                        return 1, []
+                    if last_predicate:
+                        print(
+                            f"FAIL: legacy regex scan {scan_index}/{total}: removing the final predicate "
+                            "did not reproduce the entry-level finding",
+                            file=sys.stderr,
+                        )
                         return 1, []
                     evidence.append({
                         "entry_id": entry_id, "regex_index": original_index,

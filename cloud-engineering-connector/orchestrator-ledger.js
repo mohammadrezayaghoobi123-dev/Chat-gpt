@@ -3672,7 +3672,7 @@ export class OrchestratorLedger extends DurableObject {
       const commitTimeCandidateMs = Date.now();
       const previousClock = sql.exec(
         "SELECT last_seen_ms FROM orchestrator_ledger_clock WHERE clock_domain = ?",
-        "worker:orchestrator-scheduler",
+        "worker:orchestrator-runtime",
       ).toArray()[0];
       if (previousClock &&
           previousClock.last_seen_ms > commitTimeCandidateMs + LEDGER_CLOCK_BACKWARD_TOLERANCE_MS) {

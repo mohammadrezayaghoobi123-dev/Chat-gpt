@@ -16,8 +16,7 @@ sys.path.insert(0, str(ROOT / "security"))
 from validate_gitleaks_allowlists import (  # noqa: E402
     EXPECTED_FIXTURES,
     EXPECTED_LINE_EXCEPTIONS,
-    build_single_legacy_regex_necessity_config,
-    build_single_legacy_allowlist_necessity_config,
+    build_isolated_legacy_regex_necessity_config,
     canonical_finding_identity,
     verify_legacy_allowlist_necessity_report,
     write_toml_config,
@@ -88,21 +87,19 @@ def run_regex_necessity_matrix(
             current_index = current_patterns.index(pattern)
             last_predicate = len(current_patterns) == 1
             try:
-                if last_predicate:
-                    # Removing the last regex must remove the entire allowlist;
-                    # leaving commit/path alone would broaden the exemption.
-                    reduced = build_single_legacy_allowlist_necessity_config(config, description)
-                else:
-                    reduced = build_single_legacy_regex_necessity_config(config, description, current_index)
+                # Run only the target allowlist (or no allowlists for its final
+                # predicate). Other legacy entries must not mask this finding.
+                reduced = build_isolated_legacy_regex_necessity_config(
+                    config, description, None if last_predicate else current_index
+                )
                 suffix = f"{entry_id}-{original_index:02d}"
                 diagnostic_config = workspace / f"config-{suffix}.toml"
                 write_toml_config(reduced, diagnostic_config)
             except (OSError, ValueError):
                 print("FAIL: one legacy regex predicate could not be isolated", file=sys.stderr)
                 return 1, []
-            # Remove one predicate while retaining every other active predicate.
-            # For the last predicate, remove the complete entry to avoid an empty
-            # regex allowlist that would retain only commit/path criteria.
+            # The diagnostic config contains only this entry's remaining
+            # predicates, so another allowlist cannot mask its source finding.
             expected_entry = {**entry, "regexes": [pattern]}
             for commit in entry["commits"]:
                 scan_index += 1
@@ -160,7 +157,9 @@ def run_regex_necessity_matrix(
                         f"LEGACY_REGEX_PREDICATE_REDUNDANT {scan_index}/{total} "
                         f"entry={entry_id} predicate={original_index + 1}"
                     )
-                    config = reduced
+                    current_entry["regexes"] = [
+                        value for value in current_patterns if value != pattern
+                    ]
                     continue
                 if not report:
                     print(f"FAIL: legacy regex scan {scan_index}/{total}: finding exit returned an empty report", file=sys.stderr)

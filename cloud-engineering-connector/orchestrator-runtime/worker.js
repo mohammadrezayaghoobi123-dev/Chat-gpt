@@ -58,9 +58,13 @@ function requireRecord(value, field) {
   return value;
 }
 
+function compareKeyNames(left, right) {
+  return left.localeCompare(right, "en");
+}
+
 function assertExactKeys(input, required, field = "input") {
-  const actual = Object.keys(input).sort();
-  const expected = [...required].sort();
+  const actual = Object.keys(input).sort(compareKeyNames);
+  const expected = [...required].sort(compareKeyNames);
   if (actual.length !== expected.length ||
       actual.some((key, index) => key !== expected[index])) {
     throw Object.assign(new TypeError(field + " contains missing or unexpected fields."), { status: 400 });

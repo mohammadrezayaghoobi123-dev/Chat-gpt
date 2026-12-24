@@ -15,7 +15,11 @@ const ROLE_OPERATIONS = Object.freeze({
 const CLAIM_KEYS = [
   "actorId", "actorRole", "aud", "exp", "iat", "iss", "jti",
   "op", "projectId", "role", "sub", "taskId", "tenantId", "v",
-].sort();
+].sort(compareKeyNames);
+
+function compareKeyNames(left, right) {
+  return left.localeCompare(right, "en");
+}
 
 function reject() {
   return Object.assign(new Error("Orchestrator Runtime assertion rejected."), {
@@ -129,7 +133,7 @@ export async function verifyOrchestratorWorkerAssertion(publicKeySet, token, exp
     const claims = JSON.parse(payloadText);
     if (!claims || typeof claims !== "object" || Array.isArray(claims) ||
         canonicalJson(claims) !== payloadText) throw reject();
-    const keys = Object.keys(claims).sort();
+    const keys = Object.keys(claims).sort(compareKeyNames);
     if (keys.length !== CLAIM_KEYS.length ||
         keys.some((key, index) => key !== CLAIM_KEYS[index]) ||
         claims.v !== 5 || claims.iss !== ISSUER || claims.aud !== AUDIENCE ||

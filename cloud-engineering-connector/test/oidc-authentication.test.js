@@ -54,6 +54,31 @@ async function signedToken(overrides = {}, signingKey = pair.privateKey, algorit
   return input + "." + base64url(signature);
 }
 
+async function signedTokenWithJsonWhitespace() {
+  const header = { alg: "RS256", kid: "test-key", typ: "JWT" };
+  const claims = {
+    iss: ISSUER,
+    aud: CLIENT_ID,
+    sub: "oidc-user-42",
+    exp: NOW + 300,
+    iat: NOW - 5,
+    nonce: NONCE,
+    email: "human@example.test",
+    email_verified: true,
+  };
+  const jsonWithWhitespace = value => JSON.stringify(value)
+    .replace(/,/g, ",\t\r\n ")
+    .replace(/:/g, ": \t");
+  const input = base64url(Buffer.from(jsonWithWhitespace(header))) + "." +
+    base64url(Buffer.from(jsonWithWhitespace(claims)));
+  const signature = await crypto.subtle.sign(
+    { name: "RSASSA-PKCS1-v1_5" },
+    pair.privateKey,
+    Buffer.from(input),
+  );
+  return input + "." + base64url(signature);
+}
+
 function jwksResponse(keys = [publicJwk]) {
   return new Response(JSON.stringify({ keys }), {
     status: 200,
@@ -86,6 +111,22 @@ test("verifies an RS256 OIDC ID token and returns only minimal verified identity
   assert.deepEqual(Object.keys(identity).sort(), [
     "authenticated", "email", "emailVerified", "issuer", "subject",
   ]);
+});
+
+test("accepts JSON whitespace outside JWT values", async () => {
+  const idToken = await signedTokenWithJsonWhitespace();
+  const identity = await verifyOidcIdToken({
+    idToken,
+    issuer: ISSUER,
+    clientId: CLIENT_ID,
+    nonce: NONCE,
+    jwksUri: ISSUER + "/keys",
+    allowedEndpointOrigins: [ISSUER],
+    nowMs: NOW_MS,
+    fetchImpl: async () => jwksResponse(),
+  });
+  assert.equal(identity.authenticated, true);
+  assert.equal(identity.subject, "oidc-user-42");
 });
 
 test("rejects a token signed by a key not present in the trusted issuer JWKS", async () => {

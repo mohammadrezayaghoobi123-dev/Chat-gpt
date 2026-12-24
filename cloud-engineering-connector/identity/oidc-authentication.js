@@ -42,8 +42,13 @@ function parseJsonString(source, index) {
   throw reject();
 }
 
+function isJsonWhitespace(character) {
+  const code = character.charCodeAt(0);
+  return code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
+}
+
 function skipWhitespace(source, index) {
-  while (index < source.length && /[\u0020\u0009\u000a\u000d]/.test(source[index])) index += 1;
+  while (index < source.length && isJsonWhitespace(source[index])) index += 1;
   return index;
 }
 
@@ -83,7 +88,8 @@ function scanJsonValue(source, index, depth) {
     throw reject();
   }
   const start = index;
-  while (index < source.length && !/[\u0020\u0009\u000a\u000d,}\]]/.test(source[index])) index += 1;
+  while (index < source.length && !isJsonWhitespace(source[index]) &&
+      source[index] !== "," && source[index] !== "}" && source[index] !== "]") index += 1;
   if (index === start) throw reject();
   return index;
 }

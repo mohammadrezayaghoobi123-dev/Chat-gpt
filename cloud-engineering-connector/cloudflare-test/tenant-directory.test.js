@@ -127,7 +127,15 @@ async function provisionAdmissionFixture(selectedTenantId, {
       now: ADMISSION_NOW + 1,
     });
   }
-  if (configureSigner) await configureAdmissionSigner(selectedTenantId, activeKid);
+  if (configureSigner) {
+    await configureAdmissionSigner(selectedTenantId, activeKid);
+  } else {
+    const stub = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(selectedTenantId));
+    await runInDurableObject(stub, instance => {
+      instance.env.TENANT_DIRECTORY_ADMISSION_SIGNING_PRIVATE_KEYS = undefined;
+      instance.env.TENANT_DIRECTORY_ADMISSION_ACTIVE_KID = undefined;
+    });
+  }
   return { adapters, policy };
 }
 

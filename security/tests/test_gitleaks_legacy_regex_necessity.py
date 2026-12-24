@@ -59,12 +59,12 @@ class LegacyRegexNecessityRunnerTests(unittest.TestCase):
                 self.assertTrue(active["regexes"])
                 if len(active["regexes"]) == 1:
                     last_pattern_by_commit[commit] = active["regexes"][0]
-                report_path.write_text("[]\\n", encoding="utf-8")
+                report_path.write_text("[]\n", encoding="utf-8")
                 return subprocess.CompletedProcess(command, 0, "", "")
 
             pattern = last_pattern_by_commit[commit]
             path_pattern = entry["paths"][0]
-            source_path = re.sub(r"\\\\(.)", r"\\1", path_pattern[1:-1])
+            source_path = re.sub(r"\\(.)", r"\1", path_pattern[1:-1])
             source = real_run(
                 ["git", "show", f"{commit}:{source_path}"],
                 cwd=ROOT, capture_output=True, text=True, check=True,

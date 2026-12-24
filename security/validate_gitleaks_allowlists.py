@@ -526,12 +526,20 @@ def build_single_legacy_regex_necessity_config(
         raise ValueError("requested legacy regex index is outside the pinned predicate inventory")
     reduced = copy.deepcopy(config)
     selected = next(item for item in reduced["allowlists"] if item.get("description") == description)
-    selected["regexes"] = [regexes[regex_index]]
+    selected["regexes"] = [
+        pattern for index, pattern in enumerate(regexes) if index != regex_index
+    ]
     for field in ("commits", "paths", "targetRules", "condition", "regexTarget"):
         if selected.get(field) != target.get(field):
-            raise ValueError("legacy regex isolation changed a trusted scope")
-    if len(reduced["allowlists"]) != EXPECTED_ALLOWLIST_COUNT or selected["regexes"] != [regexes[regex_index]]:
-        raise ValueError("legacy regex isolation retained an invalid policy shape")
+            raise ValueError("legacy regex necessity isolation changed a trusted scope")
+    if (
+        len(reduced["allowlists"]) != EXPECTED_ALLOWLIST_COUNT
+        or selected["regexes"] != [
+            pattern for index, pattern in enumerate(regexes) if index != regex_index
+        ]
+        or len(selected["regexes"]) != len(regexes) - 1
+    ):
+        raise ValueError("legacy regex necessity isolation retained an invalid policy shape")
     return reduced
 
 

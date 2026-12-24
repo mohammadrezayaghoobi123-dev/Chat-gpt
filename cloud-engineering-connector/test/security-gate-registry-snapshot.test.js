@@ -3,6 +3,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createAuthenticatedRegistryVerifier } from "../security-gate-registry-snapshot.js";
 
+const witnessFixture = JSON.parse(readFileSync(
+  new URL("./fixtures/mbreg1-witness-transaction-v2.json", import.meta.url),
+  "utf8",
+));
+
 const vector = JSON.parse(readFileSync(
   new URL("../test-vectors/mbreg1-v1-authenticated-registry-test-vector.json", import.meta.url),
   "utf8",
@@ -393,6 +398,15 @@ test("fails closed when witness cannot finalize authenticated registry snapshot"
 
 
 test("rejects policy mismatch before any primary, witness, or journal mutation", async () => {
+  const scenario = witnessFixture.scenarios.find(item =>
+    item.id === "policy-mismatch-rejected-before-store-mutation");
+  assert.ok(scenario, "shared policy-mismatch scenario must exist");
+  const policyOperation = scenario.operations.find(item =>
+    item.verifier?.operation === "validate-trusted-policy");
+  assert.ok(policyOperation, "shared policy-mismatch operation must exist");
+  assert.notEqual(policyOperation.candidate.policyId, policyOperation.trustedPolicyId);
+  assert.deepEqual(scenario.expected.expectedPrimaryState, scenario.initial.primary);
+  assert.deepEqual(scenario.expected.expectedWitnessState, scenario.initial.witness);
   const transaction = makeWitnessTransaction();
   transaction.config.createCandidate = async input => ({
     protocol: "MBREG1",
@@ -403,7 +417,7 @@ test("rejects policy mismatch before any primary, witness, or journal mutation",
     predecessorCheckpointDigest: null,
     predecessorWitnessSequence: 0,
     rootKeyId: input.rootKeyId,
-    policyId: "policy-not-trusted",
+    policyId: policyOperation.candidate.policyId,
   });
   const primaryCalls = [];
   const verifier = makeVerifier({

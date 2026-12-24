@@ -64,10 +64,7 @@ test("OIDC human without mcp:write cannot create a Draft PR", async () => {
   const response = await handler.fetch(request({
     jsonrpc: "2.0", id: 2, method: "tools/call",
     params: { name: "create_change_pr", arguments: {} },
-  }), environment(), {
-    props: { identity: oidcIdentity() },
-    auth: { scope: ["mcp:read"] },
-  });
+  }), environment(), await oauthContext());
   assert.equal(response.status, 403);
 });
 

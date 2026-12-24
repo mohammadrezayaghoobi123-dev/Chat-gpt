@@ -456,6 +456,10 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         fixture.task.taskId,
       ).one();
       expect(row.registry_linkage_digest).toBe(registryLinkageDigest);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT admission_mode FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        fixture.task.taskId,
+      ).one().admission_mode).toBe("scheduler_registry");
       const replay = await createTask(instance, fixture);
       expect(replay.replay).toBe(true);
       expect(replay.admissionReceipt.registryLinkageDigest).toBe(registryLinkageDigest);
@@ -804,6 +808,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         "SELECT * FROM orchestrator_task_admission_receipts WHERE admission_id = ?",
         fixture.claims.admissionId,
       ).toArray()[0];
+      expect(receipt.admission_mode).toBe("legacy_platform_admission");
       expect(receipt).toMatchObject({
         jti: fixture.claims.jti,
         tenant_id: fixture.task.tenantId,

@@ -5,6 +5,7 @@ import { createTenantDirectoryAdminAssertion } from "../identity/tenant-director
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 import {
   admissionTextDigest,
+  createHumanTaskAdmissionGrant,
   decodeHumanTaskAdmissionGrantClaims,
   taskAdmissionDigest,
   taskAdmissionGrantDigest,
@@ -94,6 +95,32 @@ async function issue(adapters, tenantId, overrides = {}) {
 }
 
 describe("TenantDirectory human Task Admission Grant", () => {
+  it("signs a canonical human Grant with the Worker runtime's Ed25519 key implementation", async () => {
+    const nowMs = Date.now();
+    const issuedAt = Math.floor(nowMs / 1000);
+    const grant = await createHumanTaskAdmissionGrant(privateKeys, "test", {
+      principalId: OIDC_PRINCIPAL_ID,
+      tenantId: "tenant-signing-probe",
+      projectId: "project-signing-probe",
+      taskId: "task-signing-probe",
+      taskDigest: "b".repeat(64),
+      idempotencyKeyDigest: "c".repeat(64),
+      inputHash: "d".repeat(64),
+      membershipId: "membership-signing-probe",
+      membershipVersion: 1,
+      policyScopeEpoch: 1,
+      policyRuleVersion: 1,
+      policyRuleResourceDigest: "*",
+      policyDecisionId: "policy-signing-probe",
+      admissionId: "admission-signing-probe",
+      jti: "jti-signing-probe-00000001",
+      issuedAt,
+      expiresAt: issuedAt + 300,
+      nowMs,
+    });
+    expect(await taskAdmissionGrantDigest(grant)).toMatch(/^[a-f0-9]{64}$/);
+  });
+
   it("issues a short-lived signed human_oidc Grant bound to current Membership and task.create policy", async () => {
     const tenantId = "tenant-human-grant-allow";
     const { adapters, policy } = await provision(tenantId);

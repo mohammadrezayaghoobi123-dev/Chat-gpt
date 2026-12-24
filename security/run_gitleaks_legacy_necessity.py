@@ -193,7 +193,6 @@ def main() -> int:
         entries = len({item["entry_id"] for item in evidence})
         scans = len(evidence)
         print(f"LEGACY_ALLOWLIST_ENTRY_NECESSITY: PASS entries={entries} commit_scopes={scans}")
-        print("LEGACY_REGEX_PREDICATE_NECESSITY: UNKNOWN")
     return status
 
 

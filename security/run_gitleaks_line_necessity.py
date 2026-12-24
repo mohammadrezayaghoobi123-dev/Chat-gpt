@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -32,22 +33,18 @@ IDENTITY_FIELDS = (
 
 
 def build_independent_source_manifest(repo_root: pathlib.Path) -> list[dict]:
-    """Reconstruct all seven finding coordinates from pinned Git source objects.
+    """Reconstruct finding coordinates from pinned Git source using Go's RE2 engine.
 
-    This oracle uses the upstream v8.30.1 generic-api-key regex pinned by its
-    SHA-256 digest and never reads Gitleaks JSON. Gitleaks v8.30.1 records the
-    full regex-match byte span (not the secret capture-group span). Gitleaks
-    v8.30.1 uses a one-based start column and an exclusive end byte offset.
+    Gitleaks v8.30.1 uses Go regexp byte offsets and its location() convention:
+    StartColumn is byte-start + 1; EndColumn is the exclusive byte-end offset.
+    The helper is independent of Gitleaks JSON and validates the upstream rule
+    digest before deriving any coordinates.
     """
     digest = hashlib.sha256(GENERIC_API_KEY_RULE_REGEX.encode("utf-8")).hexdigest()
     if digest != PINNED_RULE_PATTERN_DIGEST_SHA256:
         raise ValueError("pinned upstream generic-api-key regex digest mismatch")
-    try:
-        pattern = re.compile(GENERIC_API_KEY_RULE_REGEX)
-    except re.error as exc:
-        raise ValueError("pinned upstream generic-api-key regex is invalid") from exc
 
-    manifest: list[dict] = []
+    source_records: list[dict] = []
     for description, (commit, path, line_number) in EXPECTED_LINE_EXCEPTIONS.items():
         if (re.fullmatch(r"[0-9a-f]{40}", commit) is None or not path or
                 path.startswith("/") or "\\" in path or
@@ -66,22 +63,63 @@ def build_independent_source_manifest(repo_root: pathlib.Path) -> list[dict]:
         lines = source.stdout.splitlines()
         if line_number > len(lines):
             raise ValueError("pinned source line is outside the historical object")
-        source_line = lines[line_number - 1]
-        matches = list(pattern.finditer(source_line))
-        if len(matches) != 1:
-            raise ValueError("pinned source line does not yield exactly one upstream rule match")
-        match = matches[0]
-        start_column = len(source_line[:match.start()].encode("utf-8")) + 1
-        end_column = len(source_line[:match.end()].encode("utf-8"))
-        manifest.append({
-            "Commit": commit,
-            "File": path,
-            "RuleID": "generic-api-key",
-            "StartLine": line_number,
-            "StartColumn": start_column,
-            "EndLine": line_number,
-            "EndColumn": end_column,
+        source_records.append({
+            "description": description,
+            "commit": commit,
+            "path": path,
+            "line_number": line_number,
+            "source_line": lines[line_number - 1],
         })
+
+    helper = repo_root / "security" / "gitleaks_source_coordinate_oracle.go"
+    payload = [
+        {"id": str(index), "line": item["source_line"]}
+        for index, item in enumerate(source_records)
+    ]
+    environment = os.environ.copy()
+    environment["GO111MODULE"] = "off"
+    try:
+        result = subprocess.run(
+            ["go", "run", str(helper)],
+            cwd=repo_root,
+            input=json.dumps(payload, ensure_ascii=False),
+            capture_output=True,
+            text=True,
+            check=False,
+            env=environment,
+        )
+    except OSError as exc:
+        raise ValueError("independent Go source-coordinate oracle could not execute") from exc
+    if result.returncode != 0:
+        raise ValueError("independent Go source-coordinate oracle failed")
+    try:
+        coordinates = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise ValueError("independent Go source-coordinate oracle returned invalid JSON") from exc
+    if not isinstance(coordinates, list) or len(coordinates) != len(source_records):
+        raise ValueError("independent Go source-coordinate oracle returned an incomplete manifest")
+
+    manifest: list[dict] = []
+    for index, (source_record, coordinate) in enumerate(zip(source_records, coordinates, strict=True)):
+        if (
+            not isinstance(coordinate, dict)
+            or coordinate.get("id") != str(index)
+            or type(coordinate.get("start_column")) is not int
+            or type(coordinate.get("end_column")) is not int
+            or coordinate["start_column"] < 1
+            or coordinate["end_column"] <= coordinate["start_column"]
+        ):
+            raise ValueError("independent Go source-coordinate oracle returned malformed coordinates")
+        manifest.append({
+            "Commit": source_record["commit"],
+            "File": source_record["path"],
+            "RuleID": "generic-api-key",
+            "StartLine": source_record["line_number"],
+            "StartColumn": coordinate["start_column"],
+            "EndLine": source_record["line_number"],
+            "EndColumn": coordinate["end_column"],
+        })
+
     errors = verify_necessity_report(manifest, manifest)
     if errors:
         raise ValueError("independent source manifest failed structural validation")

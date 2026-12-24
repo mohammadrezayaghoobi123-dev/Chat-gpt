@@ -248,7 +248,7 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
       expect(result.created).toBe(true);
       const consumed = instance.ctx.storage.sql.exec(
         "SELECT consumed_at FROM orchestrator_consumed_assertions WHERE subject = ? ORDER BY consumed_at DESC LIMIT 1",
-        "orchestrator-scheduler",
+        "orchestrator-runtime",
       ).one();
       expect(consumed.consumed_at).toBe(Math.floor(now / 1000));
       clock.mockRestore();
@@ -396,7 +396,7 @@ describe("OrchestratorLedger signed worker clock-skew boundaries", () => {
         ).one().count).toBe(scenario.expectedCreated ? 1 : 0);
         expect(sql.exec(
           "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ?",
-          "orchestrator-scheduler",
+          "orchestrator-runtime",
         ).one().count).toBe(scenario.expectedCreated ? 1 : 0);
         clock.mockRestore();
       });

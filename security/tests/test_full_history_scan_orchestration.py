@@ -74,6 +74,10 @@ if [[ "$validator" == *"legacy"* ]]; then
   echo legacy-necessity-runner >> "$CALL_LOG"
   exit "${LEGACY_NECESSITY_RUNNER_STATUS:-0}"
 fi
+if [[ "$validator" == *"line_necessity"* ]]; then
+  echo necessity-runner >> "$CALL_LOG"
+  exit "${NECESSITY_RUNNER_STATUS:-0}"
+fi
 case "${1:-}" in
   --baseline-report)
     echo validator-baseline >> "$CALL_LOG"
@@ -87,10 +91,6 @@ case "${1:-}" in
   --necessity-report)
     echo validator-necessity >> "$CALL_LOG"
     exit "${NECESSITY_VALIDATOR_STATUS:-0}"
-    ;;
-  --gitleaks-bin)
-    echo necessity-runner >> "$CALL_LOG"
-    exit "${NECESSITY_RUNNER_STATUS:-0}"
     ;;
   *)
     echo "unexpected validator arguments" >&2

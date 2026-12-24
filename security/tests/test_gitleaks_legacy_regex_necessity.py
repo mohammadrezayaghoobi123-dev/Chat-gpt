@@ -88,10 +88,12 @@ class LegacyRegexNecessityRunnerTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             workspace = pathlib.Path(directory) / "legacy-regex"
-            with mock.patch.object(runner, "verify_legacy_allowlist_necessity_report", return_value=[]):
-                with mock.patch.object(runner.subprocess, "run", side_effect=fake_run):
+            with (
+                mock.patch.object(runner, "GITLEAKS_COMMAND", "gitleaks-test-double"),
+                mock.patch.object(runner, "verify_legacy_allowlist_necessity_report", return_value=[]),
+                mock.patch.object(runner.subprocess, "run", side_effect=fake_run),
+            ):
                     status, evidence = runner.run_regex_necessity_matrix(
-                        gitleaks_bin="gitleaks-test-double",
                         config_path=ROOT / ".gitleaks.toml",
                         repo_root=ROOT,
                         workspace=workspace,

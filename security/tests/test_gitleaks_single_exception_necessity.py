@@ -132,10 +132,12 @@ class SingleExceptionNecessityTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             workspace = pathlib.Path(directory) / "necessity"
-            with mock.patch.object(runner, "_git_object_exists", return_value=True):
-                with mock.patch.object(runner.subprocess, "run", side_effect=fake_gitleaks):
+            with (
+                mock.patch.object(runner, "GITLEAKS_COMMAND", "gitleaks-test-double"),
+                mock.patch.object(runner, "_git_object_exists", return_value=True),
+                mock.patch.object(runner.subprocess, "run", side_effect=fake_gitleaks),
+            ):
                     status, evidence = runner.run_necessity_matrix(
-                        gitleaks_bin="gitleaks-test-double",
                         config_path=ROOT / ".gitleaks.toml",
                         repo_root=ROOT,
                         workspace=workspace,
@@ -167,10 +169,12 @@ class SingleExceptionNecessityTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 2, "", "")
 
         with tempfile.TemporaryDirectory() as directory:
-            with mock.patch.object(runner, "_git_object_exists", return_value=True):
-                with mock.patch.object(runner.subprocess, "run", side_effect=fake_gitleaks):
+            with (
+                mock.patch.object(runner, "GITLEAKS_COMMAND", "gitleaks-test-double"),
+                mock.patch.object(runner, "_git_object_exists", return_value=True),
+                mock.patch.object(runner.subprocess, "run", side_effect=fake_gitleaks),
+            ):
                     status, evidence = runner.run_necessity_matrix(
-                        gitleaks_bin="gitleaks-test-double",
                         config_path=ROOT / ".gitleaks.toml",
                         repo_root=ROOT,
                         workspace=pathlib.Path(directory) / "necessity",
@@ -257,10 +261,12 @@ class SingleExceptionNecessityTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             workspace = pathlib.Path(directory) / "legacy"
-            with mock.patch.object(legacy_runner, "_git_object_exists", return_value=True):
-                with mock.patch.object(legacy_runner.subprocess, "run", side_effect=fake_gitleaks):
+            with (
+                mock.patch.object(legacy_runner, "GITLEAKS_COMMAND", "gitleaks-test-double"),
+                mock.patch.object(legacy_runner, "_git_object_exists", return_value=True),
+                mock.patch.object(legacy_runner.subprocess, "run", side_effect=fake_gitleaks),
+            ):
                     status, evidence = legacy_runner.run_legacy_necessity_matrix(
-                        gitleaks_bin="gitleaks-test-double",
                         config_path=ROOT / ".gitleaks.toml",
                         repo_root=ROOT,
                         workspace=workspace,

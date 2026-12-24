@@ -8,6 +8,8 @@ import json
 import pathlib
 import subprocess
 import sys
+
+GITLEAKS_COMMAND = "gitleaks"
 import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -24,7 +26,7 @@ from validate_gitleaks_allowlists import (  # noqa: E402
 
 
 def run_regex_necessity_matrix(
-    *, gitleaks_bin: str, config_path: pathlib.Path,
+    *, config_path: pathlib.Path,
     repo_root: pathlib.Path, workspace: pathlib.Path,
 ) -> tuple[int, list[dict]]:
     try:
@@ -110,7 +112,7 @@ def run_regex_necessity_matrix(
                     return 1, []
                 report_path = workspace / f"report-{suffix}-{scan_index}.json"
                 command = [
-                    gitleaks_bin, "git",
+                    GITLEAKS_COMMAND, "git",
                     "--config", str(diagnostic_config),
                     "--redact", "--exit-code", "2",
                     "--report-format", "json", "--report-path", str(report_path),
@@ -221,13 +223,11 @@ def run_regex_necessity_matrix(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Prove necessity of each legacy Gitleaks regex predicate.")
-    parser.add_argument("--gitleaks-bin", required=True)
     parser.add_argument("--config", default=".gitleaks.toml")
     parser.add_argument("--repo-root", default=".")
     parser.add_argument("--workspace", required=True)
     args = parser.parse_args()
     status, evidence = run_regex_necessity_matrix(
-        gitleaks_bin=args.gitleaks_bin,
         config_path=pathlib.Path(args.config).resolve(),
         repo_root=pathlib.Path(args.repo_root).resolve(),
         workspace=pathlib.Path(args.workspace).resolve(),

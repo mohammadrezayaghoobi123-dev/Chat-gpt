@@ -16,6 +16,8 @@ import pathlib
 import re
 import subprocess
 import sys
+
+GITLEAKS_COMMAND = "gitleaks"
 import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -205,7 +207,7 @@ def _git_object_exists(repo_root: pathlib.Path, revision: str) -> bool:
 
 
 def run_necessity_matrix(
-    *, gitleaks_bin: str, config_path: pathlib.Path,
+    *, config_path: pathlib.Path,
     repo_root: pathlib.Path, workspace: pathlib.Path,
 ) -> tuple[int, list[dict]]:
     try:
@@ -257,7 +259,7 @@ def run_necessity_matrix(
         # validate the resulting Finding's path in the independent verifier.
         log_options = f"{commit}^..{commit}"
         command = [
-            gitleaks_bin, "git",
+            GITLEAKS_COMMAND, "git",
             "--config", str(diagnostic_config),
             "--redact",
             "--exit-code", "2",
@@ -352,13 +354,11 @@ def run_necessity_matrix(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run claim-derived per-exception Gitleaks necessity scans.")
-    parser.add_argument("--gitleaks-bin", required=True)
     parser.add_argument("--config", default=".gitleaks.toml")
     parser.add_argument("--repo-root", default=".")
     parser.add_argument("--workspace", required=True)
     args = parser.parse_args()
     status, evidence = run_necessity_matrix(
-        gitleaks_bin=args.gitleaks_bin,
         config_path=pathlib.Path(args.config).resolve(),
         repo_root=pathlib.Path(args.repo_root).resolve(),
         workspace=pathlib.Path(args.workspace).resolve(),

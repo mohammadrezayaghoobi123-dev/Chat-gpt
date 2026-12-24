@@ -3,6 +3,12 @@ set -Eeuo pipefail
 umask 077
 
 GITLEAKS_BIN="${GITLEAKS_BIN:-/tmp/gitleaks-8.30.1/gitleaks}"
+if [[ ! -x "$GITLEAKS_BIN" ]]; then
+  echo "Pinned Gitleaks executable is unavailable" >&2
+  exit 2
+fi
+GITLEAKS_BIN="$(realpath "$GITLEAKS_BIN")"
+export PATH="$(dirname "$GITLEAKS_BIN"):$PATH"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 VALIDATOR_SCRIPT="${VALIDATOR_SCRIPT:-security/validate_gitleaks_allowlists.py}"
 NECESSITY_RUNNER_SCRIPT="${NECESSITY_RUNNER_SCRIPT:-security/run_gitleaks_line_necessity.py}"
@@ -107,7 +113,6 @@ fi
 necessity_workspace="$workspace/necessity"
 mkdir -m 700 "$necessity_workspace"
 "$PYTHON_BIN" "$NECESSITY_RUNNER_SCRIPT" \
-  --gitleaks-bin "$GITLEAKS_BIN" \
   --config .gitleaks.toml \
   --repo-root . \
   --workspace "$necessity_workspace"
@@ -115,7 +120,6 @@ mkdir -m 700 "$necessity_workspace"
 legacy_necessity_workspace="$workspace/legacy-necessity"
 mkdir -m 700 "$legacy_necessity_workspace"
 "$PYTHON_BIN" "$LEGACY_NECESSITY_RUNNER_SCRIPT" \
-  --gitleaks-bin "$GITLEAKS_BIN" \
   --config .gitleaks.toml \
   --repo-root . \
   --workspace "$legacy_necessity_workspace"
@@ -123,7 +127,6 @@ mkdir -m 700 "$legacy_necessity_workspace"
 legacy_regex_necessity_workspace="$workspace/legacy-regex-necessity"
 mkdir -m 700 "$legacy_regex_necessity_workspace"
 "$PYTHON_BIN" security/run_gitleaks_legacy_regex_necessity.py \
-  --gitleaks-bin "$GITLEAKS_BIN" \
   --config .gitleaks.toml \
   --repo-root . \
   --workspace "$legacy_regex_necessity_workspace"

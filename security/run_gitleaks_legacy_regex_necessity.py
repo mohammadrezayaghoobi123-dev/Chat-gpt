@@ -164,7 +164,7 @@ def run_regex_necessity_matrix(
                         "EndLine": identity[5], "EndColumn": identity[6],
                     })
                 evidence.append({
-                    "entry_id": entry_id, "regex_index": regex_index,
+                    "entry_id": entry_id, "regex_index": original_index,
                     "commit": commit, "status": "NECESSARY", "finding_count": len(identities),
                     "findings": identities,
                 })

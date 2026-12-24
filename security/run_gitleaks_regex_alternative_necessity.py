@@ -248,7 +248,7 @@ def run_regex_alternative_necessity_matrix(
             "--exit-code", "2",
             "--report-format", "json",
             "--report-path", str(report_path),
-            f"--log-opts={item['commit']}^..{item['commit']}",
+            f"--log-opts={item['commit']}^..{item['commit']} -- {item['path']}",
             ".",
         ]
         try:

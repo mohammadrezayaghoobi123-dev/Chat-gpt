@@ -240,6 +240,43 @@ test("all shared witness request IDs are derived from canonical transaction tupl
   }
 });
 
+
+test("deferred vectors retain explicit cryptographic and restore-evidence gates", () => {
+  const byId = new Map(FIXTURE.scenarios.map(scenario => [scenario.id, scenario]));
+  const rotation = byId.get("root-key-rotation-preserves-floor");
+  assert.ok(DEFERRED.has(rotation.id));
+  const rotationOperation = rotation.operations.find(operation => operation.operation === "rotateRootKey");
+  assert.equal(
+    rotationOperation.candidate.rotationProof,
+    "VALID_OLD_KEY_SIGNATURE_AND_NEW_KEY_PROOF_OF_POSSESSION",
+    "symbolic proof label is not a cryptographic signature or proof of possession",
+  );
+  assert.match(rotationOperation.checkpoint.checkpointDigest, /^checkpoint-/);
+
+  const primaryRestore = byId.get("primary-restored-below-witness");
+  assert.ok(DEFERRED.has(primaryRestore.id));
+  assert.equal(primaryRestore.initial.primary.restored, true);
+  assert.ok(primaryRestore.initial.witness.revision > primaryRestore.initial.primary.revision);
+  assert.equal(primaryRestore.expected.incident, "RESTORE_DETECTED");
+  assert.equal(primaryRestore.expected.staleAuthorization, false);
+
+  const witnessRestore = byId.get("witness-restored-below-primary");
+  assert.ok(DEFERRED.has(witnessRestore.id));
+  assert.equal(witnessRestore.expected.verifierState, "RECONCILIATION_REQUIRED");
+  assert.equal(witnessRestore.expected.authorization, false);
+  assert.equal(witnessRestore.operations.at(-1).result, "LOCKED_RECOVERY_REQUIRED");
+
+  const correlatedRestore = byId.get("both-stores-restored-below-independent-checkpoint");
+  assert.ok(DEFERRED.has(correlatedRestore.id));
+  assert.ok(correlatedRestore.initial.independentAudit.highestObservedRevision >
+    correlatedRestore.initial.primary.revision);
+  assert.match(correlatedRestore.initial.independentAudit.checkpointDigest, /^checkpoint-/,
+    "fixture checkpoint label is not independent signed audit evidence");
+  assert.equal(correlatedRestore.expected.verifierState, "RECONCILIATION_REQUIRED");
+  assert.equal(correlatedRestore.expected.authorization, false);
+  assert.equal(correlatedRestore.operations.at(-1).result, "LOCKED_RECOVERY_REQUIRED");
+});
+
 test("shared fixture partition matches all twelve scenario ids", () => {
   const ids = new Set(FIXTURE.scenarios.map(scenario => scenario.id));
   assert.equal(ids.size, 12);

@@ -96,6 +96,8 @@ async function issue(adapters, tenantId, overrides = {}) {
 
 describe("TenantDirectory human Task Admission Grant", () => {
   it("signs a canonical human Grant with the Worker runtime's Ed25519 key implementation", async () => {
+    const jwk = JSON.parse(privateKeys).test;
+    console.log("HUMAN_GRANT_JWK_SHAPE", JSON.stringify({ kty: jwk.kty, crv: jwk.crv, alg: jwk.alg ?? null, use: jwk.use ?? null, key_ops: jwk.key_ops, ext: jwk.ext, x_length: jwk.x?.length, d_length: jwk.d?.length }));
     const nowMs = Date.now();
     const issuedAt = Math.floor(nowMs / 1000);
     const grant = await createHumanTaskAdmissionGrant(privateKeys, "test", {

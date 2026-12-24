@@ -146,7 +146,7 @@ describe("TenantDirectory human Task Admission Grant", () => {
     const suspended = await provision("tenant-human-grant-suspended", { status: "suspended" });
     await expect(issue(suspended.adapters, "tenant-human-grant-suspended")).rejects.toMatchObject({ code: "TASK_ADMISSION_DENIED" });
     const stale = await provision("tenant-human-grant-stale");
-    await expect(issue(stale.adapters, "tenant-human-grant-stale", { expectedMembershipVersion: 2 })).rejects.toMatchObject({ code: "TASK_ADMISSION_DENIED" });
+    await expect(issue(stale.adapters, "tenant-human-grant-stale", { expectedMembershipVersion: 2 })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_MEMBERSHIP_VERSION_STALE" });
   });
 
   it("rejects service bearer, tenant substitution, caller time and missing signing configuration", async () => {

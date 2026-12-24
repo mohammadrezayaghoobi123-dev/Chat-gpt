@@ -2037,4 +2037,36 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
   });
 
 
+  it("rejects direct Scheduler-to-Ledger Task creation even with a valid Platform Grant", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "direct-scheduler-ledger-denied" });
+    const ledger = ledgerFor("direct-scheduler-ledger-denied-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(fixture.keyPolicy);
+      const directSchedulerAssertion = await createScheduledWorkerAssertion(WORKER_KEYS, "test", {
+        subject: "orchestrator-scheduler",
+        role: "system",
+        operation: "createTask",
+        nowMs: Date.now(),
+      });
+      const result = await instance.createTask({
+        task: fixture.task,
+        idempotencyKey: fixture.idempotencyKey,
+        inputHash: fixture.inputHash,
+        now: Date.now(),
+        workerId: "orchestrator-scheduler",
+        workerAssertion: directSchedulerAssertion,
+        schedulerAssertion: fixture.proofs.schedulerAssertion,
+        directoryReceipt: fixture.proofs.directoryReceipt,
+        admissionGrant: fixture.grant,
+      });
+      expect(result).toEqual({ created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+    });
+  });
+
+
 });

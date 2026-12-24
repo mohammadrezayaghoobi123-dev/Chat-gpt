@@ -20,6 +20,7 @@ from validate_gitleaks_allowlists import (
     build_single_exception_necessity_config,
     build_single_legacy_allowlist_necessity_config,
     verify_single_exception_necessity_report,
+    verify_necessity_report,
     verify_legacy_allowlist_necessity_report,
 )
 

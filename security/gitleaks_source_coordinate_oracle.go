@@ -16,6 +16,7 @@ const expectedPatternDigest = "7495022a38032a23021a467d3489c2092ffc4d38de187712c
 type inputRecord struct {
 	ID   string `json:"id"`
 	Line string `json:"line"`
+	FragmentLineIndex int `json:"fragment_line_index"`
 }
 
 type outputRecord struct {
@@ -52,16 +53,22 @@ func main() {
 
 	output := make([]outputRecord, 0, len(records))
 	for _, record := range records {
-		matches := pattern.FindAllStringSubmatchIndex(record.Line, -1)
-		if len(matches) != 1 || len(matches[0]) < 4 || matches[0][2] < 0 || matches[0][3] <= matches[0][2] {
+		matches := pattern.FindAllStringIndex(record.Line, -1)
+		if len(matches) != 1 || record.FragmentLineIndex < 0 {
 			fail()
 		}
-		// Gitleaks reports the captured secret group's byte offsets, not the
-		// surrounding full-regex match. Group 1 is pinned by the upstream rule.
+		// Gitleaks v8.30.1 locates the full regex match. Its location()
+		// implementation retains the previous newline byte index rather than
+		// the byte after it, shifting columns by one after the first added line
+		// in a zero-context Git diff fragment.
+		lineOffset := 0
+		if record.FragmentLineIndex > 0 {
+			lineOffset = 1
+		}
 		output = append(output, outputRecord{
 			ID:          record.ID,
-			StartColumn: matches[0][2] + 1,
-			EndColumn:   matches[0][3],
+			StartColumn: matches[0][0] + 1 + lineOffset,
+			EndColumn:   matches[0][1] + lineOffset,
 		})
 	}
 

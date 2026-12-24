@@ -432,4 +432,44 @@ describe("OrchestratorLedger atomic Task Admission receipts", () => {
     });
   });
 
+  it("rolls back all v15 schema objects when the migration marker cannot be recorded", async () => {
+    const ledger = ledgerFor("admission-receipt-migration-atomicity");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_update");
+      sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_delete");
+      sql.exec("DROP INDEX orchestrator_task_admission_receipts_by_scope");
+      sql.exec("DROP TABLE orchestrator_task_admission_receipts");
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 15");
+      sql.exec(`
+        CREATE TRIGGER test_fail_task_admission_migration_marker
+        BEFORE INSERT ON orchestrator_schema_migrations
+        WHEN NEW.version = 15
+        BEGIN SELECT RAISE(ABORT, 'injected schema marker failure'); END
+      `);
+
+      expect(() => instance.ensureSchema()).toThrow();
+      expect(sql.exec(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'orchestrator_task_admission_receipts'",
+      ).toArray()).toHaveLength(0);
+      expect(sql.exec(
+        "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'orchestrator_task_admission_receipts_by_scope'",
+      ).toArray()).toHaveLength(0);
+      expect(sql.exec(
+        "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'orchestrator_task_admission_receipts_%'",
+      ).toArray()).toHaveLength(0);
+      expect(count(sql, "orchestrator_schema_migrations")).toBeGreaterThan(0);
+      expect(sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 15",
+      ).toArray()).toHaveLength(0);
+
+      sql.exec("DROP TRIGGER test_fail_task_admission_migration_marker");
+      expect(() => instance.ensureSchema()).not.toThrow();
+      expect(instance.ping()).toMatchObject({ ok: true, schemaVersion: 15 });
+      expect(sql.exec(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'orchestrator_task_admission_receipts'",
+      ).toArray()).toHaveLength(1);
+    });
+  });
+
 });

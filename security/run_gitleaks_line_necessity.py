@@ -201,7 +201,16 @@ def run_necessity_matrix(
         identity = canonical_finding_identity(report[0])
         expected_identity = canonical_finding_identity(independent_by_description[description])
         if identity != expected_identity:
-            print(f"FAIL: necessity {index}/{total}: scanner coordinates disagree with independent source oracle", file=sys.stderr)
+            if identity is not None and expected_identity is not None:
+                print(
+                    f"FAIL: necessity {index}/{total}: scanner coordinates disagree with independent source oracle "
+                    f"observed_start={identity[3]}:{identity[4]} observed_end={identity[5]}:{identity[6]} "
+                    f"expected_start={expected_identity[3]}:{expected_identity[4]} "
+                    f"expected_end={expected_identity[5]}:{expected_identity[6]}",
+                    file=sys.stderr,
+                )
+            else:
+                print(f"FAIL: necessity {index}/{total}: scanner coordinates are malformed", file=sys.stderr)
             return 1, []
         assert identity is not None
         evidence.append({

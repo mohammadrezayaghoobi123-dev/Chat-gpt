@@ -1588,7 +1588,7 @@ describe("OrchestratorLedger pre-admission Registry claim intent", () => {
 
     await evictDurableObject(ledger);
     const replay = await ledger.prepareRegistryClaimForAdmission({
-      tenantId, projectId, taskId, schedulerAssertion,
+      tenantId, projectId, taskId, runtimeAssertion, orchestratorAssertion,
     });
     expect(replay).toMatchObject({
       registryRequired: true,

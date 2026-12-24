@@ -2845,6 +2845,21 @@ export class OrchestratorLedger extends DurableObject {
         }
       }
 
+      // SQLite rewrites references in dependent triggers when a table is renamed.
+      // Preserve and temporarily remove every external trigger that references this
+      // receipt table, then recreate the exact original SQL after the replacement
+      // table exists. This prevents stale references to the migration backup name.
+      const dependentReceiptTriggers = sql.exec(
+        "SELECT name, sql FROM sqlite_master WHERE type='trigger' " +
+          "AND tbl_name != 'orchestrator_task_admission_receipts' " +
+          "AND instr(sql, 'orchestrator_task_admission_receipts') > 0",
+      ).toArray();
+      for (const trigger of dependentReceiptTriggers) {
+        if (typeof trigger.name !== "string" || typeof trigger.sql !== "string" || !trigger.sql.trim()) {
+          throw fail("Schema v34 cannot preserve a dependent Admission Receipt trigger.", "LEDGER_SCHEMA_CORRUPT");
+        }
+        sql.exec("DROP TRIGGER \"" + trigger.name.replaceAll("\"", "\"\"") + "\"");
+      }
       sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_update");
       sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_delete");
       sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_replace");
@@ -2920,6 +2935,9 @@ export class OrchestratorLedger extends DurableObject {
       const migratedCount = sql.exec("SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts").one().count;
       if (migratedCount !== rows.length) throw fail("Schema v34 migration did not preserve the exact receipt row count.", "LEDGER_SCHEMA_CORRUPT");
       sql.exec("DROP TABLE orchestrator_task_admission_receipts_v33_backup");
+      for (const trigger of dependentReceiptTriggers) {
+        sql.exec(trigger.sql);
+      }
       sql.exec("CREATE INDEX orchestrator_task_admission_receipts_by_scope ON orchestrator_task_admission_receipts(tenant_id, project_id, task_id)");
       sql.exec(`
         CREATE TRIGGER orchestrator_task_admission_receipts_no_update

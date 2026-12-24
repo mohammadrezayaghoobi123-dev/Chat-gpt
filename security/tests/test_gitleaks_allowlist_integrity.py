@@ -10,7 +10,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "security"))
-from validate_gitleaks_allowlists import EXPECTED_FIXTURES, EXPECTED_LINE_EXCEPTIONS, _source_fixture_line, validate_config
+from validate_gitleaks_allowlists import EXPECTED_FIXTURES, EXPECTED_LINE_EXCEPTIONS, _source_fixture_line, build_single_legacy_regex_necessity_config, validate_config
 
 
 class GitleaksAllowlistIntegrityTests(unittest.TestCase):
@@ -394,6 +394,32 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             if entry.get("description") not in EXPECTED_FIXTURES
         ]
         self.assertEqual(len(legacy_allowlists), 15)
+
+
+    def test_each_legacy_regex_alternative_can_be_isolated_without_scope_drift(self):
+        excluded = set(EXPECTED_FIXTURES) | set(EXPECTED_LINE_EXCEPTIONS)
+        legacy = [entry for entry in self.config["allowlists"] if entry.get("description") not in excluded]
+        multi = [entry for entry in legacy if len(entry.get("regexes", [])) > 1]
+        self.assertEqual(len(multi), 3)
+        self.assertEqual(sum(len(entry["regexes"]) for entry in multi), 13)
+        for entry in multi:
+            for index, pattern in enumerate(entry["regexes"]):
+                with self.subTest(description=entry["description"], regex_index=index):
+                    isolated = build_single_legacy_regex_necessity_config(self.config, entry["description"], index)
+                    selected = next(item for item in isolated["allowlists"] if item.get("description") == entry["description"])
+                    self.assertEqual(selected["regexes"], [pattern])
+                    for field in ("commits", "paths", "targetRules", "condition", "regexTarget"):
+                        self.assertEqual(selected.get(field), entry.get(field))
+                    self.assertEqual(len(isolated["allowlists"]), 50)
+
+    def test_legacy_regex_isolation_rejects_out_of_range_and_non_legacy_entries(self):
+        entry = next(item for item in self.config["allowlists"] if len(item.get("regexes", [])) > 1)
+        with self.assertRaises(ValueError):
+            build_single_legacy_regex_necessity_config(self.config, entry["description"], len(entry["regexes"]))
+        fixture = next(item for item in self.config["allowlists"] if item.get("description") in EXPECTED_FIXTURES)
+        with self.assertRaises(ValueError):
+            build_single_legacy_regex_necessity_config(self.config, fixture["description"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

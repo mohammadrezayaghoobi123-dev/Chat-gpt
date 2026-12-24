@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT / "security"))
 # Pinned from gitleaks/gitleaks v8.30.1 config/gitleaks.toml.
 # The digest is independently checked before this regex is used as the
 # source-coordinate oracle; it is not obtained from a Gitleaks scan report.
-GENERIC_API_KEY_RULE_REGEX = r'''(?i)[\\w.-]{0,50}?(?:access|auth|(?-i:[Aa]pi|API)|credential|creds|key|passw(?:or)?d|secret|token)(?:[ \\t\\w.-]{0,20})[\\s'\"]{0,3}(?:=|>|:{1,3}=|\\|\\||:|=>|\\?=|,)[\\x60'\"\\s=]{0,5}([\\w.=-]{10,150}|[a-z0-9][a-z0-9+/]{11,}={0,3})(?:[\\x60'\"\\s;]|\\\\[nr]|$)'''
+GENERIC_API_KEY_RULE_REGEX = r'''(?i)[\w.-]{0,50}?(?:access|auth|(?-i:[Aa]pi|API)|credential|creds|key|passw(?:or)?d|secret|token)(?:[ \t\w.-]{0,20})[\s'"]{0,3}(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\x60'"\s=]{0,5}([\w.=-]{10,150}|[a-z0-9][a-z0-9+/]{11,}={0,3})(?:[\x60'"\s;]|\\[nr]|$)'''
 GENERIC_API_KEY_RULE_REGEX_SHA256 = "7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa"
 IDENTITY_FIELDS = (
     "Commit", "File", "RuleID", "StartLine", "StartColumn", "EndLine", "EndColumn"
@@ -50,7 +50,7 @@ def build_independent_source_manifest(repo_root: pathlib.Path) -> list[dict]:
     manifest: list[dict] = []
     for description, (commit, path, line_number) in EXPECTED_LINE_EXCEPTIONS.items():
         if (re.fullmatch(r"[0-9a-f]{40}", commit) is None or not path or
-                path.startswith("/") or "\\\\" in path or
+                path.startswith("/") or "\\" in path or
                 any(part in {"", ".", ".."} for part in path.split("/")) or
                 type(line_number) is not int or line_number < 1):
             raise ValueError("pinned source coordinate is malformed")

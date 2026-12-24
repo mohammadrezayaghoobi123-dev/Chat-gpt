@@ -77,7 +77,7 @@ function validateScope(expected) {
       !ID.test(expected.operation) || !ID.test(expected.tenantId) ||
       !ID.test(expected.projectId) || !ID.test(expected.taskId) ||
       !Number.isSafeInteger(expected.nowMs) || expected.nowMs < 1 ||
-      typeof expected.jti !== "string" || !ID.test(expected.jti) || expected.jti.length < 22) {
+      (expected.jti !== undefined && (typeof expected.jti !== "string" || !ID.test(expected.jti) || expected.jti.length < 22))) {
     throw reject();
   }
   validateActor(expected.actorId, expected.actorRole, expected.operation);
@@ -139,7 +139,8 @@ export async function verifyOrchestratorWorkerAssertion(publicKeySet, token, exp
         claims.v !== 5 || claims.iss !== ISSUER || claims.aud !== AUDIENCE ||
         claims.sub !== "orchestrator-runtime" || claims.role !== "orchestrator" ||
         claims.op !== expected.operation || claims.actorId !== expected.actorId ||
-        claims.actorRole !== expected.actorRole || claims.jti !== expected.jti ||
+        claims.actorRole !== expected.actorRole || !ID.test(claims.jti) || claims.jti.length < 22 ||
+        (expected.jti !== undefined && claims.jti !== expected.jti) ||
         claims.tenantId !== expected.tenantId || claims.projectId !== expected.projectId ||
         claims.taskId !== expected.taskId ||
         !Number.isSafeInteger(claims.iat) || !Number.isSafeInteger(claims.exp)) throw reject();

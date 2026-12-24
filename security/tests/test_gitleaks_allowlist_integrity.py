@@ -32,6 +32,16 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
                 ]
                 self.assertTrue(validate_config(mutated, ROOT))
 
+    def test_each_pinned_line_exception_is_required(self):
+        for description in EXPECTED_LINE_EXCEPTIONS:
+            with self.subTest(description=description):
+                mutated = copy.deepcopy(self.config)
+                mutated["allowlists"] = [
+                    entry for entry in mutated["allowlists"]
+                    if entry.get("description") != description
+                ]
+                self.assertTrue(validate_config(mutated, ROOT))
+
     def test_adversarial_scope_mutations_are_rejected(self):
         mutations = {
             "target rule": lambda entry: entry.update(targetRules=["*"]),

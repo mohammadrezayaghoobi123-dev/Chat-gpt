@@ -423,6 +423,15 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_single_legacy_regex_necessity_config(self.config, fixture["description"], 0)
 
+        single = copy.deepcopy(self.config)
+        single_entry = next(
+            item for item in single["allowlists"]
+            if item.get("description") == entry["description"]
+        )
+        single_entry["regexes"] = [single_entry["regexes"][0]]
+        with self.assertRaisesRegex(ValueError, "final regex"):
+            build_single_legacy_regex_necessity_config(single, entry["description"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

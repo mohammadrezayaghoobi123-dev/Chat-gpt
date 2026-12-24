@@ -442,7 +442,8 @@ function validateJwkShape(jwk, privateKey) {
         jwk.key_ops[0] !== requiredUsage) throw reject();
   }
   if (jwk.ext !== undefined && typeof jwk.ext !== "boolean") throw reject();
-  if (jwk.alg !== undefined && jwk.alg !== "Ed25519") throw reject();
+  // JOSE names the Ed25519 signature algorithm "EdDSA"; WebCrypto exports that canonical alg value.
+  if (jwk.alg !== undefined && jwk.alg !== "Ed25519" && jwk.alg !== "EdDSA") throw reject();
   if (jwk.use !== undefined && jwk.use !== "sig") throw reject();
 }
 

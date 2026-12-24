@@ -35,7 +35,10 @@ EXPECTED_MULTI_REGEX_ENTRIES = {
     "Synthetic Queue-consumer event and idempotency identifiers in one historical unit-test commit; exact commit, file, and literals only.": 2,
 }
 EXPECTED_MULTI_REGEX_ALTERNATIVES = 13
-EXPECTED_REDUNDANT_REGEX_ALTERNATIVES = {\n    ("Synthetic Queue-consumer event and idempotency identifiers in one historical unit-test commit; exact commit, file, and literals only.", 1),\n}\n
+EXPECTED_REDUNDANT_REGEX_ALTERNATIVES = {
+    ("Synthetic Queue-consumer event and idempotency identifiers in one historical unit-test commit; exact commit, file, and literals only.", 1),
+}
+
 
 def _git_object_exists(repo_root: pathlib.Path, revision: str) -> bool:
     result = subprocess.run(

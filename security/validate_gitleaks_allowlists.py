@@ -56,7 +56,7 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Pinned generic-api-key rule digest assertion line 315 (fb79e2eb).": ("fb79e2eb4c" "a471356b41" "a4e605149b" "c906b7d47f", "security/tests/test_full_history_scan_orchestration.py", 315),
     "Historical generic-api-key rule pattern assertion line 315 (8d00c96d).": ("8d00c96d08" "17be5aa643" "7be9cf10cc" "05c7314575", "security/tests/test_full_history_scan_orchestration.py", 315),
     "Pinned generic-api-key rule digest constant line 458 (6cb32e78).": ("6cb32e784e" "ad2c2e7604" "093a8490e4" "d2cede46c0", "security/validate_gitleaks_allowlists.py", 458),
-    "Pinned Gitleaks rule digest in independent source oracle line 28 (a72a50f7).": ("a72a50f796" "99b2cfc2a0" "59e1e987cb" "544a7d1f4", "security/run_gitleaks_line_necessity.py", 28),
+    "Pinned Gitleaks rule digest in independent source oracle line 28 (a72a50f7).": ("a72a50f796" "99b2cfc2a0" "597e1e987c" "b544a7d1f4", "security/run_gitleaks_line_necessity.py", 28),
 }
 EXPECTED_ALLOWLIST_COUNT = 49
 RETIRED_REDUNDANT_ALLOWLISTS = {

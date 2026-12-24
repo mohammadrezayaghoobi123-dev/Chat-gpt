@@ -104,6 +104,7 @@ async function createScheduledTask(instance, taskId) {
     now: NOW,
     workerId: "orchestrator-scheduler",
     workerAssertion: assertion,
+    admissionGrant,
   });
   expect(result).toMatchObject({ created: true });
 }

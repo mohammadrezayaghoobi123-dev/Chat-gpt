@@ -481,7 +481,8 @@ describe("OrchestratorLedger atomic Task Admission receipts", () => {
       const idempotencyKey = "admission-forged-grant-key";
       const inputHash = "f".repeat(64);
       const now = NOW;
-      const evidenceBase = await makeEvidence(task, idempotencyKey, inputHash, now);
+      const rawEvidenceBase = await makeEvidence(task, idempotencyKey, inputHash, now);
+      const evidenceBase = { ...rawEvidenceBase, expiresAt: rawEvidenceBase.issuedAt + 300 };
 
       const trustedPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
       const attackerPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);

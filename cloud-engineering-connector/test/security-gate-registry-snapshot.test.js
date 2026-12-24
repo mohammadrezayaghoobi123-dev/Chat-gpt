@@ -390,3 +390,36 @@ test("fails closed when witness cannot finalize authenticated registry snapshot"
   assert.ok(transaction.calls.some(call => call[0] === "witness-pending"));
   assert.ok(!transaction.calls.some(call => call[0] === "both-committed"));
 });
+
+
+test("rejects policy mismatch before any primary, witness, or journal mutation", async () => {
+  const transaction = makeWitnessTransaction();
+  transaction.config.createCandidate = async input => ({
+    protocol: "MBREG1",
+    registryId: input.registryId,
+    trustDomain: input.trustDomain,
+    revision: input.revision,
+    payloadDigest: input.payloadDigest,
+    predecessorCheckpointDigest: null,
+    predecessorWitnessSequence: 0,
+    rootKeyId: input.rootKeyId,
+    policyId: "policy-not-trusted",
+  });
+  const primaryCalls = [];
+  const verifier = makeVerifier({
+    revisionStore: {
+      async acceptRevision(candidate) {
+        primaryCalls.push(candidate);
+        return { outcome: "ACCEPTED" };
+      },
+    },
+    witnessTransaction: transaction.config,
+    requireIndependentWitness: true,
+  });
+  await assert.rejects(
+    verifier.verifySnapshot(vector.envelope, { nowMs }),
+    /candidate does not match authenticated snapshot/i,
+  );
+  assert.deepEqual(primaryCalls, []);
+  assert.deepEqual(transaction.calls, []);
+});

@@ -29,6 +29,7 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
           now,
           workerId: "orchestrator-scheduler",
           workerAssertion,
+          admissionGrant,
         });
       };
 
@@ -168,7 +169,7 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
           updatedAt: now,
           executorId: "worker-a",
         };
-        const workerAssertion = await createOrchestratorTaskCreationAssertion(keySet, "test", task, now, "orchestrator-scheduler", { idempotencyKey: "client-request-task-identity-42", inputHash: "a".repeat(64) });
+        const { workerAssertion, admissionGrant } = await createOrchestratorTaskCreationAssertion(keySet, "test", task, now, "orchestrator-scheduler", { idempotencyKey: "client-request-task-identity-42", inputHash: "a".repeat(64) });
         return instance.createTask({
           task,
           idempotencyKey: "client-request-task-identity-42",

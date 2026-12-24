@@ -10,7 +10,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "security"))
-from validate_gitleaks_allowlists import EXPECTED_FIXTURES, EXPECTED_LINE_EXCEPTIONS, _source_fixture_line, build_isolated_legacy_regex_necessity_config, build_single_legacy_regex_necessity_config, validate_config
+from validate_gitleaks_allowlists import EXPECTED_FIXTURES, EXPECTED_LINE_EXCEPTIONS, RETIRED_REDUNDANT_LEGACY_REGEXES, _source_fixture_line, build_isolated_legacy_regex_necessity_config, build_single_legacy_regex_necessity_config, validate_config
 
 
 class GitleaksAllowlistIntegrityTests(unittest.TestCase):
@@ -400,8 +400,8 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
         excluded = set(EXPECTED_FIXTURES) | set(EXPECTED_LINE_EXCEPTIONS)
         legacy = [entry for entry in self.config["allowlists"] if entry.get("description") not in excluded]
         multi = [entry for entry in legacy if len(entry.get("regexes", [])) > 1]
-        self.assertEqual(len(multi), 3)
-        self.assertEqual(sum(len(entry["regexes"]) for entry in multi), 13)
+        self.assertEqual(len(multi), 1)
+        self.assertEqual(sum(len(entry["regexes"]) for entry in multi), 2)
         original = copy.deepcopy(self.config)
         for entry in multi:
             for index, pattern in enumerate(entry["regexes"]):
@@ -414,6 +414,19 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
                         self.assertEqual(selected.get(field), entry.get(field))
                     self.assertEqual(len(isolated["allowlists"]), 50)
         self.assertEqual(self.config, original)
+
+    def test_retired_legacy_regexes_are_exact_and_source_bound(self):
+        self.assertEqual(validate_config(self.config, ROOT), [])
+        for description, retirement in RETIRED_REDUNDANT_LEGACY_REGEXES.items():
+            for pattern in retirement["regexes"]:
+                with self.subTest(description=description, pattern=pattern):
+                    mutated = copy.deepcopy(self.config)
+                    active = next(
+                        item for item in mutated["allowlists"]
+                        if item.get("description") == description
+                    )
+                    active["regexes"].append(pattern)
+                    self.assertTrue(validate_config(mutated, ROOT))
 
     def test_isolated_legacy_regex_scan_excludes_other_allowlists(self):
         entry = next(item for item in self.config["allowlists"] if len(item.get("regexes", [])) > 1)

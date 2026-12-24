@@ -6562,7 +6562,8 @@ export class TenantDirectory extends DurableObject {
     if (Object.prototype.hasOwnProperty.call(input, "now")) {
       throw fail("TENANT_DIRECTORY_CALLER_TIMESTAMP_FORBIDDEN", "Grant time is derived from the Tenant Directory clock.");
     }
-    const now = timestamp(Date.now());
+    const nowMs = Date.now();
+    const now = timestamp(nowMs);
     const task = input?.task;
     if (!task || typeof task !== "object" || Array.isArray(task)) {
       throw fail("INVALID_TENANT_DIRECTORY_INPUT", "task must be a Task projection.");
@@ -6618,7 +6619,7 @@ export class TenantDirectory extends DurableObject {
       throw fail("TASK_ADMISSION_DENIED", "Current Tenant Directory policy does not allow this Task.");
     }
 
-    const issuedAt = Math.floor(now / 1000);
+    const issuedAt = Math.floor(nowMs / 1000);
     if (issuedAt < 1) throw fail("INVALID_TENANT_DIRECTORY_INPUT", "now is outside the supported Grant time range.");
     const expiresAt = issuedAt + 300;
     const admissionId = "admission-" + crypto.randomUUID();
@@ -6642,7 +6643,7 @@ export class TenantDirectory extends DurableObject {
       jti,
       issuedAt,
       expiresAt,
-      nowMs: now,
+      nowMs,
     };
 
     let grant;

@@ -236,6 +236,7 @@ async function validateTaskAdmission(input, env, nowMs) {
         decision.membershipVersion !== claims.membershipVersion ||
         decision.policyScopeEpoch !== claims.policyScopeEpoch ||
         decision.policyRuleVersion !== claims.policyRuleVersion ||
+        decision.policyRuleResourceDigest !== claims.policyRuleResourceDigest ||
         decision.decisionId !== claims.policyDecisionId) {
       throw Object.assign(new Error("Current Tenant Directory policy does not authorize this Task."), { status: 403 });
     }

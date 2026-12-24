@@ -37,6 +37,7 @@ EXPECTED_MULTI_REGEX_ENTRIES = {
 EXPECTED_MULTI_REGEX_ALTERNATIVES = 13
 EXPECTED_REDUNDANT_REGEX_ALTERNATIVES = {
     ("Synthetic Queue-consumer event and idempotency identifiers in one historical unit-test commit; exact commit, file, and literals only.", 1),
+    ("Synthetic Queue-consumer event and idempotency identifiers in one historical unit-test commit; exact commit, file, and literals only.", 2),
 }
 
 

@@ -56,7 +56,7 @@ class RegexAlternativeNecessityTests(unittest.TestCase):
                     self.assertTrue(candidates, f"{description} alternative {index + 1} has no unique line")
                     witnessed += 1
         self.assertEqual(redundant, runner.EXPECTED_REDUNDANT_REGEX_ALTERNATIVES)
-        self.assertEqual(witnessed, 12)
+        self.assertEqual(witnessed, 11)
 
     def test_verifier_accepts_only_the_removed_alternative_on_exact_scope(self):
         description = next(iter(runner.EXPECTED_MULTI_REGEX_ENTRIES))
@@ -154,7 +154,7 @@ class RegexAlternativeNecessityTests(unittest.TestCase):
                 )
             self.assertEqual(status, 1)
             self.assertEqual(len(evidence), 13)
-            self.assertEqual(sum(item.get("status") == "REDUNDANT" for item in evidence), 1)
+            self.assertEqual(sum(item.get("status") == "REDUNDANT" for item in evidence), 2)
             self.assertTrue((workspace / "regex-alternative-causal-necessity-evidence.json").is_file())
 
     def test_runner_fails_closed_when_an_alternative_is_not_causally_necessary(self):

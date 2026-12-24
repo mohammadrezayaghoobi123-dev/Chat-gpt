@@ -5,7 +5,7 @@ import { canonicalJson, sha256Canonical, validateMessageEnvelope } from "./orche
 import { verifyOrchestratorWorkerAssertion } from "./orchestrator-worker-identity.js";
 import { isReconciliationEvidenceTimeValidAt, verifyReconciliationEvidence } from "./orchestrator-reconciliation-evidence.js";
 import { verifyOwnerAssertion } from "./orchestrator-owner-assertion.js";
-import { admissionTextDigest, taskAdmissionDigest } from "./orchestrator-admission.js";
+import { admissionTextDigest, decodeTaskAdmissionGrantClaims, taskAdmissionDigest, taskAdmissionGrantDigest, verifyTaskAdmissionGrant } from "./orchestrator-admission.js";
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
@@ -1002,7 +1002,7 @@ export class OrchestratorLedger extends DurableObject {
     });
   }
 
-  async createTask({ task, idempotencyKey, inputHash, now, workerId, workerAssertion }) {
+  async createTask({ task, idempotencyKey, inputHash, now, workerId, workerAssertion, admissionGrant }) {
     if (!task || !hasTenantProjectScope(task.tenantId, task.projectId)) {
       return { created: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };
     }
@@ -1073,6 +1073,52 @@ export class OrchestratorLedger extends DurableObject {
           evidence.inputHash !== inputHash ||
           evidence.recheckDecisionId !== evidence.policyDecisionId) {
         return { created: false, reason: "ADMISSION_EVIDENCE_MISMATCH" };
+      }
+      let decodedGrant;
+      let verifiedGrant;
+      let grantSha256;
+      try {
+        if (typeof admissionGrant !== "string") throw fail("Task Admission Grant is required.", "ADMISSION_GRANT_INVALID");
+        decodedGrant = decodeTaskAdmissionGrantClaims(admissionGrant);
+        if (decodedGrant.keyId !== evidence.keyId) {
+          throw fail("Task Admission Grant key identifier does not match signed evidence.", "ADMISSION_GRANT_INVALID");
+        }
+        verifiedGrant = await verifyTaskAdmissionGrant(
+          this.env?.ORCHESTRATOR_LEDGER_ADMISSION_VERIFY_PUBLIC_KEYS,
+          admissionGrant,
+          {
+            principalId: evidence.principalId,
+            tenantId: normalizedTask.tenantId,
+            projectId: normalizedTask.projectId,
+            taskId: normalizedTask.taskId,
+            taskDigest,
+            idempotencyKeyDigest,
+            inputHash,
+            membershipId: evidence.membershipId,
+            membershipVersion: evidence.membershipVersion,
+            policyScopeEpoch: evidence.policyScopeEpoch,
+            policyRuleVersion: evidence.policyRuleVersion,
+            policyRuleResourceDigest: evidence.policyRuleResourceDigest,
+            policyDecisionId: evidence.policyDecisionId,
+            admissionId: evidence.admissionId,
+            jti: evidence.jti,
+            issuedAt: evidence.issuedAt,
+            expiresAt: evidence.expiresAt,
+            nowMs: now,
+            allowExpiredForLedgerClockCheck: true,
+          },
+        );
+        grantSha256 = await taskAdmissionGrantDigest(admissionGrant);
+        if (grantSha256 !== evidence.grantSha256 ||
+            verifiedGrant.iss !== evidence.issuer ||
+            verifiedGrant.sub !== evidence.principalId ||
+            verifiedGrant.tenantId !== evidence.tenantId ||
+            verifiedGrant.projectId !== evidence.projectId ||
+            verifiedGrant.taskId !== evidence.taskId) {
+          throw fail("Task Admission Grant does not match signed evidence.", "ADMISSION_GRANT_INVALID");
+        }
+      } catch {
+        return { created: false, reason: "ADMISSION_GRANT_INVALID" };
       }
       evidenceJson = canonicalJson(evidence);
       const evidenceReplayProjection = { ...evidence };

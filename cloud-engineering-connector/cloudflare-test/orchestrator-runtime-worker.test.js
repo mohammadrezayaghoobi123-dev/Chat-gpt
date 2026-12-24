@@ -311,7 +311,8 @@ describe("private Orchestrator Runtime Worker", () => {
     expect(await response.json()).toEqual({ result: { created: true, taskId: task.taskId } });
     expect(received.workerId).toBe("orchestrator-scheduler");
     expect(received.task).toEqual(task);
-    expect(received).not.toHaveProperty("admissionGrant");
+    expect(received.admissionGrant).toBe(grant);
+    expect(received.workerAssertion).not.toContain(grant);
     expect(received).not.toHaveProperty("principalId");
     await expect(verifyOrchestratorWorkerAssertion(LEDGER_PUBLIC_KEYS, received.workerAssertion, {
       subject: "orchestrator-runtime",
@@ -355,6 +356,8 @@ describe("private Orchestrator Runtime Worker", () => {
       recheckDecisionId: "policy-decision-42",
     });
     expect(verified.admissionEvidence.recheckedAt).toEqual(expect.any(Number));
+    expect(verified.admissionEvidence).not.toHaveProperty("admissionGrant");
+    expect(JSON.stringify(verified)).not.toContain(grant);
   });
 
   it("fails closed when Task Admission is missing or does not match the Task", async () => {
@@ -429,6 +432,25 @@ describe("private Orchestrator Runtime Worker", () => {
     }, env, "scheduler", "orchestrator-scheduler"), env);
     expect(mismatchedGrant.status).toBe(403);
     expect(calls).toBe(0);
+  });
+
+  it("never forwards an Admission Grant to non-createTask Ledger operations", async () => {
+    let received;
+    const ledger = {
+      async claimOutbox(input) {
+        received = input;
+        return { claimed: false, reason: "NO_OUTBOX_AVAILABLE" };
+      },
+    };
+    const grant = "ad1.test.transient-bearer-material";
+    const env = makeEnv(ledger);
+    const response = await runtime.fetch(await signedRequest({
+      operation: "claimOutbox",
+      input: { leaseMs: 10_000, admissionGrant: grant },
+    }, env, "outbox_publisher", "orchestrator-outbox-publisher"), env);
+
+    expect(response.status).toBe(200);
+    expect(received).not.toHaveProperty("admissionGrant");
   });
 
   it("uses a fixed system principal and reserved scope for Outbox Publisher operations", async () => {

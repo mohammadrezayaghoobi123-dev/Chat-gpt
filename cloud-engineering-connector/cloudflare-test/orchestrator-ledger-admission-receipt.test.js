@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { admissionTextDigest, taskAdmissionDigest } from "../orchestrator-admission.js";
+import { admissionTextDigest, createTaskAdmissionGrant, taskAdmissionDigest, taskAdmissionGrantDigest } from "../orchestrator-admission.js";
 import { sha256Canonical } from "../orchestrator-protocol.js";
 import { createOrchestratorWorkerAssertion } from "../orchestrator-worker-identity.js";
 import {
@@ -11,6 +11,13 @@ import {
 
 const NOW = 1_800_000_000_000;
 const WORKER_ID = "orchestrator-scheduler";
+const tenantDirectoryPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+const tenantDirectoryPrivateKeys = JSON.stringify({
+  test: await crypto.subtle.exportKey("jwk", tenantDirectoryPair.privateKey),
+});
+const tenantDirectoryPublicKeys = JSON.stringify({
+  test: await crypto.subtle.exportKey("jwk", tenantDirectoryPair.publicKey),
+});
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -65,13 +72,41 @@ async function makeEvidence(task, idempotencyKey, inputHash, now, overrides = {}
     recheckedAt: now,
     recheckDecisionId: policyDecisionId,
     issuedAt: Math.floor(now / 1000) - 1,
-    expiresAt: Math.floor(now / 1000) + 300,
+    expiresAt: Math.floor(now / 1000) + 299,
     ...overrides,
   });
 }
 
 async function makeAssertion(task, idempotencyKey, inputHash, now, evidenceOverrides = {}) {
-  const evidence = await makeEvidence(task, idempotencyKey, inputHash, now, evidenceOverrides);
+  const evidenceBase = Object.freeze({
+    ...(await makeEvidence(task, idempotencyKey, inputHash, now)),
+    ...evidenceOverrides,
+  });
+  const admissionGrant = await createTaskAdmissionGrant(tenantDirectoryPrivateKeys, "test", {
+    principalId: evidenceBase.principalId,
+    tenantId: evidenceBase.tenantId,
+    projectId: evidenceBase.projectId,
+    taskId: evidenceBase.taskId,
+    taskDigest: evidenceBase.taskDigest,
+    idempotencyKeyDigest: evidenceBase.idempotencyKeyDigest,
+    inputHash: evidenceBase.inputHash,
+    membershipId: evidenceBase.membershipId,
+    membershipVersion: evidenceBase.membershipVersion,
+    policyScopeEpoch: evidenceBase.policyScopeEpoch,
+    policyRuleVersion: evidenceBase.policyRuleVersion,
+    policyRuleResourceDigest: evidenceBase.policyRuleResourceDigest,
+    policyDecisionId: evidenceBase.policyDecisionId,
+    admissionId: evidenceBase.admissionId,
+    jti: evidenceBase.jti,
+    issuedAt: evidenceBase.issuedAt,
+    expiresAt: evidenceBase.expiresAt,
+    nowMs: Math.min(now, (evidenceBase.expiresAt - 1) * 1000),
+  });
+  const evidence = Object.freeze({
+    ...evidenceBase,
+    keyId: "test",
+    grantSha256: await taskAdmissionGrantDigest(admissionGrant),
+  });
   const workerAssertion = await createOrchestratorWorkerAssertion(
     TEST_ORCHESTRATOR_PRIVATE_KEYS,
     "test",
@@ -86,7 +121,7 @@ async function makeAssertion(task, idempotencyKey, inputHash, now, evidenceOverr
       nowMs: now,
     },
   );
-  return { evidence, workerAssertion };
+  return { evidence, workerAssertion, admissionGrant, publicKeySet: tenantDirectoryPublicKeys };
 }
 
 async function createTask(instance, {
@@ -97,9 +132,10 @@ async function createTask(instance, {
   evidenceOverrides = {},
 } = {}) {
   instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
-  const { evidence, workerAssertion } = await makeAssertion(
+  const { evidence, workerAssertion, admissionGrant, publicKeySet } = await makeAssertion(
     task, idempotencyKey, inputHash, now, evidenceOverrides,
   );
+  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_VERIFY_PUBLIC_KEYS = publicKeySet;
   const result = await instance.createTask({
     task,
     idempotencyKey,
@@ -107,8 +143,9 @@ async function createTask(instance, {
     now,
     workerId: WORKER_ID,
     workerAssertion,
+    admissionGrant,
   });
-  return { evidence, workerAssertion, result };
+  return { evidence, workerAssertion, admissionGrant, publicKeySet, result };
 }
 
 function count(sql, table) {
@@ -184,7 +221,7 @@ describe("OrchestratorLedger atomic Task Admission receipts", () => {
       const conflicting = await createTask(instance, {
         task,
         idempotencyKey: "admission-jti-conflict-key",
-        evidenceOverrides: { grantSha256: "f".repeat(64) },
+        evidenceOverrides: { admissionId: "admission-jti-conflict-different" },
       });
       expect(first.result.created).toBe(true);
       expect(conflicting.result).toMatchObject({
@@ -292,20 +329,22 @@ describe("OrchestratorLedger atomic Task Admission receipts", () => {
     const ledger = ledgerFor("admission-receipt-concurrent-replay");
     await runInDurableObject(ledger, async instance => {
       instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_VERIFY_PUBLIC_KEYS = tenantDirectoryPublicKeys;
       const task = makeTask("admission-concurrent-task");
       const first = await makeAssertion(task, "admission-concurrent-key", "b".repeat(64), NOW);
       const second = await makeAssertion(task, "admission-concurrent-key", "b".repeat(64), NOW);
-      const request = workerAssertion => instance.createTask({
+      const request = (workerAssertion, admissionGrant) => instance.createTask({
         task,
         idempotencyKey: "admission-concurrent-key",
         inputHash: "b".repeat(64),
         now: NOW,
         workerId: WORKER_ID,
         workerAssertion,
+        admissionGrant,
       });
       const results = await Promise.all([
-        request(first.workerAssertion),
-        request(second.workerAssertion),
+        request(first.workerAssertion, first.admissionGrant),
+        request(second.workerAssertion, second.admissionGrant),
       ]);
       expect(results.filter(result => result.created).length).toBe(1);
       expect(results.filter(result => result.replay).length).toBe(1);
@@ -469,6 +508,136 @@ describe("OrchestratorLedger atomic Task Admission receipts", () => {
       expect(sql.exec(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'orchestrator_task_admission_receipts'",
       ).toArray()).toHaveLength(1);
+    });
+  });
+
+
+  it("fails closed when the Ledger-owned TenantDirectory public-key set is missing", async () => {
+    const ledger = ledgerFor("admission-receipt-missing-ledger-keyset");
+    await runInDurableObject(ledger, async instance => {
+      const task = makeTask("admission-missing-keyset-task");
+      const idempotencyKey = "admission-missing-keyset-key";
+      const inputHash = "9".repeat(64);
+      const { workerAssertion, admissionGrant } = await makeAssertion(task, idempotencyKey, inputHash, NOW);
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
+      delete instance.env.ORCHESTRATOR_LEDGER_ADMISSION_VERIFY_PUBLIC_KEYS;
+
+      const result = await instance.createTask({
+        task, idempotencyKey, inputHash, now: NOW, workerId: WORKER_ID,
+        workerAssertion, admissionGrant,
+      });
+      expect(result).toMatchObject({ created: false, reason: "ADMISSION_GRANT_INVALID" });
+      const sql = instance.ctx.storage.sql;
+      expect(count(sql, "orchestrator_tasks")).toBe(0);
+      expect(count(sql, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(count(sql, "orchestrator_audit_events")).toBe(0);
+    });
+  });
+
+  it("persists only Grant digests and bounded evidence, never the raw Grant", async () => {
+    const ledger = ledgerFor("admission-receipt-no-raw-grant-persistence");
+    await runInDurableObject(ledger, async instance => {
+      const created = await createTask(instance, {
+        task: makeTask("admission-no-raw-grant-task"),
+        idempotencyKey: "admission-no-raw-grant-key",
+      });
+      expect(created.result.created).toBe(true);
+      const sql = instance.ctx.storage.sql;
+      const taskRow = sql.exec(
+        "SELECT task_json FROM orchestrator_tasks WHERE task_id = ?",
+        "admission-no-raw-grant-task",
+      ).one();
+      const receiptRow = sql.exec(
+        "SELECT evidence_json FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        "admission-no-raw-grant-task",
+      ).one();
+      const auditRow = sql.exec(
+        "SELECT details_json FROM orchestrator_audit_events WHERE task_id = ?",
+        "admission-no-raw-grant-task",
+      ).one();
+      expect(taskRow.task_json).not.toContain(created.admissionGrant);
+      expect(receiptRow.evidence_json).not.toContain(created.admissionGrant);
+      expect(auditRow.details_json).not.toContain(created.admissionGrant);
+      expect(receiptRow.evidence_json).toContain(created.evidence.grantSha256);
+    });
+  });
+
+  it("rejects an attacker-signed Grant even when Orchestrator evidence is valid", async () => {
+    const ledger = ledgerFor("admission-receipt-forged-tenant-directory-grant");
+    await runInDurableObject(ledger, async instance => {
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
+      const task = makeTask("admission-forged-grant-task");
+      const idempotencyKey = "admission-forged-grant-key";
+      const inputHash = "f".repeat(64);
+      const now = NOW;
+      const rawEvidenceBase = await makeEvidence(task, idempotencyKey, inputHash, now);
+      const evidenceBase = { ...rawEvidenceBase, expiresAt: rawEvidenceBase.issuedAt + 300 };
+
+      const trustedPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+      const attackerPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+      const trustedPublicKeySet = JSON.stringify({
+        tenant: await crypto.subtle.exportKey("jwk", trustedPair.publicKey),
+      });
+      const attackerPrivateKeySet = JSON.stringify({
+        attacker: await crypto.subtle.exportKey("jwk", attackerPair.privateKey),
+      });
+      const admissionGrant = await createTaskAdmissionGrant(attackerPrivateKeySet, "attacker", {
+        principalId: evidenceBase.principalId,
+        tenantId: evidenceBase.tenantId,
+        projectId: evidenceBase.projectId,
+        taskId: evidenceBase.taskId,
+        taskDigest: evidenceBase.taskDigest,
+        idempotencyKeyDigest: evidenceBase.idempotencyKeyDigest,
+        inputHash: evidenceBase.inputHash,
+        membershipId: evidenceBase.membershipId,
+        membershipVersion: evidenceBase.membershipVersion,
+        policyScopeEpoch: evidenceBase.policyScopeEpoch,
+        policyRuleVersion: evidenceBase.policyRuleVersion,
+        policyRuleResourceDigest: evidenceBase.policyRuleResourceDigest,
+        policyDecisionId: evidenceBase.policyDecisionId,
+        admissionId: evidenceBase.admissionId,
+        jti: evidenceBase.jti,
+        issuedAt: evidenceBase.issuedAt,
+        expiresAt: evidenceBase.expiresAt,
+        nowMs: now,
+      });
+      const evidence = Object.freeze({
+        ...evidenceBase,
+        keyId: "attacker",
+        grantSha256: await taskAdmissionGrantDigest(admissionGrant),
+      });
+      const workerAssertion = await createOrchestratorWorkerAssertion(
+        TEST_ORCHESTRATOR_PRIVATE_KEYS,
+        "test",
+        {
+          subject: "orchestrator-runtime",
+          actorId: WORKER_ID,
+          operation: "createTask",
+          tenantId: task.tenantId,
+          projectId: task.projectId,
+          taskId: task.taskId,
+          admissionEvidence: evidence,
+          nowMs: now,
+        },
+      );
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_VERIFY_PUBLIC_KEYS = trustedPublicKeySet;
+
+      const result = await instance.createTask({
+        task,
+        idempotencyKey,
+        inputHash,
+        now,
+        workerId: WORKER_ID,
+        workerAssertion,
+        admissionGrant,
+      });
+
+      expect(result.created).toBe(false);
+      const sql = instance.ctx.storage.sql;
+      expect(count(sql, "orchestrator_tasks")).toBe(0);
+      expect(count(sql, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(count(sql, "orchestrator_audit_events")).toBe(0);
+      expect(count(sql, "orchestrator_consumed_assertions")).toBe(0);
     });
   });
 

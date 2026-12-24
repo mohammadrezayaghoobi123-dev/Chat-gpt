@@ -46,6 +46,7 @@ type = "durable-object"
 storage = "sqlite"
 
 [env.staging.vars]
+# Required non-secret variable for independent Task Admission verification: ORCHESTRATOR_LEDGER_ADMISSION_VERIFY_PUBLIC_KEYS (TenantDirectory Ed25519 public JWKs keyed by kid; separate from Runtime TASK_ADMISSION_PUBLIC_KEYS). No value is provisioned by this PR; missing or invalid configuration must fail closed.
 # Required non-secret variable: ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS (Ed25519 public JWKs only; private d fields are rejected). Never place signing private keys in this public MCP Worker.
 # LEDGER_OWNER_ASSERTION_KEYS is intentionally NOT provisioned: Owner-command HMAC proof key custody remains blocked pending asymmetric/independent verification.
 SERVICE_MODE = "cloud"

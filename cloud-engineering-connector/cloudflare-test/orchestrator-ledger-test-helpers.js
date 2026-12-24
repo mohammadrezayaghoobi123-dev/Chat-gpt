@@ -1,4 +1,5 @@
-import { admissionTextDigest, taskAdmissionDigest } from "../orchestrator-admission.js";
+import { admissionTextDigest, createTaskAdmissionGrant, taskAdmissionDigest, taskAdmissionGrantDigest } from "../orchestrator-admission.js";
+import { env } from "cloudflare:workers";
 import { sha256Canonical } from "../orchestrator-protocol.js";
 import {
   createAgentWorkerAssertion,
@@ -8,8 +9,13 @@ import {
 const testKeyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
 const testPrivateJwk = await crypto.subtle.exportKey("jwk", testKeyPair.privateKey);
 const testPublicJwk = await crypto.subtle.exportKey("jwk", testKeyPair.publicKey);
+const tenantDirectoryTestKeyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+const tenantDirectoryTestPrivateJwk = await crypto.subtle.exportKey("jwk", tenantDirectoryTestKeyPair.privateKey);
+const tenantDirectoryTestPublicJwk = await crypto.subtle.exportKey("jwk", tenantDirectoryTestKeyPair.publicKey);
 export const TEST_ORCHESTRATOR_PRIVATE_KEYS = JSON.stringify({ test: testPrivateJwk, worker: testPrivateJwk });
 export const TEST_ORCHESTRATOR_PUBLIC_KEYS = JSON.stringify({ test: testPublicJwk, worker: testPublicJwk });
+export const TEST_TENANT_DIRECTORY_PRIVATE_KEYS = JSON.stringify({ "tenant-test": tenantDirectoryTestPrivateJwk });
+export const TEST_TENANT_DIRECTORY_PUBLIC_KEYS = JSON.stringify({ "tenant-test": tenantDirectoryTestPublicJwk });
 
 export function createLedgerWorkerAssertion(keySet, activeKid, expected) {
   if (["claimGitHubDelivery", "createTask", "transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "claimOutbox", "failOutbox", "completeOutbox", "recordOutboxReceipt", "appendAuditEvent"].includes(expected.operation)) {
@@ -71,22 +77,57 @@ export async function createOrchestratorTaskCreationAssertion(
   if (typeof idempotencyKey !== "string" || typeof inputHash !== "string" || !/^[a-f0-9]{64}$/.test(inputHash)) {
     throw new TypeError("Task Admission test fixture requires the exact idempotency key and input hash.");
   }
-  const fixtureDigest = await sha256Canonical({ tenantId: task.tenantId, projectId: task.projectId, taskId: task.taskId, idempotencyKey, inputHash });
+  env.ORCHESTRATOR_LEDGER_ADMISSION_VERIFY_PUBLIC_KEYS = TEST_TENANT_DIRECTORY_PUBLIC_KEYS;
+  const taskDigest = await taskAdmissionDigest(task);
+  const idempotencyKeyDigest = await admissionTextDigest(idempotencyKey);
+  const fixtureDigest = await sha256Canonical({
+    tenantId: task.tenantId, projectId: task.projectId, taskId: task.taskId,
+    taskDigest, idempotencyKeyDigest, inputHash,
+  });
+  const principalId = "principal-test";
+  const membershipId = "membership-test";
   const policyDecisionId = "policy-decision-" + fixtureDigest.slice(0, 32);
-  const admissionEvidence = Object.freeze({
-    issuer: "tenant-directory",
-    keyId: activeKid,
-    jti: "admission-jti-" + fixtureDigest.slice(0, 32),
-    admissionId: "admission-" + fixtureDigest.slice(0, 32),
-    grantSha256: await sha256Canonical({ fixtureDigest, purpose: "test-admission-grant" }),
-    principalId: "principal-test",
+  const admissionId = "admission-" + fixtureDigest.slice(0, 32);
+  const jti = "admission-jti-" + fixtureDigest.slice(0, 32);
+  const issuedAt = Math.max(1, Math.floor(nowMs / 1000) - 1);
+  const expiresAt = issuedAt + 300;
+  const grantExpected = {
+    principalId,
     tenantId: task.tenantId,
     projectId: task.projectId,
     taskId: task.taskId,
-    taskDigest: await taskAdmissionDigest(task),
-    idempotencyKeyDigest: await admissionTextDigest(idempotencyKey),
+    taskDigest,
+    idempotencyKeyDigest,
     inputHash,
-    membershipId: "membership-test",
+    membershipId,
+    membershipVersion: 1,
+    policyScopeEpoch: 0,
+    policyRuleVersion: 1,
+    policyRuleResourceDigest: "*",
+    policyDecisionId,
+    admissionId,
+    jti,
+    issuedAt,
+    expiresAt,
+    nowMs,
+  };
+  const admissionGrant = await createTaskAdmissionGrant(
+    TEST_TENANT_DIRECTORY_PRIVATE_KEYS, "tenant-test", grantExpected,
+  );
+  const admissionEvidence = Object.freeze({
+    issuer: "tenant-directory",
+    keyId: "tenant-test",
+    jti,
+    admissionId,
+    grantSha256: await taskAdmissionGrantDigest(admissionGrant),
+    principalId,
+    tenantId: task.tenantId,
+    projectId: task.projectId,
+    taskId: task.taskId,
+    taskDigest,
+    idempotencyKeyDigest,
+    inputHash,
+    membershipId,
     membershipVersion: 1,
     policyScopeEpoch: 0,
     policyRuleVersion: 1,
@@ -94,10 +135,10 @@ export async function createOrchestratorTaskCreationAssertion(
     policyDecisionId,
     recheckedAt: nowMs,
     recheckDecisionId: policyDecisionId,
-    issuedAt: Math.floor(nowMs / 1000) - 1,
-    expiresAt: Math.floor(nowMs / 1000) + 7_200,
+    issuedAt,
+    expiresAt,
   });
-  return createOrchestratorWorkerAssertion(TEST_ORCHESTRATOR_PRIVATE_KEYS, activeKid, {
+  const workerAssertion = await createOrchestratorWorkerAssertion(TEST_ORCHESTRATOR_PRIVATE_KEYS, activeKid, {
     subject: "orchestrator-runtime",
     actorId,
     operation: "createTask",
@@ -107,15 +148,17 @@ export async function createOrchestratorTaskCreationAssertion(
     admissionEvidence,
     nowMs,
   });
+  return { workerAssertion, admissionGrant };
 }
 
 export async function createScheduledLedgerTask(instance, {
   keySet, activeKid, task, idempotencyKey, inputHash, now, workerId = "orchestrator-scheduler",
 }) {
-  const workerAssertion = await createOrchestratorTaskCreationAssertion(
+  const { workerAssertion, admissionGrant } = await createOrchestratorTaskCreationAssertion(
     keySet, activeKid, task, now, workerId, { idempotencyKey, inputHash },
   );
-  return instance.createTask({ task, idempotencyKey, inputHash, now, workerId, workerAssertion });
+  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_VERIFY_PUBLIC_KEYS = TEST_TENANT_DIRECTORY_PUBLIC_KEYS;
+  return instance.createTask({ task, idempotencyKey, inputHash, now, workerId, workerAssertion, admissionGrant });
 }
 
 export function claimLedgerTask(instance, { task, workerId, workerAssertion, leaseMs, now }) {

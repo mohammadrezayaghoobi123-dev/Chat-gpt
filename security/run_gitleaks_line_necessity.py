@@ -36,7 +36,8 @@ def build_independent_source_manifest(repo_root: pathlib.Path) -> list[dict]:
     """Reconstruct finding coordinates from pinned Git source using Go's RE2 engine.
 
     Gitleaks v8.30.1 uses Go regexp byte offsets and its location() convention:
-    StartColumn is byte-start + 1; EndColumn is the exclusive byte-end offset.
+    StartColumn is capture-group byte-start + 1; EndColumn is the capture-group's
+    exclusive byte-end offset, matching Gitleaks' reported secret coordinates.
     The helper is independent of Gitleaks JSON and validates the upstream rule
     digest before deriving any coordinates.
     """

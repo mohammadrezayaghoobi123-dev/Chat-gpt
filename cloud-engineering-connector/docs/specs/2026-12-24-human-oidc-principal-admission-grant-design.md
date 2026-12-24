@@ -39,7 +39,7 @@ The existing shared MCP bearer remains a distinct service Principal for compatib
 - Configuration is runtime-only: `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_ALLOWED_ENDPOINT_ORIGINS`, `OAUTH_ISSUER`, and `MCP_RESOURCE_URL`. Existing `OAUTH_KV` remains required for provider state and grants.
 - Discovery is fetched only from the configured canonical HTTPS issuer. The returned `issuer` must exactly equal the configured issuer. Authorization, token, and JWKS endpoints must use HTTPS and an explicitly configured origin allowlist; redirects are refused and network/body limits are enforced.
 - Use the OIDC authorization-code flow with S256 PKCE, a cryptographically random nonce, and the OAuth provider's one-time browser-bound state. No implicit flow or password grant.
-- Verify the ID-token signature with the platform Web Crypto API using the issuer's trusted JWKS. The implementation uses only RS256 with RSA keys of at least 2048 bits and exponent 65537; it does not implement a signature primitive. JWT header and claims JSON are parsed with duplicate-member rejection, bounded byte sizes, strict base64url decoding, and a fixed algorithm allowlist. Validate `iss`, `aud`, `azp` when present/required, `sub`, `exp`, `iat`, `nonce`, `email`, and `email_verified === true`.
+- Verify the ID-token signature with the platform Web Crypto API using the issuer's trusted JWKS. The implementation uses only RS256 with RSA keys of at least 2048 bits and exponent 65537; it does not implement a signature primitive. The current token-endpoint client authentication profile is client_secret_basic; unsupported advertised methods fail closed. JWT header and claims JSON are parsed with duplicate-member rejection, bounded byte sizes, strict base64url decoding, and a fixed algorithm allowlist. Validate `iss`, `aud`, `azp` when present/required, `sub`, `exp`, `iat`, `nonce`, `email`, and `email_verified === true`.
 - Do not trust decoded JWT claims until signature verification succeeds. Do not follow discovery, JWKS, or token endpoint redirects. Do not expose upstream tokens, authorization codes, client secret, nonce, verifier, or raw ID token in logs, errors, MCP props, Task, Receipt, or Audit.
 - Missing or invalid OIDC configuration fails closed. There is no fallback from an OIDC failure to the shared bearer or to a caller-supplied Principal.
 
@@ -54,7 +54,7 @@ TenantDirectory:
 - generates admission ID, unpredictable JTI, and issuance timestamp server-side;
 - signs with `TENANT_DIRECTORY_ADMISSION_SIGNING_PRIVATE_KEYS` and `TENANT_DIRECTORY_ADMISSION_ACTIVE_KID`;
 - caps lifetime at 300 seconds and returns the original Grant only to the trusted caller;
-- never persists the raw Grant or private key.
+- appends an immutable issuance audit event containing the Grant digest and JTI, never the raw Grant or private key.
 
 Signing-key material is independent of Orchestrator assertion keys and Ledger verification keys. Public-key distribution to Runtime and Ledger is a separate, explicitly authorized Staging configuration operation; this implementation must not provision secrets or mutate bindings.
 
@@ -113,3 +113,24 @@ Rollback is a code revert on the feature branch only; no production rollback act
 ## 11. Acceptance states
 
 A source/CI implementation may be marked **implemented at exact commit** only after exact-head tests pass. OIDC sign-in is **live-proven** only after approved issuer configuration and authenticated Staging browser/OIDC E2E. Task Admission is **end-to-end-proven** only after a real authenticated Principal receives a TenantDirectory-signed Grant, Runtime verifies and forwards the exact token, Ledger independently verifies it, and replay/atomicity tests pass. No missing evidence is a pass.
+
+## 12. Executed implementation record (2026-12-24)
+
+**Code candidate:** Chat-gpt PR #792, branch feat/oidc-human-principal-admission-grant-20261224, code-bearing exact head 9ebd2f1f79368459fb06e0e780246ced3c89f48a, based on PR #788 exact head f690ec275be2b366dd376988f3f76fac59b974f0. PR #792 remains OPEN / DRAFT / UNMERGED.
+
+**Implemented at source level:**
+- OIDC authorization-code and callback handler using the pinned OAuth provider helpers; strict bounded discovery/JWKS/token fetch; S256 PKCE; nonce and browser-bound state; RS256 ID-token signature and claim validation; stable issuer+subject Principal.
+- OAuth API handler accepts identity only from provider-authenticated props and verifies ctx.auth.userId matches the derived Principal. mcp:read and mcp:write are enforced; human PR creation still passes through TenantDirectory project policy. Shared bearer remains a service Principal.
+- TenantDirectory has issueTaskAdmissionGrant and a scoped adapter. It accepts only oidc:v1: human Principal IDs, recomputes Task and idempotency digests, derives time from its own clock, signs a maximum-300-second Grant, rechecks Membership/Policy snapshot before appending an issuance audit event, and returns the raw Grant only to the caller. Audit stores Grant digest and JTI, not token bytes.
+- A test issues a Grant from the real TenantDirectory Durable Object and sends the exact token through Runtime Worker to a Ledger stub. Runtime's current policy recheck is exercised; raw Grant is not embedded in the Orchestrator assertion. This test does not claim a live Ledger commit.
+
+**Exact-head evidence:** Cloud Engineering Connector CI run 51610767145 SUCCESS; 255/255 tests, zero failures; npm audit zero vulnerabilities; JavaScript syntax checks and Wrangler dry-runs for connector, Staging config and private Runtime SUCCESS. Full History Secret Scan run 51610767156 was still running when this record was prepared. Staging post-deploy smoke is SKIPPED.
+
+**Not implemented / not proven:**
+- Repository-wide source inspection found no production call site that issues the Grant and delivers it to Runtime. The Staging ORCHESTRATOR_RUNTIME service binding exists in configuration, but no current MCP Worker source call uses it. No new public Task-creation route or Scheduler role was invented. Production issuance/delivery therefore remains NOT IMPLEMENTED; the integration test is test-only.
+- OIDC client credentials, TenantDirectory signing private key, Runtime TASK_ADMISSION_PUBLIC_KEYS, and Ledger ORCHESTRATOR_LEDGER_ADMISSION_VERIFY_PUBLIC_KEYS are not provisioned. No live OIDC login or authenticated Staging E2E is proven.
+- TenantDirectory Durable Object and MCP ingress are hosted by the same Worker script. Cloudflare secrets are Worker-scoped, not per-DO-class isolated; a TenantDirectory signing secret would be technically accessible to all code in that Worker environment. The current implementation provides logical code-path ownership, not environment-level key isolation. Resolve this custody boundary before key provisioning: explicitly accept the trust model or move TenantDirectory behind a separately deployed Worker with isolated secrets.
+- Supported OIDC profile is RS256 plus client_secret_basic; Client ID Metadata Documents are disabled by the current compatibility runtime. OIDC provider registration is not configured.
+- Scheduler-originated Task admission policy remains unresolved. Cross-DO revocation race remains bounded, not eliminated.
+
+**Classification:** PR792_OIDC_HUMAN_IDENTITY_SOURCE_IMPLEMENTED / TENANTDIRECTORY_GRANT_ISSUER_SOURCE_IMPLEMENTED / REAL_TENANTDIRECTORY_TO_RUNTIME_TEST_WITH_LEDGER_STUB_PASS / EXACT_HEAD_255_TESTS_PASS / NPM_AUDIT_ZERO_VULNERABILITIES / FULL_HISTORY_SCAN_PENDING / OIDC_AND_SIGNING_KEYS_NOT_PROVISIONED / WORKER_SCOPE_KEY_CUSTODY_NOT_ISOLATED / NO_PRODUCTION_TASK_CREATION_CALLER / NO_LIVE_STAGING_E2E / PR792_OPEN_DRAFT / NO_MAIN_OR_PRODUCTION_CHANGE.

@@ -6,12 +6,49 @@ import {
   createTaskAdmissionGrant,
   taskAdmissionDigest,
 } from "../orchestrator-admission.js";
-import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createOrchestratorWorkerAssertion, createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 import { createPlatformAdmissionProofFixture } from "./platform-admission-proof-fixture.js";
 
 const admissionTestKeyMaterialByKid = new Map();
+const runtimeAssertionKeyMaterialByKid = new Map();
+
+async function runtimeAssertionKeyMaterial(kid) {
+  let pending = runtimeAssertionKeyMaterialByKid.get(kid);
+  if (!pending) {
+    pending = (async () => {
+      const pair = await crypto.subtle.generateKey(
+        { name: "Ed25519" }, true, ["sign", "verify"],
+      );
+      const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+      const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+      delete publicJwk.d;
+      return {
+        privateKeySet: JSON.stringify({ [kid]: privateJwk }),
+        publicKeySet: JSON.stringify({ [kid]: publicJwk }),
+      };
+    })();
+    runtimeAssertionKeyMaterialByKid.set(kid, pending);
+  }
+  return pending;
+}
+
+async function createRuntimeAssertionForTask(instance, { task, workerKid, now }) {
+  const { privateKeySet, publicKeySet } = await runtimeAssertionKeyMaterial(workerKid);
+  instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = publicKeySet;
+  return createOrchestratorWorkerAssertion(privateKeySet, workerKid, {
+    subject: "orchestrator-runtime",
+    operation: "createScheduledTask",
+    actorId: "orchestrator-scheduler",
+    actorRole: "scheduler",
+    jti: "scheduler-caller-jti-" + crypto.randomUUID(),
+    tenantId: task.tenantId,
+    projectId: task.projectId,
+    taskId: task.taskId,
+    nowMs: now,
+  });
+}
 
 async function admissionTestKeyMaterial(kid) {
   let pending = admissionTestKeyMaterialByKid.get(kid);
@@ -228,13 +265,16 @@ export async function createTaskAdmissionProofs(instance, {
   const proofs = await createPlatformAdmissionProofFixture(claims, now);
   const admissionGrant = await createTaskAdmissionGrant(privateKeySet, workerKid, claims, proofs);
   const workerAssertion = await createScheduledWorkerAssertion(workerKeySet, workerKid, {
-    subject: "orchestrator-scheduler",
+    subject: "orchestrator-runtime",
     role: "system",
     operation: "createTask",
     nowMs: now,
   });
+  const orchestratorAssertion = await createRuntimeAssertionForTask(instance, {
+    task, workerKid, now,
+  });
 
-  return { admissionGrant, workerAssertion, claims, proofs };
+  return { admissionGrant, workerAssertion, orchestratorAssertion, claims, proofs };
 }
 
 export async function createTaskWithAdmission(instance, options = {}) {
@@ -249,6 +289,7 @@ export async function createTaskWithAdmission(instance, options = {}) {
     membershipId,
     admissionGrant: suppliedGrant,
     workerAssertion: suppliedAssertion,
+    orchestratorAssertion: suppliedOrchestratorAssertion,
     schedulerAssertion: suppliedSchedulerAssertion,
     directoryReceipt: suppliedDirectoryReceipt,
     provisionExecutionStart = false,
@@ -276,6 +317,8 @@ export async function createTaskWithAdmission(instance, options = {}) {
         });
     const schedulerAssertion = suppliedSchedulerAssertion ?? generated?.proofs.schedulerAssertion;
     const directoryReceipt = suppliedDirectoryReceipt ?? generated?.proofs.directoryReceipt;
+    const orchestratorAssertion = suppliedOrchestratorAssertion ?? generated?.orchestratorAssertion ??
+      await createRuntimeAssertionForTask(instance, { task, workerKid, now });
     if (typeof schedulerAssertion !== "string" || typeof directoryReceipt !== "string") {
       throw new TypeError("Both Scheduler Assertion and Directory Receipt proof bytes are required by this fixture.");
     }
@@ -284,8 +327,9 @@ export async function createTaskWithAdmission(instance, options = {}) {
       idempotencyKey,
       inputHash,
       now,
-      workerId: "orchestrator-scheduler",
+      workerId: "orchestrator-runtime",
       workerAssertion: suppliedAssertion ?? generated.workerAssertion,
+      orchestratorAssertion,
       schedulerAssertion,
       directoryReceipt,
       admissionGrant: suppliedGrant ?? generated.admissionGrant,

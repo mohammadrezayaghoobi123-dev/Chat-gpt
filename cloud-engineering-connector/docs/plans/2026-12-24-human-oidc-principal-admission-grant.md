@@ -6,7 +6,7 @@
 
 **Architecture:** The pinned Cloudflare OAuth provider owns MCP authorization-code validation, browser-bound consent/state, and resource-bound access tokens. A configured OIDC issuer authenticates the human; a maintained JOSE library verifies ID tokens; the Worker derives an opaque Principal from issuer+subject. TenantDirectory then signs a short-lived Grant from current membership/policy state, and the existing Runtime/Ledger chain verifies it independently.
 
-**Tech Stack:** JavaScript ES modules, Cloudflare Workers, Durable Objects/SQLite, `@cloudflare/workers-oauth-provider@1.4.0`, Web Crypto, maintained JOSE library, Node test runner, Vitest/Cloudflare Workers test plugin, Wrangler dry-run.
+**Tech Stack:** JavaScript ES modules, Cloudflare Workers, Durable Objects/SQLite, `@cloudflare/workers-oauth-provider@1.4.0`, Web Crypto with strict bounded JWT parsing, Node test runner, Vitest/Cloudflare Workers test plugin, Wrangler dry-run.
 
 ## Global Constraints
 
@@ -51,7 +51,7 @@ Expected: focused tests fail only because the OIDC verifier/authorization handle
 
 - [ ] **Step 3: Implement OIDC discovery, code exchange, ID-token verification, and authorization handler**
 
-Use a maintained JOSE package rather than hand-written JWT signature verification. Require canonical HTTPS issuer, exact discovery issuer match, explicit HTTPS endpoint-origin allowlist, no redirects, bounded network time/body, S256 PKCE, random nonce, exact issuer/audience/subject/time/nonce claims, and verified email. Use the Cloudflare OAuth provider's browser-bound one-time consent/upstream helpers. Derive `userId` through the existing `resolvePrincipal` algorithm. Store only minimal identity claims in provider-encrypted props; never persist upstream credentials or raw ID tokens.
+Use platform Web Crypto for RS256 signature verification; no custom signature primitive is implemented. The current token-endpoint client authentication profile is client_secret_basic; other methods fail closed. Require canonical HTTPS issuer, exact discovery issuer match, explicit HTTPS endpoint-origin allowlist, no redirects, bounded network time/body, S256 PKCE, random nonce, exact issuer/audience/subject/time/nonce claims, and verified email. Use the Cloudflare OAuth provider's browser-bound one-time consent/upstream helpers. Derive `userId` through the existing `resolvePrincipal` algorithm. Store only minimal identity claims in provider-encrypted props; never persist upstream credentials or raw ID tokens.
 
 - [ ] **Step 4: Wire OAuth resource handling without breaking the service bearer**
 
@@ -79,7 +79,7 @@ Run the identical focused command, then `npm run test:node`. Expected: all OIDC,
 - Add `TenantDirectory.issueTaskAdmissionGrant(input)`.
 - Add adapter `admissionGrantStore.issueTaskAdmissionGrant(input)`.
 - Input: `principalId`, `tenantId`, Task projection, `idempotencyKey`, `inputHash`, and `expectedMembershipVersion`. TenantDirectory derives time from its own clock and rejects any caller-supplied timestamp.
-- Output: `{ grant, admissionId, expiresAt, keyId }`; do not return private key material or store the raw Grant.
+- Output: `{ grant, admissionId, expiresAt, keyId, auditEventId }`; do not return private key material or store the raw Grant.
 - Key config: `TENANT_DIRECTORY_ADMISSION_SIGNING_PRIVATE_KEYS` and `TENANT_DIRECTORY_ADMISSION_ACTIVE_KID`.
 
 - [ ] **Step 1: Add focused failing Durable Object tests**
@@ -122,13 +122,13 @@ Run the identical focused command, then `npm run test:do`. Expected: the new iss
 
 - [ ] **Step 1: Add failing cross-component tests**
 
-Issue a real test Grant from the TenantDirectory Durable Object, send the original token through the Runtime Worker with the exact Task/idempotency/input digests, and assert Ledger stores Task/Receipt/Audit but never the raw token. Repeat the same Grant and prove replay is rejected without partial writes. Mutate each binding claim and prove Runtime or Ledger rejects it. Prove changed policy/membership is rejected by Runtime's current-state recheck.
+Issue a real test Grant from the TenantDirectory Durable Object and send the original token through the Runtime Worker. Assert the exact token reaches a Ledger stub only as the transient createTask argument, is absent from the Orchestrator assertion, and Runtime rechecks the real TenantDirectory policy. Ledger's independent verification/atomicity is separately covered by PR #788; this integration test does not claim a live Ledger commit.
 
 - [ ] **Step 2: Verify red**
 
 Run: `npm run test:do -- --run cloudflare-test/orchestrator-runtime-worker.test.js cloudflare-test/orchestrator-ledger-admission-receipt.test.js`
 
-Expected: cross-component issuance/delivery tests fail before the real issuer adapter is wired into the Runtime test harness.
+Expected: cross-component test fails before the TenantDirectory issuer exists. Execution note: a clean red run for this Task 3 test was not captured; the test was added after the issuer implementation.
 
 - [ ] **Step 3: Implement only the missing internal handoff**
 
@@ -150,5 +150,16 @@ Run focused tests, then `npm test`, `npm run check`, `npm audit`, Wrangler dry-r
 - TenantDirectory private signing key and Runtime/Ledger public verification keys are not provisioned here.
 - Authenticated Staging OIDC sign-in and real Task Admission E2E require separate explicit authorization after code review.
 - Whether Scheduler-originated Tasks outside the authenticated MCP path require a human TenantDirectory Grant remains undecided.
-- The repository inspection has not yet established a real source caller that obtains the TenantDirectory Grant and forwards it to Runtime. If none is found, the implementation must not claim end-to-end issuance/delivery.
+- Repository-wide source inspection found no production source caller that obtains the TenantDirectory Grant and forwards it to Runtime. The Staging ORCHESTRATOR_RUNTIME binding exists, but no source call site was found. No public create_task route or Scheduler role was invented; production delivery remains NOT IMPLEMENTED.
 - The cross-DO policy-revocation race is bounded by the short Grant lifetime and Runtime recheck, not eliminated.
+
+## Execution record — 2026-12-24
+
+- Branch: feat/oidc-human-principal-admission-grant-20261224; Draft PR #792: https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/pull/792.
+- Code-bearing exact head: 9ebd2f1f79368459fb06e0e780246ced3c89f48a; base is PR #788 exact head f690ec275be2b366dd376988f3f76fac59b974f0.
+- Exact-head Cloud Engineering Connector CI run 51610767145: SUCCESS; 255/255 tests, zero failures; npm audit zero vulnerabilities; syntax and Wrangler dry-runs pass. Full History Secret Scan run 51610767156 was pending at record time. Staging smoke is skipped.
+- OIDC implementation, OAuth resource identity binding, scope enforcement, TenantDirectory Grant issuer/adapter, audit digest, and real TenantDirectory→Runtime test with Ledger stub are source implemented.
+- A red-phase failure was not captured for the new TenantDirectory issuer and Runtime integration tests before implementation; do not claim a complete red/green TDD cycle for those tasks.
+- No production Task creation caller was found; no new route was invented. Live OIDC, key provisioning, Runtime/Ledger public-key provisioning, authenticated Staging E2E, and key-custody isolation remain unresolved.
+- TenantDirectory and MCP ingress share one Worker script; Worker secrets are not per-DO isolated. Resolve this before provisioning the signing key.
+- No Main/Production writes, merge, deploy, secret provisioning, binding mutation, migration, force-push, or history rewrite.

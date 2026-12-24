@@ -21,14 +21,6 @@ commits = ["af1d557bd1de6b38856e931272130774130caca4"]
 paths = ['''^cloud-engineering-connector/test/worker\.test\.js$''']
 regexTarget = "line"
 regexes = [
-  '''idempotency_key\s*:\s*["']worker-test-key-["']''',
-  '''idempotency_key\s*:\s*["']case-normalization-key-0001["']''',
-  '''idempotency_key\s*:\s*["']worker-recovery-0001["']''',
-  '''idempotency_key\s*:\s*["']branch-recovery-422-key-001["']''',
-  '''idempotency_key\s*:\s*["']fixed-commit-date-test-0001["']''',
-  '''idempotency_key\s*:\s*["']unknown-commit-replay-0001["']''',
-  '''idempotency_key\s*:\s*["']unknown-tree-replay-0001["']''',
-  '''idempotency_key\s*:\s*["']unknown-treewritten-replay-01["']''',
   '''idempotency_key\s*:\s*["']missing-lease-generation-0001["']'''
 ]
 
@@ -135,7 +127,6 @@ commits = ["6dd3ef5270b89a8b76efaecf0f5c519d4dfe8eae"]
 paths = ['''^cloud-engineering-connector/test/worker\.test\.js$''']
 regexTarget = "line"
 regexes = [
-  '''eventId\s*:\s*["']evt-consumer-00000001["']''',
   '''idempotencyKey\s*:\s*["']idem-consumer-0001["']'''
 ]
 

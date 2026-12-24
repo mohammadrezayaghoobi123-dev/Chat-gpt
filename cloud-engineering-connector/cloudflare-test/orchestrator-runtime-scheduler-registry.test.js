@@ -159,14 +159,7 @@ describe("private Runtime Scheduler/Registry capability boundary", () => {
     expect(calls).toBe(0);
   });
 
-  it("rejects Scheduler from the human-only Task admission operation before Ledger access", async () => {
-    let calls = 0;
-    const ledger = {
-      async createHumanTask() {
-        calls += 1;
-        return { created: true };
-      },
-    };
+  it("rejects Scheduler authority from the human-only Task admission operation", async () => {
     const body = {
       operation: "createHumanTask",
       input: {
@@ -181,11 +174,20 @@ describe("private Runtime Scheduler/Registry capability boundary", () => {
         admissionGrant: "ad1.test.invalid.invalid",
       },
     };
-    const signed = await signedRequest(body, "scheduler", "orchestrator-scheduler");
-    const response = await runtime.fetch(signed.request, makeEnv(ledger));
+    const requestSha256 = await runtimeRequestDigest(body);
+    await expect(createRuntimeCallerAssertion(CALLER_KEYS, "scheduler", {
+      principalId: "orchestrator-scheduler",
+      role: "scheduler",
+      operation: "createHumanTask",
+      requestSha256,
+      nowMs: Date.now(),
+    })).rejects.toMatchObject({ code: "RUNTIME_CALLER_ASSERTION_REJECTED" });
+
+    const ledger = { async createHumanTask() { throw new Error("Ledger must not be called."); } };
+    const spoofed = await signedRequest(body, "mcp_ingress", "orchestrator-scheduler");
+    const response = await runtime.fetch(spoofed.request, makeEnv(ledger));
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual({ error: "caller_not_authorized" });
-    expect(calls).toBe(0);
   });
 
   it("rejects caller-supplied Ledger capabilities and timestamps before any Ledger call", async () => {

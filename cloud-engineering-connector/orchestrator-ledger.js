@@ -3773,7 +3773,8 @@ export class OrchestratorLedger extends DurableObject {
           "idempotency_key_digest, input_hash, membership_id, membership_version, " +
           "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
           "issued_at, expires_at, key_id, grant_digest, registry_linkage_digest, created_at" +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        verifiedAdmission.registryLinkageDigest ? "scheduler_registry" : "legacy_platform_admission",
         verifiedAdmission.admissionId, verifiedAdmission.jti, normalizedTask.taskId,
         normalizedTask.tenantId, normalizedTask.projectId, verifiedAdmission.sub,
         verifiedAdmission.action, verifiedAdmission.resourceDigest, taskDigest,

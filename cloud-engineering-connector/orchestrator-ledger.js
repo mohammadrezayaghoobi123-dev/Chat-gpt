@@ -2794,8 +2794,8 @@ export class OrchestratorLedger extends DurableObject {
       const requiredV34 = ["receipt_row_id","receipt_id","admission_mode","issuer","jti","admission_jti","grant_digest","grant_sha256","rechecked_at","recheck_decision_id","consumed_at","evidence_json","evidence_sha256","replay_fingerprint_sha256","audit_event_id","admission_id","registry_linkage_digest","created_at"];
       const triggerNames = sql.exec("SELECT name FROM sqlite_master WHERE type='trigger' AND name IN ('orchestrator_task_admission_receipts_no_update','orchestrator_task_admission_receipts_no_delete','orchestrator_task_admission_receipts_no_replace')").toArray();
       const linkageDdl = "registry_linkage_digest TEXT CHECK(registry_linkage_digest IS NULL OR (length(registry_linkage_digest) = 64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*'))";
-      const hasLinkageCheck = table && String(table.sql).replace(/\\s+/g, " ").toLowerCase()
-        .includes(linkageDdl.replace(/\\s+/g, " ").toLowerCase());
+      const hasLinkageCheck = table && String(table.sql).replace(/\s+/g, " ").toLowerCase()
+        .includes(linkageDdl.replace(/\s+/g, " ").toLowerCase());
       if (applied) {
         if (!table || requiredV34.some(name => !columns.has(name)) || triggerNames.length !== 3 || !hasLinkageCheck) {
           throw fail("Schema version 34 is recorded but canonical Admission Receipt storage is damaged.", "LEDGER_SCHEMA_CORRUPT");
@@ -3019,8 +3019,8 @@ export class OrchestratorLedger extends DurableObject {
       "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts'",
     ).toArray()[0]?.sql ?? "";
     const admissionReceiptLinkageDdl = "registry_linkage_digest TEXT CHECK(registry_linkage_digest IS NULL OR (length(registry_linkage_digest) = 64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*'))";
-    const admissionReceiptLinkageIntegrity = admissionReceiptTableSql.replace(/\\s+/g, " ").toLowerCase()
-      .includes(admissionReceiptLinkageDdl.replace(/\\s+/g, " ").toLowerCase());
+    const admissionReceiptLinkageIntegrity = admissionReceiptTableSql.replace(/\s+/g, " ").toLowerCase()
+      .includes(admissionReceiptLinkageDdl.replace(/\s+/g, " ").toLowerCase());
     const admissionReceiptColumns = new Set(sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray().map(row => row.name));
     const admissionReceiptV34Triggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN ('orchestrator_task_admission_receipts_no_update','orchestrator_task_admission_receipts_no_delete','orchestrator_task_admission_receipts_no_replace')",

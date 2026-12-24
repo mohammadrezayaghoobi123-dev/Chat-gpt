@@ -70,6 +70,39 @@ RETIRED_REDUNDANT_ALLOWLISTS = {
         "regexes": [r'''apiKey\s*:\s*["']must-not-persist["']'''],
     },
 }
+RETIRED_REDUNDANT_LEGACY_REGEXES = {
+    "Synthetic idempotency test values, restricted to exact literals in one historical test file and commit.": {
+        "targetRules": ["generic-api-key"],
+        "condition": "AND",
+        "commits": ["af1d557bd1de6b38856e931272130774130caca4"],
+        "paths": [r"^cloud-engineering-connector/test/worker\\.test\\.js$"],
+        "regexTarget": "line",
+        "source_path": "cloud-engineering-connector/test/worker.test.js",
+        "source_lines": [33, 90, 167, 194, 813, 887, 916, 947],
+        "regexes": [
+            r'''idempotency_key\\s*:\\s*["']worker-test-key-["']''',
+            r'''idempotency_key\\s*:\\s*["']case-normalization-key-0001["']''',
+            r'''idempotency_key\\s*:\\s*["']worker-recovery-0001["']''',
+            r'''idempotency_key\\s*:\\s*["']branch-recovery-422-key-001["']''',
+            r'''idempotency_key\\s*:\\s*["']fixed-commit-date-test-0001["']''',
+            r'''idempotency_key\\s*:\\s*["']unknown-commit-replay-0001["']''',
+            r'''idempotency_key\\s*:\\s*["']unknown-tree-replay-0001["']''',
+            r'''idempotency_key\\s*:\\s*["']unknown-treewritten-replay-01["']''',
+        ],
+    },
+    "Synthetic Queue-consumer event and idempotency identifiers in one historical unit-test commit; exact commit, file, and literals only.": {
+        "targetRules": ["generic-api-key"],
+        "condition": "AND",
+        "commits": ["6dd3ef5270b89a8b76efaecf0f5c519d4dfe8eae"],
+        "paths": [r"^cloud-engineering-connector/test/worker\\.test\\.js$"],
+        "regexTarget": "line",
+        "source_path": "cloud-engineering-connector/test/worker.test.js",
+        "source_lines": [1497],
+        "regexes": [
+            r'''eventId\\s*:\\s*["']evt-consumer-00000001["']''',
+        ],
+    },
+}
 TRUSTED_BASELINE_COMMIT = "919b19ca3d" "3887352cde" "f06b03c668" "ead04fbce7"
 
 
@@ -156,18 +189,63 @@ def validate_config(config: dict, repo_root: pathlib.Path) -> list[str]:
         if actual != expected_entry:
             errors.append("retired allowlist baseline scope differs from the reviewed retirement record")
             return errors
+    for description, retirement in RETIRED_REDUNDANT_LEGACY_REGEXES.items():
+        matches = [entry for entry in baseline_legacy if entry.get("description") == description]
+        if len(matches) != 1:
+            errors.append("retired regex entry is not uniquely present in the immutable baseline")
+            return errors
+        baseline_entry = matches[0]
+        expected_scope = {
+            key: value for key, value in retirement.items()
+            if key not in {"regexes", "source_path", "source_lines"}
+        }
+        actual_scope = {key: baseline_entry.get(key) for key in expected_scope}
+        retired_patterns = retirement.get("regexes")
+        source_lines = retirement.get("source_lines")
+        source_path = retirement.get("source_path")
+        if (
+            actual_scope != expected_scope
+            or not isinstance(retired_patterns, list)
+            or not retired_patterns
+            or len(retired_patterns) != len(set(retired_patterns))
+            or not isinstance(source_lines, list)
+            or len(source_lines) != len(retired_patterns)
+            or not isinstance(source_path, str)
+            or len(baseline_entry.get("regexes", [])) <= len(retired_patterns)
+            or any(pattern not in baseline_entry.get("regexes", []) for pattern in retired_patterns)
+            or re.fullmatch(expected_scope["paths"][0], source_path) is None
+        ):
+            errors.append("retired regex record differs from its immutable baseline scope or predicate inventory")
+            return errors
+        for pattern, line_number in zip(retired_patterns, source_lines):
+            source_line = _source_line_at(repo_root, retirement["commits"][0], source_path, line_number)
+            if source_line is None or re.search(pattern, source_line) is None:
+                errors.append("retired regex is not bound to its exact historical source line")
+                return errors
+
     current_legacy = [
         entry for entry in allowlists
         if entry.get("description") not in EXPECTED_FIXTURES
         and entry.get("description") not in EXPECTED_LINE_EXCEPTIONS
         and entry.get("description") not in retired_descriptions
     ]
-    expected_current_legacy = [
+    expected_current_legacy = copy.deepcopy([
         entry for entry in baseline_legacy
         if entry.get("description") not in retired_descriptions
-    ]
+    ])
+    for entry in expected_current_legacy:
+        retirement = RETIRED_REDUNDANT_LEGACY_REGEXES.get(entry.get("description"))
+        if retirement:
+            retired_patterns = set(retirement["regexes"])
+            entry["regexes"] = [
+                pattern for pattern in entry.get("regexes", [])
+                if pattern not in retired_patterns
+            ]
+            if not entry["regexes"]:
+                errors.append("regex retirement would leave an active legacy allowlist without a predicate")
+                return errors
     if len(baseline_legacy) != 15 or len(current_legacy) != 14 or current_legacy != expected_current_legacy:
-        errors.append("legacy main allowlists changed beyond the exact reviewed redundant retirement")
+        errors.append("legacy main allowlists changed beyond the exact reviewed allowlist and predicate retirements")
         return errors
 
     descriptions = [entry.get("description") for entry in allowlists]

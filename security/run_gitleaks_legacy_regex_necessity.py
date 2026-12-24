@@ -48,9 +48,7 @@ def run_regex_necessity_matrix(
         if isinstance(entry.get("regexes"), list) and len(entry["regexes"]) > 1
     ]
     expected_inventory = {
-        "Synthetic idempotency test values, restricted to exact literals in one historical test file and commit.": 9,
         "Synthetic Vault-proposal idempotency test keys (not credentials); restricted to the exact commit, test file, and two literals.": 2,
-        "Synthetic Queue-consumer event and idempotency identifiers in one historical unit-test commit; exact commit, file, and literals only.": 2,
     }
     observed_inventory = {entry.get("description"): len(entry["regexes"]) for entry in multi}
     if (

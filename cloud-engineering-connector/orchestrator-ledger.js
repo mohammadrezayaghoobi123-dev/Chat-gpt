@@ -2850,7 +2850,7 @@ export class OrchestratorLedger extends DurableObject {
       sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_replace");
       sql.exec("DROP INDEX IF EXISTS orchestrator_task_admission_receipts_by_scope");
       sql.exec("ALTER TABLE orchestrator_task_admission_receipts RENAME TO orchestrator_task_admission_receipts_v33_backup");
-      sql.exec(\`
+      sql.exec(`
         CREATE TABLE orchestrator_task_admission_receipts (
           receipt_row_id INTEGER PRIMARY KEY AUTOINCREMENT,
           receipt_id TEXT UNIQUE,
@@ -2891,7 +2891,7 @@ export class OrchestratorLedger extends DurableObject {
           UNIQUE(tenant_id, project_id, idempotency_key_digest),
           UNIQUE(issuer, admission_jti)
         )
-      \`);
+      `);
       const insertColumns = ["receipt_id","admission_mode","issuer","admission_id","jti","admission_jti","task_id","tenant_id","project_id","principal_id","action","resource_digest","task_digest","idempotency_key_digest","input_hash","membership_id","membership_version","policy_scope_epoch","policy_rule_version","policy_rule_resource_digest","policy_decision_id","rechecked_at","recheck_decision_id","issued_at","expires_at","consumed_at","key_id","grant_digest","grant_sha256","evidence_json","evidence_sha256","replay_fingerprint_sha256","audit_event_id","registry_linkage_digest","created_at"];
       for (const row of rows) {
         const human = humanShape;
@@ -2921,17 +2921,17 @@ export class OrchestratorLedger extends DurableObject {
       if (migratedCount !== rows.length) throw fail("Schema v34 migration did not preserve the exact receipt row count.", "LEDGER_SCHEMA_CORRUPT");
       sql.exec("DROP TABLE orchestrator_task_admission_receipts_v33_backup");
       sql.exec("CREATE INDEX orchestrator_task_admission_receipts_by_scope ON orchestrator_task_admission_receipts(tenant_id, project_id, task_id)");
-      sql.exec(\`
+      sql.exec(`
         CREATE TRIGGER orchestrator_task_admission_receipts_no_update
         BEFORE UPDATE ON orchestrator_task_admission_receipts
         BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
-      \`);
-      sql.exec(\`
+      `);
+      sql.exec(`
         CREATE TRIGGER orchestrator_task_admission_receipts_no_delete
         BEFORE DELETE ON orchestrator_task_admission_receipts
         BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
-      \`);
-      sql.exec(\`
+      `);
+      sql.exec(`
         CREATE TRIGGER orchestrator_task_admission_receipts_no_replace
         BEFORE INSERT ON orchestrator_task_admission_receipts
         WHEN EXISTS (
@@ -2943,7 +2943,7 @@ export class OrchestratorLedger extends DurableObject {
             OR (NEW.issuer IS NOT NULL AND NEW.admission_jti IS NOT NULL AND existing.issuer = NEW.issuer AND existing.admission_jti = NEW.admission_jti)
         )
         BEGIN SELECT RAISE(ABORT, 'Task Admission receipt identity cannot be replaced'); END
-      \`);
+      `);
       sql.exec("INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (34, ?, ?)", Date.now(), "Reconcile PR779 Platform and PR792 OIDC immutable Admission Receipts into a lossless superset with explicit legacy classifications");
     });
     const v34Columns = new Set(sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray().map(row => row.name));

@@ -161,15 +161,16 @@ describe("OrchestratorLedger globally unique identifiers across tenant scopes", 
           workerKeySet: keySet,
         });
         const verified = await verifyWorkerAssertion(keySet, proofs.workerAssertion, {
-          subject: "orchestrator-scheduler", role: "system", operation: "createTask", nowMs: Date.now(),
+          subject: "orchestrator-runtime", role: "system", operation: "createTask", nowMs: Date.now(),
         });
         const outcome = await instance.createTask({
           task: taskInput,
           idempotencyKey,
           inputHash,
           now,
-          workerId: "orchestrator-scheduler",
+          workerId: "orchestrator-runtime",
           workerAssertion: proofs.workerAssertion,
+          orchestratorAssertion: proofs.orchestratorAssertion,
           schedulerAssertion: proofs.proofs.schedulerAssertion,
           directoryReceipt: proofs.proofs.directoryReceipt,
           admissionGrant: proofs.admissionGrant,

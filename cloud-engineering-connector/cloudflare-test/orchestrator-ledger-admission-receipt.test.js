@@ -130,7 +130,7 @@ async function createTask(instance, {
   evidenceOverrides = {},
 } = {}) {
   instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;\n  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_VERIFY_PUBLIC_KEYS = publicKeySet;
-  const { evidence, workerAssertion } = await makeAssertion(
+  const { evidence, workerAssertion, admissionGrant, publicKeySet } = await makeAssertion(
     task, idempotencyKey, inputHash, now, evidenceOverrides,
   );
   const result = await instance.createTask({
@@ -140,8 +140,9 @@ async function createTask(instance, {
     now,
     workerId: WORKER_ID,
     workerAssertion,
+    admissionGrant,
   });
-  return { evidence, workerAssertion, result };
+  return { evidence, workerAssertion, admissionGrant, publicKeySet, result };
 }
 
 function count(sql, table) {
@@ -325,6 +326,7 @@ describe("OrchestratorLedger atomic Task Admission receipts", () => {
     const ledger = ledgerFor("admission-receipt-concurrent-replay");
     await runInDurableObject(ledger, async instance => {
       instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_VERIFY_PUBLIC_KEYS = tenantDirectoryPublicKeys;
       const task = makeTask("admission-concurrent-task");
       const first = await makeAssertion(task, "admission-concurrent-key", "b".repeat(64), NOW);
       const second = await makeAssertion(task, "admission-concurrent-key", "b".repeat(64), NOW);
@@ -335,10 +337,11 @@ describe("OrchestratorLedger atomic Task Admission receipts", () => {
         now: NOW,
         workerId: WORKER_ID,
         workerAssertion,
+        admissionGrant,
       });
       const results = await Promise.all([
-        request(first.workerAssertion),
-        request(second.workerAssertion),
+        request(first.workerAssertion, first.admissionGrant),
+        request(second.workerAssertion, second.admissionGrant),
       ]);
       expect(results.filter(result => result.created).length).toBe(1);
       expect(results.filter(result => result.replay).length).toBe(1);

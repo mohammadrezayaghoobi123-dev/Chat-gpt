@@ -54,7 +54,7 @@ def _added_fragment_line_index(
     added_index = 0
     for patch_line in result.stdout.splitlines():
         if patch_line.startswith("@@ "):
-            match = re.match(r"^@@ -\\d+(?:,\\d+)? \\+(\\d+)(?:,(\\d+))? @@", patch_line)
+            match = re.match(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", patch_line)
             if match is None:
                 raise ValueError("historical Git diff contains a malformed hunk header")
             hunk = True
@@ -77,7 +77,7 @@ def _added_fragment_line_index(
             if new_line == target_line:
                 raise ValueError("pinned finding is not on an added line")
             new_line += 1
-        elif patch_line.startswith("\\\\"):
+        elif patch_line.startswith("\\"):
             continue
     raise ValueError("pinned source line is not present in the commit's added diff fragment")
 

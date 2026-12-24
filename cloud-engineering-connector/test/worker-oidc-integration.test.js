@@ -13,7 +13,7 @@ function oidcIdentity() {
   };
 }
 
-async function oauthContext({ scope = ["mcp:read"], userId } = {}) {
+async function oauthContext({ scope = ["mcp:read"], userId, audience = "https://connector.example.test/mcp" } = {}) {
   const identity = oidcIdentity();
   const principal = await resolvePrincipal({
     credential: null,
@@ -21,7 +21,7 @@ async function oauthContext({ scope = ["mcp:read"], userId } = {}) {
   });
   return {
     props: { identity },
-    auth: { userId: userId ?? principal.id, scope },
+    auth: { userId: userId ?? principal.id, audience, scope },
   };
 }
 
@@ -80,6 +80,19 @@ test("OIDC human cannot use the service-only Task intake tool", async () => {
   const payload = await response.json();
   assert.equal(payload.result.isError, true);
   assert.match(payload.result.content[0].text, /task_submit requires the authenticated shared-bearer service principal/);
+});
+
+test("OIDC API handler requires mcp:read and returns a resource-bound scope challenge", async () => {
+  const handler = createOAuthApiHandler();
+  const response = await handler.fetch(request({
+    jsonrpc: "2.0", id: 6, method: "initialize",
+    params: { protocolVersion: "2025-11-25" },
+  }), environment(), await oauthContext({ scope: [] }));
+  assert.equal(response.status, 403);
+  const challenge = response.headers.get("www-authenticate") || "";
+  assert.match(challenge, /error="insufficient_scope"/);
+  assert.match(challenge, /scope="mcp:read"/);
+  assert.match(challenge, /resource_metadata="https:\/\/connector\.example\.test\/\.well-known\/oauth-protected-resource\/mcp"/);
 });
 
 test("OIDC API handler rejects identity props that do not match the provider-authenticated OAuth userId", async () => {

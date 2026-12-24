@@ -66,9 +66,25 @@ async function signedTokenWithJsonWhitespace() {
     email: "human@example.test",
     email_verified: true,
   };
-  const jsonWithWhitespace = value => JSON.stringify(value)
-    .replace(/,/g, ",\t\r\n ")
-    .replace(/:/g, ": \t");
+  const jsonWithWhitespace = value => {
+    const source = JSON.stringify(value);
+    let result = "";
+    let inString = false;
+    let escaped = false;
+    for (const character of source) {
+      result += character;
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (character === "\\") escaped = true;
+        else if (character === '"') inString = false;
+        continue;
+      }
+      if (character === '"') inString = true;
+      else if (character === ",") result += "\\t\\r\\n ";
+      else if (character === ":") result += " \\t";
+    }
+    return result;
+  };
   const input = base64url(Buffer.from(jsonWithWhitespace(header))) + "." +
     base64url(Buffer.from(jsonWithWhitespace(claims)));
   const signature = await crypto.subtle.sign(

@@ -436,7 +436,7 @@ describe("OrchestratorLedger atomic Task Admission receipts", () => {
     const cases = [
       {
         name: "issuer and Admission JTI uniqueness",
-        mutate: schema => schema.replace(/,\\s*UNIQUE\\(issuer, admission_jti\\)/, ""),
+        mutate: schema => schema.replace(/,\s*UNIQUE\(issuer, admission_jti\)/, ""),
       },
       {
         name: "Task ID uniqueness",

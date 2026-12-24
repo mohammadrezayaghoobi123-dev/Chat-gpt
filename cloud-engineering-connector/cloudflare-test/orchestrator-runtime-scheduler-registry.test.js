@@ -39,11 +39,11 @@ function makeEnv(ledger, overrides = {}) {
     LEDGER_WORKER_ASSERTION_ACTIVE_KID: "test",
     ORCHESTRATOR_LEDGER: {
       idFromName(name) {
-        expect(name).toBe("orchestrator-ledger-v1");
+        expect(name).toBe("platform-task-admission-global-v1");
         return name;
       },
       get(id) {
-        expect(id).toBe("orchestrator-ledger-v1");
+        expect(id).toBe("platform-task-admission-global-v1");
         return ledger;
       },
     },

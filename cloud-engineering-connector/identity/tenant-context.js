@@ -336,15 +336,17 @@ export async function authorizeProjectAction({
     (decision.policyRuleVersion !== null &&
       (!Number.isSafeInteger(decision.policyRuleVersion) || decision.policyRuleVersion < 1)) ||
     (decision.effect === "allow" &&
-      (!Number.isSafeInteger(decision.policyRuleVersion) || decision.policyRuleVersion < 1)) ||
-    (decision.effect === "allow" &&
-      !(decision.policyRuleResourceDigest === "*" || SHA256.test(decision.policyRuleResourceDigest ?? "")))
+      (!Number.isSafeInteger(decision.policyRuleVersion) || decision.policyRuleVersion < 1))
   ) {
     reject("POLICY_DECISION_SCOPE_MISMATCH");
   }
 
   if (decision.effect !== "allow") {
     reject("PROJECT_ACCESS_DENIED");
+  }
+  if (decision.policyRuleResourceDigest !== undefined &&
+      !(decision.policyRuleResourceDigest === "*" || SHA256.test(decision.policyRuleResourceDigest))) {
+    reject("POLICY_DECISION_SCOPE_MISMATCH");
   }
 
   return Object.freeze({
@@ -357,7 +359,9 @@ export async function authorizeProjectAction({
     membershipVersion: decision.membershipVersion,
     policyScopeEpoch: decision.policyScopeEpoch,
     policyRuleVersion: decision.policyRuleVersion,
-    policyRuleResourceDigest: decision.policyRuleResourceDigest,
+    ...(decision.policyRuleResourceDigest !== undefined
+      ? { policyRuleResourceDigest: decision.policyRuleResourceDigest }
+      : {}),
     decisionId: decision.decisionId,
     policyVersion: decision.policyVersion,
   });

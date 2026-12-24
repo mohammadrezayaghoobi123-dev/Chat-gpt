@@ -130,6 +130,40 @@ class SingleExceptionNecessityTests(unittest.TestCase):
             self.assertTrue((workspace / "causal-necessity-evidence.json").is_file())
             self.assertTrue(all("Secret" not in item for item in evidence))
 
+    def test_runner_fails_closed_when_scanner_columns_disagree_with_oracle(self):
+        independent_manifest = runner.build_independent_source_manifest(ROOT)
+        expected = independent_manifest[0]
+        real_subprocess_run = subprocess.run
+
+        def fake_gitleaks(command, *, cwd, capture_output, text, check):
+            if command and command[0] == "git":
+                return real_subprocess_run(
+                    command, cwd=cwd, capture_output=capture_output, text=text, check=check
+                )
+            report_path = pathlib.Path(command[command.index("--report-path") + 1])
+            report_path.write_text(json.dumps([{
+                "Commit": expected["Commit"],
+                "File": expected["File"],
+                "RuleID": expected["RuleID"],
+                "StartLine": expected["StartLine"],
+                "StartColumn": expected["StartColumn"] + 1,
+                "EndLine": expected["EndLine"],
+                "EndColumn": expected["EndColumn"],
+            }]), encoding="utf-8")
+            return subprocess.CompletedProcess(command, 2, "", "")
+
+        with tempfile.TemporaryDirectory() as directory:
+            with mock.patch.object(runner, "_git_object_exists", return_value=True):
+                with mock.patch.object(runner.subprocess, "run", side_effect=fake_gitleaks):
+                    status, evidence = runner.run_necessity_matrix(
+                        gitleaks_bin="gitleaks-test-double",
+                        config_path=ROOT / ".gitleaks.toml",
+                        repo_root=ROOT,
+                        workspace=pathlib.Path(directory) / "necessity",
+                    )
+        self.assertEqual(status, 1)
+        self.assertEqual(evidence, [])
+
     def test_removing_one_legacy_allowlist_preserves_every_other_policy_entry(self):
         descriptions = [
             item["description"] for item in self.config["allowlists"]

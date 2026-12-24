@@ -156,8 +156,8 @@ Run focused tests, then `npm test`, `npm run check`, `npm audit`, Wrangler dry-r
 ## Execution record — 2026-12-24
 
 - Branch: feat/oidc-human-principal-admission-grant-20261224; Draft PR #792: https://github.com/mohammadrezayaghoobi123-dev/Chat-gpt/pull/792.
-- Code-bearing exact head: 9ebd2f1f79368459fb06e0e780246ced3c89f48a; base is PR #788 exact head f690ec275be2b366dd376988f3f76fac59b974f0.
-- Exact-head Cloud Engineering Connector CI run 51610767145: SUCCESS; 255/255 tests, zero failures; npm audit zero vulnerabilities; syntax and Wrangler dry-runs pass. Full History Secret Scan run 51610767156 was pending at record time. Staging smoke is skipped.
+- Code-bearing exact head: 9ebd2f1f79368459fb06e0e780246ced3c89f48a; final docs-only PR head: 96214b9bfd39933579ddd7e69518a49bef799d49; base is PR #788 exact head f690ec275be2b366dd376988f3f76fac59b974f0.
+- Exact-head Cloud Engineering Connector CI run 51610767145: SUCCESS; 255/255 tests, zero failures; npm audit zero vulnerabilities; syntax and Wrangler dry-runs pass. Final PR-head Full History Secret Scan run 51611341236: SUCCESS; baseline found no leaks; 11,737 reachable commits reconciled, 11,352 eligible commits scanned, and 268 merge-resolution scans completed (267 eligible, zero unsupported, zero unscanned). Allowlist necessity remains UNKNOWN / NOT RUN; no necessity PASS is claimed. Staging smoke is skipped.
 - OIDC implementation, OAuth resource identity binding, scope enforcement, TenantDirectory Grant issuer/adapter, audit digest, and real TenantDirectory→Runtime test with Ledger stub are source implemented.
 - A red-phase failure was not captured for the new TenantDirectory issuer and Runtime integration tests before implementation; do not claim a complete red/green TDD cycle for those tasks.
 - No production Task creation caller was found; no new route was invented. Live OIDC, key provisioning, Runtime/Ledger public-key provisioning, authenticated Staging E2E, and key-custody isolation remain unresolved.

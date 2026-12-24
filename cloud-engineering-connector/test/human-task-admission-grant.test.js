@@ -35,7 +35,7 @@ function expected(nowMs = 1_800_000_000_000) {
     policyRuleResourceDigest: "*",
     policyDecisionId: "policy-human-01",
     admissionId: "admission-human-01",
-    jti: "jti-human-01",
+    jti: "jti-human-admission-0001",
     issuedAt,
     expiresAt: issuedAt + 300,
     nowMs,

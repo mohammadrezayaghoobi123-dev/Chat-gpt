@@ -286,4 +286,148 @@ describe("OrchestratorLedger atomic Task Admission receipts", () => {
       expect(count(sql, "orchestrator_task_admission_receipts")).toBe(1);
     });
   });
+  it("serializes concurrent requests carrying the same Admission JTI into one create and one replay", async () => {
+    const ledger = ledgerFor("admission-receipt-concurrent-replay");
+    await runInDurableObject(ledger, async instance => {
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
+      const task = makeTask("admission-concurrent-task");
+      const first = await makeAssertion(task, "admission-concurrent-key", "b".repeat(64), NOW);
+      const second = await makeAssertion(task, "admission-concurrent-key", "b".repeat(64), NOW);
+      const request = workerAssertion => instance.createTask({
+        task,
+        idempotencyKey: "admission-concurrent-key",
+        inputHash: "b".repeat(64),
+        now: NOW,
+        workerId: WORKER_ID,
+        workerAssertion,
+      });
+      const results = await Promise.all([
+        request(first.workerAssertion),
+        request(second.workerAssertion),
+      ]);
+      expect(results.filter(result => result.created).length).toBe(1);
+      expect(results.filter(result => result.replay).length).toBe(1);
+      expect(first.evidence.jti).toBe(second.evidence.jti);
+      expect(first.workerAssertion).not.toBe(second.workerAssertion);
+      const sql = instance.ctx.storage.sql;
+      expect(count(sql, "orchestrator_tasks")).toBe(1);
+      expect(count(sql, "orchestrator_task_admission_receipts")).toBe(1);
+      expect(count(sql, "orchestrator_audit_events")).toBe(1);
+      expect(count(sql, "orchestrator_consumed_assertions")).toBe(2);
+    });
+  });
+
+  it("rolls back Task, audit event, receipt, and assertion consumption when receipt insertion fails after the audit append", async () => {
+    const ledger = ledgerFor("admission-receipt-post-insert-rollback");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec(`
+        CREATE TRIGGER test_fail_after_task_admission_receipt
+        AFTER INSERT ON orchestrator_task_admission_receipts
+        BEGIN SELECT RAISE(ABORT, 'injected post-receipt failure'); END
+      `);
+      await expect(createTask(instance, {
+        task: makeTask("admission-post-receipt-rollback-task"),
+        idempotencyKey: "admission-post-receipt-rollback-key",
+      })).rejects.toThrow();
+      expect(count(sql, "orchestrator_tasks")).toBe(0);
+      expect(count(sql, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(count(sql, "orchestrator_audit_events")).toBe(0);
+      expect(count(sql, "orchestrator_consumed_assertions")).toBe(0);
+    });
+  });
+
+  it("keeps pre-v15 Tasks explicitly legacy and does not fabricate an Admission receipt", async () => {
+    const ledger = ledgerFor("admission-receipt-legacy-task");
+    await runInDurableObject(ledger, async instance => {
+      instance.env.ORCHESTRATOR_LEDGER_VERIFY_PUBLIC_KEYS = TEST_ORCHESTRATOR_PUBLIC_KEYS;
+      const task = makeTask("admission-legacy-task");
+      const idempotencyKey = "admission-legacy-key";
+      const inputHash = "c".repeat(64);
+      const scopedKey = "tp1:" + task.tenantId.length + ":" + task.tenantId +
+        ":" + task.projectId.length + ":" + task.projectId +
+        ":" + idempotencyKey.length + ":" + idempotencyKey;
+      instance.ctx.storage.sql.exec(
+        "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        task.taskId, scopedKey, inputHash, task.state, task.version, JSON.stringify(task),
+        task.createdAt, task.updatedAt, task.tenantId, task.projectId,
+      );
+      const result = await createTask(instance, { task, idempotencyKey, inputHash });
+      expect(result.result).toMatchObject({
+        created: false,
+        conflict: true,
+        reason: "LEGACY_TASK_ADMISSION_UNVERIFIED",
+      });
+      const sql = instance.ctx.storage.sql;
+      expect(count(sql, "orchestrator_tasks")).toBe(1);
+      expect(count(sql, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(count(sql, "orchestrator_audit_events")).toBe(0);
+    });
+  });
+
+  it("does not allow an issuer-scoped Admission JTI to be reused in another tenant", async () => {
+    const ledger = ledgerFor("admission-receipt-cross-tenant-jti");
+    await runInDurableObject(ledger, async instance => {
+      const first = await createTask(instance, {
+        task: makeTask("admission-cross-tenant-first", "tenant-alpha", "project-red"),
+        idempotencyKey: "admission-cross-tenant-first-key",
+        inputHash: "d".repeat(64),
+      });
+      const second = await createTask(instance, {
+        task: makeTask("admission-cross-tenant-second", "tenant-beta", "project-blue"),
+        idempotencyKey: "admission-cross-tenant-second-key",
+        inputHash: "e".repeat(64),
+        evidenceOverrides: { jti: first.evidence.jti },
+      });
+      expect(first.result.created).toBe(true);
+      expect(second.result).toMatchObject({
+        created: false,
+        conflict: true,
+        reason: "ADMISSION_JTI_REPLAY_CONFLICT",
+      });
+      const sql = instance.ctx.storage.sql;
+      expect(count(sql, "orchestrator_tasks")).toBe(1);
+      expect(count(sql, "orchestrator_task_admission_receipts")).toBe(1);
+      expect(count(sql, "orchestrator_audit_events")).toBe(1);
+    });
+  });
+
+  it("chains each Admission audit event to the previous scoped event hash", async () => {
+    const ledger = ledgerFor("admission-receipt-audit-chain");
+    await runInDurableObject(ledger, async instance => {
+      await createTask(instance, {
+        task: makeTask("admission-chain-task-one"),
+        idempotencyKey: "admission-chain-key-one",
+        inputHash: "1".repeat(64),
+      });
+      await createTask(instance, {
+        task: makeTask("admission-chain-task-two"),
+        idempotencyKey: "admission-chain-key-two",
+        inputHash: "2".repeat(64),
+      });
+      const rows = instance.ctx.storage.sql.exec(
+        "SELECT event_id, task_id, actor_id, actor_role, event_type, details_json, previous_hash, event_hash, created_at FROM orchestrator_audit_events WHERE tenant_id = ? AND project_id = ? ORDER BY sequence",
+        "tenant-alpha",
+        "project-red",
+      ).toArray();
+      expect(rows).toHaveLength(2);
+      let previousHash = null;
+      for (const row of rows) {
+        expect(row.previous_hash).toBe(previousHash);
+        const expectedHash = await sha256Canonical({
+          eventId: row.event_id,
+          taskId: row.task_id,
+          actorId: row.actor_id,
+          actorRole: row.actor_role,
+          eventType: row.event_type,
+          details: JSON.parse(row.details_json),
+          occurredAt: row.created_at,
+          previousHash,
+        });
+        expect(row.event_hash).toBe(expectedHash);
+        previousHash = row.event_hash;
+      }
+    });
+  });
+
 });

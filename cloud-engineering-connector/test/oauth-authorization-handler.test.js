@@ -320,7 +320,7 @@ test("OIDC provider denial returns access_denied to the already validated MCP cl
 test("invalid upstream browser state is a local 400 and never creates an OAuth grant", async () => {
   let completed = 0;
   const provider = {
-    async finishUpstream() { throw new AuthorizationError("Invalid upstream state."); },
+    async finishUpstream() { throw new AuthorizationError("invalid_request", { description: "Invalid upstream state." }); },
     async completeAuthorization() { completed += 1; },
   };
   const handler = createOAuthAuthorizationHandler();

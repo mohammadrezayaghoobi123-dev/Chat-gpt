@@ -14,8 +14,8 @@ const tenantDirectoryTestPrivateJwk = await crypto.subtle.exportKey("jwk", tenan
 const tenantDirectoryTestPublicJwk = await crypto.subtle.exportKey("jwk", tenantDirectoryTestKeyPair.publicKey);
 export const TEST_ORCHESTRATOR_PRIVATE_KEYS = JSON.stringify({ test: testPrivateJwk, worker: testPrivateJwk });
 export const TEST_ORCHESTRATOR_PUBLIC_KEYS = JSON.stringify({ test: testPublicJwk, worker: testPublicJwk });
-export const TEST_TENANT_DIRECTORY_PRIVATE_KEYS = JSON.stringify({ tenant-test: tenantDirectoryTestPrivateJwk });
-export const TEST_TENANT_DIRECTORY_PUBLIC_KEYS = JSON.stringify({ tenant-test: tenantDirectoryTestPublicJwk });
+export const TEST_TENANT_DIRECTORY_PRIVATE_KEYS = JSON.stringify({ "tenant-test": tenantDirectoryTestPrivateJwk });
+export const TEST_TENANT_DIRECTORY_PUBLIC_KEYS = JSON.stringify({ "tenant-test": tenantDirectoryTestPublicJwk });
 
 export function createLedgerWorkerAssertion(keySet, activeKid, expected) {
   if (["claimGitHubDelivery", "createTask", "transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "claimOutbox", "failOutbox", "completeOutbox", "recordOutboxReceipt", "appendAuditEvent"].includes(expected.operation)) {

@@ -500,6 +500,41 @@ def build_single_legacy_allowlist_necessity_config(config: dict, description: st
     return reduced
 
 
+def build_single_legacy_regex_necessity_config(
+    config: dict, description: str, regex_index: int
+) -> dict:
+    """Retain exactly one predicate from one trusted legacy entry, preserving every other policy scope."""
+    if not isinstance(config, dict):
+        raise ValueError("legacy regex necessity config must be a TOML table")
+    allowlists = config.get("allowlists")
+    if not isinstance(allowlists, list) or any(not isinstance(item, dict) for item in allowlists):
+        raise ValueError("legacy regex necessity allowlists must be an array of tables")
+    descriptions = [item.get("description") for item in allowlists]
+    if len(descriptions) != len(set(descriptions)) or len(allowlists) != EXPECTED_ALLOWLIST_COUNT:
+        raise ValueError("legacy regex necessity policy inventory is not exact")
+    excluded = set(EXPECTED_FIXTURES) | set(EXPECTED_LINE_EXCEPTIONS)
+    legacy = [item for item in allowlists if item.get("description") not in excluded]
+    if len(legacy) != 14:
+        raise ValueError("legacy regex necessity inventory must contain exactly 14 active entries")
+    target = next((item for item in legacy if item.get("description") == description), None)
+    if target is None:
+        raise ValueError("requested entry is not one of the trusted legacy allowlists")
+    regexes = target.get("regexes")
+    if not isinstance(regexes, list) or not regexes or any(not isinstance(item, str) or not item for item in regexes):
+        raise ValueError("trusted legacy entry has no valid regex predicate inventory")
+    if type(regex_index) is not int or not 0 <= regex_index < len(regexes):
+        raise ValueError("requested legacy regex index is outside the pinned predicate inventory")
+    reduced = copy.deepcopy(config)
+    selected = next(item for item in reduced["allowlists"] if item.get("description") == description)
+    selected["regexes"] = [regexes[regex_index]]
+    for field in ("commits", "paths", "targetRules", "condition", "regexTarget"):
+        if selected.get(field) != target.get(field):
+            raise ValueError("legacy regex isolation changed a trusted scope")
+    if len(reduced["allowlists"]) != EXPECTED_ALLOWLIST_COUNT or selected["regexes"] != [regexes[regex_index]]:
+        raise ValueError("legacy regex isolation retained an invalid policy shape")
+    return reduced
+
+
 def verify_legacy_allowlist_necessity_report(
     report: object, *, commit: str, entry: object,
     repo_root: pathlib.Path | None = None,

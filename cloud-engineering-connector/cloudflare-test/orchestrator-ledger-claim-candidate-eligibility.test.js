@@ -18,10 +18,10 @@ async function createTask(instance, { taskId, state, tenantId = "tenant-alpha",
     taskId, tenantId, projectId, state, version: 1,
     createdAt: NOW, updatedAt: NOW, executorId, agentRound: 0,
   });
-  const workerAssertion = await createOrchestratorTaskCreationAssertion(KEY_SET, "test", task, NOW, WORKER_ID, { idempotencyKey: "idempotency-" + taskId, inputHash: "b".repeat(64) });
+  const { workerAssertion, admissionGrant } = await createOrchestratorTaskCreationAssertion(KEY_SET, "test", task, NOW, WORKER_ID, { idempotencyKey: "idempotency-" + taskId, inputHash: "b".repeat(64) });
   return instance.createTask({ task,
     idempotencyKey: "idempotency-" + taskId, inputHash: "b".repeat(64), now: NOW,
-    workerId: WORKER_ID, workerAssertion });
+    workerId: WORKER_ID, workerAssertion, admissionGrant });
 }
 async function claimCandidates(instance, taskId) {
   return instance.ctx.storage.sql.exec(

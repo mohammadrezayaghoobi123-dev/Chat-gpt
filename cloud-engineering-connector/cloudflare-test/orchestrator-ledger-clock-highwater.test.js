@@ -127,6 +127,7 @@ describe("OrchestratorLedger monotonic assertion clock", () => {
         now: rolledBackNow,
         workerId: "orchestrator-scheduler",
         workerAssertion: originalAssertion,
+        admissionGrant: originalAdmissionGrant,
       });
       expect(replay).toMatchObject({
         created: false,

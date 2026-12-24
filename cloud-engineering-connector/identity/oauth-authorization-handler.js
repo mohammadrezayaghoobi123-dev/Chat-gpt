@@ -18,7 +18,9 @@ const SECURITY_HEADERS = Object.freeze({
 
 function response(body, status = 200, headers = {}) {
   const merged = new Headers(SECURITY_HEADERS);
-  new Headers(headers).forEach((value, name) => merged.set(name, value));
+  new Headers(headers).forEach((value, name) => {
+    if (name.toLowerCase() !== "content-security-policy") merged.set(name, value);
+  });
   return new Response(body, { status, headers: merged });
 }
 
@@ -64,6 +66,7 @@ function renderConsentPage({ handle, clientName, clientId, redirectUri, requeste
     "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
     "<title>Authorize Master Brain MCP</title></head><body>" +
     "<main><h1>Authorize Master Brain MCP</h1>" +
+    "<p>Client: <strong>" + escapeHtml(clientName) + "</strong></p>" +
     "<p>Client identifier: <code>" + escapeHtml(clientId) + "</code></p>" +
     "<p>Redirect destination: <code>" + escapeHtml(redirectUri) + "</code></p>" +
     "<p>Select the access this client may receive. Read access is required.</p>" +

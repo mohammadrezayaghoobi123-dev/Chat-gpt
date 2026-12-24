@@ -1105,87 +1105,91 @@ describe("persistent Tenant Directory", () => {
     });
   });
 
-  it("fails closed when task.create policy denies or membership is not active", async t => {
-    await t.test("default deny", async () => {
-      const tenantId = "tenant-admission-issuer-deny";
-      const { adapters } = await provisionAdmissionFixture(tenantId, { allow: false });
-      await expect(issueAdmissionGrant(adapters, tenantId)).rejects.toMatchObject({
-        code: "TASK_ADMISSION_DENIED",
-      });
-    });
-    await t.test("suspended membership", async () => {
-      const tenantId = "tenant-admission-issuer-suspended";
-      const { adapters } = await provisionAdmissionFixture(tenantId, { status: "suspended" });
-      await expect(issueAdmissionGrant(adapters, tenantId)).rejects.toMatchObject({
-        code: "TASK_ADMISSION_DENIED",
-      });
+  it("fails closed when task.create policy is default deny", async () => {
+    const tenantId = "tenant-admission-issuer-deny";
+    const { adapters } = await provisionAdmissionFixture(tenantId, { allow: false });
+    await expect(issueAdmissionGrant(adapters, tenantId)).rejects.toMatchObject({
+      code: "TASK_ADMISSION_DENIED",
     });
   });
 
-  it("rejects stale membership, non-human Principals, and tenant scope substitution", async t => {
-    const tenantId = "tenant-admission-issuer-boundary";
+  it("fails closed when the human membership is suspended", async () => {
+    const tenantId = "tenant-admission-issuer-suspended";
+    const { adapters } = await provisionAdmissionFixture(tenantId, { status: "suspended" });
+    await expect(issueAdmissionGrant(adapters, tenantId)).rejects.toMatchObject({
+      code: "TASK_ADMISSION_DENIED",
+    });
+  });
+
+  it("rejects stale membership version before issuing a Grant", async () => {
+    const tenantId = "tenant-admission-issuer-stale";
     const { adapters } = await provisionAdmissionFixture(tenantId);
-    await t.test("stale membership version", async () => {
-      await expect(issueAdmissionGrant(adapters, tenantId, { expectedMembershipVersion: 2 })).rejects.toMatchObject({
-        code: "TENANT_DIRECTORY_MEMBERSHIP_VERSION_STALE",
-      });
-    });
-    await t.test("shared service bearer is not a human Principal", async () => {
-      await expect(adapters.admissionGrantStore.issueTaskAdmissionGrant({
-        tenantId,
-        principalId: "service:shared-mcp-bearer",
-        task: makeAdmissionTask("task-admission-service-rejected", tenantId, "project-admission"),
-        idempotencyKey: "idempotency-service-rejected",
-        inputHash: "a".repeat(64),
-        expectedMembershipVersion: 1,
-        now: ADMISSION_NOW + 2,
-      })).rejects.toMatchObject({ code: "TASK_ADMISSION_HUMAN_PRINCIPAL_REQUIRED" });
-    });
-    await t.test("wrong TenantDirectory scope", async () => {
-      await expect(adapters.admissionGrantStore.issueTaskAdmissionGrant({
-        tenantId: "tenant-other",
-        principalId: OIDC_PRINCIPAL_ID,
-        task: makeAdmissionTask("task-admission-wrong-tenant", tenantId, "project-admission"),
-        idempotencyKey: "idempotency-wrong-tenant",
-        inputHash: "a".repeat(64),
-        expectedMembershipVersion: 1,
-        now: ADMISSION_NOW + 2,
-      })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCOPE_MISMATCH" });
+    await expect(issueAdmissionGrant(adapters, tenantId, { expectedMembershipVersion: 2 })).rejects.toMatchObject({
+      code: "TENANT_DIRECTORY_MEMBERSHIP_VERSION_STALE",
     });
   });
 
-  it("fails closed when signing keys are missing, active key is unknown, or request bindings are invalid", async t => {
-    await t.test("missing private key configuration", async () => {
-      const tenantId = "tenant-admission-issuer-no-key";
-      const { adapters } = await provisionAdmissionFixture(tenantId, { configureSigner: false });
-      await expect(issueAdmissionGrant(adapters, tenantId)).rejects.toMatchObject({
-        code: "TENANT_DIRECTORY_ADMISSION_SIGNING_UNAVAILABLE",
-      });
+  it("does not issue a human Task Admission Grant to the shared service bearer", async () => {
+    const tenantId = "tenant-admission-issuer-service";
+    const { adapters } = await provisionAdmissionFixture(tenantId);
+    await expect(adapters.admissionGrantStore.issueTaskAdmissionGrant({
+      tenantId,
+      principalId: "service:shared-mcp-bearer",
+      task: makeAdmissionTask("task-admission-service-rejected", tenantId, "project-admission"),
+      idempotencyKey: "idempotency-service-rejected",
+      inputHash: "a".repeat(64),
+      expectedMembershipVersion: 1,
+      now: ADMISSION_NOW + 2,
+    })).rejects.toMatchObject({ code: "TASK_ADMISSION_HUMAN_PRINCIPAL_REQUIRED" });
+  });
+
+  it("rejects TenantDirectory scope substitution before reaching the Durable Object", async () => {
+    const tenantId = "tenant-admission-issuer-scope";
+    const { adapters } = await provisionAdmissionFixture(tenantId);
+    await expect(adapters.admissionGrantStore.issueTaskAdmissionGrant({
+      tenantId: "tenant-other",
+      principalId: OIDC_PRINCIPAL_ID,
+      task: makeAdmissionTask("task-admission-wrong-tenant", tenantId, "project-admission"),
+      idempotencyKey: "idempotency-wrong-tenant",
+      inputHash: "a".repeat(64),
+      expectedMembershipVersion: 1,
+      now: ADMISSION_NOW + 2,
+    })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCOPE_MISMATCH" });
+  });
+
+  it("fails closed when TenantDirectory Admission signing keys are missing", async () => {
+    const tenantId = "tenant-admission-issuer-no-key";
+    const { adapters } = await provisionAdmissionFixture(tenantId, { configureSigner: false });
+    await expect(issueAdmissionGrant(adapters, tenantId)).rejects.toMatchObject({
+      code: "TENANT_DIRECTORY_ADMISSION_SIGNING_UNAVAILABLE",
     });
-    await t.test("unknown active key id", async () => {
-      const tenantId = "tenant-admission-issuer-unknown-kid";
-      const { adapters } = await provisionAdmissionFixture(tenantId, { activeKid: "missing" });
-      await expect(issueAdmissionGrant(adapters, tenantId)).rejects.toMatchObject({
-        code: "TENANT_DIRECTORY_ADMISSION_SIGNING_FAILED",
-      });
+  });
+
+  it("fails closed when the active Admission signing key ID is unknown", async () => {
+    const tenantId = "tenant-admission-issuer-unknown-kid";
+    const { adapters } = await provisionAdmissionFixture(tenantId, { activeKid: "missing" });
+    await expect(issueAdmissionGrant(adapters, tenantId)).rejects.toMatchObject({
+      code: "TENANT_DIRECTORY_ADMISSION_SIGNING_FAILED",
     });
-    await t.test("invalid time and input hash", async () => {
-      const tenantId = "tenant-admission-issuer-invalid";
-      const { adapters } = await provisionAdmissionFixture(tenantId);
-      await expect(issueAdmissionGrant(adapters, tenantId, { now: 0 })).rejects.toMatchObject({
-        code: "INVALID_TENANT_DIRECTORY_INPUT",
-      });
-      await expect(issueAdmissionGrant(adapters, tenantId, { inputHash: "not-a-digest" })).rejects.toMatchObject({
-        code: "INVALID_TENANT_DIRECTORY_INPUT",
-      });
+  });
+
+  it("rejects invalid time and input hash before Grant signing", async () => {
+    const tenantId = "tenant-admission-issuer-invalid";
+    const { adapters } = await provisionAdmissionFixture(tenantId);
+    await expect(issueAdmissionGrant(adapters, tenantId, { now: 0 })).rejects.toMatchObject({
+      code: "INVALID_TENANT_DIRECTORY_INPUT",
     });
-    await t.test("Task tenant mismatch", async () => {
-      const tenantId = "tenant-admission-issuer-task-scope";
-      const { adapters } = await provisionAdmissionFixture(tenantId);
-      await expect(issueAdmissionGrant(adapters, tenantId, {
-        task: makeAdmissionTask("task-admission-wrong-scope", "tenant-other", "project-admission"),
-      })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCOPE_MISMATCH" });
+    await expect(issueAdmissionGrant(adapters, tenantId, { inputHash: "not-a-digest" })).rejects.toMatchObject({
+      code: "INVALID_TENANT_DIRECTORY_INPUT",
     });
+  });
+
+  it("rejects a Task whose tenant differs from the selected TenantDirectory", async () => {
+    const tenantId = "tenant-admission-issuer-task-scope";
+    const { adapters } = await provisionAdmissionFixture(tenantId);
+    await expect(issueAdmissionGrant(adapters, tenantId, {
+      task: makeAdmissionTask("task-admission-wrong-scope", "tenant-other", "project-admission"),
+    })).rejects.toMatchObject({ code: "TENANT_DIRECTORY_SCOPE_MISMATCH" });
   });
 
 });

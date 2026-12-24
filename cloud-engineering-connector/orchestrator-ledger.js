@@ -1105,6 +1105,7 @@ export class OrchestratorLedger extends DurableObject {
             issuedAt: evidence.issuedAt,
             expiresAt: evidence.expiresAt,
             nowMs: now,
+            allowExpiredForLedgerClockCheck: true,
           },
         );
         grantSha256 = await taskAdmissionGrantDigest(admissionGrant);

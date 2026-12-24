@@ -194,6 +194,7 @@ export async function createTaskAdmissionProofs(instance, {
   principalId,
   membershipId,
   provisionExecutionStart = false,
+  runtimeAssertionNow = now,
 } = {}) {
   if (typeof workerKeySet !== "string" || workerKeySet.length === 0) {
     throw new TypeError("A Worker assertion key set is required for this test fixture.");
@@ -271,7 +272,7 @@ export async function createTaskAdmissionProofs(instance, {
     nowMs: now,
   });
   const orchestratorAssertion = await createRuntimeAssertionForTask(instance, {
-    task, workerKid, now,
+    task, workerKid, now: runtimeAssertionNow,
   });
 
   return { admissionGrant, workerAssertion, orchestratorAssertion, claims, proofs };

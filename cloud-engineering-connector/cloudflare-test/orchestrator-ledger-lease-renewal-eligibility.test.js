@@ -30,6 +30,7 @@ async function createScheduledTask(instance, taskId) {
     now: NOW,
     workerId: SCHEDULER_ID,
     workerAssertion: assertion,
+    admissionGrant,
   });
 }
 

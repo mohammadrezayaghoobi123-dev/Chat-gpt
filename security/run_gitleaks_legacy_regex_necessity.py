@@ -190,6 +190,14 @@ def run_regex_necessity_matrix(
                     f"LEGACY_REGEX_PREDICATE_PASS {scan_index}/{total} "
                     f"entry={entry_id} predicate={original_index + 1} findings={len(identities)}"
                 )
+                for item in identities:
+                    print(
+                        "LEGACY_REGEX_PREDICATE_FINDING "
+                        f"entry={entry_id} predicate={original_index + 1} "
+                        f"commit={item['Commit']} path={item['File']} rule={item['RuleID']} "
+                        f"start={item['StartLine']}:{item['StartColumn']} "
+                        f"end={item['EndLine']}:{item['EndColumn']}"
+                    )
 
     evidence_path = workspace / "legacy-regex-predicate-necessity-evidence.json"
     temporary_path = workspace / ".legacy-regex-predicate-necessity-evidence.tmp"
@@ -206,7 +214,7 @@ def run_regex_necessity_matrix(
     if redundant:
         print(
             f"FAIL: {redundant}/{len(evidence)} legacy regex predicates are redundant "
-            "or masked by another active allowlist; review and retire exact entries before PASS.",
+            "within the isolated target allowlist; review and retire exact redundant predicates before PASS.",
             file=sys.stderr,
         )
         return 1, evidence

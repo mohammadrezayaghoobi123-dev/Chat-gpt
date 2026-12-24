@@ -45,13 +45,13 @@ The existing shared MCP bearer remains a distinct service Principal for compatib
 
 ## 5. TenantDirectory Grant issuer
 
-Add a narrowly scoped `issueTaskAdmissionGrant(input)` operation to TenantDirectory and a matching adapter. It accepts only the authenticated Principal ID and the exact Task binding material required by the existing Grant contract: tenant, project, task ID, task digest, idempotency-key digest, input hash, expected membership version, and transaction timestamp.
+Add a narrowly scoped `issueTaskAdmissionGrant(input)` operation to TenantDirectory and a matching adapter. It accepts only the authenticated Principal ID and the exact Task binding material required by the existing Grant contract: tenant, project, Task projection, idempotency key, input hash, and expected membership version. TenantDirectory derives the issuance timestamp from its own clock; caller-supplied timestamps are rejected.
 
 TenantDirectory:
 - re-reads the active Membership and current `task.create` policy through its authoritative storage transaction;
 - returns a generic deny for missing, inactive, stale, or mismatched membership/policy;
 - binds the current membership ID/version, policy scope epoch, policy rule version/resource digest, and decision ID;
-- generates admission ID and unpredictable JTI server-side;
+- generates admission ID, unpredictable JTI, and issuance timestamp server-side;
 - signs with `TENANT_DIRECTORY_ADMISSION_SIGNING_PRIVATE_KEYS` and `TENANT_DIRECTORY_ADMISSION_ACTIVE_KID`;
 - caps lifetime at 300 seconds and returns the original Grant only to the trusted caller;
 - never persists the raw Grant or private key.

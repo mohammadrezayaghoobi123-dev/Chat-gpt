@@ -812,11 +812,41 @@ export class OrchestratorLedger extends DurableObject {
           "policy_decision_id", "rechecked_at", "recheck_decision_id", "issued_at",
           "expires_at", "consumed_at", "evidence_json", "evidence_sha256", "replay_fingerprint_sha256", "audit_event_id",
         ];
+        const uniqueIndexes = sql.exec(
+          "PRAGMA index_list(orchestrator_task_admission_receipts)",
+        ).toArray().filter(index => Number(index.unique) === 1 && Number(index.partial ?? 0) === 0);
+        const uniqueIndexColumns = uniqueIndexes.map(index => ({
+          columns: sql.exec(`PRAGMA index_info("${String(index.name).replace(/"/g, '""')}")`)
+            .toArray()
+            .sort((left, right) => left.seqno - right.seqno)
+            .map(column => column.name),
+        }));
+        const hasExactUniqueIndex = expectedColumns =>
+          uniqueIndexColumns.some(index =>
+            index.columns.length === expectedColumns.length &&
+            index.columns.every((column, position) => column === expectedColumns[position]));
+        const foreignKeys = sql.exec(
+          "PRAGMA foreign_key_list(orchestrator_task_admission_receipts)",
+        ).toArray();
+        const hasForeignKey = (from, tableName, to) =>
+          foreignKeys.some(key =>
+            key.from === from && key.table === tableName && key.to === to &&
+            String(key.on_delete).toUpperCase() === "RESTRICT");
+        const validUniqueConstraints =
+          hasExactUniqueIndex(["issuer", "admission_jti"]) &&
+          hasExactUniqueIndex(["task_id"]) &&
+          hasExactUniqueIndex(["audit_event_id"]);
+        const validForeignKeys =
+          foreignKeys.length === 2 &&
+          hasForeignKey("task_id", "orchestrator_tasks", "task_id") &&
+          hasForeignKey("audit_event_id", "orchestrator_audit_events", "event_id");
+
         if (!table || requiredColumns.some(column => !columns.has(column)) ||
             triggers.length !== 2 || triggers.some(trigger =>
               !triggerNames.includes(trigger.name) || trigger.tbl_name !== "orchestrator_task_admission_receipts" ||
               !trigger.sql?.includes("BEFORE") || !trigger.sql?.includes("RAISE(ABORT") || !trigger.sql?.includes("immutable")) ||
-            !sql.exec("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'orchestrator_task_admission_receipts_by_scope'").toArray()[0]) {
+            !sql.exec("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'orchestrator_task_admission_receipts_by_scope'").toArray()[0] ||
+            !validUniqueConstraints || !validForeignKeys) {
           throw fail("Task Admission receipt schema v15 is incomplete or was altered.", "SCHEMA_MIGRATION_INVALID");
         }
         return;

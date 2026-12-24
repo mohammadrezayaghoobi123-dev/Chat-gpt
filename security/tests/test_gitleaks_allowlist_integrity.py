@@ -396,23 +396,26 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
         self.assertEqual(len(legacy_allowlists), 15)
 
 
-    def test_each_legacy_regex_alternative_can_be_isolated_without_scope_drift(self):
+    def test_each_legacy_regex_predicate_can_be_removed_without_scope_drift(self):
         excluded = set(EXPECTED_FIXTURES) | set(EXPECTED_LINE_EXCEPTIONS)
         legacy = [entry for entry in self.config["allowlists"] if entry.get("description") not in excluded]
         multi = [entry for entry in legacy if len(entry.get("regexes", [])) > 1]
         self.assertEqual(len(multi), 3)
         self.assertEqual(sum(len(entry["regexes"]) for entry in multi), 13)
+        original = copy.deepcopy(self.config)
         for entry in multi:
             for index, pattern in enumerate(entry["regexes"]):
                 with self.subTest(description=entry["description"], regex_index=index):
                     isolated = build_single_legacy_regex_necessity_config(self.config, entry["description"], index)
                     selected = next(item for item in isolated["allowlists"] if item.get("description") == entry["description"])
-                    self.assertEqual(selected["regexes"], [pattern])
+                    self.assertEqual(selected["regexes"], [value for i, value in enumerate(entry["regexes"]) if i != index])
+                    self.assertNotIn(pattern, selected["regexes"])
                     for field in ("commits", "paths", "targetRules", "condition", "regexTarget"):
                         self.assertEqual(selected.get(field), entry.get(field))
                     self.assertEqual(len(isolated["allowlists"]), 50)
+        self.assertEqual(self.config, original)
 
-    def test_legacy_regex_isolation_rejects_out_of_range_and_non_legacy_entries(self):
+    def test_legacy_regex_necessity_rejects_out_of_range_and_non_legacy_entries(self):
         entry = next(item for item in self.config["allowlists"] if len(item.get("regexes", [])) > 1)
         with self.assertRaises(ValueError):
             build_single_legacy_regex_necessity_config(self.config, entry["description"], len(entry["regexes"]))

@@ -114,11 +114,11 @@ function runtimeBindings(ledger, ledgerHmacKey) {
         assert.equal(caller.principalId, "orchestrator-scheduler");
         assert.equal(caller.role, "scheduler");
         if (body.operation === "prepareRegistryClaimForAdmission") {
-          const schedulerAssertion = await createAgentWorkerAssertion(
+          const runtimeAssertion = await createAgentWorkerAssertion(
             ledgerAssertionKeys,
             "ledger-worker-test",
             {
-              subject: "orchestrator-scheduler",
+              subject: "orchestrator-runtime",
               operation: "prepareRegistryClaimForAdmission",
               tenantId: body.input.tenantId,
               projectId: body.input.projectId,
@@ -128,7 +128,7 @@ function runtimeBindings(ledger, ledgerHmacKey) {
           );
           const result = await ledger.prepareRegistryClaimForAdmission({
             ...body.input,
-            schedulerAssertion,
+            runtimeAssertion,
           });
           return Response.json({ result });
         }
@@ -137,7 +137,7 @@ function runtimeBindings(ledger, ledgerHmacKey) {
             ledgerAssertionKeys,
             "ledger-worker-test",
             {
-              subject: "orchestrator-scheduler",
+              subject: "orchestrator-runtime",
               role: "system",
               operation: "createTask",
               nowMs: Date.now(),
@@ -146,7 +146,7 @@ function runtimeBindings(ledger, ledgerHmacKey) {
           const result = await ledger.createTask({
             ...body.input,
             now: Date.now(),
-            workerId: "orchestrator-scheduler",
+            workerId: "orchestrator-runtime",
             workerAssertion,
           });
           return Response.json({ result });

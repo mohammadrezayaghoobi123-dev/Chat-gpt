@@ -458,7 +458,7 @@ export class TenantDirectory extends DurableObject {
       }
 
       const rule = sql.exec(
-        "SELECT effect, policy_version, decision_id, version FROM tenant_project_policy_rules " +
+        "SELECT effect, policy_version, decision_id, version, resource_digest FROM tenant_project_policy_rules " +
         "WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=? AND status='active' " +
         "AND resource_digest IN (?, '*') ORDER BY CASE WHEN resource_digest=? THEN 0 ELSE 1 END LIMIT 1",
         tenantId, projectId, principalId, action, resourceDigest, resourceDigest
@@ -479,6 +479,7 @@ export class TenantDirectory extends DurableObject {
         decisionId: rule.decision_id,
         policyVersion: rule.policy_version,
         policyRuleVersion,
+        policyRuleResourceDigest: rule.resource_digest,
       };
     });
   }

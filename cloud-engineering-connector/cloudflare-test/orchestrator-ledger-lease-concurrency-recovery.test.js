@@ -22,7 +22,7 @@ async function createScheduledTask(instance, taskId) {
   const task = createScheduledTaskRecord({
     taskId, tenantId: TENANT_ID, projectId: PROJECT_ID, executorId: WORKER_ID, now: NOW,
   });
-  const workerAssertion = await createOrchestratorTaskCreationAssertion(KEY_SET, "test", task, NOW, SCHEDULER_ID);
+  const workerAssertion = await createOrchestratorTaskCreationAssertion(KEY_SET, "test", task, NOW, SCHEDULER_ID, { idempotencyKey: "idempotency-" + taskId, inputHash: "e".repeat(64) });
   return instance.createTask({
     task,
     idempotencyKey: "idempotency-" + taskId,

@@ -21,7 +21,7 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
           taskId, tenantId, projectId, state: "SCHEDULED", version: 1,
           createdAt: now, updatedAt: now, executorId: "worker-a",
         };
-        const workerAssertion = await createOrchestratorTaskCreationAssertion(keySet, "test", task, now);
+        const workerAssertion = await createOrchestratorTaskCreationAssertion(keySet, "test", task, now, "orchestrator-scheduler", { idempotencyKey: "client-request-42", inputHash });
         return instance.createTask({
           task,
           idempotencyKey: "client-request-42",
@@ -168,7 +168,7 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
           updatedAt: now,
           executorId: "worker-a",
         };
-        const workerAssertion = await createOrchestratorTaskCreationAssertion(keySet, "test", task, now);
+        const workerAssertion = await createOrchestratorTaskCreationAssertion(keySet, "test", task, now, "orchestrator-scheduler", { idempotencyKey: "client-request-task-identity-42", inputHash: "a".repeat(64) });
         return instance.createTask({
           task,
           idempotencyKey: "client-request-task-identity-42",

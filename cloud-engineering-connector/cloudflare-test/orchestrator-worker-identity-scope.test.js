@@ -119,6 +119,63 @@ describe("Orchestrator Runtime delegated-actor assertions", () => {
 });
 
 
+describe("createTask Admission evidence in Orchestrator capabilities", () => {
+  const evidence = Object.freeze({
+    issuer: "tenant-directory",
+    keyId: "test",
+    jti: "admission-jti-identity-000001",
+    admissionId: "admission-identity-000001",
+    grantSha256: "a".repeat(64),
+    principalId: "principal-identity-01",
+    tenantId: "tenant-identity-01",
+    projectId: "project-identity-01",
+    taskId: "task-identity-01",
+    taskDigest: "b".repeat(64),
+    idempotencyKeyDigest: "c".repeat(64),
+    inputHash: "d".repeat(64),
+    membershipId: "membership-identity-01",
+    membershipVersion: 3,
+    policyScopeEpoch: 4,
+    policyRuleVersion: 5,
+    policyRuleResourceDigest: "*",
+    policyDecisionId: "policy-identity-01",
+    recheckedAt: 1_800_000_000_000,
+    recheckDecisionId: "policy-identity-01",
+    issuedAt: 1_799_999_999,
+    expiresAt: 1_800_000_060,
+  });
+  const base = {
+    subject: "orchestrator-runtime",
+    operation: "createTask",
+    tenantId: evidence.tenantId,
+    projectId: evidence.projectId,
+    taskId: evidence.taskId,
+    actorId: "orchestrator-scheduler",
+    admissionEvidence: evidence,
+    nowMs: 1_800_000_000_000,
+  };
+
+  it("requires signed Admission evidence for createTask", async () => {
+    const { admissionEvidence: _evidence, ...withoutEvidence } = base;
+    await expect(createOrchestratorWorkerAssertion(orchestratorPrivateKeys, "test", withoutEvidence))
+      .rejects.toMatchObject({ code: "AUTHENTICATED_WORKER_REQUIRED" });
+  });
+
+  it("binds the complete Admission evidence object into the signed createTask capability", async () => {
+    const token = await createOrchestratorWorkerAssertion(orchestratorPrivateKeys, "test", base);
+    await expect(verifyOrchestratorWorkerAssertion(orchestratorPublicKeys, token, {
+      ...base,
+      role: "orchestrator",
+    })).resolves.toMatchObject({ admissionEvidence: evidence });
+
+    await expect(verifyOrchestratorWorkerAssertion(orchestratorPublicKeys, token, {
+      ...base,
+      role: "orchestrator",
+      admissionEvidence: { ...evidence, grantSha256: "e".repeat(64) },
+    })).rejects.toMatchObject({ code: "AUTHENTICATED_WORKER_REQUIRED" });
+  });
+});
+
 describe("event-scoped Outbox Consumer assertions", () => {
   const keySet = JSON.stringify({ test: "9".repeat(64) });
   const base = {

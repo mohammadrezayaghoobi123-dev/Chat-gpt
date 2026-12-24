@@ -465,3 +465,21 @@ commits = ["da274eb8ed472c543465205384df0572f37f6c0f"]
 paths = ['''^cloud-engineering-connector/test/platform-admission-scheduler\.test\.js$''']
 regexTarget = "line"
 regexes = ['''^\s*const idempotencyKey = "scheduler-forged-idem-0001";$''']
+
+[[allowlists]]
+description = "Historical scanner fingerprint constant line 28 (a72a50f7); public rule digest."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["a72a50f79699b2cfc2a0597e1e987cb544a7d1f4"]
+paths = ['''^security/run_gitleaks_line_necessity\.py$''']
+regexTarget = "line"
+regexes = ['''^\s*GENERIC_API_KEY_RULE_REGEX_SHA256 = "7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa"$''']
+
+[[allowlists]]
+description = "Synthetic admission request identifier line 94 (5cffd43f); test-only value."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["5cffd43fab795a1e4462d5a57afb3237374fedeb"]
+paths = ['''^cloud-engineering-connector/cloudflare-test/orchestrator-ledger-admission-receipt\.test\.js$''']
+regexTarget = "line"
+regexes = ['''^\s*idempotencyKey = "admission-idempotency-001",$''']

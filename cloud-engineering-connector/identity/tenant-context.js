@@ -1,5 +1,6 @@
 const AUTHENTICATED_PRINCIPALS = new WeakSet();
 const VERIFIED_TENANT_CONTEXTS = new WeakSet();
+const SHA256 = /^[a-f0-9]{64}$/;
 
 export class AuthorizationError extends Error {
   constructor(code) {
@@ -343,6 +344,10 @@ export async function authorizeProjectAction({
   if (decision.effect !== "allow") {
     reject("PROJECT_ACCESS_DENIED");
   }
+  if (decision.policyRuleResourceDigest !== undefined &&
+      !(decision.policyRuleResourceDigest === "*" || SHA256.test(decision.policyRuleResourceDigest))) {
+    reject("POLICY_DECISION_SCOPE_MISMATCH");
+  }
 
   return Object.freeze({
     principalId: principal.id,
@@ -354,6 +359,9 @@ export async function authorizeProjectAction({
     membershipVersion: decision.membershipVersion,
     policyScopeEpoch: decision.policyScopeEpoch,
     policyRuleVersion: decision.policyRuleVersion,
+    ...(decision.policyRuleResourceDigest !== undefined
+      ? { policyRuleResourceDigest: decision.policyRuleResourceDigest }
+      : {}),
     decisionId: decision.decisionId,
     policyVersion: decision.policyVersion,
   });

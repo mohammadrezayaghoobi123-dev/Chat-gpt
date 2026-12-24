@@ -56,8 +56,10 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Historical synthetic scheduler idempotency identifier line 118 (da274eb8); exact commit, path, rule, and source line only.": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 118),
     "Historical synthetic scheduler idempotency identifier line 160 (da274eb8); exact commit, path, rule, and source line only.": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 160),
     "Historical synthetic scheduler idempotency identifier line 181 (da274eb8); exact commit, path, rule, and source line only.": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
+    "Historical scanner fingerprint constant line 28 (a72a50f7); public rule digest.": ("a72a50f79699b2cfc2a0597e1e987cb544a7d1f4", "security/run_gitleaks_line_necessity.py", 28),
+    "Synthetic admission request identifier line 94 (5cffd43f); test-only value.": ("5cffd43fab795a1e4462d5a57afb3237374fedeb", "cloud-engineering-connector/cloudflare-test/orchestrator-ledger-admission-receipt.test.js", 94),
 }
-EXPECTED_ALLOWLIST_COUNT = 49
+EXPECTED_ALLOWLIST_COUNT = 51
 TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"
 
 

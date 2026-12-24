@@ -7,6 +7,8 @@ const CLOCK_SKEW_SECONDS = 5;
 const BASE_CLAIM_KEYS = ["aud", "exp", "iat", "iss", "jti", "op", "role", "sub", "v"];
 const AGENT_CLAIM_KEYS = [...BASE_CLAIM_KEYS, "projectId", "taskId", "tenantId"];
 const ORCHESTRATOR_CLAIM_KEYS = [...AGENT_CLAIM_KEYS, "actorId"];
+const ORCHESTRATOR_TASK_ADMISSION_CLAIM_KEYS = [...ORCHESTRATOR_CLAIM_KEYS, "admissionEvidence"];
+const TASK_ADMISSION_EVIDENCE_KEYS = ["admissionId", "expiresAt", "grantSha256", "idempotencyKeyDigest", "inputHash", "issuedAt", "issuer", "jti", "keyId", "membershipId", "membershipVersion", "policyDecisionId", "policyRuleResourceDigest", "policyRuleVersion", "policyScopeEpoch", "principalId", "projectId", "recheckDecisionId", "recheckedAt", "taskDigest", "taskId", "tenantId"];
 const ORCHESTRATOR_OUTBOX_RECEIPT_CLAIM_KEYS = [...ORCHESTRATOR_CLAIM_KEYS, "createdAt", "envelopeSha256", "eventId", "eventType", "idempotencyKey", "leaseGeneration", "schemaVersion"];
 const OUTBOX_RECEIPT_CLAIM_KEYS = [
   ...BASE_CLAIM_KEYS,
@@ -18,6 +20,7 @@ const ORCHESTRATOR_SUBJECT = "orchestrator-runtime";
 const ORCHESTRATOR_OPERATIONS = Object.freeze(["claimGitHubDelivery", "createTask", "transitionTask", "recordMessage", "claimTask", "advanceAgentRound", "renewLease", "releaseLease", "enqueueOutbox", "claimOutbox", "failOutbox", "completeOutbox", "recordOutboxReceipt", "recordOutboxDeadLetter", "executeOwnerCommand", "appendAuditEvent"]);
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/;
 const KID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
+const SHA256 = /^[a-f0-9]{64}$/;
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
 
 function reject() {
@@ -74,13 +77,37 @@ function outboxReceiptScope(value) {
   };
 }
 
+function taskAdmissionEvidence(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw reject();
+  const keys = Object.keys(value).sort();
+  const required = [...TASK_ADMISSION_EVIDENCE_KEYS].sort();
+  if (keys.length !== required.length || keys.some((key, index) => key !== required[index])) throw reject();
+  if (value.issuer !== "tenant-directory" || !KID.test(value.keyId) ||
+      !ID.test(value.jti) || !ID.test(value.admissionId) ||
+      !SHA256.test(value.grantSha256) || !ID.test(value.principalId) ||
+      !ID.test(value.tenantId) || !ID.test(value.projectId) || !ID.test(value.taskId) ||
+      !SHA256.test(value.taskDigest) || !SHA256.test(value.idempotencyKeyDigest) ||
+      !SHA256.test(value.inputHash) || !ID.test(value.membershipId) ||
+      !Number.isSafeInteger(value.membershipVersion) || value.membershipVersion < 1 ||
+      !Number.isSafeInteger(value.policyScopeEpoch) || value.policyScopeEpoch < 0 ||
+      !Number.isSafeInteger(value.policyRuleVersion) || value.policyRuleVersion < 1 ||
+      !(value.policyRuleResourceDigest === "*" || SHA256.test(value.policyRuleResourceDigest)) ||
+      !ID.test(value.policyDecisionId) || !Number.isSafeInteger(value.recheckedAt) || value.recheckedAt < 1 ||
+      value.recheckDecisionId !== value.policyDecisionId ||
+      !Number.isSafeInteger(value.issuedAt) || value.issuedAt < 1 ||
+      !Number.isSafeInteger(value.expiresAt) || value.expiresAt <= value.issuedAt) throw reject();
+  return Object.freeze(Object.fromEntries(TASK_ADMISSION_EVIDENCE_KEYS.map(key => [key, value[key]])));
+}
+
 function validClaims(claims, expected) {
   if (!claims || typeof claims !== "object" || Array.isArray(claims)) throw reject();
   const isOutboxReceipt = claims.role === "consumer" && claims.op === "recordOutboxReceipt";
   const isOrchestratorOutboxReceipt = claims.role === "orchestrator" && claims.op === "recordOutboxReceipt";
+  const isOrchestratorTaskAdmission = claims.role === "orchestrator" && claims.op === "createTask";
   const keys = Object.keys(claims);
-  const requiredKeys = isOrchestratorOutboxReceipt
-    ? ORCHESTRATOR_OUTBOX_RECEIPT_CLAIM_KEYS
+  const requiredKeys = isOrchestratorTaskAdmission
+    ? ORCHESTRATOR_TASK_ADMISSION_CLAIM_KEYS
+    : isOrchestratorOutboxReceipt ? ORCHESTRATOR_OUTBOX_RECEIPT_CLAIM_KEYS
     : claims.role === "orchestrator" ? ORCHESTRATOR_CLAIM_KEYS
     : claims.role === "agent" ? AGENT_CLAIM_KEYS
       : isOutboxReceipt ? OUTBOX_RECEIPT_CLAIM_KEYS : BASE_CLAIM_KEYS;
@@ -99,6 +126,13 @@ function validClaims(claims, expected) {
         !(claims.taskId === null || (typeof claims.taskId === "string" && ID.test(claims.taskId))) ||
         claims.tenantId !== expected.tenantId || claims.projectId !== expected.projectId ||
         claims.taskId !== expected.taskId) throw reject();
+    if (isOrchestratorTaskAdmission) {
+      const actualEvidence = taskAdmissionEvidence(claims.admissionEvidence);
+      if (expected.admissionEvidence !== undefined &&
+          canonicalJson(actualEvidence) !== canonicalJson(taskAdmissionEvidence(expected.admissionEvidence))) throw reject();
+    } else if (expected.admissionEvidence !== undefined) {
+      throw reject();
+    }
     if (isOrchestratorOutboxReceipt) {
       const actualScope = outboxReceiptScope(claims);
       const expectedScope = outboxReceiptScope(expected);
@@ -258,6 +292,10 @@ export async function createOrchestratorWorkerAssertion(privateKeySet, activeKid
         (taskId === null && !["claimTask", "claimGitHubDelivery", "claimOutbox", "failOutbox", "completeOutbox", "recordOutboxDeadLetter"].includes(expected.operation)) ||
         (expected.jti !== undefined && (!ID.test(expected.jti) || expected.jti.length < 22))) throw reject();
     const eventScope = expected.operation === "recordOutboxReceipt" ? outboxReceiptScope({ ...expected, taskId }) : {};
+    const admissionScope = expected.operation === "createTask"
+      ? { admissionEvidence: taskAdmissionEvidence(expected.admissionEvidence) }
+      : {};
+    if (expected.operation !== "createTask" && expected.admissionEvidence !== undefined) throw reject();
     const claims = createWorkerAssertionClaims({
       subject: ORCHESTRATOR_SUBJECT,
       role: "orchestrator",
@@ -270,6 +308,7 @@ export async function createOrchestratorWorkerAssertion(privateKeySet, activeKid
         taskId,
         actorId: expected.actorId,
         ...eventScope,
+        ...admissionScope,
       },
       jti: expected.jti,
     });
@@ -322,6 +361,7 @@ export async function verifyOrchestratorWorkerAssertion(publicKeySet, token, exp
       taskId: claims.taskId,
       actorId: claims.actorId,
       ...(claims.op === "recordOutboxReceipt" ? outboxReceiptScope(claims) : {}),
+      ...(claims.op === "createTask" ? { admissionEvidence: taskAdmissionEvidence(claims.admissionEvidence) } : {}),
     });
   } catch {
     throw reject();

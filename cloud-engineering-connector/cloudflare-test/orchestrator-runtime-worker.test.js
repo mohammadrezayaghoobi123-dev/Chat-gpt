@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import runtime from "../orchestrator-runtime/worker.js";
 import { verifyOrchestratorWorkerAssertion } from "../orchestrator-worker-identity.js";
-import { createTaskAdmissionGrant, admissionTextDigest, taskAdmissionDigest } from "../orchestrator-admission.js";
+import { createTaskAdmissionGrant, admissionTextDigest, taskAdmissionDigest, taskAdmissionGrantDigest } from "../orchestrator-admission.js";
 import { createRuntimeCallerAssertion, runtimeRequestDigest, verifyRuntimeCallerAssertion } from "../orchestrator-runtime/caller-identity.js";
 
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
@@ -65,6 +65,7 @@ function makeEnv(ledgerStub, overrides = {}) {
               decisionId: "policy-decision-42",
               policyVersion: "task-create-policy-v1",
               policyRuleVersion: 1,
+              policyRuleResourceDigest: input.resourceDigest,
             };
           },
         };
@@ -322,6 +323,38 @@ describe("private Orchestrator Runtime Worker", () => {
       actorId: "orchestrator-scheduler",
       nowMs: Date.now(),
     })).resolves.toMatchObject({ actorId: "orchestrator-scheduler" });
+    const verified = await verifyOrchestratorWorkerAssertion(LEDGER_PUBLIC_KEYS, received.workerAssertion, {
+      subject: "orchestrator-runtime",
+      role: "orchestrator",
+      operation: "createTask",
+      tenantId: task.tenantId,
+      projectId: task.projectId,
+      taskId: task.taskId,
+      actorId: "orchestrator-scheduler",
+      nowMs: Date.now(),
+    });
+    expect(verified.admissionEvidence).toMatchObject({
+      issuer: "tenant-directory",
+      keyId: "test",
+      jti: "admission-jti-000001",
+      admissionId: "admission-42",
+      grantSha256: await taskAdmissionGrantDigest(grant),
+      principalId: "principal-42",
+      tenantId: task.tenantId,
+      projectId: task.projectId,
+      taskId: task.taskId,
+      taskDigest: await taskAdmissionDigest(task),
+      idempotencyKeyDigest: await admissionTextDigest(idempotencyKey),
+      inputHash,
+      membershipId: "membership-42",
+      membershipVersion: 1,
+      policyScopeEpoch: 0,
+      policyRuleVersion: 1,
+      policyRuleResourceDigest: await taskAdmissionDigest(task),
+      policyDecisionId: "policy-decision-42",
+      recheckDecisionId: "policy-decision-42",
+    });
+    expect(verified.admissionEvidence.recheckedAt).toEqual(expect.any(Number));
   });
 
   it("fails closed when Task Admission is missing or does not match the Task", async () => {
@@ -630,6 +663,58 @@ describe("private Orchestrator Runtime Worker", () => {
       expectedMembershipVersion: 1,
     });
     expect(ledgerCalls).toBe(0);
+  });
+
+  it("fails closed when the live Tenant Directory rule resource digest differs from the signed grant", async () => {
+    const { task, taskDigest, idempotencyKey, inputHash, grant, publicKeySet } =
+      await makeTaskAdmissionFixture({
+        taskId: "task-directory-rule-digest",
+        idempotencyKey: "task-directory-rule-digest-idem",
+        inputHash: "b".repeat(64),
+        admissionId: "admission-directory-rule-digest",
+        jti: "admission-jti-directory-rule-digest",
+      });
+    let ledgerCalls = 0;
+    const ledger = {
+      async createTask() {
+        ledgerCalls += 1;
+        return { created: true };
+      },
+    };
+    const env = makeEnv(ledger, {
+      TASK_ADMISSION_PUBLIC_KEYS: publicKeySet,
+      TENANT_DIRECTORY: {
+        idFromName(name) { return name; },
+        get(id) {
+          return {
+            authorizeProjectAction(input) {
+              return {
+                principalId: input.principalId,
+                tenantId: input.tenantId,
+                projectId: input.projectId,
+                action: input.action,
+                resourceDigest: input.resourceDigest,
+                membershipId: "membership-42",
+                membershipVersion: 1,
+                policyScopeEpoch: 0,
+                effect: "allow",
+                decisionId: "policy-decision-42",
+                policyVersion: "task-create-policy-v1",
+                policyRuleVersion: 1,
+                policyRuleResourceDigest: "f".repeat(64),
+              };
+            },
+          };
+        },
+      },
+    });
+    const response = await runtime.fetch(await signedRequest({
+      operation: "createTask",
+      input: { task, idempotencyKey, inputHash, principalId: "principal-42", admissionGrant: grant },
+    }, env, "scheduler", "orchestrator-scheduler"), env);
+    expect(response.status).toBe(403);
+    expect(ledgerCalls).toBe(0);
+    expect(taskDigest).not.toBe("f".repeat(64));
   });
 
 });

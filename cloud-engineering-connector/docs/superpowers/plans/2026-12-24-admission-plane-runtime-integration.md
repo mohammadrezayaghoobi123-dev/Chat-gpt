@@ -8,6 +8,18 @@
 
 **Tech Stack:** Cloudflare Workers, Durable Objects with SQLite, JavaScript ES modules, Node.js >=22.12.0, Vitest 5.1.2, Wrangler 4.169.1.
 
+## Implementation snapshot
+
+- Last code-bearing candidate with verified green checks: `24ccf2d89e310ada08fcdb4e9ffeb0f2d9289d34`.
+- Cloudflare test suite: **52/52 files, 550/550 tests passed**.
+- `npm audit`: **0 vulnerabilities**.
+- JavaScript syntax checks and Wrangler dry-runs: passed.
+- Full History Secret Scan and Gitleaks Allowlist Integrity: passed on that exact code-bearing head.
+- Staging post-deploy smoke: skipped; no live request or deployment was attempted.
+- A subsequent documentation-only correction is on the current branch; exact final-head CI is pending.
+- Scheduler-to-Runtime routing and Ledger verification of the Runtime-signed caller/actor assertion are implemented. Direct Scheduler-to-Ledger Task creation is rejected.
+- Still incomplete: schema v34 dual-shape receipt migration; explicit `scheduler_registry` / `human_oidc` Ledger methods over one atomic commit primitive; direct MCP membership-revocation fence call still reaches Ledger; human Task caller remains unidentified and fail-closed; PR #793 TenantDirectory isolation remains a separate approval gate.
+
 **Spec:** `cloud-engineering-connector/docs/specs/2026-12-24-admission-plane-registry-runtime-integration-design.md` (approved design, updated with schema-compatibility finding).
 
 ## Global Constraints

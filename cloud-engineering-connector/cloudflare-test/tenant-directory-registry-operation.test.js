@@ -1764,6 +1764,36 @@ describe("OrchestratorLedger pre-admission Registry claim intent", () => {
         sql.exec("DROP TRIGGER reject_registry_claim_intent");
       }
     });
+
+    // RAISE(IGNORE) models INSERT OR IGNORE losing a uniqueness race without
+    // throwing. The JTI pair must still roll back when no matching intent exists.
+    await runInDurableObject(ledger, instance => {
+      instance.ctx.storage.sql.exec(
+        "CREATE TRIGGER ignore_registry_claim_intent BEFORE INSERT ON orchestrator_registry_claim_attempts " +
+          "BEGIN SELECT RAISE(IGNORE); END",
+      );
+    });
+    const ignoredInsert = await ledger.prepareRegistryClaimForAdmission({
+      tenantId, projectId, taskId, runtimeAssertion, orchestratorAssertion,
+    });
+    expect(ignoredInsert).toMatchObject({
+      registryRequired: true,
+      claimed: false,
+      reason: "REGISTRY_CLAIM_INTENT_CONFLICT",
+    });
+    const afterIgnoredInsert = await runInDurableObject(ledger, instance => ({
+      consumed: instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions",
+      ).one().count,
+      intents: instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_registry_claim_attempts",
+      ).one().count,
+    }));
+    expect(afterIgnoredInsert).toEqual({ consumed: 0, intents: 0 });
+    await runInDurableObject(ledger, instance => {
+      instance.ctx.storage.sql.exec("DROP TRIGGER ignore_registry_claim_intent");
+    });
+
     const retry = await ledger.prepareRegistryClaimForAdmission({
       tenantId, projectId, taskId, runtimeAssertion, orchestratorAssertion,
     });

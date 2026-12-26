@@ -659,7 +659,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
-  it("serializes concurrent identical admissions into one Task, Receipt, Claim Candidate, and Outbox event", async () => {
+  it("serializes concurrent identical admissions into one Task, Receipt, Claim Candidate, Audit event, and Outbox event", async () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-keyset-concurrent-identical-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
@@ -676,6 +676,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
       expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
       expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(1);
+      expect(tableCount(instance, "orchestrator_audit_events")).toBe(1);
       expect(Number(instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE event_type = 'task.admitted'",
       ).one().count)).toBe(1);

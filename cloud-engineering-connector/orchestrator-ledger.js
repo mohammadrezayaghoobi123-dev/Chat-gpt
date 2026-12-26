@@ -3872,16 +3872,6 @@ export class OrchestratorLedger extends DurableObject {
         return { created: false, reason: "TASK_ADMISSION_INVALID" };
       }
 
-      if (requiresAdmissionAudit) {
-        const latestAuditRow = sql.exec(
-          "SELECT event_hash FROM orchestrator_audit_events WHERE tenant_id = ? AND project_id = ? ORDER BY sequence DESC LIMIT 1",
-          normalizedTask.tenantId, normalizedTask.projectId,
-        ).toArray()[0];
-        if ((latestAuditRow?.event_hash ?? null) !== auditPreviousHash) {
-          return { created: false, reason: "AUDIT_CHAIN_CONTENTION" };
-        }
-      }
-
       // Consumption is in the same synchronous transaction as Task, Receipt,
       // Claim Candidate, Audit and Outbox persistence. SQL failures roll all of them back.
       const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, effectiveNowMs);
@@ -3943,11 +3933,10 @@ export class OrchestratorLedger extends DurableObject {
               auditRow.actor_role !== auditActorRole ||
               auditRow.event_type !== auditEventType ||
               auditRow.details_json !== auditDetailsJson ||
-              auditRow.event_hash !== preexistingAuditHash ||
+              auditRow.event_hash !== (preexistingAuditRow ? preexistingAuditHash : auditEventHash) ||
               !SHA256.test(auditRow.event_hash) ||
-              !preexistingAuditRow ||
-              auditRow.previous_hash !== preexistingAuditRow.previous_hash ||
-              auditRow.created_at !== preexistingAuditRow.created_at) {
+              auditRow.previous_hash !== (preexistingAuditRow ? preexistingAuditRow.previous_hash : auditPreviousHash) ||
+              auditRow.created_at !== (preexistingAuditRow ? preexistingAuditRow.created_at : auditCreatedAt)) {
             return { created: false, conflict: true, reason: "TASK_ADMISSION_AUDIT_MISMATCH" };
           }
         }
@@ -3958,6 +3947,16 @@ export class OrchestratorLedger extends DurableObject {
           admissionReceipt: taskAdmissionReceiptFromRow(receiptRow),
           outbox: { enqueued: false, replay: true, event: outboxFromRow(outboxRow) },
         };
+      }
+
+      if (requiresAdmissionAudit) {
+        const latestAuditRow = sql.exec(
+          "SELECT event_hash FROM orchestrator_audit_events WHERE tenant_id = ? AND project_id = ? ORDER BY sequence DESC LIMIT 1",
+          normalizedTask.tenantId, normalizedTask.projectId,
+        ).toArray()[0];
+        if ((latestAuditRow?.event_hash ?? null) !== auditPreviousHash) {
+          return { created: false, reason: "AUDIT_CHAIN_CONTENTION" };
+        }
       }
 
       if (requiresAdmissionAudit) {

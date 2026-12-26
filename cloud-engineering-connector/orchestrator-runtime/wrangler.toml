@@ -13,7 +13,8 @@ LEDGER_WORKER_ASSERTION_ACTIVE_KID = "active"
 
 # Required secret: ORCHESTRATOR_CALLER_ASSERTION_KEYS. Runtime verifies distinct role-scoped keys.
 # Scheduler, MCP ingress, and tenant-control Workers must each receive only their own signing key,
-# never this full verification key ring. The tenant_control role is limited to membership revocation.
+# never this full verification key ring. The tenant_control verifier entry uses KID "tenant-control"
+# and authorizes only applyMembershipRevocationFence. The control Worker receives only that one key.
 # Required secret: ORCHESTRATOR_LEDGER_SIGNING_PRIVATE_KEYS. Ed25519 private JWKs used only by this Runtime.
 # Required secret: LEDGER_WORKER_ASSERTION_KEYS. HMAC keyset used by Runtime for the existing Ledger worker-assertion contract.
 # Do not provision any of these secrets in this source-only PR.

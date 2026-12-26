@@ -243,3 +243,66 @@ This appendix supersedes stale source-call-site wording above where it conflicts
 These findings refine the implementation sequence: first identify and authorize the real Task creator; then implement and test the signed caller assertion contract and atomic JTI/audit boundary; then split Worker/key custody and named RPC; then wire Runtime recheck and end-to-end Task delivery. No route, Scheduler policy, key, binding, namespace, migration, or deployed Worker is changed by this appendix.
 
 **Current classification:** `TENANTDIRECTORY_KEY_CUSTODY_RISK_CONFIRMED_IN_SOURCE / NO_LIVE_TENANTDIRECTORY_NAMESPACE_IN_ACCOUNT_SNAPSHOT / NO_LIVE_LEDGER_NAMESPACE_IN_ACCOUNT_SNAPSHOT / PRIVATE_RUNTIME_WORKER_NOT_FOUND / RUNTIME_TASK_HANDLERS_PRESENT_BUT_UPSTREAM_CALLER_NOT_FOUND / NO_MCP_TASK_DELIVERY_CALLSITE / DEDICATED_WORKER_AND_NAMED_RPC_DESIGN_PROPOSED / USER_APPROVAL_REQUIRED_BEFORE_CODE_OR_DEPLOY / NO_MAIN_OR_PRODUCTION_CHANGE`.
+
+
+## 13. Scheduler Registry admission source delta — 2026-12-26 (PR #796 exact head)
+
+This section supersedes only the Scheduler/Registry call-site classification in §12. It does **not** close the separate human/OIDC TenantDirectory isolation and delivery approval gate.
+
+**Inspected exact candidate:** Chat-gpt PR #796 HEAD \`af756ec7b3e93d567f7ea30b31b40c64b9468b30\` (OPEN / DRAFT / UNMERGED).
+
+### 13.1 Verified scheduled Task path
+
+| Boundary | Exact source observation | Result |
+|---|---|---|
+| Scheduler → Runtime | \`platform-admission-scheduler/worker.js\` calls \`prepareRegistryClaimForAdmission\` through the private \`ORCHESTRATOR_RUNTIME\` Service Binding, using a role-scoped caller assertion. The same worker later calls Runtime \`createScheduledTask\`. | Present in source. |
+| Runtime → Ledger | \`orchestrator-runtime/worker.js\` verifies the Scheduler caller assertion, creates Runtime/Orchestrator assertions, validates the Admission Grant and signed Scheduler/Directory proofs, then forwards the admission to the canonical Ledger binding. | Present in source. |
+| Ledger → TenantDirectory | \`orchestrator-ledger.js\` verifies the Runtime and Orchestrator assertions, uses the TenantDirectory registry adapter to discover the unique active operation, and claims the exact Outbox item. | Present in source. |
+| Registry claim → Directory Signer | Scheduler validates the claim scope, generation, claim JTI, event ID and lease; calls Directory Signer preparation/reservation/authorization routes; then binds the resulting \`registryLinkageDigest\` into the signed admission proof and Grant. | Present in source. |
+| Grant → Ledger receipt/Audit | Runtime reconstructs the expected Grant claims including optional \`registryLinkageDigest\`; Ledger independently verifies the Grant and binds the digest into the immutable Admission Receipt/Audit details. | Present in source. |
+
+### 13.2 No-Registry semantics
+
+The Scheduler does not treat an omitted digest as sufficient evidence that Registry is unnecessary. The no-op branch accepts only the exact Ledger response:
+- \`registryRequired === false\`
+- \`claimed === false\`
+- \`reason === "REGISTRY_OPERATION_NOT_REQUIRED"\`
+
+A missing/ambiguous/invalid Directory discovery, failed claim, mismatched claim scope, expired lease, invalid reservation, or digest mismatch is rejected or routed to reconciliation. The Scheduler's tests also cover the explicit signed admission mode for Tasks that do not require Registry linkage.
+
+### 13.3 Exact test evidence
+
+At PR #796 HEAD \`af756ec7b3e93d567f7ea30b31b40c64b9468b30\`:
+
+- \`cloud-engineering-connector/test/platform-admission-scheduler.test.js\`
+  - \`Registry claim, Directory reservation, authorization, Grant and Ledger admission share one linkage digest\`
+  - \`Scheduler signs its admission mode for Tasks that do not require Registry linkage\`
+  - \`reuses the exact Registry-bound Directory proof when Signer commits a Grant but its response is lost\`
+- \`cloud-engineering-connector/cloudflare-test/orchestrator-runtime-scheduler-registry.test.js\`
+  - verifies signed Scheduler/Directory proofs before forwarding scheduled admission;
+  - confirms Scheduler authority cannot invoke the human-only Task operation;
+  - confirms an authenticated human caller fails closed before Ledger binding resolution.
+- \`cloud-engineering-connector/cloudflare-test/tenant-directory-registry-operation.test.js\`
+  - covers unique active-operation discovery, exact claim/replay, claim-generation fencing, JTI replay rejection, tenant/digest/operation/outbox substitution, concurrency, and rollback of Runtime proof JTIs on failed claim-intent insertion.
+- \`cloud-engineering-connector/test/platform-admission-directory-signer-registry.test.js\`
+  - covers authoritative linkage preparation, reservation, receipt verification, claim-generation binding, digest substitution and failure of the final durable reservation step.
+
+Exact-head workflow evidence:
+- Connector CI \`51972776903\`: SUCCESS.
+- Gitleaks Allowlist Integrity \`51972776896\`: SUCCESS.
+- Full History Secret Scan \`51972776955\`: SUCCESS, including merge-resolution and fetched-ref/reachable-commit scans.
+- Post-deploy Staging smoke: SKIPPED, not passed.
+
+### 13.4 Corrected integration classification
+
+- Scheduler → Runtime scheduled Task Admission call site: **PRESENT IN SOURCE**.
+- Runtime → Ledger scheduled Task delivery: **PRESENT IN SOURCE**.
+- Ledger → TenantDirectory Registry discovery/claim adapter: **PRESENT IN SOURCE**.
+- Registry linkage digest through Directory authorization, signed Grant, Ledger validation and Admission Audit: **PRESENT IN SOURCE AND COVERED BY SOURCE TESTS**.
+- Explicit no-Registry proof semantics: **PRESENT IN SOURCE AND TESTED**.
+- MCP ingress → Runtime human Task Admission call site: **NOT FOUND** in the inspected MCP ingress source.
+- Runtime \`createHumanTask\`: **INTENTIONALLY FAIL-CLOSED (503)** until the separately approved TenantDirectory named-RPC and caller-identity boundary exists.
+- Dedicated TenantDirectory Worker/key custody isolation and Runtime final policy-recheck RPC: **DESIGN ONLY / NOT IMPLEMENTED**.
+- Live Staging Worker deployment, bindings, namespace ownership and real provider E2E: **NOT PROVEN BY THESE CI RUNS**. The 2026-12-24 Cloudflare inventory remains historical evidence and must be refreshed before any deployment decision.
+
+**Updated conclusion:** the scheduled Scheduler/Registry/Admission chain is integrated at source level and has exact-head CI/security evidence. Do not duplicate or redesign that path on the basis of the earlier missing-call-site observation. The remaining architectural approval gate is specifically the human/OIDC Task creator, TenantDirectory key custody and named-RPC isolation, Runtime policy recheck, and live Staging qualification. No public Task route, Scheduler policy change, secret, key, binding, namespace, migration, Worker or deployed resource is changed by this documentation update.

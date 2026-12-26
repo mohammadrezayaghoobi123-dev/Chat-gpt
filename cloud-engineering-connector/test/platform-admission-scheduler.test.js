@@ -678,6 +678,7 @@ test("Registry claim, Directory reservation, authorization, Grant and Ledger adm
     ...runtimeBindings(ledger, fixture.ledgerHmacKey),
   };
   await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, env);
+  assert.equal(queue.state.released, null, "unexpected Scheduler release: " + JSON.stringify(queue.state.released));
   assert.deepEqual(order, [
     "ledger-claim",
     "directory-prepare",
@@ -773,8 +774,12 @@ test("Scheduler refuses Task Grant issuance when Registry linkage is absent", as
     PLATFORM_ADMISSION_SCHEDULER_ACTIVE_KID: "scheduler-key-test",
     PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({ "scheduler-key-test": { status: "active" } }),
     DIRECTORY_POLICY_SIGNER: {
-      async fetch() {
-        throw new Error("Directory proof issuance must not start without Registry linkage.");
+      async fetch(request) {
+        const body = await request.json();
+        if (!new URL(request.url).pathname.endsWith("/authorize")) {
+          throw new Error("Registry Directory proof issuance must not start without Registry linkage.");
+        }
+        return makeDirectoryAuthorizationResponse(body);
       },
     },
     PLATFORM_ADMISSION_SIGNER: {

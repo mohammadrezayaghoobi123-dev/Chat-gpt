@@ -521,14 +521,26 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
       expect(claimed).toMatchObject({ claimed: true, leaseGeneration: 1 });
       const settled = await recordReceipt(instance, source, 1, receiptNow);
       expect(settled).toMatchObject({ recorded: true, completed: true, eventId });
-      expect(() => instance.ctx.storage.sql.exec(
+      // Simulate out-of-band on-disk corruption: deliberately remove only the
+      // UPDATE guard, substitute the persisted attribution, then restore the
+      // guard before exercising the public replay path. The separate schema
+      // test proves the guard itself rejects ordinary UPDATE statements.
+      instance.ctx.storage.sql.exec(
+        "DROP TRIGGER orchestrator_outbox_receipts_no_update",
+      );
+      instance.ctx.storage.sql.exec(
         "UPDATE orchestrator_outbox_receipts SET tenant_id = ?, project_id = ? WHERE event_id = ?",
         "tenant-beta", "project-blue", eventId,
-      )).toThrow(/OUTBOX_RECEIPT_IMMUTABLE/);
+      );
       expect(instance.ctx.storage.sql.exec(
         "SELECT tenant_id, project_id FROM orchestrator_outbox_receipts WHERE event_id = ?",
         eventId,
-      ).one()).toMatchObject({ tenant_id: TENANT_ID, project_id: PROJECT_ID });
+      ).one()).toMatchObject({ tenant_id: "tenant-beta", project_id: "project-blue" });
+      instance.ctx.storage.sql.exec(`
+        CREATE TRIGGER orchestrator_outbox_receipts_no_update
+        BEFORE UPDATE ON orchestrator_outbox_receipts
+        BEGIN SELECT RAISE(ABORT, 'OUTBOX_RECEIPT_IMMUTABLE'); END
+      `);
       return source;
     });
 
@@ -543,10 +555,13 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
       );
       expect(replay).toMatchObject({
         recorded: false,
-        replay: true,
-        eventId,
-        leaseGeneration: 1,
+        conflict: true,
+        reason: "OUTBOX_EVENT_ID_CONFLICT",
       });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT tenant_id, project_id FROM orchestrator_outbox_receipts WHERE event_id = ?",
+        eventId,
+      ).one()).toMatchObject({ tenant_id: "tenant-beta", project_id: "project-blue" });
       expect(storedOutbox(instance, eventId)).toMatchObject({
         status: "COMPLETED",
         lease_generation: 1,

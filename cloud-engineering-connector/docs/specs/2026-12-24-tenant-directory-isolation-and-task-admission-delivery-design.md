@@ -306,3 +306,21 @@ Exact-head workflow evidence:
 - Live Staging Worker deployment, bindings, namespace ownership and real provider E2E: **NOT PROVEN BY THESE CI RUNS**. The 2026-12-24 Cloudflare inventory remains historical evidence and must be refreshed before any deployment decision.
 
 **Updated conclusion:** the scheduled Scheduler/Registry/Admission chain is integrated at source level and has exact-head CI/security evidence. Do not duplicate or redesign that path on the basis of the earlier missing-call-site observation. The remaining architectural approval gate is specifically the human/OIDC Task creator, TenantDirectory key custody and named-RPC isolation, Runtime policy recheck, and live Staging qualification. No public Task route, Scheduler policy change, secret, key, binding, namespace, migration, Worker or deployed resource is changed by this documentation update.
+
+
+### 13.5 Existing MCP Task intake is service-principal-only, not human OIDC admission
+
+A further read of PR #796's exact Worker source narrows the caller inventory:
+
+- \`cloud-engineering-connector/worker.js\` blob \`d7191aac24b184c79e94049850417dbe2f931643\` contains \`submitTask(args, env, principal)\`.
+- The function accepts only the authenticated principal \`service:shared-mcp-bearer\` with \`type === "service"\` and \`authenticated === true\`. It resolves tenant membership and authorizes \`task.create\` through the direct TenantDirectory adapter, constructs the canonical Task/intent, signs the private Scheduler intake envelope, and sends it to the Scheduler Service Binding.
+- Its response explicitly reports \`status: "intent_accepted"\` and \`task_created: false\`; it does not claim that a Task was already committed.
+- \`cloud-engineering-connector/test/worker-oidc-integration.test.js\` blob \`1a36425fcea3ceb03a3691b2544ef42451ccabba\` includes the regression \`OIDC human cannot use the service-only Task intake tool\`, which asserts that an OIDC user is rejected by this service-only boundary.
+
+Therefore:
+- An authenticated **shared-bearer service-principal intake caller exists** and feeds the already-integrated Scheduler → Runtime → Ledger scheduled admission path.
+- An authenticated **human OIDC caller for Task creation does not exist through this tool**; the service-only guard intentionally rejects it.
+- Runtime \`createHumanTask\` remains explicitly fail-closed with HTTP 503 pending the separately approved human TenantDirectory caller/RPC contract.
+- The MCP ingress still has a direct TenantDirectory binding for tenant membership and project authorization. The Worker/key-custody isolation design remains relevant and is not closed by the Scheduler integration.
+
+This supersedes any broad reading of “no MCP Task-creation tool/caller” in §2/§12: the precise boundary is **service-principal Task intent intake present; human OIDC Task creation absent**.

@@ -20,7 +20,8 @@ const EXPECTED_KEYS = new Set([
   "membershipVersion", "policyScopeEpoch", "policyRuleVersion",
   "policyRuleResourceDigest", "policyDecisionId", "admissionId", "expiresAt",
 ]);
-const REGISTRY_EXPECTED_KEYS = new Set([...EXPECTED_KEYS, "admissionMode", "registryLinkageDigest"]);
+const SCHEDULER_MODE_EXPECTED_KEYS = new Set([...EXPECTED_KEYS, "admissionMode"]);
+const REGISTRY_EXPECTED_KEYS = new Set([...SCHEDULER_MODE_EXPECTED_KEYS, "registryLinkageDigest"]);
 
 function parseRecord(raw, code) {
   if (typeof raw !== "string" || raw.length < 2 || raw.length > 16_384) {
@@ -154,11 +155,14 @@ function validateRequestBody(body) {
     throw Object.assign(new Error("Invalid admission request."), { status: 400 });
   }
   const hasRegistryLinkage = Object.prototype.hasOwnProperty.call(body.expected, "registryLinkageDigest");
-  const expectedKeys = hasRegistryLinkage ? REGISTRY_EXPECTED_KEYS : EXPECTED_KEYS;
+  const hasAdmissionMode = Object.prototype.hasOwnProperty.call(body.expected, "admissionMode");
+  const expectedKeys = hasAdmissionMode
+    ? (hasRegistryLinkage ? REGISTRY_EXPECTED_KEYS : SCHEDULER_MODE_EXPECTED_KEYS)
+    : EXPECTED_KEYS;
   if (Object.keys(body.expected).some(key => !expectedKeys.has(key)) ||
       Object.keys(body.expected).length !== expectedKeys.size ||
-      !hasRegistryLinkage || body.expected.admissionMode !== "scheduler_registry") {
-    throw Object.assign(new Error("A new Platform Admission Grant requires explicit scheduler_registry mode and Registry linkage."), {
+      !hasAdmissionMode || body.expected.admissionMode !== "scheduler_registry") {
+    throw Object.assign(new Error("A new Platform Admission Grant requires explicit scheduler_registry mode."), {
       status: 400,
       code: "ADMISSION_MODE_REQUIRED",
     });

@@ -3,7 +3,7 @@ import { rewindRegistryScopeLifecycleV20, rewindRegistryTerminalAckV21 } from ".
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { sha256Canonical } from "../orchestrator-protocol.js";
-import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createAgentWorkerAssertion, createOrchestratorWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
 import { TenantDirectory } from "../identity/tenant-directory.js";
 import { makeRegistryPermit, prepareDirectory } from "./tenant-directory-registry-operation-fixtures.js";
@@ -1524,13 +1524,36 @@ describe("OrchestratorLedger pre-admission Registry claim intent", () => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeySet;
       instance.env.LEDGER_WORKER_ASSERTION_ACTIVE_KID = "workerA";
     });
-    const schedulerAssertion = await createAgentWorkerAssertion(workerKeySet, "workerA", {
-      subject: "orchestrator-scheduler",
+    const runtimePair = await crypto.subtle.generateKey(
+      { name: "Ed25519" }, true, ["sign", "verify"],
+    );
+    const runtimePrivateJwk = await crypto.subtle.exportKey("jwk", runtimePair.privateKey);
+    const runtimePublicJwk = await crypto.subtle.exportKey("jwk", runtimePair.publicKey);
+    delete runtimePublicJwk.d;
+    const runtimePrivateKeys = JSON.stringify({ runtime: runtimePrivateJwk });
+    const runtimePublicKeys = JSON.stringify({ runtime: runtimePublicJwk });
+    const nowMs = Date.now();
+    const runtimeAssertion = await createAgentWorkerAssertion(workerKeySet, "workerA", {
+      subject: "orchestrator-runtime",
       operation: "prepareRegistryClaimForAdmission",
       tenantId,
       projectId,
       taskId,
-      nowMs: Date.now(),
+      nowMs,
+    });
+    const orchestratorAssertion = await createOrchestratorWorkerAssertion(runtimePrivateKeys, "runtime", {
+      subject: "orchestrator-runtime",
+      operation: "prepareRegistryClaimForAdmission",
+      actorId: "orchestrator-scheduler",
+      actorRole: "scheduler",
+      jti: "scheduler-caller-jti-" + crypto.randomUUID(),
+      tenantId,
+      projectId,
+      taskId,
+      nowMs,
+    });
+    await runInDurableObject(ledger, instance => {
+      instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = runtimePublicKeys;
     });
 
     const originalClaim = TenantDirectory.prototype.claimRegistryOperationOutbox;
@@ -1540,7 +1563,7 @@ describe("OrchestratorLedger pre-admission Registry claim intent", () => {
         throw new Error("simulated lost response after Directory commit");
       });
     const first = await ledger.prepareRegistryClaimForAdmission({
-      tenantId, projectId, taskId, schedulerAssertion,
+      tenantId, projectId, taskId, runtimeAssertion, orchestratorAssertion,
     });
     intercept.mockRestore();
 
@@ -1565,7 +1588,7 @@ describe("OrchestratorLedger pre-admission Registry claim intent", () => {
 
     await evictDurableObject(ledger);
     const replay = await ledger.prepareRegistryClaimForAdmission({
-      tenantId, projectId, taskId, schedulerAssertion,
+      tenantId, projectId, taskId, runtimeAssertion, orchestratorAssertion,
     });
     expect(replay).toMatchObject({
       registryRequired: true,

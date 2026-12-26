@@ -264,6 +264,9 @@ export async function createAgentWorkerAssertion(keySet, activeKid, expected) {
 }
 
 const SCHEDULED_SIGNER_POLICY = Object.freeze({
+  "orchestrator-runtime": Object.freeze({
+    system: Object.freeze(["createTask", "applyMembershipRevocationFence"]),
+  }),
   "orchestrator-scheduler": Object.freeze({ system: Object.freeze(["createTask"]) }),
   "orchestrator-outbox-publisher": Object.freeze({
     publisher: Object.freeze(["claimOutbox", "failOutbox", "completeOutbox"]),
@@ -330,3 +333,5 @@ export function validateWorkerAssertionSigningConfig(keySet, activeKid) {
     return false;
   }
 }
+
+export { createOrchestratorWorkerAssertion, verifyOrchestratorWorkerAssertion } from "./orchestrator-runtime/ledger-assertion.js";

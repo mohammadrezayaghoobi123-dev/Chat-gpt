@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createOrchestratorWorkerAssertion, createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { admissionTextDigest, createTaskAdmissionGrant, taskAdmissionDigest } from "../orchestrator-admission.js";
 import { createPlatformAdmissionProofFixture } from "./platform-admission-proof-fixture.js";
 
@@ -16,9 +16,15 @@ async function admissionAuthority() {
   delete privateJwk.alg;
   delete publicJwk.alg;
   delete publicJwk.d;
+  const runtimePair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const runtimePrivateJwk = await crypto.subtle.exportKey("jwk", runtimePair.privateKey);
+  const runtimePublicJwk = await crypto.subtle.exportKey("jwk", runtimePair.publicKey);
+  delete runtimePublicJwk.d;
   return {
     privateKeys: JSON.stringify({ test: privateJwk }),
     publicKeys: JSON.stringify({ test: publicJwk }),
+    runtimePrivateKeys: JSON.stringify({ runtime: runtimePrivateJwk }),
+    runtimePublicKeys: JSON.stringify({ runtime: runtimePublicJwk }),
   };
 }
 
@@ -41,6 +47,7 @@ async function makeAdmissionGrant(authority, task, idempotencyKey, inputHash) {
     policyRuleResourceDigest: "*",
     policyDecisionId: "policy-decision-" + task.taskId,
     admissionId: "admission-" + crypto.randomUUID(),
+    admissionMode: "scheduler_registry",
     signerKeysetVersion: 1,
     jti: "admission-jti-" + crypto.randomUUID(),
     issuedAt: nowSeconds,
@@ -62,6 +69,7 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
       const keySet = JSON.stringify({ test: "f".repeat(64) });
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = authority.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = authority.runtimePublicKeys;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify({
         keysetVersion: 1,
         keyStatusSet: { test: { status: "active" } },
@@ -73,15 +81,28 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
         };
         const idempotencyKey = "client-request-42";
         const workerAssertion = await createScheduledWorkerAssertion(keySet, "test", {
-          subject: "orchestrator-scheduler",
+          subject: "orchestrator-runtime",
           role: "system",
           operation: "createTask",
           nowMs: now,
         });
+        const orchestratorAssertion = await createOrchestratorWorkerAssertion(
+          authority.runtimePrivateKeys, "runtime", {
+            subject: "orchestrator-runtime",
+            operation: "createScheduledTask",
+            actorId: "orchestrator-scheduler",
+            actorRole: "scheduler",
+            jti: "scheduler-caller-jti-" + crypto.randomUUID(),
+            tenantId: task.tenantId,
+            projectId: task.projectId,
+            taskId: task.taskId,
+            nowMs: now,
+          },
+        );
         const admission = await makeAdmissionGrant(authority, task, idempotencyKey, inputHash);
         return instance.createTask({
           task, idempotencyKey, inputHash, now,
-          workerId: "orchestrator-scheduler", workerAssertion,
+          workerId: "orchestrator-runtime", workerAssertion, orchestratorAssertion,
           schedulerAssertion: admission.proofs.schedulerAssertion,
           directoryReceipt: admission.proofs.directoryReceipt,
           admissionGrant: admission.admissionGrant,
@@ -215,6 +236,11 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
       const keySet = JSON.stringify({ test: "f".repeat(64) });
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = authority.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = authority.runtimePublicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify({
+        keysetVersion: 1,
+        keyStatusSet: { test: { status: "active" } },
+      });
       const create = async taskId => {
         const task = {
           taskId,
@@ -229,15 +255,28 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
         const idempotencyKey = "client-request-task-identity-42";
         const inputHash = "a".repeat(64);
         const workerAssertion = await createScheduledWorkerAssertion(keySet, "test", {
-          subject: "orchestrator-scheduler",
+          subject: "orchestrator-runtime",
           role: "system",
           operation: "createTask",
           nowMs: now,
         });
+        const orchestratorAssertion = await createOrchestratorWorkerAssertion(
+          authority.runtimePrivateKeys, "runtime", {
+            subject: "orchestrator-runtime",
+            operation: "createScheduledTask",
+            actorId: "orchestrator-scheduler",
+            actorRole: "scheduler",
+            jti: "scheduler-caller-jti-" + crypto.randomUUID(),
+            tenantId: task.tenantId,
+            projectId: task.projectId,
+            taskId: task.taskId,
+            nowMs: now,
+          },
+        );
         const admission = await makeAdmissionGrant(authority, task, idempotencyKey, inputHash);
         return instance.createTask({
           task, idempotencyKey, inputHash, now,
-          workerId: "orchestrator-scheduler", workerAssertion,
+          workerId: "orchestrator-runtime", workerAssertion, orchestratorAssertion,
           schedulerAssertion: admission.proofs.schedulerAssertion,
           directoryReceipt: admission.proofs.directoryReceipt,
           admissionGrant: admission.admissionGrant,

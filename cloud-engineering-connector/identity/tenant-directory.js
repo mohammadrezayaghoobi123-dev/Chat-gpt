@@ -1,5 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
 import { verifyTenantDirectoryAdminAssertion } from "./tenant-directory-assertion.js";
+import {
+  admissionTextDigest,
+  createHumanTaskAdmissionGrant,
+  taskAdmissionDigest,
+  taskAdmissionGrantDigest,
+} from "../orchestrator-admission.js";
 import { verifyWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createTenantDirectorySignerAssertion } from "./tenant-directory-signer-assertion.js";
@@ -6543,6 +6549,195 @@ export class TenantDirectory extends DurableObject {
         policyRuleVersion,
         policyRuleResourceDigest: rule.resource_digest,
       };
+    });
+  }
+
+
+  async issueTaskAdmissionGrant(input) {
+    const principalId = identifier(input?.principalId, "principalId");
+    if (!/^oidc:v1:[a-f0-9]{64}$/.test(principalId)) {
+      throw fail("TASK_ADMISSION_HUMAN_PRINCIPAL_REQUIRED", "A verified OIDC human Principal is required.");
+    }
+    const tenantId = identifier(input?.tenantId, "tenantId");
+    if (Object.prototype.hasOwnProperty.call(input, "now")) {
+      throw fail("TENANT_DIRECTORY_CALLER_TIMESTAMP_FORBIDDEN", "Grant time is derived from the Tenant Directory clock.");
+    }
+    const nowMs = Date.now();
+    const now = timestamp(nowMs);
+    const task = input?.task;
+    if (!task || typeof task !== "object" || Array.isArray(task)) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "task must be a Task projection.");
+    }
+    let taskDigest;
+    let idempotencyKeyDigest;
+    try {
+      taskDigest = await taskAdmissionDigest(task);
+      idempotencyKeyDigest = await admissionTextDigest(input?.idempotencyKey);
+    } catch {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "Task or idempotency binding is invalid.");
+    }
+    const taskTenantId = identifier(task.tenantId, "task.tenantId");
+    const projectId = identifier(task.projectId, "task.projectId");
+    const taskId = identifier(task.taskId, "task.taskId");
+    if (taskTenantId !== tenantId) {
+      throw fail("TENANT_DIRECTORY_SCOPE_MISMATCH", "Task tenant does not match the Tenant Directory scope.");
+    }
+    const expectedMembershipVersion = input?.expectedMembershipVersion;
+    if (!Number.isSafeInteger(expectedMembershipVersion) || expectedMembershipVersion < 1) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "expectedMembershipVersion must be a positive safe integer.");
+    }
+    if (typeof input?.inputHash !== "string" || !SHA256.test(input.inputHash)) {
+      throw fail("INVALID_TENANT_DIRECTORY_INPUT", "inputHash must be a SHA-256 digest.");
+    }
+    const privateKeySet = this.env?.TENANT_DIRECTORY_ADMISSION_SIGNING_PRIVATE_KEYS;
+    const activeKid = this.env?.TENANT_DIRECTORY_ADMISSION_ACTIVE_KID;
+    if (typeof privateKeySet !== "string" || privateKeySet.length < 1 ||
+        typeof activeKid !== "string" || !/^[A-Za-z0-9_-]{1,32}$/.test(activeKid)) {
+      throw fail("TENANT_DIRECTORY_ADMISSION_SIGNING_UNAVAILABLE", "Tenant Directory Admission signing is not configured.");
+    }
+
+    const decision = await this.authorizeProjectAction({
+      tenantId,
+      principalId,
+      projectId,
+      action: "task.create",
+      resourceDigest: taskDigest,
+      expectedMembershipVersion,
+    });
+    if (!decision || decision.effect !== "allow" ||
+        decision.principalId !== principalId ||
+        decision.tenantId !== tenantId ||
+        decision.projectId !== projectId ||
+        decision.action !== "task.create" ||
+        decision.resourceDigest !== taskDigest ||
+        typeof decision.membershipId !== "string" ||
+        decision.membershipVersion !== expectedMembershipVersion ||
+        !Number.isSafeInteger(decision.policyScopeEpoch) || decision.policyScopeEpoch < 1 ||
+        !Number.isSafeInteger(decision.policyRuleVersion) || decision.policyRuleVersion < 1 ||
+        (decision.policyRuleResourceDigest !== "*" && decision.policyRuleResourceDigest !== taskDigest) ||
+        typeof decision.decisionId !== "string" || decision.decisionId.length < 1) {
+      throw fail("TASK_ADMISSION_DENIED", "Current Tenant Directory policy does not allow this Task.");
+    }
+
+    const issuedAt = Math.floor(nowMs / 1000);
+    if (issuedAt < 1) throw fail("INVALID_TENANT_DIRECTORY_INPUT", "now is outside the supported Grant time range.");
+    const expiresAt = issuedAt + 300;
+    const admissionId = "admission-" + crypto.randomUUID();
+    const jti = "jti-" + crypto.randomUUID().replace(/-/g, "");
+    const grantInput = {
+      admissionMode: "human_oidc",
+      principalId,
+      tenantId,
+      projectId,
+      taskId,
+      taskDigest,
+      idempotencyKeyDigest,
+      inputHash: input.inputHash,
+      membershipId: decision.membershipId,
+      membershipVersion: decision.membershipVersion,
+      policyScopeEpoch: decision.policyScopeEpoch,
+      policyRuleVersion: decision.policyRuleVersion,
+      policyRuleResourceDigest: decision.policyRuleResourceDigest,
+      policyDecisionId: decision.decisionId,
+      admissionId,
+      jti,
+      issuedAt,
+      expiresAt,
+      nowMs,
+    };
+
+    let grant;
+    let grantDigest;
+    try {
+      grant = await createHumanTaskAdmissionGrant(privateKeySet, activeKid, grantInput);
+      grantDigest = await taskAdmissionGrantDigest(grant);
+    } catch {
+      throw fail("TENANT_DIRECTORY_ADMISSION_SIGNING_FAILED", "Tenant Directory could not sign the Task Admission Grant.");
+    }
+
+    const auditDetails = {
+      admissionMode: "human_oidc",
+      principalId,
+      projectId,
+      taskId,
+      taskDigest,
+      idempotencyKeyDigest,
+      inputHash: input.inputHash,
+      membershipId: decision.membershipId,
+      membershipVersion: decision.membershipVersion,
+      policyScopeEpoch: decision.policyScopeEpoch,
+      policyRuleVersion: decision.policyRuleVersion,
+      policyRuleResourceDigest: decision.policyRuleResourceDigest,
+      policyDecisionId: decision.decisionId,
+      admissionId,
+      jti,
+      grantDigest,
+      issuedAt,
+      expiresAt,
+    };
+    const auditTarget = {
+      principalId,
+      projectId,
+      taskId,
+      taskDigest,
+      admissionId,
+      policyDecisionId: decision.decisionId,
+    };
+
+    const auditEventId = this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      const membership = sql.exec(
+        "SELECT membership_id, status, version FROM tenant_memberships WHERE tenant_id=? AND principal_id=?",
+        tenantId, principalId
+      ).toArray()[0];
+      if (!membership || membership.status !== "active" ||
+          membership.membership_id !== decision.membershipId ||
+          membership.version !== decision.membershipVersion) {
+        throw fail("TENANT_DIRECTORY_ADMISSION_STALE", "Membership changed while the Task Admission Grant was being issued.");
+      }
+
+      const epochRow = sql.exec(
+        "SELECT epoch FROM tenant_policy_scope_epochs WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=?",
+        tenantId, projectId, principalId, "task.create"
+      ).toArray()[0];
+      const currentEpoch = epochRow ? Number(epochRow.epoch) : 0;
+      if (!Number.isSafeInteger(currentEpoch) || currentEpoch !== decision.policyScopeEpoch) {
+        throw fail("TENANT_DIRECTORY_ADMISSION_STALE", "Policy epoch changed while the Task Admission Grant was being issued.");
+      }
+
+      const rule = sql.exec(
+        "SELECT effect, decision_id, version, resource_digest FROM tenant_project_policy_rules " +
+        "WHERE tenant_id=? AND project_id=? AND principal_id=? AND action=? AND status='active' " +
+        "AND resource_digest IN (?, '*') ORDER BY CASE WHEN resource_digest=? THEN 0 ELSE 1 END LIMIT 1",
+        tenantId, projectId, principalId, "task.create", taskDigest, taskDigest
+      ).toArray()[0];
+      if (!rule || rule.effect !== "allow" ||
+          rule.decision_id !== decision.decisionId ||
+          rule.version !== decision.policyRuleVersion ||
+          rule.resource_digest !== decision.policyRuleResourceDigest) {
+        throw fail("TENANT_DIRECTORY_ADMISSION_STALE", "Task Admission policy changed while the Grant was being issued.");
+      }
+
+      return this.#appendAuditEvent(
+        sql,
+        { subject: principalId, targetDigest: grantDigest },
+        "issueTaskAdmissionGrant",
+        tenantId,
+        projectId,
+        auditTarget,
+        null,
+        decision.membershipVersion,
+        now,
+        auditDetails,
+      );
+    });
+
+    return Object.freeze({
+      grant,
+      admissionId,
+      expiresAt,
+      keyId: activeKid,
+      auditEventId,
     });
   }
 

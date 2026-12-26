@@ -51,7 +51,7 @@ function unavailableAuthorizationHandler() {
  * handler; authorization remains unavailable until the upstream OIDC flow
  * is implemented and verified.
  */
-export function createOAuthProvider({ issuer, resource, apiHandler } = {}) {
+export function createOAuthProvider({ issuer, resource, apiHandler, defaultHandler } = {}) {
   const issuerUrl = requireHttpsUrl(issuer, "OAUTH_ISSUER");
   const resourceUrl = requireHttpsUrl(resource, "MCP_RESOURCE_URL", { pathRequired: true });
 
@@ -68,10 +68,11 @@ export function createOAuthProvider({ issuer, resource, apiHandler } = {}) {
   const provider = new OAuthProvider({
     apiRoute: "/mcp",
     apiHandler,
-    defaultHandler: unavailableAuthorizationHandler(),
+    defaultHandler: defaultHandler || unavailableAuthorizationHandler(),
     authorizeEndpoint: "/authorize",
     tokenEndpoint: "/oauth/token",
     requiredScopes: REQUIRED_SCOPES,
+    scopesSupported: SUPPORTED_SCOPES,
     resourceMetadata: {
       resource: resourceUrl.toString(),
       bearer_methods_supported: ["header"],
@@ -83,7 +84,7 @@ export function createOAuthProvider({ issuer, resource, apiHandler } = {}) {
   return {
     fetch(request, env, ctx) {
       const { pathname } = new URL(request.url);
-      const storageRequired = pathname === "/oauth/token" || pathname === "/oauth/revoke";
+      const storageRequired = ["/authorize", "/callback", "/oauth/token", "/oauth/revoke"].includes(pathname);
       if (storageRequired && (!env || !env.OAUTH_KV)) {
         return Response.json(
           { error: "oauth_storage_unavailable" },

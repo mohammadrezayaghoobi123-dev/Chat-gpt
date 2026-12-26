@@ -65,6 +65,7 @@ storage = "sqlite"
 SERVICE_MODE = "cloud"
 OAUTH_ISSUER = "https://chat-gpt111-staging.mohammadrezayaghoobi123.workers.dev"
 MCP_RESOURCE_URL = "https://chat-gpt111-staging.mohammadrezayaghoobi123.workers.dev/mcp"
+ORCHESTRATOR_TENANT_CONTROL_CALLER_ASSERTION_ACTIVE_KID = "tenant-control"
 TENANT_REGISTRY_ENVIRONMENT = "staging"
 TENANT_DIRECTORY_ENVIRONMENT = "staging"
 
@@ -105,6 +106,13 @@ service = "chat-gpt111-admission-signer-staging"
 [[env.staging.services]]
 binding = "PLATFORM_ADMISSION_SCHEDULER"
 service = "chat-gpt111-staging-platform-admission-scheduler"
+
+[[env.staging.services]]
+binding = "ORCHESTRATOR_RUNTIME"
+service = "chat-gpt111-orchestrator-runtime-staging"
+
+# Required Staging-only secret: ORCHESTRATOR_TENANT_CONTROL_CALLER_ASSERTION_KEYS.
+# It must contain exactly the tenant_control signing key; never include Scheduler or MCP ingress keys.
 
 [[env.staging.durable_objects.bindings]]
 name = "WRITE_CONTROL"

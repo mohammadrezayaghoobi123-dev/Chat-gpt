@@ -8,7 +8,7 @@ function encodeBase64Url(bytes) {
   return Buffer.from(bytes).toString("base64url");
 }
 
-async function makeFixture({ denied = false, stale = false } = {}) {
+async function makeFixture({ denied = false, stale = false, schedulerMode = false } = {}) {
   const nowMs = Date.now();
   const now = Math.floor(nowMs / 1000);
   const expected = {
@@ -22,6 +22,7 @@ async function makeFixture({ denied = false, stale = false } = {}) {
     idempotencyKeyDigest: "3".repeat(64),
     inputHash: "4".repeat(64),
     admissionId: "admission-directory-signer-001",
+    ...(schedulerMode ? { admissionMode: "scheduler_registry" } : {}),
   };
   const requestDigest = await taskAdmissionRequestDigest(expected);
   const schedulerPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
@@ -149,6 +150,19 @@ test("issues a Directory Policy Receipt only after verifying Scheduler proof and
     new TextEncoder().encode(prefix + "." + kid + "." + payload),
   );
   assert.equal(verified, true);
+  assert.deepEqual(fixture.getCalls(), { membershipReads: 1, policyReads: 1 });
+});
+
+test("signs scheduler_registry mode into the Directory Policy Receipt", async () => {
+  const fixture = await makeFixture({ schedulerMode: true });
+  const response = await post(fixture.body, fixture.env);
+  assert.equal(response.status, 201);
+  const result = await response.json();
+  const [, , payload] = result.directoryReceipt.split(".");
+  const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+  assert.equal(claims.admissionMode, "scheduler_registry");
+  assert.equal(claims.registryLinkageDigest, undefined);
+  assert.equal(canonicalJson(claims), Buffer.from(payload, "base64url").toString("utf8"));
   assert.deepEqual(fixture.getCalls(), { membershipReads: 1, policyReads: 1 });
 });
 

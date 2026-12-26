@@ -8,7 +8,10 @@ import {
 import { createTaskWithAdmission } from "./task-admission-test-helper.js";
 import { createTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
-import { configureMembershipRevocationTransitionSigner } from "./membership-revocation-test-helper.js";
+import {
+  configureMembershipRevocationRuntimeProofs,
+  configureMembershipRevocationTransitionSigner,
+} from "./membership-revocation-test-helper.js";
 
 let NOW;
 beforeEach(() => { NOW = Date.now(); });
@@ -245,8 +248,12 @@ describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
           membershipId: admission.membership_id,
           transitionId,
         });
+        const runtimeProofs = await configureMembershipRevocationRuntimeProofs(instance);
         const applied = await instance.applyMembershipRevocationFence({
           transitionAssertion: pending.transitionAssertion,
+          expectedTenantId: TENANT_ID,
+          expectedTransitionId: transitionId,
+          ...(await runtimeProofs(TENANT_ID, transitionId, renewalNow)),
           now: renewalNow,
         });
         expect(applied).toMatchObject({ applied: true, replay: false, transitionId });
@@ -340,9 +347,14 @@ describe("OrchestratorLedger Lease renewal eligibility and fencing", () => {
       });
       expect(typeof pending.transitionAssertion).toBe("string");
 
+      const runtimeProofs = await configureMembershipRevocationRuntimeProofs(instance);
+      const revocationNow = Date.now();
       const applied = await instance.applyMembershipRevocationFence({
         transitionAssertion: pending.transitionAssertion,
-        now: Date.now(),
+        expectedTenantId: TENANT_ID,
+        expectedTransitionId: transitionId,
+        ...(await runtimeProofs(TENANT_ID, transitionId, revocationNow)),
+        now: revocationNow,
       });
       expect(applied).toMatchObject({
         applied: true,

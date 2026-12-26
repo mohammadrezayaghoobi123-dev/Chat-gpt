@@ -14,7 +14,7 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       const result = instance.ping();
 
       expect(result.ok).toBe(true);
-      expect(result.schemaVersion).toBe(33);
+      expect(result.schemaVersion).toBe(34);
       expect(result.storage.requiredTables).toBe(true);
       expect(result.storage.completionReviewChallengeNonce).toBe(true);
       expect(result.storage.completionReviewReceipts).toBe(true);
@@ -59,6 +59,24 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       const result = instance.ping();
       expect(result.ok).toBe(false);
       expect(result.storage.reconciliationIndex).toBe(false);
+    });
+  });
+
+  it("fails readiness closed when the immutable Admission Receipt cross-mode guard is weakened", async () => {
+    const ledger = ledgerFor("readiness-v34-weakened-admission-receipt-trigger");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_replace");
+      sql.exec(
+        "CREATE TRIGGER orchestrator_task_admission_receipts_no_replace " +
+          "BEFORE INSERT ON orchestrator_task_admission_receipts " +
+          "WHEN EXISTS (SELECT 1 FROM orchestrator_task_admission_receipts WHERE admission_id = NEW.admission_id) " +
+          "BEGIN SELECT RAISE(ABORT, 'Task Admission receipt identity cannot be replaced'); END",
+      );
+      const status = instance.ping();
+      expect(status.ok).toBe(false);
+      expect(status.storage.admissionReceiptV34Integrity).toBe(false);
+      expect(() => instance.ensureSchema()).toThrow(/canonical Admission Receipt storage is damaged/i);
     });
   });
 
@@ -122,7 +140,7 @@ it("applies the v22 completion-review request migration idempotently and exposes
     expect(migrationRows).toHaveLength(1);
     expect(tableRows).toHaveLength(1);
     expect(triggerRows).toHaveLength(2);
-    expect(instance.ping().schemaVersion).toBe(33);
+    expect(instance.ping().schemaVersion).toBe(34);
     expect(instance.ping().storage.requiredTables).toBe(true);
     expect(instance.ping().storage.completionReviewReceipts).toBe(true);
   });
@@ -166,7 +184,7 @@ it("applies schema v24 immutable completion-review receipt migration idempotentl
     expect(triggerRows).toHaveLength(3);
     expect(instance.ping()).toMatchObject({
       ok: true,
-      schemaVersion: 33,
+      schemaVersion: 34,
       storage: {
         completionReviewReceipts: true,
         completionReviewLeases: true,
@@ -265,12 +283,13 @@ describe("OrchestratorLedger terminal task receipts", () => {
       );
       sql.exec(
         "INSERT INTO orchestrator_task_admission_receipts(" +
-        "admission_id, jti, task_id, tenant_id, project_id, principal_id, action, resource_digest, " +
+        "admission_id, admission_mode, jti, task_id, tenant_id, project_id, principal_id, action, resource_digest, " +
         "task_digest, idempotency_key_digest, input_hash, membership_id, membership_version, " +
         "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
         "issued_at, expires_at, key_id, grant_digest, created_at) " +
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         admission.admissionId,
+        "legacy_platform_admission",
         admission.jti,
         admission.taskId,
         admission.tenantId,

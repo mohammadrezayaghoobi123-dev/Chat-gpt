@@ -2345,7 +2345,11 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(migrated.evidence_json).toBeNull();
       expect(migrated.evidence_sha256).toBeNull();
       expect(migrated.replay_fingerprint_sha256).toBeNull();
-      expect(migrated.audit_event_id).toBeNull();
+      expect(migrated.audit_event_id).toBe(original.audit_event_id);
+      expect(sql.exec(
+        "SELECT event_id FROM orchestrator_audit_events WHERE event_id = ? AND task_id = ?",
+        original.audit_event_id, fixture.task.taskId,
+      ).toArray()).toHaveLength(1);
       expect(migrated.created_at).toBe(original.created_at);
     });
   });

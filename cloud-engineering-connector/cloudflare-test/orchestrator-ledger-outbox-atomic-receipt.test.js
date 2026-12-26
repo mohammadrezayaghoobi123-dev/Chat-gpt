@@ -609,4 +609,70 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
   });
 
 
+  it("upgrades schema v34 to v35 without rewriting historical Outbox Receipts", async () => {
+    const ledger = ledgerFor("outbox-receipt-v34-to-v35-preserves-history");
+    const eventId = "historical-v34-outbox-receipt";
+    const historical = {
+      event_id: eventId,
+      event_type: "task.created",
+      schema_version: 1,
+      envelope_sha256: "e".repeat(64),
+      consumer_id: CONSUMER_ID,
+      received_at: NOW + 500,
+      lease_generation: 0,
+      tenant_id: "tenant-legacy-history",
+      project_id: "project-legacy-history",
+    };
+
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      // Reconstruct the v34 boundary: remove only the v35 guards and marker.
+      for (const trigger of [
+        "orchestrator_outbox_receipts_no_update",
+        "orchestrator_outbox_receipts_no_delete",
+        "orchestrator_outbox_receipts_no_replace",
+      ]) {
+        sql.exec("DROP TRIGGER " + trigger);
+      }
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 35");
+      sql.exec(
+        "INSERT INTO orchestrator_outbox_receipts (event_id, event_type, schema_version, envelope_sha256, consumer_id, received_at, lease_generation, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        historical.event_id,
+        historical.event_type,
+        historical.schema_version,
+        historical.envelope_sha256,
+        historical.consumer_id,
+        historical.received_at,
+        historical.lease_generation,
+        historical.tenant_id,
+        historical.project_id,
+      );
+
+      expect(sql.exec(
+        "SELECT event_id, event_type, schema_version, envelope_sha256, consumer_id, received_at, lease_generation, tenant_id, project_id FROM orchestrator_outbox_receipts WHERE event_id = ?",
+        eventId,
+      ).one()).toEqual(historical);
+
+      instance.ensureSchema();
+
+      expect(sql.exec(
+        "SELECT event_id, event_type, schema_version, envelope_sha256, consumer_id, received_at, lease_generation, tenant_id, project_id FROM orchestrator_outbox_receipts WHERE event_id = ?",
+        eventId,
+      ).one()).toEqual(historical);
+      expect(sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 35",
+      ).one()).toMatchObject({ version: 35 });
+      expect(instance.ping()).toMatchObject({
+        ok: true,
+        schemaVersion: 35,
+        storage: {
+          outboxReceiptIntegrity: true,
+          outboxReceiptTriggers: true,
+        },
+      });
+    });
+  });
+
+
+
 });

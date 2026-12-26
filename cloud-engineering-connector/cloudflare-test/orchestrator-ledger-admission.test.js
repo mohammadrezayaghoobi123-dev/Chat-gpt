@@ -437,6 +437,67 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+  it("commits one hash-chained task.admitted audit event in the same transaction as Task, Receipt, Outbox and assertion JTI", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "atomic-admission-audit" });
+    const ledger = ledgerFor("admission-audit-atomic-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const result = await createTask(instance, fixture);
+      expect(result.created).toBe(true);
+      const rows = instance.ctx.storage.sql.exec(
+        "SELECT event_id, task_id, actor_id, actor_role, event_type, details_json, previous_hash, event_hash, created_at, tenant_id, project_id " +
+          "FROM orchestrator_audit_events WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        fixture.task.taskId, fixture.task.tenantId, fixture.task.projectId,
+      ).toArray();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        event_id: "task-admitted-" + fixture.digest.slice(0, 40),
+        task_id: fixture.task.taskId,
+        actor_id: "orchestrator-scheduler",
+        actor_role: "scheduler",
+        event_type: "task.admitted",
+        tenant_id: fixture.task.tenantId,
+        project_id: fixture.task.projectId,
+      });
+      expect(rows[0].event_hash).toMatch(/^[a-f0-9]{64}$/);
+      expect(JSON.parse(rows[0].details_json)).toMatchObject({
+        admissionId: fixture.claims.admissionId,
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        grantDigest: fixture.digest,
+      });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(1);
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(1);
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(1);
+    });
+  });
+
+  it("rolls back Task, Receipt, Claim Candidate, Outbox and assertion consumption when the audit insert fails", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "atomic-admission-audit-failure" });
+    const ledger = ledgerFor("admission-audit-rollback-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      instance.ctx.storage.sql.exec(
+        "CREATE TRIGGER reject_admission_audit_insert BEFORE INSERT ON orchestrator_audit_events " +
+          "BEGIN SELECT RAISE(ABORT, 'forced admission audit failure'); END",
+      );
+      await expect(createTask(instance, fixture)).rejects.toThrow();
+      for (const table of [
+        "orchestrator_tasks",
+        "orchestrator_task_admission_receipts",
+        "orchestrator_claim_candidates",
+        "orchestrator_outbox_events",
+        "orchestrator_audit_events",
+        "orchestrator_consumed_assertions",
+      ]) expect(tableCount(instance, table)).toBe(0);
+    });
+  });
+
   it("binds Registry linkage digest into the immutable Ledger Admission Receipt and task.admitted event", async () => {
     const registryLinkageDigest = "d".repeat(64);
     const fixture = await makeAdmissionFixture({ registryLinkageDigest });

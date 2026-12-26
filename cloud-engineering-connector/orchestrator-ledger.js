@@ -3612,6 +3612,8 @@ export class OrchestratorLedger extends DurableObject {
     }
 
     let verifiedAdmission;
+    let admissionKeysetPolicy;
+    let admissionKeysetFingerprint;
     let grantDigest;
     let taskDigest;
     let idempotencyKeyDigest;
@@ -3668,7 +3670,6 @@ export class OrchestratorLedger extends DurableObject {
           "TASK_ADMISSION_INVALID",
         );
       }
-      let admissionKeysetPolicy;
       try {
         admissionKeysetPolicy = JSON.parse(admissionKeysetPolicyText);
       } catch {
@@ -3693,7 +3694,7 @@ export class OrchestratorLedger extends DurableObject {
         );
       }
       const admissionPublicKeySet = this.env?.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS;
-      const admissionKeysetFingerprint = await taskAdmissionKeysetFingerprint(
+      admissionKeysetFingerprint = await taskAdmissionKeysetFingerprint(
         admissionPublicKeySet,
         admissionKeysetPolicy.keyStatusSet,
         preflightNowMs,

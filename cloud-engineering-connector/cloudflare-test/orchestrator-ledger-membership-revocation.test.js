@@ -67,6 +67,8 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
     await runInDurableObject(ledger, async instance => {
       const result = await instance.applyMembershipRevocationFence({
         transitionAssertion: assertion,
+        expectedTenantId: envelope.tenantId,
+        expectedTransitionId: envelope.transitionId,
         now: Date.now(),
       });
       expect(result).toMatchObject({
@@ -151,8 +153,14 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
     const envelope = claims();
     const assertion = await transitionAssertion(keyPair, envelope);
     await runInDurableObject(ledger, async instance => {
-      const first = await instance.applyMembershipRevocationFence({ transitionAssertion: assertion, now: Date.now() });
-      const replay = await instance.applyMembershipRevocationFence({ transitionAssertion: assertion, now: Date.now() });
+      const first = await instance.applyMembershipRevocationFence({
+        transitionAssertion: assertion, expectedTenantId: envelope.tenantId,
+        expectedTransitionId: envelope.transitionId, now: Date.now(),
+      });
+      const replay = await instance.applyMembershipRevocationFence({
+        transitionAssertion: assertion, expectedTenantId: envelope.tenantId,
+        expectedTransitionId: envelope.transitionId, now: Date.now(),
+      });
       expect(first.applied).toBe(true);
       expect(replay).toMatchObject({ applied: true, replay: true, transitionId: envelope.transitionId });
       expect(replay.receipt.receiptId).toBe(first.receipt.receiptId);
@@ -166,6 +174,8 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
       });
       const refreshedReplay = await instance.applyMembershipRevocationFence({
         transitionAssertion: refreshedAssertion,
+        expectedTenantId: envelope.tenantId,
+        expectedTransitionId: envelope.transitionId,
         now: Date.now(),
       });
       expect(refreshedReplay).toMatchObject({
@@ -184,6 +194,8 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
       });
       await expect(instance.applyMembershipRevocationFence({
         transitionAssertion: substituted,
+        expectedTenantId: envelope.tenantId,
+        expectedTransitionId: envelope.transitionId,
         now: Date.now(),
       })).resolves.toMatchObject({ applied: false, reason: "TRANSITION_ID_CONFLICT" });
       const reusedJti = await transitionAssertion(keyPair, {
@@ -196,8 +208,41 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
       });
       await expect(instance.applyMembershipRevocationFence({
         transitionAssertion: reusedJti,
+        expectedTenantId: envelope.tenantId,
+        expectedTransitionId: "revocation-transition-000003",
         now: Date.now(),
       })).resolves.toMatchObject({ applied: false, reason: "TRANSITION_ID_CONFLICT" });
+    });
+  });
+
+  it("rejects a valid signed assertion outside the Runtime-selected tenant or transition scope before mutation", async () => {
+    const { ledger, keyPair } = await configuredLedger("membership-revocation-fence-scope-binding");
+    const envelope = claims();
+    const assertion = await transitionAssertion(keyPair, envelope);
+    await runInDurableObject(ledger, async instance => {
+      const wrongTenant = await instance.applyMembershipRevocationFence({
+        transitionAssertion: assertion,
+        expectedTenantId: "tenant-other-scope",
+        expectedTransitionId: envelope.transitionId,
+        now: Date.now(),
+      });
+      expect(wrongTenant).toEqual({ applied: false, replay: false, reason: "TRANSITION_SCOPE_MISMATCH" });
+
+      const wrongTransition = await instance.applyMembershipRevocationFence({
+        transitionAssertion: assertion,
+        expectedTenantId: envelope.tenantId,
+        expectedTransitionId: "different-transition",
+        now: Date.now(),
+      });
+      expect(wrongTransition).toEqual({ applied: false, replay: false, reason: "TRANSITION_SCOPE_MISMATCH" });
+
+      expect(instance.getMembershipRevocationReceipt({ transitionId: envelope.transitionId })).toMatchObject({
+        found: false,
+        reason: "RECEIPT_NOT_FOUND",
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_membership_authorization_fences",
+      ).one().count).toBe(0);
     });
   });
 
@@ -216,10 +261,12 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
     const secondAssertion = await transitionAssertion(keyPair, second);
     await runInDurableObject(ledger, async instance => {
       expect((await instance.applyMembershipRevocationFence({
-        transitionAssertion: firstAssertion, now: Date.now(),
+        transitionAssertion: firstAssertion, expectedTenantId: first.tenantId,
+        expectedTransitionId: first.transitionId, now: Date.now(),
       })).applied).toBe(true);
       await expect(instance.applyMembershipRevocationFence({
-        transitionAssertion: secondAssertion, now: Date.now(),
+        transitionAssertion: secondAssertion, expectedTenantId: second.tenantId,
+        expectedTransitionId: second.transitionId, now: Date.now(),
       })).resolves.toMatchObject({ applied: false, reason: "AUTHORIZATION_EPOCH_CONFLICT" });
     });
   });
@@ -232,6 +279,8 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
       instance.env.TENANT_AUTHORIZATION_TRANSITION_PUBLIC_KEYS = "";
       await expect(instance.applyMembershipRevocationFence({
         transitionAssertion: "t1.invalid.payload.signature",
+        expectedTenantId: "tenant-revocation-01",
+        expectedTransitionId: "revocation-transition-000001",
         now: Date.now(),
       })).resolves.toMatchObject({ applied: false, reason: "TRANSITION_AUTHORITY_NOT_CONFIGURED" });
     });
@@ -245,6 +294,8 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
     await runInDurableObject(ledger, async instance => {
       await expect(instance.applyMembershipRevocationFence({
         transitionAssertion: parts.join("."),
+        expectedTenantId: "tenant-revocation-01",
+        expectedTransitionId: "revocation-transition-000001",
         now: Date.now(),
       })).resolves.toMatchObject({ applied: false, reason: "AUTHENTICATED_TRANSITION_REQUIRED" });
     });

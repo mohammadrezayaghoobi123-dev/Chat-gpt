@@ -753,18 +753,21 @@ test("Registry claim, Directory reservation, authorization, Grant and Ledger adm
   });
 });
 
-test("Scheduler refuses Task Grant issuance when Registry linkage is absent", async () => {
+test("Scheduler signs its admission mode for Tasks that do not require Registry linkage", async () => {
   const fixture = await schedulerSigningFixture();
   const queue = makeQueueStub({ intent: fixture.admissionIntent });
   let signerCalls = 0;
   let ledgerCalls = 0;
+  let issuedExpected;
+  let issuedGrant;
   const ledger = {
     async prepareRegistryClaimForAdmission() {
       return { registryRequired: false, claimed: false, reason: "REGISTRY_OPERATION_NOT_REQUIRED" };
     },
-    async createTask() {
+    async createTask(input) {
       ledgerCalls += 1;
-      return { created: true };
+      expect(input.admissionGrant).toBe(issuedGrant.grant);
+      return { created: false, reason: "TEST_STOP" };
     },
   };
   const env = {
@@ -776,23 +779,30 @@ test("Scheduler refuses Task Grant issuance when Registry linkage is absent", as
       async fetch(request) {
         const body = await request.json();
         if (!new URL(request.url).pathname.endsWith("/authorize")) {
-          throw new Error("Registry Directory proof issuance must not start without Registry linkage.");
+          throw new Error("Registry Directory proof issuance must not start without a Registry claim.");
         }
         return makeDirectoryAuthorizationResponse(body);
       },
     },
     PLATFORM_ADMISSION_SIGNER: {
-      async fetch() { signerCalls += 1; throw new Error("Signer must not be called."); },
+      async fetch(request) {
+        signerCalls += 1;
+        const body = await request.json();
+        issuedExpected = body.expected;
+        issuedGrant = await makeTestGrant(body.expected, body.schedulerAssertion, body.directoryReceipt);
+        return Response.json({ grant: issuedGrant.grant, grantDigest: issuedGrant.grantDigest }, { status: 200 });
+      },
     },
     ...runtimeBindings(ledger, fixture.ledgerHmacKey),
   };
   await scheduler.scheduled({ type: "scheduled", scheduledTime: Date.now(), cron: "* * * * *" }, env);
-  assert.equal(signerCalls, 0);
-  assert.equal(ledgerCalls, 0);
-  assert.deepEqual(queue.state.released, {
-    retryable: false,
-    code: "TASK_ADMISSION_MODE_REQUIRED",
-  });
+  assert.equal(signerCalls, 1);
+  assert.equal(ledgerCalls, 1);
+  assert.equal(issuedExpected.admissionMode, "scheduler_registry");
+  assert.equal(issuedExpected.registryLinkageDigest, undefined);
+  assert.equal(issuedGrant.claims.admissionMode, "scheduler_registry");
+  assert.equal(issuedGrant.claims.registryLinkageDigest, undefined);
+  assert.deepEqual(queue.state.released, { retryable: false, code: "TEST_STOP" });
 });
 
 test("Scheduler blocks a successful Ledger response when its immutable Admission Receipt is absent", async () => {

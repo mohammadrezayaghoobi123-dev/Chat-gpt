@@ -414,8 +414,8 @@ function tenantControlRuntimeConfiguration(env){
  return {binding,keySet,activeKid};
 }
 
-async function callTenantControlRuntime(configuration,tenantId,transitionAssertion){
- const body={operation:TENANT_CONTROL_RUNTIME_OPERATION,input:{tenantId,transitionAssertion}};
+async function callTenantControlRuntime(configuration,tenantId,transitionId,transitionAssertion){
+ const body={operation:TENANT_CONTROL_RUNTIME_OPERATION,input:{tenantId,transitionId,transitionAssertion}};
  const requestSha256=await runtimeRequestDigest(body);
  const assertion=await createRuntimeCallerAssertion(configuration.keySet,configuration.activeKid,{
   principalId:TENANT_CONTROL_RUNTIME_PRINCIPAL,
@@ -511,7 +511,7 @@ async function handleTenantDirectoryControl(request,env){
   }
   let projection;
   try{
-   projection=await callTenantControlRuntime(runtimeConfiguration,tenantId,revocation.transitionAssertion);
+   projection=await callTenantControlRuntime(runtimeConfiguration,tenantId,body.transitionId,revocation.transitionAssertion);
   }catch{
    return json({accepted:true,tenantId,revocation:{
     pending:true,replay:revocation.replay===true,principalId:body.principalId,

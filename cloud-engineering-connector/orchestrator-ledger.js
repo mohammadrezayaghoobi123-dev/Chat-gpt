@@ -812,6 +812,7 @@ function taskAdmissionReceiptFromRow(row) {
   if (!row) return null;
   return {
     admissionId: row.admission_id,
+    admissionMode: row.admission_mode,
     jti: row.jti,
     taskId: row.task_id,
     tenantId: row.tenant_id,
@@ -3707,6 +3708,9 @@ export class OrchestratorLedger extends DurableObject {
           ...(decoded.claims.registryLinkageDigest !== undefined
             ? { registryLinkageDigest: decoded.claims.registryLinkageDigest }
             : {}),
+          ...(decoded.claims.admissionMode !== undefined
+            ? { admissionMode: decoded.claims.admissionMode }
+            : {}),
           requestDigest,
           schedulerAssertionDigest,
           directoryReceiptDigest,
@@ -3803,7 +3807,8 @@ export class OrchestratorLedger extends DurableObject {
         if (!receiptRow) {
           return { created: false, reason: "TASK_ADMISSION_RECEIPT_MISSING" };
         }
-        if (receiptRow.grant_digest !== grantDigest ||
+        if (receiptRow.admission_mode !== (verifiedAdmission.admissionMode ?? "legacy_platform_admission") ||
+            receiptRow.grant_digest !== grantDigest ||
             receiptRow.task_digest !== taskDigest ||
             receiptRow.action !== verifiedAdmission.action ||
             receiptRow.resource_digest !== verifiedAdmission.resourceDigest ||
@@ -3855,6 +3860,15 @@ export class OrchestratorLedger extends DurableObject {
         return { created: false, reason: "TASK_ADMISSION_INVALID" };
       }
 
+      // Historical mode-less Platform Grants may only replay an exact Task and
+      // immutable Receipt above. They are never authority to create new Tasks.
+      // New scheduled work must carry a signed scheduler_registry discriminator
+      // and the verified Registry linkage digest.
+      if (verifiedAdmission.admissionMode !== "scheduler_registry" ||
+          !/^[a-f0-9]{64}$/.test(verifiedAdmission.registryLinkageDigest ?? "")) {
+        return { created: false, reason: "TASK_ADMISSION_MODE_REQUIRED" };
+      }
+
       sql.exec(
         "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         normalizedTask.taskId, scopedIdempotencyKey, inputHash, normalizedTask.state,
@@ -3869,7 +3883,7 @@ export class OrchestratorLedger extends DurableObject {
           "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
           "issued_at, expires_at, key_id, grant_digest, registry_linkage_digest, created_at" +
         ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        verifiedAdmission.registryLinkageDigest ? "scheduler_registry" : "legacy_platform_admission",
+        verifiedAdmission.admissionMode === "scheduler_registry" ? "scheduler_registry" : "legacy_platform_admission",
         verifiedAdmission.admissionId, verifiedAdmission.jti, normalizedTask.taskId,
         normalizedTask.tenantId, normalizedTask.projectId, verifiedAdmission.sub,
         verifiedAdmission.action, verifiedAdmission.resourceDigest, taskDigest,

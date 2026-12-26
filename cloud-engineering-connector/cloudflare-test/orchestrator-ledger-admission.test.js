@@ -73,16 +73,8 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     policyRuleResourceDigest: "*",
     policyDecisionId: "policy-decision-" + suffix,
     ...(action ? { action, resourceDigest: resourceDigest ?? taskDigest } : {}),
-    ...(!legacyPlatformAdmission ? {
-      admissionMode: "scheduler_registry",
-      registryLinkageDigest: registryLinkageDigest ?? await sha256Canonical({
-        fixture: "scheduler-registry-admission",
-        tenantId: task.tenantId,
-        projectId: task.projectId,
-        taskId: task.taskId,
-        admissionId: admissionId ?? "admission-" + suffix,
-      }),
-    } : (registryLinkageDigest !== undefined ? { registryLinkageDigest } : {})),
+    ...(!legacyPlatformAdmission ? { admissionMode: "scheduler_registry" } : {}),
+    ...(registryLinkageDigest !== undefined ? { registryLinkageDigest } : {}),
     admissionId: admissionId ?? "admission-" + suffix,
     signerKeysetVersion: 1,
     jti: jti ?? "admission-jti-" + crypto.randomUUID(),

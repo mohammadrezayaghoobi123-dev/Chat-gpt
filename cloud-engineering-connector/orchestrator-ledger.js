@@ -3323,6 +3323,16 @@ export class OrchestratorLedger extends DurableObject {
         )
         BEGIN SELECT RAISE(ABORT, 'OUTBOX_RECEIPT_IMMUTABLE'); END
       `);
+      // Validate the complete persisted contract before recording v35. Any
+      // malformed table, index, CHECK, or immutable guard aborts this same
+      // transaction, rolling back every v35 object created above.
+      if (!hasExpectedOutboxReceiptV35Schema(sql) ||
+          !hasExpectedOutboxReceiptV35Triggers(sql)) {
+        throw fail(
+          "Schema version 35 requires canonical Outbox Receipt schema and immutable guards.",
+          "LEDGER_SCHEMA_CORRUPT",
+        );
+      }
       const applied = sql.exec(
         "SELECT version FROM orchestrator_schema_migrations WHERE version = 35",
       ).toArray()[0];

@@ -836,6 +836,7 @@ function taskAdmissionReceiptFromRow(row) {
     expiresAt: row.expires_at,
     keyId: row.key_id,
     grantDigest: row.grant_digest,
+    auditEventId: row.audit_event_id ?? null,
     createdAt: row.created_at,
   };
 }
@@ -3888,7 +3889,8 @@ export class OrchestratorLedger extends DurableObject {
             receiptRow.input_hash !== inputHash ||
             receiptRow.admission_id !== verifiedAdmission.admissionId ||
             receiptRow.jti !== verifiedAdmission.jti ||
-            receiptRow.registry_linkage_digest !== (verifiedAdmission.registryLinkageDigest ?? null)) {
+            receiptRow.registry_linkage_digest !== (verifiedAdmission.registryLinkageDigest ?? null) ||
+            receiptRow.audit_event_id !== auditEventId) {
           return { created: false, conflict: true, reason: "TASK_ADMISSION_RECEIPT_MISMATCH" };
         }
         const outboxIdempotencyKey = tenantProjectIdempotencyKey(
@@ -3981,8 +3983,8 @@ export class OrchestratorLedger extends DurableObject {
           "admission_mode, admission_id, jti, task_id, tenant_id, project_id, principal_id, action, resource_digest, task_digest, " +
           "idempotency_key_digest, input_hash, membership_id, membership_version, " +
           "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
-          "issued_at, expires_at, key_id, grant_digest, registry_linkage_digest, created_at" +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "issued_at, expires_at, key_id, grant_digest, registry_linkage_digest, audit_event_id, created_at" +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         verifiedAdmission.admissionMode === "scheduler_registry" ? "scheduler_registry" : "legacy_platform_admission",
         verifiedAdmission.admissionId, verifiedAdmission.jti, normalizedTask.taskId,
         normalizedTask.tenantId, normalizedTask.projectId, verifiedAdmission.sub,
@@ -3991,7 +3993,8 @@ export class OrchestratorLedger extends DurableObject {
         verifiedAdmission.membershipVersion, verifiedAdmission.policyScopeEpoch,
         verifiedAdmission.policyRuleVersion, verifiedAdmission.policyRuleResourceDigest,
         verifiedAdmission.policyDecisionId, verifiedAdmission.iat, verifiedAdmission.exp,
-        admissionKeyId, grantDigest, verifiedAdmission.registryLinkageDigest ?? null, consumedNowMs,
+        admissionKeyId, grantDigest, verifiedAdmission.registryLinkageDigest ?? null,
+        auditEventId, consumedNowMs,
       );
       // The task becomes claimable only after its immutable Receipt exists.
       syncClaimCandidateInTransaction(sql, normalizedTask.taskId);

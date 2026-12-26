@@ -347,6 +347,23 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
         "SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts",
       ).one().count;
 
+      const readNonCheckContract = () => ({
+        columns: sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray()
+          .map(row => [row.name, row.type, Number(row.notnull), Number(row.pk), row.dflt_value]),
+        foreignKeys: sql.exec("PRAGMA foreign_key_list(orchestrator_task_admission_receipts)").toArray()
+          .map(row => [row.table, row.from, row.to, String(row.on_delete).toUpperCase()])
+          .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+        uniqueIndexes: sql.exec("PRAGMA index_list(orchestrator_task_admission_receipts)").toArray()
+          .filter(row => Number(row.unique) === 1)
+          .map(row => sql.exec("PRAGMA index_info(\\"" + row.name.replaceAll('"', '""') + "\\")")
+            .toArray().sort((a, b) => Number(a.seqno) - Number(b.seqno)).map(column => column.name).join("|"))
+          .sort(),
+        triggers: sql.exec(
+          "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_task_admission_receipts' ORDER BY name",
+        ).toArray().map(row => [row.name, row.sql]),
+      });
+      const originalNonCheckContract = readNonCheckContract();
+
       for (const trigger of sql.exec(
         "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_task_admission_receipts'",
       ).toArray()) {
@@ -366,6 +383,7 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       expect(sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts",
       ).one().count).toBe(originalCount);
+      expect(readNonCheckContract()).toEqual(originalNonCheckContract);
       expect(sql.exec(
         "SELECT version FROM orchestrator_schema_migrations WHERE version = 34",
       ).toArray()).toHaveLength(1);

@@ -859,7 +859,7 @@ describe("OrchestratorLedger terminal task receipts", () => {
       expect(triggers).toHaveLength(3);
 
       for (const trigger of triggers) {
-        sql.exec("DROP TRIGGER \\"" + trigger.name.replaceAll('"', '""') + "\\"");
+        sql.exec('DROP TRIGGER "' + trigger.name.replaceAll('"', '""') + '"');
       }
       sql.exec("DROP TABLE orchestrator_task_admission_receipts");
 

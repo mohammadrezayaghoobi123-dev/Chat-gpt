@@ -881,8 +881,10 @@ function enqueueOutboxInTransaction(sql, input) {
     input.idempotencyKey, input.tenantId, input.projectId,
   ).toArray()[0];
   if (existing) {
-    if (existing.task_id === input.taskId && existing.event_type === input.eventType &&
-        existing.payload_json === input.payloadJson) {
+    // The event ID is part of the immutable outbox identity. A matching
+    // idempotency key and payload cannot legitimize a substituted event ID.
+    if (existing.event_id === input.eventId && existing.task_id === input.taskId &&
+        existing.event_type === input.eventType && existing.payload_json === input.payloadJson) {
       return { enqueued: false, replay: true, event: outboxFromRow(existing) };
     }
     return { enqueued: false, conflict: true, reason: "IDEMPOTENCY_CONFLICT" };

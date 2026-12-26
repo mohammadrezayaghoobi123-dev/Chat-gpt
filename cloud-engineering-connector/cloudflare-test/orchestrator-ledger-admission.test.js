@@ -1649,7 +1649,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         taskId,
       ).one();
       expect(migrated).toEqual({ action: "", resource_digest: "" });
-      expect(instance.ping().schemaVersion).toBe(34);
+      expect(instance.ping().schemaVersion).toBe(35);
       expect(sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 16",
       ).one().count).toBe(1);
@@ -2426,7 +2426,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       const columns = new Set(sql.exec(
         "PRAGMA table_info(orchestrator_task_admission_receipts)",
       ).toArray().map(column => column.name));
-      expect(instance.ping().schemaVersion).toBe(34);
+      expect(instance.ping().schemaVersion).toBe(35);
       expect(instance.ping().ok).toBe(true);
       const dependentReceiptTriggers = sql.exec(
         "SELECT sql FROM sqlite_master WHERE type='trigger' " +
@@ -2585,7 +2585,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     await evictDurableObject(ledger);
     await runInDurableObject(ledger, instance => {
       const sql = instance.ctx.storage.sql;
-      expect(instance.ping().schemaVersion).toBe(34);
+      expect(instance.ping().schemaVersion).toBe(35);
       expect(instance.ping().ok).toBe(true);
       const migrated = sql.exec(
         "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?",
@@ -2755,7 +2755,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     await evictDurableObject(ledger);
     await runInDurableObject(ledger, instance => {
       const sql = instance.ctx.storage.sql;
-      expect(instance.ping().schemaVersion).toBe(34);
+      expect(instance.ping().schemaVersion).toBe(35);
       expect(instance.ping().ok).toBe(true);
       const migrated = sql.exec(
         "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?",

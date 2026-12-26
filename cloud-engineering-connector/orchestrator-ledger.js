@@ -3289,6 +3289,7 @@ export class OrchestratorLedger extends DurableObject {
     // binds the verified tenant_control actor, operation, tenant and transition.
     const trustedNowMs = Date.now();
     let verifiedWorkerAssertion;
+    let runtimeActor;
     try {
       if (typeof workerAssertion !== "string" || workerAssertion.length < 1 || workerAssertion.length > 4096 ||
           typeof orchestratorAssertion !== "string" || orchestratorAssertion.length < 1 || orchestratorAssertion.length > 4096) {
@@ -3304,7 +3305,7 @@ export class OrchestratorLedger extends DurableObject {
           nowMs: trustedNowMs,
         },
       );
-      const runtimeActor = await verifyOrchestratorWorkerAssertion(
+      runtimeActor = await verifyOrchestratorWorkerAssertion(
         this.env?.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS,
         orchestratorAssertion,
         {

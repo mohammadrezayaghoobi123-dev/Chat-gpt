@@ -457,13 +457,18 @@ function hasExpectedAdmissionReceiptV34Schema(sql) {
     return false;
   }
 
-  const index = sql.exec(
-    "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_task_admission_receipts_by_scope'",
-  ).toArray()[0];
+  const indexes = sql.exec(
+    "SELECT name, sql FROM sqlite_master WHERE type='index' " +
+      "AND tbl_name='orchestrator_task_admission_receipts' " +
+      "AND name NOT LIKE 'sqlite_autoindex_%'",
+  ).toArray();
+  const expectedIndexName = "orchestrator_task_admission_receipts_by_scope";
   const expectedIndex =
     "CREATE INDEX orchestrator_task_admission_receipts_by_scope " +
     "ON orchestrator_task_admission_receipts(tenant_id, project_id, task_id)";
-  return normalize(index?.sql) === normalize(expectedIndex);
+  return indexes.length === 1 &&
+    indexes[0].name === expectedIndexName &&
+    normalize(indexes[0].sql) === normalize(expectedIndex);
 }
 
 function hasExpectedRegistryClaimIntentNoReplaceTrigger(sql) {
@@ -962,11 +967,17 @@ function hasExpectedOutboxReceiptV35Schema(sql) {
   const expectedTable = outboxReceiptV35TableSql().replace(/\s+/g, " ").trim();
   if (actualTable !== expectedTable) return false;
 
-  const scopeIndexSql = sql.exec(
-    "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_outbox_receipts_by_tenant_project'",
-  ).toArray()[0]?.sql;
-  const normalizedIndexSql = typeof scopeIndexSql === "string"
-    ? scopeIndexSql.toLowerCase().replace(/\s+/g, " ").trim().replace(/;$/, "")
+  const indexes = sql.exec(
+    "SELECT name, sql FROM sqlite_master WHERE type='index' " +
+      "AND tbl_name='orchestrator_outbox_receipts' " +
+      "AND name NOT LIKE 'sqlite_autoindex_%'",
+  ).toArray();
+  if (indexes.length !== 1 ||
+      indexes[0].name !== "orchestrator_outbox_receipts_by_tenant_project") {
+    return false;
+  }
+  const normalizedIndexSql = typeof indexes[0].sql === "string"
+    ? indexes[0].sql.toLowerCase().replace(/\s+/g, " ").trim().replace(/;$/, "")
     : "";
   return normalizedIndexSql ===
     "create index orchestrator_outbox_receipts_by_tenant_project on orchestrator_outbox_receipts(tenant_id, project_id)";

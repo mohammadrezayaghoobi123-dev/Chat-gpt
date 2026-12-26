@@ -726,6 +726,29 @@ function pruneConsumedReconciliationEvidenceInTransaction(sql, tenantId, project
   );
 }
 
+function hasExpectedOutboxReceiptV35Triggers(sql) {
+  const rows = sql.exec(
+    "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'orchestrator_outbox_receipts_no_update'," +
+      "'orchestrator_outbox_receipts_no_delete'," +
+      "'orchestrator_outbox_receipts_no_replace')",
+  ).toArray();
+  const actual = new Map(rows.map(row => [
+    row.name,
+    String(row.sql ?? "").toLowerCase().replace(/\\s+/g, " ").trim().replace(/;$/, ""),
+  ]));
+  const expected = new Map([
+    ["orchestrator_outbox_receipts_no_update",
+      "create trigger orchestrator_outbox_receipts_no_update before update on orchestrator_outbox_receipts begin select raise(abort, 'outbox_receipt_immutable'); end"],
+    ["orchestrator_outbox_receipts_no_delete",
+      "create trigger orchestrator_outbox_receipts_no_delete before delete on orchestrator_outbox_receipts begin select raise(abort, 'outbox_receipt_immutable'); end"],
+    ["orchestrator_outbox_receipts_no_replace",
+      "create trigger orchestrator_outbox_receipts_no_replace before insert on orchestrator_outbox_receipts when exists ( select 1 from orchestrator_outbox_receipts as existing where existing.event_id = new.event_id ) begin select raise(abort, 'outbox_receipt_immutable'); end"],
+  ]);
+  return actual.size === expected.size &&
+    [...expected].every(([name, definition]) => actual.get(name) === definition);
+}
+
 function outboxFromRow(row) {
   if (!row) return null;
   return {
@@ -3040,13 +3063,9 @@ export class OrchestratorLedger extends DurableObject {
         "Enforce immutable Outbox receipt evidence without rewriting historical rows",
       );
     });
-    const outboxReceiptTriggers = new Set(sql.exec(
-      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
-      "'orchestrator_outbox_receipts_no_update','orchestrator_outbox_receipts_no_delete','orchestrator_outbox_receipts_no_replace')",
-    ).toArray().map(row => row.name));
-    if (outboxReceiptTriggers.size !== 3 ||
+    if (!hasExpectedOutboxReceiptV35Triggers(sql) ||
         !sql.exec("SELECT 1 FROM orchestrator_schema_migrations WHERE version = 35").toArray().length) {
-      throw fail("Schema version 35 requires immutable Outbox Receipt guards.", "LEDGER_SCHEMA_CORRUPT");
+      throw fail("Schema version 35 requires canonical immutable Outbox Receipt guards.", "LEDGER_SCHEMA_CORRUPT");
     }
 
   }
@@ -3082,6 +3101,12 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_validation_request_idempotency",
     ].every(name => tableNames.has(name));
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
+    const outboxReceiptIntegrity =
+      tableNames.has("orchestrator_schema_migrations") &&
+      Boolean(sql.exec(
+        "SELECT 1 FROM orchestrator_schema_migrations WHERE version = 35",
+      ).toArray()[0]) &&
+      hasExpectedOutboxReceiptV35Triggers(sql);
     const registryClaimTriggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
       "'orchestrator_registry_claim_attempts_transition_guard','orchestrator_registry_claim_attempts_no_delete','orchestrator_registry_claim_attempts_no_replace')",
@@ -3168,8 +3193,9 @@ export class OrchestratorLedger extends DurableObject {
         registryClaimIntentIntegrity && admissionReceiptLinkageIntegrity && admissionReceiptV34Integrity && admissionKeysetIntegrity && completionReviewChallengeNonce && completionReviewReceipts &&
         membershipFenceIntegrity && leaseRenewalReceiptIntegrity &&
         provisionalCompletionAuthorizationIntegrity && reviewerProvenanceIntegrity &&
-        validationReceiptIntegrity && validationRequestIdempotencyIntegrity,
-      schemaVersion: 34,
+        validationReceiptIntegrity && validationRequestIdempotencyIntegrity &&
+        outboxReceiptIntegrity,
+      schemaVersion: 35,
       storage: {
         requiredTables: requiredTablesOk,
         admissionReceiptLinkageIntegrity,
@@ -3188,6 +3214,8 @@ export class OrchestratorLedger extends DurableObject {
         admissionKeysetIntegrity,
         validationReceiptIntegrity,
         validationRequestIdempotencyIntegrity,
+        outboxReceiptIntegrity,
+        outboxReceiptTriggers: outboxReceiptIntegrity,
         registryClaimIntentStorage: tableNames.has("orchestrator_registry_claim_attempts"),
         registryClaimIntentIntegrity,
       },

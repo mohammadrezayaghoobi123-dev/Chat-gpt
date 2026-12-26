@@ -323,6 +323,61 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
     });
   });
 
+  it("fails readiness closed when a persisted Admission Receipt CHECK constraint is weakened", async () => {
+    const ledger = ledgerFor("readiness-v34-weakened-admission-receipt-check");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 34",
+      ).toArray()).toHaveLength(1);
+
+      const tableSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts'",
+      ).toArray()[0]?.sql;
+      expect(typeof tableSql).toBe("string");
+      expect(tableSql).toContain("CHECK(membership_version > 0)");
+
+      const indexes = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name='orchestrator_task_admission_receipts' AND sql IS NOT NULL",
+      ).toArray().map(row => row.sql);
+      const triggers = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_task_admission_receipts'",
+      ).toArray().map(row => row.sql);
+      const originalCount = sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts",
+      ).one().count;
+
+      for (const trigger of sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_task_admission_receipts'",
+      ).toArray()) {
+        sql.exec("DROP TRIGGER \"" + trigger.name.replaceAll('"', '""') + "\"");
+      }
+      sql.exec("DROP INDEX orchestrator_task_admission_receipts_by_scope");
+      sql.exec("DROP TABLE orchestrator_task_admission_receipts");
+      const weakenedTableSql = tableSql.replace(
+        "CHECK(membership_version > 0)",
+        "CHECK(membership_version > 0 OR 1=1)",
+      );
+      expect(weakenedTableSql).not.toBe(tableSql);
+      sql.exec(weakenedTableSql);
+      for (const indexSql of indexes) sql.exec(indexSql);
+      for (const triggerSql of triggers) sql.exec(triggerSql);
+
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts",
+      ).one().count).toBe(originalCount);
+      expect(sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 34",
+      ).toArray()).toHaveLength(1);
+      expect(instance.ping().storage.admissionReceiptV34Integrity).toBe(false);
+      expect(() => instance.ensureSchema()).toThrow(/canonical Admission Receipt storage is damaged/i);
+      const persistedDdl = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts'",
+      ).toArray()[0]?.sql ?? "";
+      expect(persistedDdl).toContain("CHECK(membership_version > 0 OR 1=1)");
+    });
+  });
+
   it("fails readiness closed when the immutable Admission Receipt cross-mode guard is weakened", async () => {
     const ledger = ledgerFor("readiness-v34-weakened-admission-receipt-trigger");
     await runInDurableObject(ledger, async instance => {

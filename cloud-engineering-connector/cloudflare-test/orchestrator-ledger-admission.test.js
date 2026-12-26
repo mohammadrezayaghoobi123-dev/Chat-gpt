@@ -2632,7 +2632,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         original.policyDecisionId, original.recheckedAt, original.recheckDecisionId,
         original.issuedAt, original.expiresAt, original.consumedAt, original.evidenceJson,
         original.evidenceSha256, original.replayFingerprintSha256, original.auditEventId,
-        original.registryLinkageDigest,
+        original.registryLinkageDigest ?? null,
       );
     });
 
@@ -2782,7 +2782,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         original.policyDecisionId, original.recheckedAt, original.recheckDecisionId,
         original.issuedAt, original.expiresAt, original.consumedAt, original.evidenceJson,
         original.evidenceSha256, original.replayFingerprintSha256, original.auditEventId,
-        original.registryLinkageDigest,
+        original.registryLinkageDigest ?? null,
       );
     });
 

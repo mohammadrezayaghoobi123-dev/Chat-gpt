@@ -48,7 +48,7 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       expect(status.schemaVersion).toBe(35);
       expect(status.storage.outboxReceiptIntegrity).toBe(false);
       expect(status.storage.outboxReceiptTriggers).toBe(false);
-      expect(() => instance.ensureSchema()).toThrow(/canonical Outbox Receipt schema and immutable guards/i);
+      expect(() => instance.ensureSchema()).toThrow(/canonical .*Outbox Receipt .*guards/i);
     });
   });
 

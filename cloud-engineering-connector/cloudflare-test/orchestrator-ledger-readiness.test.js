@@ -84,6 +84,34 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
     });
   });
 
+  it("revalidates persisted v35 schema when the migration marker already exists", async () => {
+    const ledger = ledgerFor("migration-v35-existing-marker-malformed-guard");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 35",
+      ).toArray()).toHaveLength(1);
+      sql.exec("DROP TRIGGER orchestrator_outbox_receipts_no_update");
+      sql.exec(
+        "CREATE TRIGGER orchestrator_outbox_receipts_no_update " +
+          "BEFORE UPDATE ON orchestrator_outbox_receipts " +
+          "WHEN NEW.event_id <> OLD.event_id " +
+          "BEGIN SELECT RAISE(ABORT, 'OUTBOX_RECEIPT_IMMUTABLE'); END",
+      );
+
+      expect(() => instance.ensureSchema()).toThrow(
+        /canonical Outbox Receipt schema and immutable guards/i,
+      );
+      expect(sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 35",
+      ).toArray()).toHaveLength(1);
+      const triggerSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='orchestrator_outbox_receipts_no_update'",
+      ).toArray()[0]?.sql ?? "";
+      expect(triggerSql.toLowerCase()).toContain("when new.event_id <> old.event_id");
+    });
+  });
+
   it("rejects weakened pre-existing Outbox Receipt CHECK constraints atomically and preserves rows", async () => {
     const ledger = ledgerFor("migration-v35-weakened-outbox-receipt-check");
     await runInDurableObject(ledger, async instance => {

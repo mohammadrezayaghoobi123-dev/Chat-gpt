@@ -3878,6 +3878,7 @@ export class OrchestratorLedger extends DurableObject {
       const scopedIdempotencyKey = tenantProjectIdempotencyKey(
         normalizedTask.tenantId, normalizedTask.projectId, idempotencyKey,
       );
+      const expectedOutboxEventId = "task-admitted-" + grantDigest.slice(0, 40);
       const existing = sql.exec(
         "SELECT * FROM orchestrator_tasks WHERE idempotency_key = ? AND tenant_id = ? AND project_id = ?",
         scopedIdempotencyKey, normalizedTask.tenantId, normalizedTask.projectId,
@@ -3915,6 +3916,9 @@ export class OrchestratorLedger extends DurableObject {
         ).toArray()[0];
         if (!outboxRow) {
           return { created: false, reason: "TASK_ADMISSION_OUTBOX_MISSING" };
+        }
+        if (outboxRow.event_id !== expectedOutboxEventId) {
+          return { created: false, conflict: true, reason: "TASK_ADMISSION_OUTBOX_MISMATCH" };
         }
         if (requiresAdmissionAudit) {
           const auditRow = sql.exec(
@@ -4047,7 +4051,7 @@ export class OrchestratorLedger extends DurableObject {
       syncClaimCandidateInTransaction(sql, normalizedTask.taskId);
 
       const outboxInput = validateOutboxInput({
-        eventId: "task-admitted-" + grantDigest.slice(0, 40),
+        eventId: expectedOutboxEventId,
         idempotencyKey: "task.admitted:" + grantDigest,
         taskId: normalizedTask.taskId,
         tenantId: normalizedTask.tenantId,

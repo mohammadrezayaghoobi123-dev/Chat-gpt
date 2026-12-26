@@ -15,6 +15,7 @@ const CLAIM_KEYS = ["aud", "exp", "iat", "iss", "jti", "op", "requestSha256", "r
 const ROLE_OPERATIONS = Object.freeze({
   scheduler: Object.freeze(["prepareRegistryClaimForAdmission", "createScheduledTask"]),
   mcp_ingress: Object.freeze(["createHumanTask"]),
+  tenant_control: Object.freeze(["applyMembershipRevocationFence"]),
 });
 
 function reject() {

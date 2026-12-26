@@ -53,6 +53,22 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
     });
   });
 
+  it("fails readiness closed when an unexpected trigger is attached to the Outbox Receipt table", async () => {
+    const ledger = ledgerFor("readiness-v35-unexpected-outbox-receipt-trigger");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec(
+        "CREATE TRIGGER unexpected_outbox_receipt_side_effect AFTER INSERT ON orchestrator_outbox_receipts BEGIN SELECT 1; END",
+      );
+
+      const status = instance.ping();
+      expect(status.ok).toBe(false);
+      expect(status.storage.outboxReceiptIntegrity).toBe(false);
+      expect(status.storage.outboxReceiptTriggers).toBe(false);
+      expect(() => instance.ensureSchema()).toThrow(/canonical Outbox Receipt schema and immutable guards/i);
+    });
+  });
+
   it("fails readiness closed when the Outbox Receipt table contains non-canonical extra columns", async () => {
     const ledger = ledgerFor("readiness-v35-noncanonical-outbox-receipt-extra-column");
     await runInDurableObject(ledger, async instance => {
@@ -120,6 +136,21 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       const result = instance.ping();
       expect(result.ok).toBe(false);
       expect(result.storage.reconciliationIndex).toBe(false);
+    });
+  });
+
+  it("fails readiness closed when an unexpected trigger is attached to the Admission Receipt table", async () => {
+    const ledger = ledgerFor("readiness-v34-unexpected-admission-receipt-trigger");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec(
+        "CREATE TRIGGER unexpected_admission_receipt_side_effect AFTER INSERT ON orchestrator_task_admission_receipts BEGIN SELECT 1; END",
+      );
+
+      const status = instance.ping();
+      expect(status.ok).toBe(false);
+      expect(status.storage.admissionReceiptV34Integrity).toBe(false);
+      expect(() => instance.ensureSchema()).toThrow(/canonical Admission Receipt storage is damaged/i);
     });
   });
 

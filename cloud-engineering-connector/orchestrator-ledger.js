@@ -3158,10 +3158,8 @@ export class OrchestratorLedger extends DurableObject {
     try {
       timestamp(now);
       if (typeof expectedTenantId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(expectedTenantId) ||
-          typeof expectedTransitionId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(expectedTransitionId) ||
-          typeof workerAssertion !== "string" || workerAssertion.length < 1 || workerAssertion.length > 4096 ||
-          typeof orchestratorAssertion !== "string" || orchestratorAssertion.length < 1 || orchestratorAssertion.length > 4096) {
-        throw new TypeError("Expected tenant, transition and Runtime proof fields are required.");
+          typeof expectedTransitionId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(expectedTransitionId)) {
+        throw new TypeError("Expected tenant and transition scope are required.");
       }
     } catch {
       return { applied: false, replay: false, reason: "INVALID_TRANSITION_INPUT" };
@@ -3173,6 +3171,10 @@ export class OrchestratorLedger extends DurableObject {
     const trustedNowMs = Date.now();
     let verifiedWorkerAssertion;
     try {
+      if (typeof workerAssertion !== "string" || workerAssertion.length < 1 || workerAssertion.length > 4096 ||
+          typeof orchestratorAssertion !== "string" || orchestratorAssertion.length < 1 || orchestratorAssertion.length > 4096) {
+        throw fail("Runtime membership-revocation proofs are required.", "AUTHENTICATED_WORKER_REQUIRED");
+      }
       verifiedWorkerAssertion = await verifyWorkerAssertion(
         this.env?.LEDGER_WORKER_ASSERTION_KEYS,
         workerAssertion,

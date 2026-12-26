@@ -2596,5 +2596,151 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+  it("rejects malformed historical Registry linkage before destructive v34 migration and preserves the v33 table", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "v34-rollback-invalid-registry-linkage" });
+    const ledger = ledgerFor("v34-pr792-preservation-" + crypto.randomUUID());
+    let original;
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const created = await createTask(instance, fixture);
+      expect(created.created).toBe(true);
+      const sql = instance.ctx.storage.sql;
+      const taskReceipt = sql.exec(
+        "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        fixture.task.taskId,
+      ).one();
+      const auditEventId = "migration-audit-" + crypto.randomUUID();
+      sql.exec(
+        "INSERT INTO orchestrator_audit_events (event_id, task_id, actor_id, actor_role, event_type, details_json, previous_hash, event_hash, created_at, tenant_id, project_id) VALUES (?, ?, ?, 'principal', 'TASK_ADMISSION_ACCEPTED', ?, NULL, ?, ?, ?, ?)",
+        auditEventId, taskReceipt.task_id, taskReceipt.principal_id,
+        JSON.stringify({ source: "historical-oidc-migration-fixture" }),
+        "e".repeat(64), Date.now(), taskReceipt.tenant_id, taskReceipt.project_id,
+      );
+      original = {
+        receiptId: "oidc-receipt-" + crypto.randomUUID(),
+        issuer: "oidc:v1",
+        admissionJti: "oidc-jti-" + crypto.randomUUID(),
+        grantSha256: "b".repeat(64),
+        admissionId: taskReceipt.admission_id,
+        principalId: taskReceipt.principal_id,
+        tenantId: taskReceipt.tenant_id,
+        projectId: taskReceipt.project_id,
+        taskId: taskReceipt.task_id,
+        taskDigest: taskReceipt.task_digest,
+        idempotencyKeyDigest: taskReceipt.idempotency_key_digest,
+        inputHash: taskReceipt.input_hash,
+        membershipId: taskReceipt.membership_id,
+        membershipVersion: taskReceipt.membership_version,
+        policyScopeEpoch: taskReceipt.policy_scope_epoch,
+        policyRuleVersion: taskReceipt.policy_rule_version,
+        policyRuleResourceDigest: taskReceipt.policy_rule_resource_digest,
+        policyDecisionId: taskReceipt.policy_decision_id,
+        recheckedAt: 1766500000,
+        recheckDecisionId: "recheck-decision-" + crypto.randomUUID(),
+        issuedAt: taskReceipt.issued_at,
+        expiresAt: taskReceipt.expires_at,
+        consumedAt: 1766500001,
+        evidenceJson: JSON.stringify({ issuer: "oidc:v1", principalId: taskReceipt.principal_id }),
+        evidenceSha256: "c".repeat(64),
+        replayFingerprintSha256: "d".repeat(64),
+        auditEventId,
+        registryLinkageDigest: "not-a-sha256-digest",
+      };
+      sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_update");
+      sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_delete");
+      sql.exec("DROP INDEX orchestrator_task_admission_receipts_by_scope");
+      sql.exec("DROP TABLE orchestrator_task_admission_receipts");
+      // This fixture reconstructs the PR #792 pre-v34 OIDC receipt shape.
+      // Remove the v34 marker so ensureSchema executes the migration instead
+      // of treating the intentionally replaced table as corrupted v34 storage.
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 34");
+      sql.exec(`
+        CREATE TABLE orchestrator_task_admission_receipts (
+          receipt_id TEXT PRIMARY KEY,
+          issuer TEXT NOT NULL,
+          key_id TEXT NOT NULL,
+          admission_jti TEXT NOT NULL,
+          grant_sha256 TEXT NOT NULL CHECK(length(grant_sha256) = 64),
+          admission_id TEXT NOT NULL,
+          principal_id TEXT NOT NULL,
+          tenant_id TEXT NOT NULL,
+          project_id TEXT NOT NULL,
+          task_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT,
+          task_digest TEXT NOT NULL CHECK(length(task_digest) = 64),
+          idempotency_key_digest TEXT NOT NULL CHECK(length(idempotency_key_digest) = 64),
+          input_hash TEXT NOT NULL CHECK(length(input_hash) = 64),
+          membership_id TEXT NOT NULL,
+          membership_version INTEGER NOT NULL CHECK(membership_version > 0),
+          policy_scope_epoch INTEGER NOT NULL CHECK(policy_scope_epoch >= 0),
+          policy_rule_version INTEGER NOT NULL CHECK(policy_rule_version > 0),
+          policy_rule_resource_digest TEXT NOT NULL,
+          policy_decision_id TEXT NOT NULL,
+          rechecked_at INTEGER NOT NULL CHECK(rechecked_at > 0),
+          recheck_decision_id TEXT NOT NULL,
+          issued_at INTEGER NOT NULL CHECK(issued_at > 0),
+          expires_at INTEGER NOT NULL CHECK(expires_at > issued_at),
+          consumed_at INTEGER NOT NULL CHECK(consumed_at > 0),
+          evidence_json TEXT NOT NULL CHECK(json_valid(evidence_json)),
+          evidence_sha256 TEXT NOT NULL CHECK(length(evidence_sha256) = 64),
+          replay_fingerprint_sha256 TEXT NOT NULL CHECK(length(replay_fingerprint_sha256) = 64),
+          audit_event_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_audit_events(event_id) ON DELETE RESTRICT,
+          action TEXT NOT NULL DEFAULT '',
+          resource_digest TEXT NOT NULL DEFAULT '',
+          registry_linkage_digest TEXT,
+          UNIQUE(issuer, admission_jti)
+        )
+      `);
+      sql.exec(
+        "CREATE INDEX orchestrator_task_admission_receipts_by_scope ON orchestrator_task_admission_receipts(tenant_id, project_id, task_id)",
+      );
+      sql.exec(`
+        CREATE TRIGGER orchestrator_task_admission_receipts_no_update
+        BEFORE UPDATE ON orchestrator_task_admission_receipts
+        BEGIN SELECT RAISE(ABORT, 'Task Admission receipts are immutable'); END
+      `);
+      sql.exec(`
+        CREATE TRIGGER orchestrator_task_admission_receipts_no_delete
+        BEFORE DELETE ON orchestrator_task_admission_receipts
+        BEGIN SELECT RAISE(ABORT, 'Task Admission receipts are immutable'); END
+      `);
+      sql.exec(
+        "INSERT INTO orchestrator_task_admission_receipts (receipt_id, issuer, key_id, admission_jti, grant_sha256, admission_id, principal_id, tenant_id, project_id, task_id, task_digest, idempotency_key_digest, input_hash, membership_id, membership_version, policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, rechecked_at, recheck_decision_id, issued_at, expires_at, consumed_at, evidence_json, evidence_sha256, replay_fingerprint_sha256, audit_event_id, registry_linkage_digest) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        original.receiptId, original.issuer, taskReceipt.key_id, original.admissionJti,
+        original.grantSha256, original.admissionId, original.principalId, original.tenantId,
+        original.projectId, original.taskId, original.taskDigest, original.idempotencyKeyDigest,
+        original.inputHash, original.membershipId, original.membershipVersion,
+        original.policyScopeEpoch, original.policyRuleVersion, original.policyRuleResourceDigest,
+        original.policyDecisionId, original.recheckedAt, original.recheckDecisionId,
+        original.issuedAt, original.expiresAt, original.consumedAt, original.evidenceJson,
+        original.evidenceSha256, original.replayFingerprintSha256, original.auditEventId,
+      );
+    });
+
+    await evictDurableObject(ledger);
+    await runInDurableObject(ledger, instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(() => instance.ping()).toThrow(
+        "Schema v34 refuses malformed historical Registry linkage evidence.",
+      );
+      const columns = new Set(sql.exec(
+        "PRAGMA table_info(orchestrator_task_admission_receipts)",
+      ).toArray().map(column => column.name));
+      expect(columns.has("admission_mode")).toBe(false);
+      expect(columns.has("registry_linkage_digest")).toBe(true);
+      const preserved = sql.exec(
+        "SELECT registry_linkage_digest FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        fixture.task.taskId,
+      ).one();
+      expect(preserved.registry_linkage_digest).toBe("not-a-sha256-digest");
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 34",
+      ).one().count).toBe(0);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts",
+      ).one().count).toBe(1);
+    });
+  });
+
 
 });

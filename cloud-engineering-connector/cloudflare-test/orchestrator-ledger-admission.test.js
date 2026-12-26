@@ -2617,7 +2617,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         BEGIN SELECT RAISE(ABORT, 'Task Admission receipts are immutable'); END
       `);
       sql.exec(
-        "INSERT INTO orchestrator_task_admission_receipts (receipt_id, issuer, key_id, admission_jti, grant_sha256, admission_id, principal_id, tenant_id, project_id, task_id, task_digest, idempotency_key_digest, input_hash, membership_id, membership_version, policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, rechecked_at, recheck_decision_id, issued_at, expires_at, consumed_at, evidence_json, evidence_sha256, replay_fingerprint_sha256, audit_event_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO orchestrator_task_admission_receipts (receipt_id, issuer, key_id, admission_jti, grant_sha256, admission_id, principal_id, tenant_id, project_id, task_id, task_digest, idempotency_key_digest, input_hash, membership_id, membership_version, policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, rechecked_at, recheck_decision_id, issued_at, expires_at, consumed_at, evidence_json, evidence_sha256, replay_fingerprint_sha256, audit_event_id, registry_linkage_digest) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         original.receiptId, original.issuer, taskReceipt.key_id, original.admissionJti,
         original.grantSha256, original.admissionId, original.principalId, original.tenantId,
         original.projectId, original.taskId, original.taskDigest, original.idempotencyKeyDigest,
@@ -2776,6 +2776,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         original.policyDecisionId, original.recheckedAt, original.recheckDecisionId,
         original.issuedAt, original.expiresAt, original.consumedAt, original.evidenceJson,
         original.evidenceSha256, original.replayFingerprintSha256, original.auditEventId,
+        original.registryLinkageDigest,
       );
     });
 

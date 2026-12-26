@@ -307,7 +307,7 @@ describe("private Runtime Scheduler/Registry capability boundary", () => {
     });
     const body = {
       operation: "applyMembershipRevocationFence",
-      input: { tenantId, transitionAssertion },
+      input: { tenantId, transitionId: "transition-runtime-revocation", transitionAssertion },
     };
     const signed = await signedRequest(body, "tenant_control", "tenant-directory-control");
     const response = await runtime.fetch(signed.request, env);
@@ -318,6 +318,8 @@ describe("private Runtime Scheduler/Registry capability boundary", () => {
     });
     expect(selectedLedgerName).toBe(tenantId);
     expect(received.transitionAssertion).toBe(transitionAssertion);
+    expect(received.expectedTenantId).toBe(tenantId);
+    expect(received.expectedTransitionId).toBe("transition-runtime-revocation");
     expect(Number.isSafeInteger(received.now)).toBe(true);
     expect(received.now).toBeGreaterThan(0);
   });
@@ -360,7 +362,7 @@ describe("private Runtime Scheduler/Registry capability boundary", () => {
     };
     const body = {
       operation: "applyMembershipRevocationFence",
-      input: { tenantId: "tenant-runtime-revocation", transitionAssertion: "" },
+      input: { tenantId: "tenant-runtime-revocation", transitionId: "transition-runtime-revocation", transitionAssertion: "" },
     };
     const signed = await signedRequest(body, "tenant_control", "tenant-directory-control");
     const response = await runtime.fetch(signed.request, makeEnv(ledger));

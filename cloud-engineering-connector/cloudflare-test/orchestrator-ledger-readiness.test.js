@@ -209,6 +209,71 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
     });
   });
 
+  it("rejects weakened v34 Admission Receipt CHECK expressions and fails readiness closed", async () => {
+    const ledger = ledgerFor("readiness-v34-weakened-admission-receipt-check");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 34",
+      ).toArray()).toHaveLength(1);
+
+      const tableName = "orchestrator_task_admission_receipts";
+      const tableSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+        tableName,
+      ).toArray()[0]?.sql ?? "";
+      const weakenedSql = tableSql.replace(
+        "CHECK(action = '' OR length(action) BETWEEN 1 AND 128)",
+        "CHECK(action = '' OR length(action) BETWEEN 1 AND 128 OR 1 = 1)",
+      );
+      expect(weakenedSql).not.toBe(tableSql);
+      const triggers = sql.exec(
+        "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND " +
+          "(tbl_name=? OR instr(lower(sql), ?) > 0)",
+        tableName, tableName,
+      ).toArray();
+      const scopeIndex = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_task_admission_receipts_by_scope'",
+      ).toArray()[0]?.sql;
+      expect(scopeIndex).toBeTruthy();
+
+      for (const trigger of triggers) {
+        sql.exec("DROP TRIGGER \"" + trigger.name.replaceAll('"', '""') + '"');
+      }
+      sql.exec("DROP INDEX orchestrator_task_admission_receipts_by_scope");
+      sql.exec("ALTER TABLE orchestrator_task_admission_receipts RENAME TO orchestrator_task_admission_receipts_check_backup");
+      sql.exec(weakenedSql);
+      const columns = sql.exec(
+        "PRAGMA table_info(orchestrator_task_admission_receipts_check_backup)",
+      ).toArray().map(column => column.name);
+      const quotedColumns = columns.map(name => "\"" + name.replaceAll('"', '""') + '"').join(", ");
+      sql.exec(
+        "INSERT INTO orchestrator_task_admission_receipts (" + quotedColumns + ") " +
+          "SELECT " + quotedColumns + " FROM orchestrator_task_admission_receipts_check_backup",
+      );
+      sql.exec("DROP TABLE orchestrator_task_admission_receipts_check_backup");
+      sql.exec(scopeIndex);
+      for (const trigger of triggers) sql.exec(trigger.sql);
+
+      const status = instance.ping();
+      expect(status.ok).toBe(false);
+      expect(status.storage.admissionReceiptV34Integrity).toBe(false);
+      expect(() => instance.ensureSchema()).toThrow(
+        /canonical Admission Receipt storage is damaged/i,
+      );
+      expect(sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 34",
+      ).toArray()).toHaveLength(1);
+      const persistedSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+        tableName,
+      ).toArray()[0]?.sql ?? "";
+      expect(persistedSql.toLowerCase()).toContain(
+        "check(action = '' or length(action) between 1 and 128 or 1 = 1)",
+      );
+    });
+  });
+
   it("keeps deep SQLite integrity scans off the readiness path", async () => {
     const ledger = ledgerFor("readiness-bounded-check");
     await runInDurableObject(ledger, async instance => {

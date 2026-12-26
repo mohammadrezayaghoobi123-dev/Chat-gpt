@@ -363,7 +363,7 @@ function hasExpectedAdmissionReceiptV34Triggers(sql) {
   if (rows.length !== expected.size) return false;
   for (const row of rows) {
     const actual = typeof row.sql === "string"
-      ? row.sql.replace(/\\s+/g, " ").trim().toLowerCase()
+      ? row.sql.replace(/\s+/g, " ").trim().toLowerCase()
       : "";
     if (actual !== expected.get(row.name)) return false;
   }

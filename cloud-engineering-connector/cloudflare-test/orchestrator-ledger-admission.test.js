@@ -1578,28 +1578,73 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         JSON.stringify(task), now, now, tenantId, projectId,
       );
 
-      sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_update");
-      sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_delete");
-      sql.exec("ALTER TABLE orchestrator_task_admission_receipts DROP COLUMN action");
-      sql.exec("ALTER TABLE orchestrator_task_admission_receipts DROP COLUMN resource_digest");
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_update");
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_delete");
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_replace");
+      sql.exec("DROP INDEX IF EXISTS orchestrator_task_admission_receipts_by_scope");
+      sql.exec("DROP TABLE orchestrator_task_admission_receipts");
       sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 16");
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 34");
 
+      // Reconstruct the v33 Platform receipt shape before v16 added action/resource_digest.
+      // Later v34-only OIDC/mode columns must be absent so the migration can classify the row.
+      sql.exec(`
+        CREATE TABLE orchestrator_task_admission_receipts (
+          admission_id TEXT PRIMARY KEY,
+          jti TEXT NOT NULL UNIQUE,
+          task_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT,
+          tenant_id TEXT NOT NULL,
+          project_id TEXT NOT NULL,
+          principal_id TEXT NOT NULL,
+          task_digest TEXT NOT NULL CHECK(length(task_digest) = 64 AND task_digest NOT GLOB '*[^0-9a-f]*'),
+          idempotency_key_digest TEXT NOT NULL CHECK(length(idempotency_key_digest) = 64 AND idempotency_key_digest NOT GLOB '*[^0-9a-f]*'),
+          input_hash TEXT NOT NULL CHECK(length(input_hash) = 64 AND input_hash NOT GLOB '*[^0-9a-f]*'),
+          membership_id TEXT NOT NULL,
+          membership_version INTEGER NOT NULL CHECK(membership_version > 0),
+          policy_scope_epoch INTEGER NOT NULL CHECK(policy_scope_epoch >= 0),
+          policy_rule_version INTEGER NOT NULL CHECK(policy_rule_version > 0),
+          policy_rule_resource_digest TEXT NOT NULL,
+          policy_decision_id TEXT NOT NULL,
+          issued_at INTEGER NOT NULL CHECK(issued_at > 0),
+          expires_at INTEGER NOT NULL CHECK(expires_at > issued_at),
+          key_id TEXT NOT NULL,
+          grant_digest TEXT NOT NULL CHECK(length(grant_digest) = 64 AND grant_digest NOT GLOB '*[^0-9a-f]*'),
+          created_at INTEGER NOT NULL,
+          registry_linkage_digest TEXT CHECK(registry_linkage_digest IS NULL OR (length(registry_linkage_digest) = 64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*')),
+          UNIQUE(tenant_id, project_id, idempotency_key_digest)
+        )
+      `);
       sql.exec(
         "INSERT INTO orchestrator_task_admission_receipts (" +
-          "admission_id, jti, admission_mode, task_id, tenant_id, project_id, principal_id, task_digest, " +
+          "admission_id, jti, task_id, tenant_id, project_id, principal_id, task_digest, " +
           "idempotency_key_digest, input_hash, membership_id, membership_version, " +
           "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
-          "issued_at, expires_at, key_id, grant_digest, created_at" +
+          "issued_at, expires_at, key_id, grant_digest, created_at, registry_linkage_digest" +
         ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        "admission-v15-" + suffix, "jti-v15-" + suffix, "legacy_platform_admission", taskId, tenantId, projectId,
+        "admission-v15-" + suffix, "jti-v15-" + suffix, taskId, tenantId, projectId,
         "principal-v15-" + suffix, "b".repeat(64), "c".repeat(64), "a".repeat(64),
         "membership-v15-" + suffix, 1, 1, 1, "*", "decision-v15-" + suffix,
         Math.floor(now / 1000), Math.floor(now / 1000) + 60, "legacy-key",
-        "d".repeat(64), now,
+        "d".repeat(64), now, null,
       );
+      sql.exec("CREATE INDEX orchestrator_task_admission_receipts_by_scope ON orchestrator_task_admission_receipts(tenant_id, project_id, task_id)");
+      sql.exec(`
+        CREATE TRIGGER orchestrator_task_admission_receipts_no_update
+        BEFORE UPDATE ON orchestrator_task_admission_receipts
+        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
+      `);
+      sql.exec(`
+        CREATE TRIGGER orchestrator_task_admission_receipts_no_delete
+        BEFORE DELETE ON orchestrator_task_admission_receipts
+        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
+      `);
 
-      expect(sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)")
-        .toArray().some(column => column.name === "action")).toBe(false);
+      const preV34Columns = new Set(sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)")
+        .toArray().map(column => column.name));
+      expect(preV34Columns.has("action")).toBe(false);
+      expect(preV34Columns.has("resource_digest")).toBe(false);
+      expect(preV34Columns.has("admission_mode")).toBe(false);
+      expect(preV34Columns.has("receipt_id")).toBe(false);
       instance.ensureSchema();
 
       const migrated = sql.exec(
@@ -2884,5 +2929,91 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+
+
+  it("rejects a v34 Admission Receipt table whose Task and Audit foreign keys were removed after migration", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "v34-missing-receipt-foreign-keys" });
+    const ledger = ledgerFor("v34-missing-receipt-foreign-keys-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const created = await createTask(instance, fixture);
+      expect(created.created).toBe(true);
+
+      const sql = instance.ctx.storage.sql;
+      const tableName = "orchestrator_task_admission_receipts";
+      const tableSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+        tableName,
+      ).one().sql;
+      const ownedTriggers = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' AND tbl_name=? ORDER BY name",
+        tableName,
+      ).toArray();
+      const dependentTriggers = sql.exec(
+        "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name != ? " +
+          "AND instr(sql, ?) > 0 ORDER BY name",
+        tableName, tableName,
+      ).toArray();
+      const scopeIndex = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_task_admission_receipts_by_scope'",
+      ).one().sql;
+
+      expect(sql.exec("PRAGMA foreign_key_list(orchestrator_task_admission_receipts)").toArray())
+        .toHaveLength(2);
+      expect(ownedTriggers).toHaveLength(3);
+      expect(dependentTriggers.length).toBeGreaterThan(0);
+
+      for (const trigger of dependentTriggers) {
+        sql.exec("DROP TRIGGER \"" + trigger.name.replaceAll("\"", "\"\"") + "\"");
+      }
+      for (const trigger of ownedTriggers) {
+        const name = trigger.sql.match(/^CREATE TRIGGER\s+([^\s]+)/i)?.[1];
+        expect(name).toBeTruthy();
+        sql.exec("DROP TRIGGER \"" + name.replaceAll("\"", "\"\"") + "\"");
+      }
+      sql.exec("DROP INDEX orchestrator_task_admission_receipts_by_scope");
+
+      const weakenedTableSql = tableSql
+        .replace(/^CREATE TABLE orchestrator_task_admission_receipts/i,
+          "CREATE TABLE orchestrator_task_admission_receipts_weak")
+        .replace(/ REFERENCES orchestrator_tasks\(task_id\) ON DELETE RESTRICT/gi, "")
+        .replace(/ REFERENCES orchestrator_audit_events\(event_id\) ON DELETE RESTRICT/gi, "");
+      expect(weakenedTableSql).not.toBe(tableSql);
+      sql.exec(weakenedTableSql);
+      const columns = sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray()
+        .map(column => column.name);
+      sql.exec(
+        "INSERT INTO orchestrator_task_admission_receipts_weak (" + columns.join(",") + ") " +
+          "SELECT " + columns.join(",") + " FROM orchestrator_task_admission_receipts",
+      );
+      sql.exec("DROP TABLE orchestrator_task_admission_receipts");
+      sql.exec(
+        "ALTER TABLE orchestrator_task_admission_receipts_weak RENAME TO orchestrator_task_admission_receipts",
+      );
+      sql.exec(scopeIndex);
+      for (const trigger of ownedTriggers) sql.exec(trigger.sql);
+      for (const trigger of dependentTriggers) sql.exec(trigger.sql);
+
+      expect(sql.exec("PRAGMA foreign_key_list(orchestrator_task_admission_receipts)").toArray())
+        .toHaveLength(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version=34",
+      ).one().count).toBe(1);
+
+      expect(() => instance.ensureSchema()).toThrow(
+        "Schema version 34 is recorded but canonical Admission Receipt storage is damaged.",
+      );
+      const readiness = instance.ping();
+      expect(readiness.ok).toBe(false);
+      expect(readiness.storage.admissionReceiptV34Integrity).toBe(false);
+      expect(readiness.storage.admissionReceiptLinkageIntegrity).toBe(false);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+      expect(sql.exec(
+        "PRAGMA foreign_key_list(orchestrator_task_admission_receipts)",
+      ).toArray()).toHaveLength(0);
+    });
+  });
 
 });

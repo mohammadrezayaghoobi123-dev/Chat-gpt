@@ -328,7 +328,12 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
         applied: false, replay: false, reason: "AUTHENTICATED_WORKER_REQUIRED",
       });
       expect(instance.getMembershipRevocationReceipt({ transitionId: envelope.transitionId })).toMatchObject({
-        found: true, valid: true, receipt: { transitionId: envelope.transitionId },
+        found: true, receipt: {
+          transitionId: envelope.transitionId,
+          tenantId: envelope.tenantId,
+          membershipId: envelope.membershipId,
+          principalId: envelope.principalId,
+        },
       });
       expect(instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_membership_revocation_receipts WHERE transition_id = ?",

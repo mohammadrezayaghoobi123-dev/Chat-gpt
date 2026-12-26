@@ -525,6 +525,10 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
         "UPDATE orchestrator_outbox_receipts SET tenant_id = ?, project_id = ? WHERE event_id = ?",
         "tenant-beta", "project-blue", eventId,
       );
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT tenant_id, project_id FROM orchestrator_outbox_receipts WHERE event_id = ?",
+        eventId,
+      ).one()).toMatchObject({ tenant_id: "tenant-beta", project_id: "project-blue" });
       return source;
     });
 

@@ -103,6 +103,37 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
     });
   });
 
+  it("fails readiness closed when the Admission Receipt table contains non-canonical extra columns", async () => {
+    const ledger = ledgerFor("readiness-v34-non-canonical-admission-receipt-schema");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("ALTER TABLE orchestrator_task_admission_receipts ADD COLUMN unexpected_metadata TEXT");
+
+      const status = instance.ping();
+      expect(status.ok).toBe(false);
+      expect(status.schemaVersion).toBe(35);
+      expect(status.storage.admissionReceiptV34Integrity).toBe(false);
+      expect(() => instance.ensureSchema()).toThrow(/canonical Admission Receipt storage is damaged/i);
+    });
+  });
+
+  it("fails readiness closed when the Admission Receipt scope index has a non-canonical definition", async () => {
+    const ledger = ledgerFor("readiness-v34-non-canonical-admission-receipt-index");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP INDEX orchestrator_task_admission_receipts_by_scope");
+      sql.exec(
+        "CREATE INDEX orchestrator_task_admission_receipts_by_scope " +
+          "ON orchestrator_task_admission_receipts(tenant_id, project_id)",
+      );
+
+      const status = instance.ping();
+      expect(status.ok).toBe(false);
+      expect(status.storage.admissionReceiptV34Integrity).toBe(false);
+      expect(() => instance.ensureSchema()).toThrow(/canonical Admission Receipt storage is damaged/i);
+    });
+  });
+
   it("fails readiness closed when the immutable Admission Receipt cross-mode guard is weakened", async () => {
     const ledger = ledgerFor("readiness-v34-weakened-admission-receipt-trigger");
     await runInDurableObject(ledger, async instance => {

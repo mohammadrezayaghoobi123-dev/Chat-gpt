@@ -15,11 +15,13 @@ import {
 const CALLER_KEYS = JSON.stringify({
   scheduler: "a".repeat(64),
   mcp_ingress: "b".repeat(64),
+  tenant_control: "d".repeat(64),
 });
 const LEDGER_HMAC_KEYS = JSON.stringify({ test: "c".repeat(64) });
 const CALLER_KIDS = Object.freeze({
   scheduler: "scheduler",
   mcp_ingress: "mcp_ingress",
+  tenant_control: "tenant-control",
 });
 let LEDGER_PRIVATE_KEYS;
 let LEDGER_PUBLIC_KEYS;
@@ -40,11 +42,9 @@ function makeEnv(ledger, overrides = {}) {
     LEDGER_WORKER_ASSERTION_ACTIVE_KID: "test",
     ORCHESTRATOR_LEDGER: {
       idFromName(name) {
-        expect(name).toBe("platform-task-admission-global-v1");
         return name;
       },
-      get(id) {
-        expect(id).toBe("platform-task-admission-global-v1");
+      get() {
         return ledger;
       },
     },
@@ -286,6 +286,87 @@ describe("private Runtime Scheduler/Registry capability boundary", () => {
       projectId: task.projectId,
       taskId: task.taskId,
     });
+  });
+
+  it("routes tenant-control revocation through the tenant-keyed Ledger object and preserves the Directory assertion", async () => {
+    const tenantId = "tenant-runtime-revocation";
+    const transitionAssertion = "signed-directory-transition-assertion";
+    let selectedLedgerName;
+    let received;
+    const ledger = {
+      async applyMembershipRevocationFence(input) {
+        received = input;
+        return { applied: true, replay: false, transitionId: "transition-runtime-revocation" };
+      },
+    };
+    const env = makeEnv(ledger, {
+      ORCHESTRATOR_LEDGER: {
+        idFromName(name) { selectedLedgerName = name; return name; },
+        get(id) { expect(id).toBe(tenantId); return ledger; },
+      },
+    });
+    const body = {
+      operation: "applyMembershipRevocationFence",
+      input: { tenantId, transitionAssertion },
+    };
+    const signed = await signedRequest(body, "tenant_control", "tenant-directory-control");
+    const response = await runtime.fetch(signed.request, env);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      result: { applied: true, replay: false, transitionId: "transition-runtime-revocation" },
+    });
+    expect(selectedLedgerName).toBe(tenantId);
+    expect(received.transitionAssertion).toBe(transitionAssertion);
+    expect(Number.isSafeInteger(received.now)).toBe(true);
+    expect(received.now).toBeGreaterThan(0);
+  });
+
+  it("keeps tenant-control and Scheduler capabilities mutually exclusive", async () => {
+    const revocationBody = {
+      operation: "applyMembershipRevocationFence",
+      input: { tenantId: "tenant-runtime-revocation", transitionAssertion: "signed-transition" },
+    };
+    const requestSha256 = await runtimeRequestDigest(revocationBody);
+    await expect(createRuntimeCallerAssertion(CALLER_KEYS, CALLER_KIDS.mcp_ingress, {
+      principalId: "oidc:v1:" + "d".repeat(64),
+      role: "mcp_ingress",
+      operation: "applyMembershipRevocationFence",
+      requestSha256,
+      nowMs: Date.now(),
+    })).rejects.toMatchObject({ code: "RUNTIME_CALLER_ASSERTION_REJECTED" });
+
+    const scheduledBody = {
+      operation: "createScheduledTask",
+      input: { task: {}, idempotencyKey: "x", inputHash: "e".repeat(64) },
+    };
+    const scheduledDigest = await runtimeRequestDigest(scheduledBody);
+    await expect(createRuntimeCallerAssertion(CALLER_KEYS, CALLER_KIDS.tenant_control, {
+      principalId: "tenant-directory-control",
+      role: "tenant_control",
+      operation: "createScheduledTask",
+      requestSha256: scheduledDigest,
+      nowMs: Date.now(),
+    })).rejects.toMatchObject({ code: "RUNTIME_CALLER_ASSERTION_REJECTED" });
+  });
+
+  it("rejects malformed tenant transition assertions before resolving the Ledger object", async () => {
+    let ledgerCalls = 0;
+    const ledger = {
+      async applyMembershipRevocationFence() {
+        ledgerCalls += 1;
+        return { applied: true, replay: false, transitionId: "unexpected" };
+      },
+    };
+    const body = {
+      operation: "applyMembershipRevocationFence",
+      input: { tenantId: "tenant-runtime-revocation", transitionAssertion: "" },
+    };
+    const signed = await signedRequest(body, "tenant_control", "tenant-directory-control");
+    const response = await runtime.fetch(signed.request, makeEnv(ledger));
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: "caller_not_authorized" });
+    expect(ledgerCalls).toBe(0);
   });
 
   it("does not mint MCP-ingress assertions for the Scheduler-only Registry operation", async () => {

@@ -875,7 +875,7 @@ describe("OrchestratorLedger terminal task receipts", () => {
       sql.exec(weakenedTableSql);
 
       sql.exec("CREATE UNIQUE INDEX test_receipt_id_unique ON orchestrator_task_admission_receipts(receipt_id)");
-      sql.exec("CREATE UNIQUE INDEX test_admission_id_partial_unique ON orchestrator_task_admission_receipts(admission_id) WHERE admission_id IS NOT NULL AND 0");
+      sql.exec("CREATE UNIQUE INDEX test_admission_id_partial_unique ON orchestrator_task_admission_receipts(admission_id) WHERE admission_id IS NOT NULL");
       sql.exec("CREATE UNIQUE INDEX test_jti_unique ON orchestrator_task_admission_receipts(jti)");
       sql.exec("CREATE UNIQUE INDEX test_task_id_unique ON orchestrator_task_admission_receipts(task_id)");
       sql.exec("CREATE UNIQUE INDEX test_audit_event_id_unique ON orchestrator_task_admission_receipts(audit_event_id)");

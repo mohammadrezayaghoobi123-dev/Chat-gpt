@@ -2381,12 +2381,12 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
-  it("reconstructs the exact PR779 Schema v33 Platform receipt and migrates it losslessly to v34", async () => {
+  it("rolls back the complete v34 Platform receipt rebuild when migration marker insertion fails", async () => {
     // Create a valid current Task, then reconstruct the exact pre-v34 table
     // shape below. Schema v33 did not persist an admission_mode discriminator;
     // migration must therefore classify its historical Platform row as legacy.
     const fixture = await makeAdmissionFixture({
-      suffix: "v33-platform-receipt-migration",
+      suffix: "v34-marker-rollback-platform-receipt",
     });
     const ledger = ledgerFor("v33-platform-receipt-migration-" + crypto.randomUUID());
     let original;
@@ -2495,54 +2495,49 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 34",
       ).one().count).toBe(0);
+      sql.exec(`
+        CREATE TRIGGER reject_v34_migration_marker
+        BEFORE INSERT ON orchestrator_schema_migrations
+        WHEN NEW.version = 34
+        BEGIN SELECT RAISE(ABORT, 'INJECTED_V34_MARKER_FAILURE'); END
+      `);
     });
 
-    await evictDurableObject(ledger);
     await runInDurableObject(ledger, instance => {
       const sql = instance.ctx.storage.sql;
-      expect(instance.ping().schemaVersion).toBe(34);
-      expect(instance.ping().ok).toBe(true);
-      const migrated = sql.exec(
+      expect(() => instance.ensureSchema()).toThrow();
+      const columns = new Set(sql.exec(
+        "PRAGMA table_info(orchestrator_task_admission_receipts)",
+      ).toArray().map(column => column.name));
+      expect(columns.has("admission_mode")).toBe(false);
+      expect(columns.has("receipt_id")).toBe(false);
+      expect(columns.has("registry_linkage_digest")).toBe(true);
+      const restored = sql.exec(
         "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?",
         fixture.task.taskId,
       ).one();
-      expect(migrated.admission_mode).toBe("legacy_platform_admission");
       for (const [name, value] of Object.entries(original)) {
-        expect(migrated[name]).toEqual(value);
+        expect(restored[name]).toEqual(value);
       }
-      expect(migrated.receipt_id).toBeNull();
-      expect(migrated.issuer).toBeNull();
-      expect(migrated.admission_jti).toBeNull();
-      expect(migrated.grant_sha256).toBeNull();
-      expect(migrated.rechecked_at).toBeNull();
-      expect(migrated.recheck_decision_id).toBeNull();
-      expect(migrated.consumed_at).toBeNull();
-      expect(migrated.evidence_json).toBeNull();
-      expect(migrated.evidence_sha256).toBeNull();
-      expect(migrated.replay_fingerprint_sha256).toBeNull();
-      expect(migrated.audit_event_id).toBeNull();
-      expect(sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts",
-      ).one().count).toBe(1);
       expect(sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 34",
-      ).one().count).toBe(1);
+      ).one().count).toBe(0);
+      expect(sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts_v33_backup'",
+      ).toArray()).toHaveLength(0);
       const triggers = sql.exec(
-        "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_task_admission_receipts'",
-      ).toArray();
-      expect(triggers.map(trigger => trigger.name).sort()).toEqual([
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_task_admission_receipts'",
+      ).toArray().map(trigger => trigger.name).sort();
+      expect(triggers).toEqual([
         "orchestrator_task_admission_receipts_no_delete",
-        "orchestrator_task_admission_receipts_no_replace",
         "orchestrator_task_admission_receipts_no_update",
       ]);
-      expect(() => sql.exec(
-        "UPDATE orchestrator_task_admission_receipts SET action = 'tampered' WHERE task_id = ?",
-        fixture.task.taskId,
-      )).toThrow();
-      expect(() => sql.exec(
-        "DELETE FROM orchestrator_task_admission_receipts WHERE task_id = ?",
-        fixture.task.taskId,
-      )).toThrow();
+      expect(sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND name='reject_v34_migration_marker'",
+      ).toArray()).toHaveLength(1);
+      expect(sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='index' AND name='orchestrator_task_admission_receipts_by_scope'",
+      ).toArray()).toHaveLength(1);
     });
   });
 

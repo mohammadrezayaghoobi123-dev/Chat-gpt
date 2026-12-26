@@ -2284,9 +2284,11 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
   });
 
   it("reconstructs the exact PR779 Schema v33 Platform receipt and migrates it losslessly to v34", async () => {
+    // Create a valid current Task, then reconstruct the exact pre-v34 table
+    // shape below. Schema v33 did not persist an admission_mode discriminator;
+    // migration must therefore classify its historical Platform row as legacy.
     const fixture = await makeAdmissionFixture({
       suffix: "v33-platform-receipt-migration",
-      legacyPlatformAdmission: true,
     });
     const ledger = ledgerFor("v33-platform-receipt-migration-" + crypto.randomUUID());
     let original;

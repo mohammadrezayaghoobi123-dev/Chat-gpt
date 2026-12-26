@@ -235,7 +235,6 @@ async function authorizeAndSign(body, env, registryLinkageDigest, registryClaimL
 }
 
 
-const REGISTRY_EXPECTED_KEYS = Object.freeze([...EXPECTED_KEYS, "registryLinkageDigest"]);
 const REGISTRY_ADMISSION_KEYS = Object.freeze(["attemptNumber", "operationId", "outboxId", "requestDigest"]);
 const REGISTRY_RESERVATION_CONTEXT_KEYS = Object.freeze([
   "admissionId", "claimAssertionJti", "claimGeneration", "claimLeaseUntil", "claimPrincipal",

@@ -3069,6 +3069,7 @@ export class OrchestratorLedger extends DurableObject {
     const admissionReceiptTableSql = sql.exec(
       "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts'",
     ).toArray()[0]?.sql ?? "";
+    const admissionReceiptLinkageIntegrity = hasExpectedAdmissionReceiptV34Table(sql);
     const admissionReceiptColumns = new Set(sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray().map(row => row.name));
     const admissionReceiptV34Triggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN ('orchestrator_task_admission_receipts_no_update','orchestrator_task_admission_receipts_no_delete','orchestrator_task_admission_receipts_no_replace')",

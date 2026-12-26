@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createTaskWithAdmission, seedVerifyingTaskForReviewTest } from "./task-admission-test-helper.js";
+import { configureMembershipRevocationRuntimeProofs } from "./membership-revocation-test-helper.js";
 
 const KEY_SET = JSON.stringify({ test: "a".repeat(64) });
 const TENANT_ID = "tenant-review-submit";
@@ -1039,9 +1040,14 @@ describe("OrchestratorLedger atomic completion review submission", () => {
       const transitionAssertion = await signMembershipRevocationTransition(
         transitionKeyPair.privateKey, transition,
       );
+      const runtimeProofs = await configureMembershipRevocationRuntimeProofs(instance);
+      const revocationNow = Date.now();
       const applied = await instance.applyMembershipRevocationFence({
         transitionAssertion,
-        now: Date.now(),
+        expectedTenantId: TENANT_ID,
+        expectedTransitionId: transition.transitionId,
+        ...(await runtimeProofs(TENANT_ID, transition.transitionId, revocationNow)),
+        now: revocationNow,
       });
       expect(applied).toMatchObject({
         applied: true,

@@ -750,4 +750,63 @@ describe("OrchestratorLedger terminal task receipts", () => {
       projectId,
     })).resolves.toMatchObject({ found: false, valid: false, terminal: false });
   });
+  it("fails readiness closed when an Admission Receipt foreign-key update action is weakened", async () => {
+    const ledger = ledgerFor("readiness-v34-weakened-admission-receipt-foreign-key-update");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 34",
+      ).toArray()).toHaveLength(1);
+      expect(instance.ping().storage.admissionReceiptV34Integrity).toBe(true);
+      expect(() => instance.ensureSchema()).not.toThrow();
+
+      const tableSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts'",
+      ).toArray()[0]?.sql;
+      expect(typeof tableSql).toBe("string");
+      const indexes = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name='orchestrator_task_admission_receipts' AND sql IS NOT NULL",
+      ).toArray().map(row => row.sql);
+      const triggers = sql.exec(
+        "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_task_admission_receipts'",
+      ).toArray();
+      const columnsBefore = sql.exec(
+        "PRAGMA table_info(orchestrator_task_admission_receipts)",
+      ).toArray().map(row => [row.name, row.type, Number(row.notnull), Number(row.pk), row.dflt_value]);
+      const rowCountBefore = sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts",
+      ).one().count;
+
+      for (const trigger of triggers) {
+        sql.exec("DROP TRIGGER \"" + trigger.name.replaceAll('"', '""') + "\"");
+      }
+      sql.exec("DROP TABLE orchestrator_task_admission_receipts");
+      const weakenedTableSql = tableSql.replace(
+        "REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT",
+        "REFERENCES orchestrator_tasks(task_id) ON UPDATE CASCADE ON DELETE RESTRICT",
+      );
+      expect(weakenedTableSql).not.toBe(tableSql);
+      sql.exec(weakenedTableSql);
+      for (const indexSql of indexes) sql.exec(indexSql);
+      for (const trigger of triggers) sql.exec(trigger.sql);
+
+      const foreignKeys = sql.exec(
+        "PRAGMA foreign_key_list(orchestrator_task_admission_receipts)",
+      ).toArray();
+      expect(foreignKeys.find(row => row.from === "task_id")?.on_update).toBe("CASCADE");
+      expect(sql.exec(
+        "PRAGMA table_info(orchestrator_task_admission_receipts)",
+      ).toArray().map(row => [row.name, row.type, Number(row.notnull), Number(row.pk), row.dflt_value]))
+        .toEqual(columnsBefore);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts",
+      ).one().count).toBe(rowCountBefore);
+      expect(instance.ping().storage.admissionReceiptV34Integrity).toBe(false);
+      expect(() => instance.ensureSchema()).toThrow(/canonical Admission Receipt storage is damaged/i);
+      expect(sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 34",
+      ).toArray()).toHaveLength(1);
+    });
+  });
+
 });

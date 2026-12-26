@@ -579,11 +579,18 @@ function hasExpectedAdmissionReceiptV34Table(sql) {
     "PRAGMA foreign_key_list(orchestrator_task_admission_receipts)",
   ).toArray();
   const foreignKeyContracts = new Set(foreignKeys.map(row =>
-    [row.table, row.from, row.to, String(row.on_delete).toUpperCase()].join("|"),
+    [
+      row.table,
+      row.from,
+      row.to,
+      String(row.on_delete).toUpperCase(),
+      String(row.on_update).toUpperCase(),
+      String(row.match).toUpperCase(),
+    ].join("|"),
   ));
   if (foreignKeys.length !== 2 ||
-      !foreignKeyContracts.has("orchestrator_tasks|task_id|task_id|RESTRICT") ||
-      !foreignKeyContracts.has("orchestrator_audit_events|audit_event_id|event_id|RESTRICT")) return false;
+      !foreignKeyContracts.has("orchestrator_tasks|task_id|task_id|RESTRICT|NO ACTION|NONE") ||
+      !foreignKeyContracts.has("orchestrator_audit_events|audit_event_id|event_id|RESTRICT|NO ACTION|NONE")) return false;
 
   const uniqueIndexes = sql.exec(
     "PRAGMA index_list(orchestrator_task_admission_receipts)",

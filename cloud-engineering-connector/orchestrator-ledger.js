@@ -875,7 +875,7 @@ function hasExpectedOutboxReceiptV35Schema(sql) {
     "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_outbox_receipts'",
   ).toArray()[0]?.sql;
   const normalizedTableSql = typeof tableSql === "string"
-    ? tableSql.toLowerCase().replace(/\\s+/g, " ").trim()
+    ? tableSql.toLowerCase().replace(/\s+/g, " ").trim()
     : "";
   const requiredChecks = [
     "check(schema_version = 1)",
@@ -888,7 +888,7 @@ function hasExpectedOutboxReceiptV35Schema(sql) {
     "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_outbox_receipts_by_tenant_project'",
   ).toArray()[0]?.sql;
   const normalizedIndexSql = typeof scopeIndexSql === "string"
-    ? scopeIndexSql.toLowerCase().replace(/\\s+/g, " ").trim().replace(/;$/, "")
+    ? scopeIndexSql.toLowerCase().replace(/\s+/g, " ").trim().replace(/;$/, "")
     : "";
   return normalizedIndexSql ===
     "create index orchestrator_outbox_receipts_by_tenant_project on orchestrator_outbox_receipts(tenant_id, project_id)";

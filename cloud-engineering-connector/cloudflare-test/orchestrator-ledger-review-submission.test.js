@@ -249,7 +249,7 @@ async function submissionAssertion(context, report, jti, leaseGeneration = 1, ov
     leaseGeneration,
     op: "submitCompletionReview",
     policyVersion: context.request.policy_version,
-    projectId: context.request.project_id,
+    projectId: PROJECT_ID,
     reviewOutcome: report.outcome,
     reviewReportDigest: await sha256Canonical(report),
     reviewRequestId: context.reviewRequestId,
@@ -257,7 +257,7 @@ async function submissionAssertion(context, report, jti, leaseGeneration = 1, ov
     sub: REVIEWER_ID,
     taskId: context.request.task_id,
     taskVersion: context.request.task_version,
-    tenantId: context.request.tenant_id,
+    tenantId: TENANT_ID,
     v: 1,
     ...overrides,
   };
@@ -362,8 +362,8 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         ") VALUES (?, ?, ?, ?, 'staging', 'execution_start', 'scheduler-v1', ?, ?, 1, ?, ?, ?, " +
         "30000, 'CLAIMED', 1, ?, ?, NULL, ?, ?)",
         claimRequestId,
-        context.request.tenant_id,
-        context.request.project_id,
+        TENANT_ID,
+        PROJECT_ID,
         context.taskId,
         "registry-operation-" + context.taskId,
         "registry-outbox-" + context.taskId,
@@ -392,8 +392,8 @@ describe("OrchestratorLedger atomic completion review submission", () => {
       });
       expect(instance.getTask({
         taskId: context.taskId,
-        tenantId: context.request.tenant_id,
-        projectId: context.request.project_id,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
       })).toMatchObject({
         taskId: context.taskId,
         state: "REVIEW_PENDING",
@@ -822,11 +822,11 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_outbox_events'",
       ).toArray();
       for (const trigger of outboxTriggers) {
-        sql.exec("DROP TRIGGER \\"" + trigger.name.replaceAll("\\\"", "\\\\"") + "\\"");
+        sql.exec("DROP TRIGGER \"" + trigger.name.replaceAll("\"", "\"\"") + "\"");
       }
       sql.exec(
         "UPDATE orchestrator_outbox_events SET tenant_id = ? WHERE event_id = ?",
-        context.request.tenant_id,
+        TENANT_ID,
         first.reviewReceipt.receiptId,
       );
 
@@ -865,11 +865,11 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_outbox_events'",
       ).toArray();
       for (const trigger of outboxTriggers) {
-        sql.exec("DROP TRIGGER \\"" + trigger.name.replaceAll("\\\"", "\\\\"") + "\\"");
+        sql.exec("DROP TRIGGER \"" + trigger.name.replaceAll("\"", "\"\"") + "\"");
       }
       sql.exec(
         "UPDATE orchestrator_outbox_events SET project_id = ? WHERE event_id = ?",
-        context.request.project_id,
+        PROJECT_ID,
         first.reviewReceipt.receiptId,
       );
 

@@ -851,38 +851,31 @@ function hasExpectedOutboxReceiptV35Triggers(sql) {
     [...expected].every(([name, definition]) => actual.get(name) === definition);
 }
 
-function hasExpectedOutboxReceiptV35Schema(sql) {
-  const columnRows = sql.exec("PRAGMA table_info(orchestrator_outbox_receipts)").toArray();
-  const columns = new Map(columnRows.map(row => [row.name, row]));
-  const expectedColumns = [
-    ["event_id", "TEXT", 0, 1],
-    ["event_type", "TEXT", 1, 0],
-    ["schema_version", "INTEGER", 1, 0],
-    ["envelope_sha256", "TEXT", 1, 0],
-    ["consumer_id", "TEXT", 1, 0],
-    ["received_at", "INTEGER", 1, 0],
-    ["tenant_id", "TEXT", 1, 0],
-    ["project_id", "TEXT", 1, 0],
-    ["lease_generation", "INTEGER", 1, 0],
-  ];
-  if (!expectedColumns.every(([name, type, notNull, primaryKey]) => {
-    const row = columns.get(name);
-    return row && String(row.type).toUpperCase() === type &&
-      Number(row.notnull) === notNull && Number(row.pk) === primaryKey;
-  })) return false;
+function outboxReceiptV35TableSql() {
+  return `
+    CREATE TABLE orchestrator_outbox_receipts (
+      event_id TEXT PRIMARY KEY,
+      event_type TEXT NOT NULL,
+      schema_version INTEGER NOT NULL CHECK(schema_version = 1),
+      envelope_sha256 TEXT NOT NULL CHECK(length(envelope_sha256) = 64),
+      consumer_id TEXT NOT NULL,
+      received_at INTEGER NOT NULL,
+      tenant_id TEXT NOT NULL DEFAULT '__legacy__',
+      project_id TEXT NOT NULL DEFAULT '__legacy__',
+      lease_generation INTEGER NOT NULL DEFAULT 0 CHECK(lease_generation >= 0)
+    )
+  `;
+}
 
+function hasExpectedOutboxReceiptV35Schema(sql) {
   const tableSql = sql.exec(
     "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_outbox_receipts'",
   ).toArray()[0]?.sql;
-  const normalizedTableSql = typeof tableSql === "string"
-    ? tableSql.toLowerCase().replace(/\s+/g, " ").trim()
+  const actualTable = typeof tableSql === "string"
+    ? tableSql.replace(/\s+/g, " ").trim()
     : "";
-  const requiredChecks = [
-    "check(schema_version = 1)",
-    "check(length(envelope_sha256) = 64)",
-    "check(lease_generation >= 0)",
-  ];
-  if (!requiredChecks.every(fragment => normalizedTableSql.includes(fragment))) return false;
+  const expectedTable = outboxReceiptV35TableSql().replace(/\s+/g, " ").trim();
+  if (actualTable !== expectedTable) return false;
 
   const scopeIndexSql = sql.exec(
     "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_outbox_receipts_by_tenant_project'",

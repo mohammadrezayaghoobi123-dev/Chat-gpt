@@ -52,6 +52,13 @@ function replaceReceiptScopeIndex(sql, tableName) {
   sql.exec("CREATE INDEX " + indexName + " ON " + tableName + "(" + columns + ")");
 }
 
+function attachUnexpectedReceiptUniqueIndex(sql, tableName) {
+  sql.exec(
+    "CREATE UNIQUE INDEX unexpected_receipt_unique_tenant ON " +
+      tableName + "(tenant_id)",
+  );
+}
+
 describe("OrchestratorLedger readiness and integrity diagnostics", () => {
   it("keeps deep SQLite integrity scans off the readiness path", async () => {
     const ledger = ledgerFor("readiness-bounded-check");
@@ -139,6 +146,20 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
     });
   });
 
+  it("fails readiness closed when an unexpected unique index is attached to the Outbox Receipt table", async () => {
+    await expectReceiptGuardFailure({
+      ledgerName: "readiness-v35-unexpected-outbox-receipt-unique-index",
+      tableName: "orchestrator_outbox_receipts",
+      mutation: attachUnexpectedReceiptUniqueIndex,
+      integrityField: "outboxReceiptIntegrity",
+      schemaIntegrityField: "outboxReceiptSchemaIntegrity",
+      triggerIntegrityField: "outboxReceiptTriggers",
+      triggerIntegrityValue: true,
+      expectedSchemaVersion: 35,
+      expectedError: /canonical Outbox Receipt schema and immutable guards/i,
+    });
+  });
+
   it("fails closed when the reconciliation index name exists with an incorrect definition", async () => {
     const ledger = ledgerFor("readiness-v21-wrong-index-definition");
     await runInDurableObject(ledger, async instance => {
@@ -198,6 +219,17 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       ledgerName: "readiness-v34-non-canonical-admission-receipt-index",
       tableName: "orchestrator_task_admission_receipts",
       mutation: replaceReceiptScopeIndex,
+      integrityField: "admissionReceiptV34Integrity",
+      expectedSchemaVersion: 35,
+      expectedError: /canonical Admission Receipt storage is damaged/i,
+    });
+  });
+
+  it("fails readiness closed when an unexpected unique index is attached to the Admission Receipt table", async () => {
+    await expectReceiptGuardFailure({
+      ledgerName: "readiness-v34-unexpected-admission-receipt-unique-index",
+      tableName: "orchestrator_task_admission_receipts",
+      mutation: attachUnexpectedReceiptUniqueIndex,
       integrityField: "admissionReceiptV34Integrity",
       expectedSchemaVersion: 35,
       expectedError: /canonical Admission Receipt storage is damaged/i,

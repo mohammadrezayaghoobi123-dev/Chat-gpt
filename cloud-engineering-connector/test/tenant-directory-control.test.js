@@ -27,6 +27,8 @@ function runtimeBinding({ result = {
       assert.equal(caller.role, "tenant_control");
       assert.equal(caller.principalId, "tenant-directory-control");
       assert.equal(body.input.tenantId, tenantId);
+      assert.equal(typeof body.input.transitionId, "string");
+      assert.ok(body.input.transitionId.length > 0);
       assert.equal(body.input.transitionAssertion, "signed-transition-assertion");
       if (onRequest) await onRequest(body, caller);
       const value = typeof result === "function" ? await result(body.input, caller) : result;

@@ -112,6 +112,32 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
     });
   });
 
+  it("revalidates the persisted v35 scoped index when the migration marker already exists", async () => {
+    const ledger = ledgerFor("migration-v35-existing-marker-malformed-index");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 35",
+      ).toArray()).toHaveLength(1);
+      sql.exec("DROP INDEX orchestrator_outbox_receipts_by_tenant_project");
+      sql.exec(
+        "CREATE INDEX orchestrator_outbox_receipts_by_tenant_project " +
+          "ON orchestrator_outbox_receipts(project_id, tenant_id)",
+      );
+
+      expect(() => instance.ensureSchema()).toThrow(
+        /canonical Outbox Receipt schema and immutable guards/i,
+      );
+      expect(sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 35",
+      ).toArray()).toHaveLength(1);
+      const indexSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_outbox_receipts_by_tenant_project'",
+      ).toArray()[0]?.sql ?? "";
+      expect(indexSql.toLowerCase()).toContain("(project_id, tenant_id)");
+    });
+  });
+
   it("rejects weakened pre-existing Outbox Receipt CHECK constraints atomically and preserves rows", async () => {
     const ledger = ledgerFor("migration-v35-weakened-outbox-receipt-check");
     await runInDurableObject(ledger, async instance => {

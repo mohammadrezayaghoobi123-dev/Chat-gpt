@@ -614,8 +614,20 @@ function hasExpectedAdmissionReceiptV34Table(sql) {
     "tenant_id|project_id|idempotency_key_digest",
     "issuer|admission_jti",
   ];
-  return uniqueColumnSets.size === expectedUniqueColumnSets.length &&
-    expectedUniqueColumnSets.every(signature => uniqueColumnSets.has(signature));
+  if (uniqueColumnSets.size !== expectedUniqueColumnSets.length ||
+      !expectedUniqueColumnSets.every(signature => uniqueColumnSets.has(signature))) return false;
+
+  const scopeIndexSql = sql.exec(
+    "SELECT sql FROM sqlite_master " +
+      "WHERE type='index' AND name='orchestrator_task_admission_receipts_by_scope' " +
+      "AND tbl_name='orchestrator_task_admission_receipts'",
+  ).toArray()[0]?.sql;
+  const normalizedScopeIndexSql = typeof scopeIndexSql === "string"
+    ? scopeIndexSql.toLowerCase().replace(/\\s+/g, " ").trim().replace(/;$/, "")
+    : "";
+  return normalizedScopeIndexSql ===
+    "create index orchestrator_task_admission_receipts_by_scope " +
+    "on orchestrator_task_admission_receipts(tenant_id, project_id, task_id)";
 }
 
 function hasExpectedAdmissionReceiptV34Triggers(sql) {

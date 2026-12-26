@@ -859,11 +859,10 @@ function outboxReceiptV35TableSql() {
       schema_version INTEGER NOT NULL CHECK(schema_version = 1),
       envelope_sha256 TEXT NOT NULL CHECK(length(envelope_sha256) = 64),
       consumer_id TEXT NOT NULL,
-      received_at INTEGER NOT NULL,
+      received_at INTEGER NOT NULL ,
       tenant_id TEXT NOT NULL DEFAULT '__legacy__',
       project_id TEXT NOT NULL DEFAULT '__legacy__',
-      lease_generation INTEGER NOT NULL DEFAULT 0 CHECK(lease_generation >= 0)
-    )
+      lease_generation INTEGER NOT NULL DEFAULT 0 CHECK(lease_generation >= 0))
   `;
 }
 

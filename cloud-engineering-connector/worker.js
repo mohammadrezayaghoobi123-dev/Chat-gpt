@@ -6,6 +6,7 @@ import { createTenantDirectoryAdminAssertion } from "./identity/tenant-directory
 import { canonicalJson, compareCanonicalStrings } from "./orchestrator-protocol.js";
 import { taskAdmissionDigest } from "./orchestrator-admission.js";
 import { verifyCloudflareAccessServiceToken } from "./identity/cloudflare-access-jwt.js";
+import { createRuntimeCallerAssertion, runtimeRequestDigest } from "./orchestrator-runtime/caller-identity.js";
 const VERSION = "0.1.0";
 const MAX_FILES = 12;
 const MAX_FILE_BYTES = 100_000;
@@ -394,6 +395,51 @@ function tenantControlScope(env,tenantId){
     new Set(allowed).size!==allowed.length)return null;
  return allowed.includes(tenantId);
 }
+const TENANT_CONTROL_RUNTIME_OPERATION = "applyMembershipRevocationFence";
+const TENANT_CONTROL_RUNTIME_PRINCIPAL = "tenant-directory-control";
+const TENANT_CONTROL_RUNTIME_KID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
+
+function tenantControlRuntimeConfiguration(env){
+ const binding=env?.ORCHESTRATOR_RUNTIME;
+ const keySet=env?.ORCHESTRATOR_TENANT_CONTROL_CALLER_ASSERTION_KEYS;
+ const activeKid=env?.ORCHESTRATOR_TENANT_CONTROL_CALLER_ASSERTION_ACTIVE_KID;
+ if(!binding||typeof binding.fetch!=="function"||
+    typeof keySet!=="string"||keySet.length<2||keySet.length>4096||
+    typeof activeKid!=="string"||!TENANT_CONTROL_RUNTIME_KID.test(activeKid))return null;
+ let keys;
+ try{keys=JSON.parse(keySet)}catch{return null}
+ if(!keys||typeof keys!=="object"||Array.isArray(keys)||
+    Object.keys(keys).length!==1||Object.keys(keys)[0]!==activeKid||
+    typeof keys[activeKid]!=="string"||!/^[a-f0-9]{64}$/.test(keys[activeKid]))return null;
+ return {binding,keySet,activeKid};
+}
+
+async function callTenantControlRuntime(configuration,tenantId,transitionAssertion){
+ const body={operation:TENANT_CONTROL_RUNTIME_OPERATION,input:{tenantId,transitionAssertion}};
+ const requestSha256=await runtimeRequestDigest(body);
+ const assertion=await createRuntimeCallerAssertion(configuration.keySet,configuration.activeKid,{
+  principalId:TENANT_CONTROL_RUNTIME_PRINCIPAL,
+  role:"tenant_control",
+  operation:TENANT_CONTROL_RUNTIME_OPERATION,
+  requestSha256,
+  nowMs:Date.now(),
+ });
+ const response=await configuration.binding.fetch(new Request("https://orchestrator-runtime.internal/internal/v1/ledger",{
+  method:"POST",
+  headers:{
+   "content-type":"application/json",
+   "x-orchestrator-protocol":"1",
+   "x-orchestrator-caller-assertion":assertion,
+  },
+  body:JSON.stringify(body),
+ }));
+ let payload;
+ try{payload=await response.json()}catch{throw new Error("Orchestrator Runtime response is not valid JSON.")}
+ if(!response.ok||!payload||typeof payload!=="object"||Array.isArray(payload)||
+    !Object.prototype.hasOwnProperty.call(payload,"result"))throw new Error("Orchestrator Runtime did not return an authoritative result.");
+ return payload.result;
+}
+
 async function handleTenantDirectoryControl(request,env){
  if(request.method!=="POST")return tenantControlError("method_not_allowed",405,{"allow":"POST"});
  if(request.headers.has("origin"))return tenantControlError("forbidden_origin",403);
@@ -438,9 +484,9 @@ async function handleTenantDirectoryControl(request,env){
      !Number.isSafeInteger(body.expectedVersion)||body.expectedVersion<1||
      typeof body.transitionId!=="string"||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(body.transitionId))
    return tenantControlError("invalid_revocation_request",400);
-  const ledgerBinding=env.ORCHESTRATOR_LEDGER;
-  if(!ledgerBinding||typeof ledgerBinding.idFromName!=="function"||typeof ledgerBinding.get!=="function")
-   return tenantControlError("ledger_receipt_authority_unavailable",503);
+  const runtimeConfiguration=tenantControlRuntimeConfiguration(env);
+  if(!runtimeConfiguration)
+   return tenantControlError("orchestrator_runtime_unavailable",503);
   let directory;
   try{directory=createTenantDirectoryAdapters(directoryBinding,tenantId).provisioningStore}catch{return tenantControlError("tenant_directory_unavailable",503)}
   const keySet=env.TENANT_DIRECTORY_ADMIN_ASSERTION_KEYS;
@@ -465,10 +511,7 @@ async function handleTenantDirectoryControl(request,env){
   }
   let projection;
   try{
-   const ledger=ledgerBinding.get(ledgerBinding.idFromName(tenantId));
-   projection=await ledger.applyMembershipRevocationFence({
-    transitionAssertion:revocation.transitionAssertion,now:Date.now(),
-   });
+   projection=await callTenantControlRuntime(runtimeConfiguration,tenantId,revocation.transitionAssertion);
   }catch{
    return json({accepted:true,tenantId,revocation:{
     pending:true,replay:revocation.replay===true,principalId:body.principalId,

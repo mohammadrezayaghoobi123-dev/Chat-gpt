@@ -133,7 +133,7 @@ The TenantDirectory policy recheck and Ledger commit remain cross-DO operations.
 
 ## 5. Runtime delivery gap — no invented caller
 
-The Runtime Worker config exists in source, but its deployed Worker target was not found. The MCP Worker source has no `ORCHESTRATOR_RUNTIME` call site and no Task creation tool. Therefore implementation must be split:
+The Runtime Worker config exists in source, but its deployed Worker target was not found in the 2026-12-24 account snapshot. The MCP Worker does contain an `ORCHESTRATOR_RUNTIME` call site for the narrowly scoped `applyMembershipRevocationFence` operation; it does not call Runtime for `createHumanTask` or `createScheduledTask`, and no MCP Task-creation tool/caller was found. Therefore implementation must be split:
 
 - First establish the authorized Task creator and exact source provenance (which component owns the request, how it authenticates, what role it holds, and whether it is allowed to create human-tenant Tasks).
 - Separately wire the already-defined Runtime Service Binding and deploy the private Runtime only after its Ledger and TenantDirectory dependencies exist and are verified.
@@ -213,4 +213,33 @@ This design PR must remain Draft/Open/Unmerged. It must not:
 - Cloudflare Service Bindings overview: https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/
 - Cloudflare Worker secrets: https://developers.cloudflare.com/workers/configuration/secrets/
 
-**Current classification:** `TENANTDIRECTORY_KEY_CUSTODY_RISK_CONFIRMED_IN_SOURCE / NO_LIVE_TENANTDIRECTORY_NAMESPACE_IN_ACCOUNT_SNAPSHOT / NO_LIVE_LEDGER_NAMESPACE_IN_ACCOUNT_SNAPSHOT / PRIVATE_RUNTIME_WORKER_NOT_FOUND / SOURCE_TASK_CREATION_CALLER_NOT_FOUND / DEDICATED_WORKER_AND_NAMED_RPC_DESIGN_PROPOSED / USER_APPROVAL_REQUIRED_BEFORE_CODE_OR_DEPLOY / NO_MAIN_OR_PRODUCTION_CHANGE`.
+
+## 12. Source delta audit — 2026-12-26 (PR #796 exact head)
+
+This appendix supersedes stale source-call-site wording above where it conflicts with the later exact-head inspection. It does not change the design approval gate.
+
+**Inspected source:** Chat-gpt PR #796 HEAD `4da5918ddbc3f5c51346e133b57ffd49753833a2` (OPEN / DRAFT / UNMERGED).
+
+| Source | Exact observation at this HEAD | Integration consequence |
+|---|---|---|
+| `cloud-engineering-connector/worker.js` lines 403–430 | `ORCHESTRATOR_RUNTIME` is used by `callTenantControlRuntime` for `applyMembershipRevocationFence`. | A Runtime service-binding call site exists, but it is for revocation fencing, not Task Admission delivery. |
+| `cloud-engineering-connector/worker.js` lines 464–503 and 591 onward | MCP ingress still obtains the direct `TENANT_DIRECTORY` Durable Object binding and uses it for provisioning/reconciliation and Registry evidence paths. | The direct MCP→TenantDirectory trust boundary remains; this is not yet isolated by a dedicated Worker. |
+| `cloud-engineering-connector/wrangler.toml` default and Staging sections | `TENANT_DIRECTORY` remains a Durable Object binding/export in the ingress Worker; Staging also declares `ORCHESTRATOR_RUNTIME` as a Service Binding to `chat-gpt111-orchestrator-runtime-staging`. | Source config still co-locates the TenantDirectory class with ingress while separately declaring a Runtime binding. Do not deploy this topology as the isolation design. |
+| `cloud-engineering-connector/orchestrator-runtime/worker.js` lines 15–22, 250–310 | Runtime accepts `createHumanTask` and `createScheduledTask` operations and independently verifies admission material before forwarding it to Ledger. | Runtime task operations exist in source, but the inspected MCP ingress has no corresponding invocation path. The authorized upstream Task creator remains unidentified. |
+| `cloud-engineering-connector/identity/tenant-directory.js` lines 6556–6733 | `issueTaskAdmissionGrant` accepts `principalId` and tenant/task fields from its input, checks the human Principal shape, signs with `this.env.TENANT_DIRECTORY_ADMISSION_SIGNING_PRIVATE_KEYS`, then performs final Membership/Policy rechecks and appends the Grant audit event in a transaction. No internal caller-assertion parameter or caller-JTI consumption is present in this method. | Dedicated Worker isolation alone is insufficient. The approved design must add signed caller identity/scope binding and one-time caller-JTI consumption atomically with Grant issuance Audit before exposing the method over RPC. |
+| `cloud-engineering-connector/orchestrator-runtime/worker.js` | Runtime verifies the supplied Grant/proofs and submits to Ledger; the inspected file has no TenantDirectory Service Binding/recheck call. | The proposed Runtime→TenantDirectory recheck is a future design change, not existing behavior. Keep the final recheck requirement explicit and unproven until implemented and tested. |
+
+### Corrected integration classification
+
+- `ORCHESTRATOR_RUNTIME` call site: **EXISTS**, limited to membership-revocation fencing.
+- MCP→Runtime Task Admission call site: **NOT FOUND** in the inspected ingress source.
+- Runtime createHumanTask/createScheduledTask handlers: **SOURCE PRESENT**; authorized upstream caller and live reachability: **UNKNOWN**.
+- MCP→TenantDirectory direct binding: **PRESENT IN SOURCE**.
+- TenantDirectory Grant signing secret in the shared ingress Worker environment: **PRESENT IN SOURCE**.
+- Caller assertion + caller-JTI atomic consumption for human Grant issuance: **NOT IMPLEMENTED IN THE INSPECTED METHOD**.
+- Runtime→TenantDirectory final policy recheck: **PROPOSED, NOT PRESENT IN THE INSPECTED RUNTIME SOURCE**.
+- Live Worker/namespace deployment: retain the prior 2026-12-24 read-only snapshot as historical evidence only; refresh it before any deployment decision.
+
+These findings refine the implementation sequence: first identify and authorize the real Task creator; then implement and test the signed caller assertion contract and atomic JTI/audit boundary; then split Worker/key custody and named RPC; then wire Runtime recheck and end-to-end Task delivery. No route, Scheduler policy, key, binding, namespace, migration, or deployed Worker is changed by this appendix.
+
+**Current classification:** `TENANTDIRECTORY_KEY_CUSTODY_RISK_CONFIRMED_IN_SOURCE / NO_LIVE_TENANTDIRECTORY_NAMESPACE_IN_ACCOUNT_SNAPSHOT / NO_LIVE_LEDGER_NAMESPACE_IN_ACCOUNT_SNAPSHOT / PRIVATE_RUNTIME_WORKER_NOT_FOUND / RUNTIME_TASK_HANDLERS_PRESENT_BUT_UPSTREAM_CALLER_NOT_FOUND / NO_MCP_TASK_DELIVERY_CALLSITE / DEDICATED_WORKER_AND_NAMED_RPC_DESIGN_PROPOSED / USER_APPROVAL_REQUIRED_BEFORE_CODE_OR_DEPLOY / NO_MAIN_OR_PRODUCTION_CHANGE`.

@@ -25,6 +25,7 @@ const OPERATIONS = new Set([
   "prepareRegistryClaimForAdmission",
   "createScheduledTask",
   "createHumanTask",
+  "applyMembershipRevocationFence",
 ]);
 
 function json(data, status = 200) {
@@ -104,6 +105,12 @@ function authorizeCaller(operation, input, caller) {
     }
     return { actorId: caller.principalId, actorRole: "human_oidc" };
   }
+  if (operation === "applyMembershipRevocationFence") {
+    if (caller.role !== "tenant_control" || caller.principalId !== "tenant-directory-control") {
+      throw Object.assign(new Error("Tenant control caller is not authorized for membership revocation."), { status: 403 });
+    }
+    return { actorId: caller.principalId, actorRole: "tenant_control" };
+  }
   throw Object.assign(new Error("Runtime operation is not authorized."), { status: 403 });
 }
 
@@ -156,17 +163,20 @@ async function readJsonLimited(request) {
   }
 }
 
-function ledgerFromEnvironment(env) {
+function ledgerFromEnvironment(env, objectName = LEDGER_OBJECT_NAME) {
   if (env?.ORCHESTRATOR_LEDGER_ID !== LEDGER_OBJECT_NAME) {
     throw Object.assign(new Error("Ledger object identity is not configured for the existing Scheduler Ledger."), {
       status: 503,
     });
   }
+  if (typeof objectName !== "string" || !IDENTIFIER.test(objectName)) {
+    throw Object.assign(new Error("Ledger object name is invalid."), { status: 400 });
+  }
   const binding = env?.ORCHESTRATOR_LEDGER;
   if (!binding || typeof binding.idFromName !== "function" || typeof binding.get !== "function") {
     throw Object.assign(new Error("Ledger binding is unavailable."), { status: 503 });
   }
-  const id = binding.idFromName(LEDGER_OBJECT_NAME);
+  const id = binding.idFromName(objectName);
   const ledger = binding.get(id);
   if (!ledger) throw Object.assign(new Error("Ledger binding is unavailable."), { status: 503 });
   return ledger;
@@ -295,6 +305,25 @@ async function createScheduledTask(input, caller, env, ledger, nowMs) {
   });
 }
 
+async function applyMembershipRevocationFence(input, env, nowMs) {
+  assertExactKeys(input, ["tenantId", "transitionAssertion"]);
+  const tenantId = requireIdentifier(input.tenantId, "input.tenantId");
+  if (typeof input.transitionAssertion !== "string" ||
+      input.transitionAssertion.length < 1 || input.transitionAssertion.length > 8192) {
+    throw Object.assign(new Error("Tenant authorization transition assertion is invalid."), { status: 403 });
+  }
+  // Preserve the existing tenant-keyed Ledger identity used by MCP control.
+  // Scheduler/Admission continues to use the single global Ledger name.
+  const ledger = ledgerFromEnvironment(env, tenantId);
+  if (typeof ledger.applyMembershipRevocationFence !== "function") {
+    throw Object.assign(new Error("Ledger membership revocation operation is unavailable."), { status: 503 });
+  }
+  return ledger.applyMembershipRevocationFence({
+    transitionAssertion: input.transitionAssertion,
+    now: nowMs,
+  });
+}
+
 async function prepareRegistryClaimForAdmission(input, caller, env, ledger, nowMs) {
   const tenantId = requireIdentifier(input.tenantId, "input.tenantId");
   const projectId = requireIdentifier(input.projectId, "input.projectId");
@@ -383,6 +412,10 @@ async function dispatch(request, env) {
     actor = authorizeCaller(operation, input, caller);
   } catch {
     return json({ error: "caller_not_authorized" }, 403);
+  }
+  if (operation === "applyMembershipRevocationFence") {
+    const result = await applyMembershipRevocationFence(input, env, nowMs);
+    return json({ result });
   }
   const ledger = ledgerFromEnvironment(env);
   if (operation === "prepareRegistryClaimForAdmission") {

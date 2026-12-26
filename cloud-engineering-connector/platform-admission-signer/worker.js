@@ -20,7 +20,7 @@ const EXPECTED_KEYS = new Set([
   "membershipVersion", "policyScopeEpoch", "policyRuleVersion",
   "policyRuleResourceDigest", "policyDecisionId", "admissionId", "expiresAt",
 ]);
-const REGISTRY_EXPECTED_KEYS = new Set([...EXPECTED_KEYS, "registryLinkageDigest"]);
+const REGISTRY_EXPECTED_KEYS = new Set([...EXPECTED_KEYS, "admissionMode", "registryLinkageDigest"]);
 
 function parseRecord(raw, code) {
   if (typeof raw !== "string" || raw.length < 2 || raw.length > 16_384) {
@@ -153,12 +153,15 @@ function validateRequestBody(body) {
       typeof body.directoryReceipt !== "string") {
     throw Object.assign(new Error("Invalid admission request."), { status: 400 });
   }
-  const expectedKeys = Object.prototype.hasOwnProperty.call(body.expected, "registryLinkageDigest")
-    ? REGISTRY_EXPECTED_KEYS
-    : EXPECTED_KEYS;
+  const hasRegistryLinkage = Object.prototype.hasOwnProperty.call(body.expected, "registryLinkageDigest");
+  const expectedKeys = hasRegistryLinkage ? REGISTRY_EXPECTED_KEYS : EXPECTED_KEYS;
   if (Object.keys(body.expected).some(key => !expectedKeys.has(key)) ||
-      Object.keys(body.expected).length !== expectedKeys.size) {
-    throw Object.assign(new Error("Invalid admission request."), { status: 400 });
+      Object.keys(body.expected).length !== expectedKeys.size ||
+      !hasRegistryLinkage || body.expected.admissionMode !== "scheduler_registry") {
+    throw Object.assign(new Error("A new Platform Admission Grant requires explicit scheduler_registry mode and Registry linkage."), {
+      status: 400,
+      code: "ADMISSION_MODE_REQUIRED",
+    });
   }
   if (body.expected.registryLinkageDigest !== undefined &&
       (typeof body.expected.registryLinkageDigest !== "string" ||

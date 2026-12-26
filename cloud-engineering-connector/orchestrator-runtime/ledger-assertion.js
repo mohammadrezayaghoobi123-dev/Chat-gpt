@@ -11,11 +11,13 @@ const SHA256 = /^[a-f0-9]{64}$/;
 const ROLE_OPERATIONS = Object.freeze({
   scheduler: Object.freeze(["prepareRegistryClaimForAdmission", "createScheduledTask"]),
   human_oidc: Object.freeze(["createHumanTask"]),
+  tenant_control: Object.freeze(["applyMembershipRevocationFence"]),
 });
-const CLAIM_KEYS = [
+const BASE_CLAIM_KEYS = [
   "actorId", "actorRole", "aud", "exp", "iat", "iss", "jti",
   "op", "projectId", "role", "sub", "taskId", "tenantId", "v",
 ].sort(compareKeyNames);
+const TENANT_CONTROL_CLAIM_KEYS = [...BASE_CLAIM_KEYS, "transitionId"].sort(compareKeyNames);
 
 function compareKeyNames(left, right) {
   return left.localeCompare(right, "en");
@@ -47,6 +49,7 @@ function validateActor(actorId, actorRole, operation) {
       !ROLE_OPERATIONS[actorRole].includes(operation) || !ID.test(actorId)) throw reject();
   if (actorRole === "scheduler" && actorId !== "orchestrator-scheduler") throw reject();
   if (actorRole === "human_oidc" && !/^oidc:v1:[a-f0-9]{64}$/.test(actorId)) throw reject();
+  if (actorRole === "tenant_control" && actorId !== "tenant-directory-control") throw reject();
 }
 
 function loadJwkSet(keySet, kid, usage) {
@@ -73,9 +76,14 @@ function loadJwkSet(keySet, kid, usage) {
 }
 
 function validateScope(expected) {
+  const tenantControl = expected?.operation === "applyMembershipRevocationFence";
   if (!expected || expected.subject !== "orchestrator-runtime" ||
       !ID.test(expected.operation) || !ID.test(expected.tenantId) ||
-      !ID.test(expected.projectId) || !ID.test(expected.taskId) ||
+      (tenantControl
+        ? (expected.actorRole !== "tenant_control" || expected.projectId !== null ||
+           expected.taskId !== null || !ID.test(expected.transitionId))
+        : (!ID.test(expected.projectId) || !ID.test(expected.taskId) ||
+           expected.transitionId !== undefined)) ||
       !Number.isSafeInteger(expected.nowMs) || expected.nowMs < 1 ||
       (expected.jti !== undefined && (typeof expected.jti !== "string" || !ID.test(expected.jti) || expected.jti.length < 22))) {
     throw reject();
@@ -104,6 +112,9 @@ export async function createOrchestratorWorkerAssertion(privateKeySet, activeKid
       tenantId: expected.tenantId,
       projectId: expected.projectId,
       taskId: expected.taskId,
+      ...(expected.operation === "applyMembershipRevocationFence"
+        ? { transitionId: expected.transitionId }
+        : {}),
     };
     const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
     const signingInput = "v5." + activeKid + "." + payload;
@@ -134,8 +145,11 @@ export async function verifyOrchestratorWorkerAssertion(publicKeySet, token, exp
     if (!claims || typeof claims !== "object" || Array.isArray(claims) ||
         canonicalJson(claims) !== payloadText) throw reject();
     const keys = Object.keys(claims).sort(compareKeyNames);
-    if (keys.length !== CLAIM_KEYS.length ||
-        keys.some((key, index) => key !== CLAIM_KEYS[index]) ||
+    const requiredClaimKeys = expected.operation === "applyMembershipRevocationFence"
+      ? TENANT_CONTROL_CLAIM_KEYS
+      : BASE_CLAIM_KEYS;
+    if (keys.length !== requiredClaimKeys.length ||
+        keys.some((key, index) => key !== requiredClaimKeys[index]) ||
         claims.v !== 5 || claims.iss !== ISSUER || claims.aud !== AUDIENCE ||
         claims.sub !== "orchestrator-runtime" || claims.role !== "orchestrator" ||
         claims.op !== expected.operation || claims.actorId !== expected.actorId ||
@@ -143,6 +157,8 @@ export async function verifyOrchestratorWorkerAssertion(publicKeySet, token, exp
         (expected.jti !== undefined && claims.jti !== expected.jti) ||
         claims.tenantId !== expected.tenantId || claims.projectId !== expected.projectId ||
         claims.taskId !== expected.taskId ||
+        (expected.operation === "applyMembershipRevocationFence" &&
+         claims.transitionId !== expected.transitionId) ||
         !Number.isSafeInteger(claims.iat) || !Number.isSafeInteger(claims.exp)) throw reject();
     const nowSeconds = Math.floor(expected.nowMs / 1000);
     if (claims.exp <= nowSeconds || claims.iat > nowSeconds + CLOCK_SKEW_SECONDS ||
@@ -167,6 +183,7 @@ export async function verifyOrchestratorWorkerAssertion(publicKeySet, token, exp
       tenantId: claims.tenantId,
       projectId: claims.projectId,
       taskId: claims.taskId,
+      ...(claims.transitionId === undefined ? {} : { transitionId: claims.transitionId }),
     });
   } catch {
     throw reject();

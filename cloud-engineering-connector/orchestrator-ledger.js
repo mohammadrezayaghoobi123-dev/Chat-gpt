@@ -6126,23 +6126,43 @@ export class OrchestratorLedger extends DurableObject {
         return { registryRequired: true, claimed: false, reason: "REGISTRY_CLAIM_ASSERTION_UNAVAILABLE" };
       }
 
-      const intentCreated = this.ctx.storage.transactionSync(() => {
-        if (consumeWorkerAssertions(sql, [verifiedWorkerAssertion, verifiedRuntime], trustedNowMs) === null) {
-          return false;
+      let intentCreated;
+      try {
+        intentCreated = this.ctx.storage.transactionSync(() => {
+          if (consumeWorkerAssertions(sql, [verifiedWorkerAssertion, verifiedRuntime], trustedNowMs) === null) {
+            return false;
+          }
+          sql.exec(
+            "INSERT OR IGNORE INTO orchestrator_registry_claim_attempts (" +
+            "claim_request_id, tenant_id, project_id, task_id, environment, operation_type, scheduler_namespace, " +
+            "operation_id, outbox_id, attempt_number, request_digest, claim_assertion, claim_assertion_jti, " +
+            "lease_ms, status, claim_generation, claim_event_id, lease_until, terminal_reason, created_at, updated_at" +
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PREPARED', NULL, NULL, NULL, NULL, ?, ?)",
+            claimRequestId, tenantId, projectId, taskId, environment, discovery.operationType,
+            discovery.schedulerNamespace, discovery.operationId, discovery.outboxId,
+            discovery.attemptNumber, discovery.requestDigest, claimAssertion,
+            verifiedClaimAssertion.jti, leaseMs, trustedNowMs, trustedNowMs,
+          );
+          // INSERT OR IGNORE can silently write zero rows on a uniqueness
+          // collision. Verify the business-key winner before committing the
+          // consumed Runtime proofs; otherwise the JTI writes must roll back.
+          const persistedIntent = sql.exec(
+            "SELECT claim_request_id FROM orchestrator_registry_claim_attempts WHERE tenant_id=? AND project_id=? AND task_id=? " +
+            "AND environment=? AND operation_type=? AND operation_id=? AND outbox_id=? AND attempt_number=?",
+            tenantId, projectId, taskId, environment, discovery.operationType,
+            discovery.operationId, discovery.outboxId, discovery.attemptNumber,
+          ).toArray()[0] ?? null;
+          if (!persistedIntent || persistedIntent.claim_request_id !== claimRequestId) {
+            throw fail("Registry claim intent uniqueness conflict.", "REGISTRY_CLAIM_INTENT_CONFLICT");
+          }
+          return true;
+        });
+      } catch (error) {
+        if (error?.code === "REGISTRY_CLAIM_INTENT_CONFLICT") {
+          return { registryRequired: true, claimed: false, reason: "REGISTRY_CLAIM_INTENT_CONFLICT" };
         }
-        sql.exec(
-          "INSERT OR IGNORE INTO orchestrator_registry_claim_attempts (" +
-          "claim_request_id, tenant_id, project_id, task_id, environment, operation_type, scheduler_namespace, " +
-          "operation_id, outbox_id, attempt_number, request_digest, claim_assertion, claim_assertion_jti, " +
-          "lease_ms, status, claim_generation, claim_event_id, lease_until, terminal_reason, created_at, updated_at" +
-          ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PREPARED', NULL, NULL, NULL, NULL, ?, ?)",
-          claimRequestId, tenantId, projectId, taskId, environment, discovery.operationType,
-          discovery.schedulerNamespace, discovery.operationId, discovery.outboxId,
-          discovery.attemptNumber, discovery.requestDigest, claimAssertion,
-          verifiedClaimAssertion.jti, leaseMs, trustedNowMs, trustedNowMs,
-        );
-        return true;
-      });
+        throw error;
+      }
       if (!intentCreated) {
         return { registryRequired: true, claimed: false, reason: "AUTHENTICATED_RUNTIME_REQUIRED" };
       }

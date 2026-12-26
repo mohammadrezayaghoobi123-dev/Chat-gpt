@@ -1260,6 +1260,39 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+  it("rolls back every Admission side effect when Outbox insertion fails after Receipt and Claim writes", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "admission-outbox-atomic-rollback" });
+    const ledger = ledgerFor("admission-outbox-atomic-rollback-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const sql = instance.ctx.storage.sql;
+      sql.exec(
+        "CREATE TRIGGER reject_admission_outbox BEFORE INSERT ON orchestrator_outbox_events " +
+        "BEGIN SELECT RAISE(ABORT, 'TEST_ADMISSION_OUTBOX_ABORT'); END",
+      );
+
+      const proof = await workerAssertion(fixture.now);
+      await expect(createTask(instance, fixture, {
+        now: fixture.now,
+        workerAssertion: proof,
+      })).rejects.toThrow(/TEST_ADMISSION_OUTBOX_ABORT/);
+
+      // The injected failure occurs after Task, Audit, immutable Receipt,
+      // Claim Candidate, one-time assertion consumption and keyset observation.
+      // All of those writes must share the Outbox transaction boundary.
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_audit_events")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+      expect(tableCount(instance, "orchestrator_admission_keyset_high_water")).toBe(0);
+
+      sql.exec("DROP TRIGGER reject_admission_outbox");
+    });
+  });
+
   it("keeps the immutable Admission Receipt internal and stores no bearer Grant material", async () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-receipt-internal-projection-" + crypto.randomUUID());

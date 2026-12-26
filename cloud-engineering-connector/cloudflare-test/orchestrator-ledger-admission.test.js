@@ -836,7 +836,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         "SELECT * FROM orchestrator_task_admission_receipts WHERE admission_id = ?",
         fixture.claims.admissionId,
       ).toArray()[0];
-      expect(receipt.admission_mode).toBe("legacy_platform_admission");
+      expect(receipt.admission_mode).toBe("scheduler_registry");
       expect(receipt).toMatchObject({
         jti: fixture.claims.jti,
         tenant_id: fixture.task.tenantId,

@@ -18,6 +18,11 @@ const EXPECTED_KEYS = Object.freeze([
   "action", "admissionId", "idempotencyKeyDigest", "inputHash", "principalId",
   "projectId", "resourceDigest", "taskDigest", "taskId", "tenantId",
 ]);
+const SCHEDULER_MODE_EXPECTED_KEYS = Object.freeze([...EXPECTED_KEYS, "admissionMode"]);
+const LEGACY_REGISTRY_EXPECTED_KEYS = Object.freeze([...EXPECTED_KEYS, "registryLinkageDigest"]);
+const REGISTRY_EXPECTED_KEYS = Object.freeze([
+  ...SCHEDULER_MODE_EXPECTED_KEYS, "registryLinkageDigest",
+]);
 
 function hasExactOwnKeys(value, expectedKeys) {
   if (!isRecord(value)) return false;
@@ -26,13 +31,21 @@ function hasExactOwnKeys(value, expectedKeys) {
     expectedKeys.every(key => Object.prototype.hasOwnProperty.call(value, key));
 }
 
-function validateExpected(expected, { allowRegistryLinkage = false } = {}) {
+function validateExpected(expected, { allowRegistryLinkage = false, requireSchedulerMode = false, allowSchedulerMode = false } = {}) {
   const keys = isRecord(expected) ? Object.keys(expected) : [];
-  const allowedKeys = allowRegistryLinkage
-    ? [...EXPECTED_KEYS, "registryLinkageDigest"]
-    : EXPECTED_KEYS;
-  if (keys.length !== allowedKeys.length || !keys.every(key => allowedKeys.includes(key))) {
+  const hasMode = isRecord(expected) && Object.prototype.hasOwnProperty.call(expected, "admissionMode");
+  const hasLinkage = isRecord(expected) && Object.prototype.hasOwnProperty.call(expected, "registryLinkageDigest");
+  const allowedKeys = hasLinkage
+    ? (hasMode ? REGISTRY_EXPECTED_KEYS : LEGACY_REGISTRY_EXPECTED_KEYS)
+    : (hasMode ? SCHEDULER_MODE_EXPECTED_KEYS : EXPECTED_KEYS);
+  if ((hasMode && !allowSchedulerMode && !requireSchedulerMode) ||
+      (requireSchedulerMode && !hasMode) ||
+      (hasLinkage && !allowRegistryLinkage) ||
+      keys.length !== allowedKeys.length || !keys.every(key => allowedKeys.includes(key))) {
     throw new TypeError("Invalid authorization scope.");
+  }
+  if (hasMode && expected.admissionMode !== "scheduler_registry") {
+    throw new TypeError("Invalid Scheduler admission mode.");
   }
   for (const key of ["principalId", "tenantId", "projectId", "taskId", "action", "admissionId"]) {
     if (typeof expected[key] !== "string" || !IDENTIFIER.test(expected[key])) {
@@ -191,6 +204,7 @@ async function authorizeAndSign(body, env, registryLinkageDigest, registryClaimL
     resourceDigest: body.expected.resourceDigest,
     taskDigest: body.expected.taskDigest,
     requestDigest: scheduler.requestDigest,
+    ...(body.expected.admissionMode !== undefined ? { admissionMode: body.expected.admissionMode } : {}),
     ...(registryLinkageDigest !== undefined ? { registryLinkageDigest } : {}),
     membershipId: decision.membershipId,
     membershipVersion: decision.membershipVersion,
@@ -340,7 +354,7 @@ function validateRegistryReservationBody(body) {
     throw registryFailure(400, "INVALID_REGISTRY_RESERVATION_REQUEST", "Registry reservation request schema is invalid.");
   }
   try {
-    validateExpected(body.expected, { allowRegistryLinkage: true });
+    validateExpected(body.expected, { allowRegistryLinkage: true, requireSchedulerMode: true });
   } catch {
     throw registryFailure(400, "INVALID_REGISTRY_RESERVATION_REQUEST", "Registry reservation task scope is invalid.");
   }
@@ -864,7 +878,7 @@ export default {
       if (Object.keys(body).length !== 2 ||
           Object.keys(body).some(key => !["expected", "schedulerAssertion"].includes(key)) ||
           typeof body.schedulerAssertion !== "string") throw new TypeError("Invalid request.");
-      validateExpected(body.expected);
+      validateExpected(body.expected, { allowSchedulerMode: true });
     } catch (error) {
       return jsonError(error?.status ?? 400, "INVALID_DIRECTORY_AUTHORIZATION_REQUEST",
         error?.status === 413 ? "Request too large." : "Request schema is invalid.");

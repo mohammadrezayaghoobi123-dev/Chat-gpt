@@ -844,8 +844,7 @@ async function verifyStoredAdmissionProofs(intent, expected, schedulerAssertion,
   ]);
   if (expected.registryLinkageDigest !== undefined) expectedKeys.add("registryLinkageDigest");
   if (expected.admissionMode !== undefined) expectedKeys.add("admissionMode");
-  if (expected.admissionMode !== undefined &&
-      (expected.admissionMode !== "scheduler_registry" || expected.registryLinkageDigest === undefined)) {
+  if (expected.admissionMode !== undefined && expected.admissionMode !== "scheduler_registry") {
     return { valid: false, reason: "malformed" };
   }
   const actualKeys = Object.keys(expected);
@@ -1127,6 +1126,10 @@ async function processIntent(queue, intent, env) {
         return;
       }
     } else {
+      // The signed Scheduler mode is required for every new Platform Grant.
+      // Registry linkage remains absent only when this operation explicitly
+      // does not require a Registry claim.
+      directoryExpected = { ...baseExpected, admissionMode: "scheduler_registry" };
       schedulerAssertion = await createPlatformSchedulerAssertion(env, directoryExpected, Date.now());
       try {
         directoryResult = await postDirectoryAdmissionRoute(
@@ -1179,8 +1182,10 @@ async function processIntent(queue, intent, env) {
     })) return;
     }
 
-    if (!registryClaim || expected?.admissionMode !== "scheduler_registry" ||
-        !SHA256.test(expected?.registryLinkageDigest ?? "")) {
+    if (expected?.admissionMode !== "scheduler_registry" ||
+        (registryClaim
+          ? !SHA256.test(expected?.registryLinkageDigest ?? "")
+          : expected?.registryLinkageDigest !== undefined)) {
       await queue.release(intent.intentId, intent.leaseToken, {
         retryable: false,
         code: "TASK_ADMISSION_MODE_REQUIRED",

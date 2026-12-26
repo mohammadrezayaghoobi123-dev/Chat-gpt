@@ -530,6 +530,50 @@ function consumeWorkerAssertion(sql, assertion, nowMs) {
   return effectiveNowMs;
 }
 
+
+function consumeWorkerAssertions(sql, assertions, nowMs) {
+  if (!Array.isArray(assertions) || assertions.length < 2 ||
+      !assertions[0] || typeof assertions[0].subject !== "string") return null;
+  const subject = assertions[0].subject;
+  const seen = new Set();
+  for (const assertion of assertions) {
+    if (!assertion || assertion.subject !== subject ||
+        typeof assertion.jti !== "string" || assertion.jti.length < 1 ||
+        typeof assertion.role !== "string" || typeof assertion.operation !== "string" ||
+        typeof assertion.kid !== "string" ||
+        !Number.isSafeInteger(assertion.issuedAt) ||
+        !Number.isSafeInteger(assertion.expiresAt) ||
+        seen.has(assertion.jti)) return null;
+    seen.add(assertion.jti);
+  }
+  const effectiveNowMs = advanceLedgerClock(sql, nowMs, "worker:" + subject);
+  if (effectiveNowMs === null) return null;
+  const nowSeconds = Math.floor(effectiveNowMs / 1000);
+  if (assertions.some(assertion =>
+    assertion.issuedAt > nowSeconds + 5 || assertion.expiresAt < nowSeconds - 5)) return null;
+  sql.exec(
+    "DELETE FROM orchestrator_consumed_assertions WHERE subject = ? AND expires_at < ?",
+    subject, nowSeconds - 600,
+  );
+  for (const assertion of assertions) {
+    const existing = sql.exec(
+      "SELECT jti FROM orchestrator_consumed_assertions WHERE jti = ?",
+      assertion.jti,
+    ).toArray()[0];
+    if (existing) return null;
+  }
+  // Check every JTI before inserting any of them: a duplicate in either
+  // proof must not leave the other proof consumed on a fail-closed return.
+  for (const assertion of assertions) {
+    sql.exec(
+      "INSERT INTO orchestrator_consumed_assertions (jti, subject, role, operation, key_id, issued_at, expires_at, consumed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      assertion.jti, assertion.subject, assertion.role, assertion.operation,
+      assertion.kid, assertion.issuedAt, assertion.expiresAt, nowSeconds,
+    );
+  }
+  return effectiveNowMs;
+}
+
 function consumeReviewerAssertion(sql, assertion, nowMs) {
   // Keep reviewer clocks isolated by principal while satisfying the existing
   // ledger-clock CHECK constraint, which admits only the worker: namespace.
@@ -3311,7 +3355,7 @@ export class OrchestratorLedger extends DurableObject {
     const payloadDigest = await sha256Canonical(semanticTransition);
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
-      const consumedNowMs = consumeWorkerAssertion(sql, verifiedWorkerAssertion, trustedNowMs);
+      const consumedNowMs = consumeWorkerAssertions(sql, [verifiedWorkerAssertion, runtimeActor], trustedNowMs);
       if (consumedNowMs === null) {
         return { applied: false, replay: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
@@ -3927,7 +3971,7 @@ export class OrchestratorLedger extends DurableObject {
 
       // Consumption is in the same synchronous transaction as Task, Receipt,
       // Claim Candidate, Audit and Outbox persistence. SQL failures roll all of them back.
-      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, effectiveNowMs);
+      const consumedNowMs = consumeWorkerAssertions(sql, [verifiedAssertion, verifiedRuntimeAssertion], effectiveNowMs);
       if (consumedNowMs === null) {
         return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }

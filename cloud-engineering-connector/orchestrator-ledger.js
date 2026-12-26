@@ -905,21 +905,24 @@ function hasExpectedOutboxReceiptV35Schema(sql) {
   const columnRows = sql.exec("PRAGMA table_info(orchestrator_outbox_receipts)").toArray();
   const columns = new Map(columnRows.map(row => [row.name, row]));
   const expectedColumns = [
-    ["event_id", "TEXT", 0, 1],
-    ["event_type", "TEXT", 1, 0],
-    ["schema_version", "INTEGER", 1, 0],
-    ["envelope_sha256", "TEXT", 1, 0],
-    ["consumer_id", "TEXT", 1, 0],
-    ["received_at", "INTEGER", 1, 0],
-    ["tenant_id", "TEXT", 1, 0],
-    ["project_id", "TEXT", 1, 0],
-    ["lease_generation", "INTEGER", 1, 0],
+    ["event_id", "TEXT", 0, 1, null],
+    ["event_type", "TEXT", 1, 0, null],
+    ["schema_version", "INTEGER", 1, 0, null],
+    ["envelope_sha256", "TEXT", 1, 0, null],
+    ["consumer_id", "TEXT", 1, 0, null],
+    ["received_at", "INTEGER", 1, 0, null],
+    ["tenant_id", "TEXT", 1, 0, "'__legacy__'"],
+    ["project_id", "TEXT", 1, 0, "'__legacy__'"],
+    ["lease_generation", "INTEGER", 1, 0, "0"],
   ];
-  if (!expectedColumns.every(([name, type, notNull, primaryKey]) => {
-    const row = columns.get(name);
-    return row && String(row.type).toUpperCase() === type &&
-      Number(row.notnull) === notNull && Number(row.pk) === primaryKey;
-  })) return false;
+  if (columnRows.length !== expectedColumns.length ||
+      !expectedColumns.every(([name, type, notNull, primaryKey, defaultValue], index) => {
+        const row = columnRows[index];
+        return row && row.name === name && columns.get(name) === row &&
+          String(row.type).toUpperCase() === type &&
+          Number(row.notnull) === notNull && Number(row.pk) === primaryKey &&
+          (defaultValue === null ? row.dflt_value === null : String(row.dflt_value) === defaultValue);
+      })) return false;
 
   const tableSql = sql.exec(
     "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_outbox_receipts'",

@@ -17,7 +17,7 @@ const WORKER_KEYS = JSON.stringify({ test: "f".repeat(64) });
 
 async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tenantId, projectId,
   idempotencyKey, inputHash, admissionId, jti, action = "task.create", resourceDigest,
-  registryLinkageDigest, state = "SCHEDULED" } = {}) {
+  registryLinkageDigest, legacyPlatformAdmission = false, state = "SCHEDULED" } = {}) {
   const now = Date.now();
   const issuedAt = Math.floor(now / 1000);
   const privateKeyPair = await crypto.subtle.generateKey(
@@ -73,7 +73,16 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     policyRuleResourceDigest: "*",
     policyDecisionId: "policy-decision-" + suffix,
     ...(action ? { action, resourceDigest: resourceDigest ?? taskDigest } : {}),
-    ...(registryLinkageDigest !== undefined ? { registryLinkageDigest } : {}),
+    ...(!legacyPlatformAdmission ? {
+      admissionMode: "scheduler_registry",
+      registryLinkageDigest: registryLinkageDigest ?? await sha256Canonical({
+        fixture: "scheduler-registry-admission",
+        tenantId: task.tenantId,
+        projectId: task.projectId,
+        taskId: task.taskId,
+        admissionId: admissionId ?? "admission-" + suffix,
+      }),
+    } : {}),
     admissionId: admissionId ?? "admission-" + suffix,
     signerKeysetVersion: 1,
     jti: jti ?? "admission-jti-" + crypto.randomUUID(),

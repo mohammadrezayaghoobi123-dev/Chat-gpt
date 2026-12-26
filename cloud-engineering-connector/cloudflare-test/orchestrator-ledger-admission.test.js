@@ -740,6 +740,27 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
   });
 
 
+  it("rejects a historical mode-less Platform Grant for new Task creation without persistence", async () => {
+    const fixture = await makeAdmissionFixture({ legacyPlatformAdmission: true });
+    expect(decodeTaskAdmissionGrantClaims(fixture.grant).claims.admissionMode).toBeUndefined();
+    const ledger = ledgerFor("admission-legacy-mode-new-task-denied-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const result = await createTask(instance, fixture);
+      expectAdmissionRejectedWithoutPersistence(
+        instance,
+        result,
+        "TASK_ADMISSION_MODE_REQUIRED",
+        ["orchestrator_outbox_events", "orchestrator_claim_candidates"],
+      );
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_ledger_clock WHERE clock_domain = ?",
+        "worker:orchestrator-runtime",
+      ).one().count).toBe(1);
+    });
+  });
+
   it("fails closed when the Admission public-key ring is absent without consuming the Scheduler assertion", async () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-public-key-missing-" + crypto.randomUUID());

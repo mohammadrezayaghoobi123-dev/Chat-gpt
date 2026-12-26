@@ -5573,7 +5573,7 @@ export class OrchestratorLedger extends DurableObject {
           !persistedOutbox || persistedOutbox.task_id !== taskId ||
           !persistedReviewLease || persistedReviewLease.reviewer_id !== null ||
           persistedReviewLease.lease_generation !== 0 || persistedReviewLease.lease_until !== 0 ||
-          !persistedOutbox || persistedOutbox.event_type !== "TASK_REVIEW_REQUESTED" ||
+          persistedOutbox.event_type !== "TASK_REVIEW_REQUESTED" ||
           persistedOutbox.status !== "PENDING" ||
           persistedOutbox.payload_json !== canonicalJson(reviewPayload)) {
         throw fail("Review request or Outbox read-back verification failed; transaction rolled back.", "PERSISTENCE_VERIFICATION_FAILED");

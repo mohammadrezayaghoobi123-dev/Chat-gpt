@@ -352,6 +352,25 @@ describe("private Runtime Scheduler/Registry capability boundary", () => {
     })).rejects.toMatchObject({ code: "RUNTIME_CALLER_ASSERTION_REJECTED" });
   });
 
+  it("rejects tenant-control requests that omit the signed transition ID before Ledger resolution", async () => {
+    let ledgerCalls = 0;
+    const ledger = {
+      async applyMembershipRevocationFence() {
+        ledgerCalls += 1;
+        return { applied: true, replay: false, transitionId: "unexpected" };
+      },
+    };
+    const body = {
+      operation: "applyMembershipRevocationFence",
+      input: { tenantId: "tenant-runtime-revocation", transitionAssertion: "signed-transition" },
+    };
+    const signed = await signedRequest(body, "tenant_control", "tenant-directory-control");
+    const response = await runtime.fetch(signed.request, makeEnv(ledger));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "invalid_request" });
+    expect(ledgerCalls).toBe(0);
+  });
+
   it("rejects malformed tenant transition assertions before resolving the Ledger object", async () => {
     let ledgerCalls = 0;
     const ledger = {

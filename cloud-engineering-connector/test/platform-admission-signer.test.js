@@ -66,6 +66,8 @@ async function makeRequest(overrides = {}) {
     policyRuleResourceDigest: "*",
     policyDecisionId: "policy-signer-test",
     admissionId: "admission-signer-test",
+    admissionMode: "scheduler_registry",
+    registryLinkageDigest: "d".repeat(64),
     expiresAt: issuedAt + 120,
     ...overrides,
   };
@@ -160,6 +162,16 @@ test("Registry-linked admission carries the exact linkage digest through Directo
     nowMs: Date.now(),
   });
   assert.equal(verified.registryLinkageDigest, linkageDigest);
+});
+
+test("Signer rejects a new Registry grant without an explicit signed admission mode", async () => {
+  const fixture = await makeRequest();
+  delete fixture.body.expected.admissionMode;
+  const response = await post(fixture.body, fixture.env);
+  assert.equal(response.status, 400);
+  const payload = await response.json();
+  assert.equal(payload.error.code, "ADMISSION_MODE_REQUIRED");
+  assert.equal(fixture.env.ISSUANCE_REGISTRY.storage.snapshot().size, 0);
 });
 
 test("Registry-linked admission rejects a substituted linkage digest before grant issuance", async () => {

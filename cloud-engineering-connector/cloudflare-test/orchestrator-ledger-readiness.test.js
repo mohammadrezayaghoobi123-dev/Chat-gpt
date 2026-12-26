@@ -355,7 +355,7 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
           .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
         uniqueIndexes: sql.exec("PRAGMA index_list(orchestrator_task_admission_receipts)").toArray()
           .filter(row => Number(row.unique) === 1)
-          .map(row => sql.exec("PRAGMA index_info(\\"" + row.name.replaceAll('"', '""') + "\\")")
+          .map(row => sql.exec('PRAGMA index_info("' + row.name.replaceAll('"', '""') + '")')
             .toArray().sort((a, b) => Number(a.seqno) - Number(b.seqno)).map(column => column.name).join("|"))
           .sort(),
         triggers: sql.exec(

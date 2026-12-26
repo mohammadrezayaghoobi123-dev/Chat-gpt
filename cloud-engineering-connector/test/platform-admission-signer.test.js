@@ -142,6 +142,29 @@ test("independent Platform Admission Signer issues a verifiable grant from trust
   assert.equal(result.grantDigest, await taskAdmissionGrantDigest(result.grant));
 });
 
+test("Signer issues scheduler mode without Registry linkage when the operation does not require Registry", async () => {
+  const fixture = await makeRequest({ registryLinkageDigest: undefined });
+  const response = await post(fixture.body, fixture.env);
+  assert.equal(response.status, 201);
+  const result = await response.json();
+  const claims = decodeTaskAdmissionGrantClaims(result.grant).claims;
+  assert.equal(claims.admissionMode, "scheduler_registry");
+  assert.equal(claims.registryLinkageDigest, undefined);
+  const verified = await verifyTaskAdmissionGrant(fixture.publicKeys, result.grant, {
+    ...fixture.expected,
+    requestDigest: claims.requestDigest,
+    signerKeysetVersion: claims.signerKeysetVersion,
+    schedulerAssertionDigest: claims.schedulerAssertionDigest,
+    directoryReceiptDigest: claims.directoryReceiptDigest,
+    jti: claims.jti,
+    issuedAt: claims.iat,
+    expiresAt: claims.exp,
+    nowMs: Date.now(),
+  });
+  assert.equal(verified.admissionMode, "scheduler_registry");
+  assert.equal(verified.registryLinkageDigest, undefined);
+});
+
 test("Registry-linked admission carries the exact linkage digest through Directory proof and Grant claims", async () => {
   const linkageDigest = "d".repeat(64);
   const fixture = await makeRequest({ registryLinkageDigest: linkageDigest });

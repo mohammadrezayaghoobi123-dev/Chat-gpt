@@ -64,6 +64,7 @@ export async function createPlatformAdmissionProofFixture(expected, nowMs = expe
     resourceDigest: expected.resourceDigest,
     taskDigest: expected.taskDigest,
     requestDigest,
+    ...(expected.admissionMode !== undefined ? { admissionMode: expected.admissionMode } : {}),
     ...(expected.registryLinkageDigest !== undefined
       ? { registryLinkageDigest: expected.registryLinkageDigest }
       : {}),

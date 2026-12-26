@@ -2283,6 +2283,154 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+  it("reconstructs the exact PR779 Schema v33 Platform receipt and migrates it losslessly to v34", async () => {
+    const fixture = await makeAdmissionFixture({
+      suffix: "v33-platform-receipt-migration",
+      legacyPlatformAdmission: true,
+    });
+    const ledger = ledgerFor("v33-platform-receipt-migration-" + crypto.randomUUID());
+    let original;
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const created = await createTask(instance, fixture);
+      expect(created.created).toBe(true);
+      const sql = instance.ctx.storage.sql;
+      const current = sql.exec(
+        "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        fixture.task.taskId,
+      ).one();
+      const legacyColumns = [
+        "admission_id", "jti", "task_id", "tenant_id", "project_id", "principal_id",
+        "action", "resource_digest", "task_digest", "idempotency_key_digest", "input_hash",
+        "membership_id", "membership_version", "policy_scope_epoch", "policy_rule_version",
+        "policy_rule_resource_digest", "policy_decision_id", "issued_at", "expires_at",
+        "key_id", "grant_digest", "created_at", "registry_linkage_digest",
+      ];
+      original = Object.fromEntries(legacyColumns.map(name => [name, current[name]]);
+
+      // Reconstruct the pre-v34 PR #779 Platform table (v31 Registry linkage
+      // included), not a v34 table with its marker merely removed.
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_update");
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_delete");
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_replace");
+      sql.exec("DROP INDEX IF EXISTS orchestrator_task_admission_receipts_by_scope");
+      sql.exec("DROP TABLE orchestrator_task_admission_receipts");
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 34");
+      sql.exec(\`
+        CREATE TABLE orchestrator_task_admission_receipts (
+          admission_id TEXT PRIMARY KEY,
+          jti TEXT NOT NULL UNIQUE,
+          task_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT,
+          tenant_id TEXT NOT NULL,
+          project_id TEXT NOT NULL,
+          principal_id TEXT NOT NULL,
+          action TEXT NOT NULL DEFAULT '' CHECK(action = '' OR length(action) BETWEEN 1 AND 128),
+          resource_digest TEXT NOT NULL DEFAULT '' CHECK(resource_digest = '' OR (length(resource_digest) = 64 AND resource_digest NOT GLOB '*[^0-9a-f]*')),
+          task_digest TEXT NOT NULL CHECK(length(task_digest) = 64 AND task_digest NOT GLOB '*[^0-9a-f]*'),
+          idempotency_key_digest TEXT NOT NULL CHECK(length(idempotency_key_digest) = 64 AND idempotency_key_digest NOT GLOB '*[^0-9a-f]*'),
+          input_hash TEXT NOT NULL CHECK(length(input_hash) = 64 AND input_hash NOT GLOB '*[^0-9a-f]*'),
+          membership_id TEXT NOT NULL,
+          membership_version INTEGER NOT NULL CHECK(membership_version > 0),
+          policy_scope_epoch INTEGER NOT NULL CHECK(policy_scope_epoch >= 0),
+          policy_rule_version INTEGER NOT NULL CHECK(policy_rule_version > 0),
+          policy_rule_resource_digest TEXT NOT NULL,
+          policy_decision_id TEXT NOT NULL,
+          issued_at INTEGER NOT NULL CHECK(issued_at > 0),
+          expires_at INTEGER NOT NULL CHECK(expires_at > issued_at),
+          key_id TEXT NOT NULL,
+          grant_digest TEXT NOT NULL CHECK(length(grant_digest) = 64 AND grant_digest NOT GLOB '*[^0-9a-f]*'),
+          created_at INTEGER NOT NULL,
+          registry_linkage_digest TEXT CHECK(registry_linkage_digest IS NULL OR (length(registry_linkage_digest) = 64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*')),
+          UNIQUE(tenant_id, project_id, idempotency_key_digest)
+        )
+      \`);
+      const columns = [
+        "admission_id", "jti", "task_id", "tenant_id", "project_id", "principal_id",
+        "action", "resource_digest", "task_digest", "idempotency_key_digest", "input_hash",
+        "membership_id", "membership_version", "policy_scope_epoch", "policy_rule_version",
+        "policy_rule_resource_digest", "policy_decision_id", "issued_at", "expires_at",
+        "key_id", "grant_digest", "created_at", "registry_linkage_digest",
+      ];
+      sql.exec(
+        "INSERT INTO orchestrator_task_admission_receipts (" + columns.join(",") + ") VALUES (" +
+          columns.map(() => "?").join(",") + ")",
+        ...columns.map(name => original[name]),
+      );
+      sql.exec(
+        "CREATE INDEX orchestrator_task_admission_receipts_by_scope ON orchestrator_task_admission_receipts(tenant_id, project_id, task_id)",
+      );
+      sql.exec(\`
+        CREATE TRIGGER orchestrator_task_admission_receipts_no_update
+        BEFORE UPDATE ON orchestrator_task_admission_receipts
+        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
+      \`);
+      sql.exec(\`
+        CREATE TRIGGER orchestrator_task_admission_receipts_no_delete
+        BEFORE DELETE ON orchestrator_task_admission_receipts
+        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
+      \`);
+
+      const reconstructedColumns = new Set(sql.exec(
+        "PRAGMA table_info(orchestrator_task_admission_receipts)",
+      ).toArray().map(column => column.name));
+      expect(reconstructedColumns.has("admission_mode")).toBe(false);
+      expect(reconstructedColumns.has("receipt_id")).toBe(false);
+      expect(reconstructedColumns.has("registry_linkage_digest")).toBe(true);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 34",
+      ).one().count).toBe(0);
+    });
+
+    await evictDurableObject(ledger);
+    await runInDurableObject(ledger, instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(instance.ping().schemaVersion).toBe(34);
+      expect(instance.ping().ok).toBe(true);
+      const migrated = sql.exec(
+        "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        fixture.task.taskId,
+      ).one();
+      expect(migrated.admission_mode).toBe("legacy_platform_admission");
+      for (const [name, value] of Object.entries(original)) {
+        expect(migrated[name]).toEqual(value);
+      }
+      expect(migrated.receipt_id).toBeNull();
+      expect(migrated.issuer).toBeNull();
+      expect(migrated.admission_jti).toBeNull();
+      expect(migrated.grant_sha256).toBeNull();
+      expect(migrated.rechecked_at).toBeNull();
+      expect(migrated.recheck_decision_id).toBeNull();
+      expect(migrated.consumed_at).toBeNull();
+      expect(migrated.evidence_json).toBeNull();
+      expect(migrated.evidence_sha256).toBeNull();
+      expect(migrated.replay_fingerprint_sha256).toBeNull();
+      expect(migrated.audit_event_id).toBeNull();
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts",
+      ).one().count).toBe(1);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 34",
+      ).one().count).toBe(1);
+      const triggers = sql.exec(
+        "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_task_admission_receipts'",
+      ).toArray();
+      expect(triggers.map(trigger => trigger.name).sort()).toEqual([
+        "orchestrator_task_admission_receipts_no_delete",
+        "orchestrator_task_admission_receipts_no_replace",
+        "orchestrator_task_admission_receipts_no_update",
+      ]);
+      expect(() => sql.exec(
+        "UPDATE orchestrator_task_admission_receipts SET action = 'tampered' WHERE task_id = ?",
+        fixture.task.taskId,
+      )).toThrow();
+      expect(() => sql.exec(
+        "DELETE FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        fixture.task.taskId,
+      )).toThrow();
+    });
+  });
+
   it("migrates PR792 OIDC-shaped receipts while preserving issuer and evidence without fabricating PR779 fields", async () => {
     const fixture = await makeAdmissionFixture({ suffix: "v34-pr792-preservation" });
     const ledger = ledgerFor("v34-pr792-preservation-" + crypto.randomUUID());

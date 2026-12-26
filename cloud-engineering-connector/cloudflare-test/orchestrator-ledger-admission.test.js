@@ -2424,6 +2424,166 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+  it("rolls back the complete v34 Platform receipt rebuild when migration marker insertion fails", async () => {
+    // Create a valid current Task, then reconstruct the exact pre-v34 table
+    // shape below. Schema v33 did not persist an admission_mode discriminator;
+    // migration must therefore classify its historical Platform row as legacy.
+    const fixture = await makeAdmissionFixture({
+      suffix: "v34-marker-rollback-platform-receipt",
+    });
+    const ledger = ledgerFor("v33-platform-receipt-migration-" + crypto.randomUUID());
+    let original;
+    await runInDurableObject(ledger, instance => {
+      const sql = instance.ctx.storage.sql;
+      const task = fixture.task;
+      sql.exec(
+        "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        task.taskId, "legacy-idempotency-" + task.taskId, fixture.inputHash,
+        task.state, task.version, JSON.stringify(task), task.createdAt, task.updatedAt,
+        task.tenantId, task.projectId,
+      );
+
+      // This is a historical v33 Platform receipt fixture, not a new Task
+      // admission: mode-less historical Grants cannot authorize new Tasks.
+      const claims = fixture.claims;
+      original = {
+        admission_id: claims.admissionId,
+        jti: claims.jti,
+        task_id: task.taskId,
+        tenant_id: task.tenantId,
+        project_id: task.projectId,
+        principal_id: claims.principalId,
+        action: claims.action,
+        resource_digest: claims.resourceDigest,
+        task_digest: claims.taskDigest,
+        idempotency_key_digest: claims.idempotencyKeyDigest,
+        input_hash: fixture.inputHash,
+        membership_id: claims.membershipId,
+        membership_version: claims.membershipVersion,
+        policy_scope_epoch: claims.policyScopeEpoch,
+        policy_rule_version: claims.policyRuleVersion,
+        policy_rule_resource_digest: claims.policyRuleResourceDigest,
+        policy_decision_id: claims.policyDecisionId,
+        issued_at: claims.issuedAt,
+        expires_at: claims.expiresAt,
+        key_id: "test",
+        grant_digest: fixture.digest,
+        created_at: fixture.now,
+        registry_linkage_digest: null,
+      };
+
+      // Reconstruct the pre-v34 PR #779 Platform table (v31 Registry linkage
+      // included), not a v34 table with its migration marker merely removed.
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_update");
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_delete");
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_replace");
+      sql.exec("DROP INDEX IF EXISTS orchestrator_task_admission_receipts_by_scope");
+      sql.exec("DROP TABLE orchestrator_task_admission_receipts");
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 34");
+      sql.exec(`
+        CREATE TABLE orchestrator_task_admission_receipts (
+          admission_id TEXT PRIMARY KEY,
+          jti TEXT NOT NULL UNIQUE,
+          task_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT,
+          tenant_id TEXT NOT NULL,
+          project_id TEXT NOT NULL,
+          principal_id TEXT NOT NULL,
+          action TEXT NOT NULL DEFAULT '' CHECK(action = '' OR length(action) BETWEEN 1 AND 128),
+          resource_digest TEXT NOT NULL DEFAULT '' CHECK(resource_digest = '' OR (length(resource_digest) = 64 AND resource_digest NOT GLOB '*[^0-9a-f]*')),
+          task_digest TEXT NOT NULL CHECK(length(task_digest) = 64 AND task_digest NOT GLOB '*[^0-9a-f]*'),
+          idempotency_key_digest TEXT NOT NULL CHECK(length(idempotency_key_digest) = 64 AND idempotency_key_digest NOT GLOB '*[^0-9a-f]*'),
+          input_hash TEXT NOT NULL CHECK(length(input_hash) = 64 AND input_hash NOT GLOB '*[^0-9a-f]*'),
+          membership_id TEXT NOT NULL,
+          membership_version INTEGER NOT NULL CHECK(membership_version > 0),
+          policy_scope_epoch INTEGER NOT NULL CHECK(policy_scope_epoch >= 0),
+          policy_rule_version INTEGER NOT NULL CHECK(policy_rule_version > 0),
+          policy_rule_resource_digest TEXT NOT NULL,
+          policy_decision_id TEXT NOT NULL,
+          issued_at INTEGER NOT NULL CHECK(issued_at > 0),
+          expires_at INTEGER NOT NULL CHECK(expires_at > issued_at),
+          key_id TEXT NOT NULL,
+          grant_digest TEXT NOT NULL CHECK(length(grant_digest) = 64 AND grant_digest NOT GLOB '*[^0-9a-f]*'),
+          created_at INTEGER NOT NULL,
+          registry_linkage_digest TEXT CHECK(registry_linkage_digest IS NULL OR (length(registry_linkage_digest) = 64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*')),
+          UNIQUE(tenant_id, project_id, idempotency_key_digest)
+        )
+      `);
+      const columns = Object.keys(original);
+      sql.exec(
+        "INSERT INTO orchestrator_task_admission_receipts (" + columns.join(",") + ") VALUES (" +
+          columns.map(() => "?").join(",") + ")",
+        ...columns.map(name => original[name]),
+      );
+      sql.exec(
+        "CREATE INDEX orchestrator_task_admission_receipts_by_scope ON orchestrator_task_admission_receipts(tenant_id, project_id, task_id)",
+      );
+      sql.exec(`
+        CREATE TRIGGER orchestrator_task_admission_receipts_no_update
+        BEFORE UPDATE ON orchestrator_task_admission_receipts
+        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
+      `);
+      sql.exec(`
+        CREATE TRIGGER orchestrator_task_admission_receipts_no_delete
+        BEFORE DELETE ON orchestrator_task_admission_receipts
+        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
+      `);
+
+      const reconstructedColumns = new Set(sql.exec(
+        "PRAGMA table_info(orchestrator_task_admission_receipts)",
+      ).toArray().map(column => column.name));
+      expect(reconstructedColumns.has("admission_mode")).toBe(false);
+      expect(reconstructedColumns.has("receipt_id")).toBe(false);
+      expect(reconstructedColumns.has("registry_linkage_digest")).toBe(true);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 34",
+      ).one().count).toBe(0);
+      sql.exec(`
+        CREATE TRIGGER reject_v34_migration_marker
+        BEFORE INSERT ON orchestrator_schema_migrations
+        WHEN NEW.version = 34
+        BEGIN SELECT RAISE(ABORT, 'INJECTED_V34_MARKER_FAILURE'); END
+      `);
+    });
+
+    await runInDurableObject(ledger, instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(() => instance.ensureSchema()).toThrow();
+      const columns = new Set(sql.exec(
+        "PRAGMA table_info(orchestrator_task_admission_receipts)",
+      ).toArray().map(column => column.name));
+      expect(columns.has("admission_mode")).toBe(false);
+      expect(columns.has("receipt_id")).toBe(false);
+      expect(columns.has("registry_linkage_digest")).toBe(true);
+      const restored = sql.exec(
+        "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        fixture.task.taskId,
+      ).one();
+      for (const [name, value] of Object.entries(original)) {
+        expect(restored[name]).toEqual(value);
+      }
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 34",
+      ).one().count).toBe(0);
+      expect(sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts_v33_backup'",
+      ).toArray()).toHaveLength(0);
+      const triggers = sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_task_admission_receipts'",
+      ).toArray().map(trigger => trigger.name).sort();
+      expect(triggers).toEqual([
+        "orchestrator_task_admission_receipts_no_delete",
+        "orchestrator_task_admission_receipts_no_update",
+      ]);
+      expect(sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND name='reject_v34_migration_marker'",
+      ).toArray()).toHaveLength(1);
+      expect(sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='index' AND name='orchestrator_task_admission_receipts_by_scope'",
+      ).toArray()).toHaveLength(1);
+    });
+  });
+
   it("reconstructs the exact PR779 Schema v33 Platform receipt and migrates it losslessly to v34", async () => {
     // Create a valid current Task, then reconstruct the exact pre-v34 table
     // shape below. Schema v33 did not persist an admission_mode discriminator;

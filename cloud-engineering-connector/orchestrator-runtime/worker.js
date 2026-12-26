@@ -306,8 +306,9 @@ async function createScheduledTask(input, caller, env, ledger, nowMs) {
 }
 
 async function applyMembershipRevocationFence(input, env, nowMs) {
-  assertExactKeys(input, ["tenantId", "transitionAssertion"]);
+  assertExactKeys(input, ["tenantId", "transitionId", "transitionAssertion"]);
   const tenantId = requireIdentifier(input.tenantId, "input.tenantId");
+  const transitionId = requireIdentifier(input.transitionId, "input.transitionId");
   if (typeof input.transitionAssertion !== "string" ||
       input.transitionAssertion.length < 1 || input.transitionAssertion.length > 8192) {
     throw Object.assign(new Error("Tenant authorization transition assertion is invalid."), { status: 403 });
@@ -320,6 +321,8 @@ async function applyMembershipRevocationFence(input, env, nowMs) {
   }
   return ledger.applyMembershipRevocationFence({
     transitionAssertion: input.transitionAssertion,
+    expectedTenantId: tenantId,
+    expectedTransitionId: transitionId,
     now: nowMs,
   });
 }

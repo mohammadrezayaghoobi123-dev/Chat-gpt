@@ -417,7 +417,48 @@ function hasExpectedAdmissionReceiptV34Schema(sql) {
   const normalize = value => typeof value === "string"
     ? value.replace(/\s+/g, " ").trim().toLowerCase()
     : "";
-  if (normalize(table?.sql) !== normalize(expectedTable)) return false;
+  const splitTableDefinitions = ddl => {
+    const normalized = normalize(ddl);
+    const prefix = "create table orchestrator_task_admission_receipts (";
+    if (!normalized.startsWith(prefix) || !normalized.endsWith(")")) return null;
+    const body = normalized.slice(prefix.length, -1);
+    const definitions = [];
+    let depth = 0;
+    let quote = null;
+    let start = 0;
+    for (let i = 0; i < body.length; i += 1) {
+      const character = body[i];
+      if (quote !== null) {
+        if (character === quote) {
+          if (body[i + 1] === quote) i += 1;
+          else quote = null;
+        }
+        continue;
+      }
+      if (character === "'" || character === '"' || character === "`") {
+        quote = character;
+      } else if (character === "(") {
+        depth += 1;
+      } else if (character === ")") {
+        depth -= 1;
+        if (depth < 0) return null;
+      } else if (character === "," && depth === 0) {
+        definitions.push(body.slice(start, i).trim());
+        start = i + 1;
+      }
+    }
+    if (quote !== null || depth !== 0) return null;
+    definitions.push(body.slice(start).trim());
+    if (definitions.some(definition => !definition)) return null;
+    return definitions.sort();
+  };
+  const actualDefinitions = splitTableDefinitions(table?.sql);
+  const expectedDefinitions = splitTableDefinitions(expectedTable);
+  if (!actualDefinitions || !expectedDefinitions ||
+      actualDefinitions.length !== expectedDefinitions.length ||
+      actualDefinitions.some((definition, index) => definition !== expectedDefinitions[index])) {
+    return false;
+  }
 
   const index = sql.exec(
     "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_task_admission_receipts_by_scope'",

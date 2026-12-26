@@ -802,7 +802,10 @@ test("Scheduler signs its admission mode for Tasks that do not require Registry 
   assert.equal(issuedExpected.registryLinkageDigest, undefined);
   assert.equal(issuedGrant.claims.admissionMode, "scheduler_registry");
   assert.equal(issuedGrant.claims.registryLinkageDigest, undefined);
-  assert.deepEqual(queue.state.released, { retryable: false, code: "TEST_STOP" });
+  assert.deepEqual(queue.state.released, {
+    retryable: false,
+    code: "TASK_ADMISSION_RECONCILIATION_REQUIRED",
+  });
 });
 
 test("Scheduler blocks a successful Ledger response when its immutable Admission Receipt is absent", async () => {

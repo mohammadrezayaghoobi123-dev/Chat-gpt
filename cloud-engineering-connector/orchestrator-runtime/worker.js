@@ -305,7 +305,7 @@ async function createScheduledTask(input, caller, env, ledger, nowMs) {
   });
 }
 
-async function applyMembershipRevocationFence(input, env, nowMs) {
+async function applyMembershipRevocationFence(input, caller, env, nowMs) {
   assertExactKeys(input, ["tenantId", "transitionId", "transitionAssertion"]);
   const tenantId = requireIdentifier(input.tenantId, "input.tenantId");
   const transitionId = requireIdentifier(input.transitionId, "input.transitionId");
@@ -313,6 +313,36 @@ async function applyMembershipRevocationFence(input, env, nowMs) {
       input.transitionAssertion.length < 1 || input.transitionAssertion.length > 8192) {
     throw Object.assign(new Error("Tenant authorization transition assertion is invalid."), { status: 403 });
   }
+  const workerAssertionKeys = env.LEDGER_WORKER_ASSERTION_KEYS;
+  const workerAssertionKid = env.LEDGER_WORKER_ASSERTION_ACTIVE_KID;
+  if (typeof workerAssertionKeys !== "string" || workerAssertionKeys.length < 1 ||
+      typeof workerAssertionKid !== "string" || !IDENTIFIER.test(workerAssertionKid)) {
+    throw Object.assign(new Error("Ledger worker assertion signing is unavailable."), { status: 503 });
+  }
+  const workerAssertion = await createScheduledWorkerAssertion(workerAssertionKeys, workerAssertionKid, {
+    subject: "orchestrator-runtime",
+    role: "system",
+    operation: "applyMembershipRevocationFence",
+    nowMs,
+  });
+  const privateKeySet = env.ORCHESTRATOR_LEDGER_SIGNING_PRIVATE_KEYS;
+  const activeKid = env.ORCHESTRATOR_LEDGER_SIGNING_ACTIVE_KID;
+  if (typeof privateKeySet !== "string" || privateKeySet.length < 1 ||
+      typeof activeKid !== "string" || !IDENTIFIER.test(activeKid)) {
+    throw Object.assign(new Error("Runtime signing is unavailable."), { status: 503 });
+  }
+  const orchestratorAssertion = await createOrchestratorWorkerAssertion(privateKeySet, activeKid, {
+    subject: "orchestrator-runtime",
+    operation: "applyMembershipRevocationFence",
+    tenantId,
+    projectId: null,
+    taskId: null,
+    transitionId,
+    actorId: caller.principalId,
+    actorRole: caller.role,
+    jti: caller.jti,
+    nowMs,
+  });
   // Preserve the existing tenant-keyed Ledger identity used by MCP control.
   // Scheduler/Admission continues to use the single global Ledger name.
   const ledger = ledgerFromEnvironment(env, tenantId);
@@ -323,6 +353,8 @@ async function applyMembershipRevocationFence(input, env, nowMs) {
     transitionAssertion: input.transitionAssertion,
     expectedTenantId: tenantId,
     expectedTransitionId: transitionId,
+    workerAssertion,
+    orchestratorAssertion,
     now: nowMs,
   });
 }
@@ -417,7 +449,7 @@ async function dispatch(request, env) {
     return json({ error: "caller_not_authorized" }, 403);
   }
   if (operation === "applyMembershipRevocationFence") {
-    const result = await applyMembershipRevocationFence(input, env, nowMs);
+    const result = await applyMembershipRevocationFence(input, caller, env, nowMs);
     return json({ result });
   }
   const ledger = ledgerFromEnvironment(env);

@@ -1708,8 +1708,8 @@ describe("OrchestratorLedger pre-admission Registry claim intent", () => {
       keyPair, tenantId, projectId, taskId,
       schedulerNamespace: "scheduler-" + suffix,
       scheduledWindow: "window-" + suffix,
-      permitId: "permit-" + suffix,
-      permitJti: "permit-jti-" + suffix,
+      permitId: "trp-permit-" + suffix,
+      permitJti: "trp-jti-" + suffix,
     });
     await directory.acceptRegistryOperation({
       permit: prepared.permit,

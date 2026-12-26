@@ -3098,4 +3098,47 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+  it("rejects replay of a previously consumed Runtime caller JTI even with a fresh Ledger worker assertion", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-runtime-caller-jti-replay-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const callerJti = "scheduler-caller-jti-" + crypto.randomUUID();
+      const orchestratorAssertion = await createOrchestratorWorkerAssertion(
+        fixture.runtimePrivateKeys, "runtime", {
+          subject: "orchestrator-runtime",
+          operation: "createScheduledTask",
+          actorId: "orchestrator-scheduler",
+          actorRole: "scheduler",
+          jti: callerJti,
+          tenantId: fixture.task.tenantId,
+          projectId: fixture.task.projectId,
+          taskId: fixture.task.taskId,
+          nowMs: Date.now(),
+        },
+      );
+
+      const first = await createTask(instance, fixture, { orchestratorAssertion });
+      expect(first.created).toBe(true);
+      const consumedAfterFirst = tableCount(instance, "orchestrator_consumed_assertions");
+      expect(consumedAfterFirst).toBe(1);
+
+      // createTask mints a fresh HMAC Ledger assertion on this call. Reusing
+      // only the signed Runtime caller JTI must still be rejected atomically.
+      const replay = await createTask(instance, fixture, {
+        orchestratorAssertion,
+        now: Date.now(),
+      });
+      expect(replay).toEqual({
+        created: false,
+        reason: "AUTHENTICATED_WORKER_REQUIRED",
+      });
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(consumedAfterFirst);
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(1);
+    });
+  });
+
 });

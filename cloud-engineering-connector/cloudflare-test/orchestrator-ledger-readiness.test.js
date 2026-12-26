@@ -809,4 +809,32 @@ describe("OrchestratorLedger terminal task receipts", () => {
     });
   });
 
+  it("fails readiness closed when the Admission Receipt scope index has a non-canonical definition", async () => {
+    const ledger = ledgerFor("readiness-v34-non-canonical-admission-receipt-index");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(instance.ping().storage.admissionReceiptV34Integrity).toBe(true);
+      expect(() => instance.ensureSchema()).not.toThrow();
+
+      const originalIndex = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_task_admission_receipts_by_scope'",
+      ).toArray()[0]?.sql;
+      expect(originalIndex).toContain("(tenant_id, project_id, task_id)");
+      sql.exec("DROP INDEX orchestrator_task_admission_receipts_by_scope");
+      sql.exec(
+        "CREATE INDEX orchestrator_task_admission_receipts_by_scope " +
+          "ON orchestrator_task_admission_receipts(project_id, tenant_id, task_id)",
+      );
+
+      const status = instance.ping();
+      expect(status.ok).toBe(false);
+      expect(status.storage.admissionReceiptV34Integrity).toBe(false);
+      expect(() => instance.ensureSchema()).toThrow(/canonical Admission Receipt storage is damaged/i);
+      const persistedIndex = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_task_admission_receipts_by_scope'",
+      ).toArray()[0]?.sql;
+      expect(persistedIndex).toContain("(project_id, tenant_id, task_id)");
+    });
+  });
+
 });

@@ -215,6 +215,32 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
     });
   });
 
+  it("fails closed when the Runtime-provided tenant or transition scope is absent", async () => {
+    const { ledger, keyPair } = await configuredLedger("membership-revocation-fence-required-scope");
+    const envelope = claims();
+    const assertion = await transitionAssertion(keyPair, envelope);
+    await runInDurableObject(ledger, async instance => {
+      const missingTenant = await instance.applyMembershipRevocationFence({
+        transitionAssertion: assertion,
+        expectedTransitionId: envelope.transitionId,
+        now: Date.now(),
+      });
+      const missingTransition = await instance.applyMembershipRevocationFence({
+        transitionAssertion: assertion,
+        expectedTenantId: envelope.tenantId,
+        now: Date.now(),
+      });
+      expect(missingTenant).toEqual({ applied: false, replay: false, reason: "INVALID_TRANSITION_INPUT" });
+      expect(missingTransition).toEqual({ applied: false, replay: false, reason: "INVALID_TRANSITION_INPUT" });
+      expect(instance.getMembershipRevocationReceipt({ transitionId: envelope.transitionId })).toMatchObject({
+        found: false, reason: "RECEIPT_NOT_FOUND",
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_membership_authorization_fences",
+      ).one().count).toBe(0);
+    });
+  });
+
   it("rejects a valid signed assertion outside the Runtime-selected tenant or transition scope before mutation", async () => {
     const { ledger, keyPair } = await configuredLedger("membership-revocation-fence-scope-binding");
     const envelope = claims();

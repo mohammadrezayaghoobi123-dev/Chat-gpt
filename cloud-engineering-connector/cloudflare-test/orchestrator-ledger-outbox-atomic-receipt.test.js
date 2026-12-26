@@ -506,4 +506,48 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
       });
     }
   });
+
+  it("rejects Outbox Receipt replay when persisted tenant/project attribution was substituted", async () => {
+    const ledger = ledgerFor("outbox-receipt-replay-scope-substitution");
+    const taskId = "receipt-scope-substitution-task";
+    const eventId = "receipt-scope-substitution-event";
+    const createdAt = NOW + 400;
+    const claimNow = createdAt + 10;
+    const receiptNow = claimNow + 1;
+    const event = await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      const source = await insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+      const claimed = await claimEvent(instance, source, claimNow);
+      expect(claimed).toMatchObject({ claimed: true, leaseGeneration: 1 });
+      const settled = await recordReceipt(instance, source, 1, receiptNow);
+      expect(settled).toMatchObject({ recorded: true, completed: true, eventId });
+      instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_outbox_receipts SET tenant_id = ?, project_id = ? WHERE event_id = ?",
+        "tenant-beta", "project-blue", eventId,
+      );
+      return source;
+    });
+
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      const replay = await recordReceipt(
+        instance,
+        event,
+        1,
+        receiptNow + 1,
+        await receiptAssertion(event, 1, receiptNow + 1),
+      );
+      expect(replay).toMatchObject({
+        recorded: false,
+        conflict: true,
+        reason: "OUTBOX_EVENT_ID_CONFLICT",
+      });
+      expect(storedOutbox(instance, eventId)).toMatchObject({
+        status: "COMPLETED",
+        lease_generation: 1,
+      });
+      expect(receiptCount(instance, eventId)).toBe(1);
+    });
+  });
+
 });

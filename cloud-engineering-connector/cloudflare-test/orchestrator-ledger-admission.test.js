@@ -2307,7 +2307,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         "policy_rule_resource_digest", "policy_decision_id", "issued_at", "expires_at",
         "key_id", "grant_digest", "created_at", "registry_linkage_digest",
       ];
-      original = Object.fromEntries(legacyColumns.map(name => [name, current[name]]);
+      original = Object.fromEntries(legacyColumns.map(name => [name, current[name]]));
 
       // Reconstruct the pre-v34 PR #779 Platform table (v31 Registry linkage
       // included), not a v34 table with its marker merely removed.
@@ -2317,7 +2317,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       sql.exec("DROP INDEX IF EXISTS orchestrator_task_admission_receipts_by_scope");
       sql.exec("DROP TABLE orchestrator_task_admission_receipts");
       sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 34");
-      sql.exec(\`
+      sql.exec(`
         CREATE TABLE orchestrator_task_admission_receipts (
           admission_id TEXT PRIMARY KEY,
           jti TEXT NOT NULL UNIQUE,
@@ -2344,7 +2344,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
           registry_linkage_digest TEXT CHECK(registry_linkage_digest IS NULL OR (length(registry_linkage_digest) = 64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*')),
           UNIQUE(tenant_id, project_id, idempotency_key_digest)
         )
-      \`);
+      `);
       const columns = [
         "admission_id", "jti", "task_id", "tenant_id", "project_id", "principal_id",
         "action", "resource_digest", "task_digest", "idempotency_key_digest", "input_hash",
@@ -2360,16 +2360,16 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       sql.exec(
         "CREATE INDEX orchestrator_task_admission_receipts_by_scope ON orchestrator_task_admission_receipts(tenant_id, project_id, task_id)",
       );
-      sql.exec(\`
+      sql.exec(`
         CREATE TRIGGER orchestrator_task_admission_receipts_no_update
         BEFORE UPDATE ON orchestrator_task_admission_receipts
         BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
-      \`);
-      sql.exec(\`
+      `);
+      sql.exec(`
         CREATE TRIGGER orchestrator_task_admission_receipts_no_delete
         BEFORE DELETE ON orchestrator_task_admission_receipts
         BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
-      \`);
+      `);
 
       const reconstructedColumns = new Set(sql.exec(
         "PRAGMA table_info(orchestrator_task_admission_receipts)",

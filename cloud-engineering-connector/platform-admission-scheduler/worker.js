@@ -843,6 +843,11 @@ async function verifyStoredAdmissionProofs(intent, expected, schedulerAssertion,
     "expiresAt",
   ]);
   if (expected.registryLinkageDigest !== undefined) expectedKeys.add("registryLinkageDigest");
+  if (expected.admissionMode !== undefined) expectedKeys.add("admissionMode");
+  if (expected.admissionMode !== undefined &&
+      (expected.admissionMode !== "scheduler_registry" || expected.registryLinkageDigest === undefined)) {
+    return { valid: false, reason: "malformed" };
+  }
   const actualKeys = Object.keys(expected);
   if (actualKeys.length !== expectedKeys.size || actualKeys.some(key => !expectedKeys.has(key)) ||
       Object.entries(baseExpected).some(([key, value]) => expected[key] !== value) ||

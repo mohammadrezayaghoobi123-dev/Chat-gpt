@@ -1040,6 +1040,7 @@ async function processIntent(queue, intent, env) {
       const directoryExpected = {
         ...expected,
         registryLinkageDigest: prepared.registryLinkageDigest,
+        ...(!grant ? { admissionMode: "scheduler_registry" } : {}),
       };
       const reservation = await postDirectoryAdmissionRoute(
         directoryBinding,
@@ -1051,6 +1052,15 @@ async function processIntent(queue, intent, env) {
         },
       );
       validateRegistryReservation(reservation, directoryExpected, registryClaim, prepared);
+      if (!grant) {
+        expected = directoryExpected;
+        if (!await queue.storeDirectoryProof(intent.intentId, intent.leaseToken, {
+          admissionId,
+          expected,
+          schedulerAssertion,
+          directoryReceipt,
+        })) return;
+      }
     } catch (error) {
       const status = Number.isSafeInteger(error?.status) ? error.status : 503;
       await queue.release(intent.intentId, intent.leaseToken, {
@@ -1079,6 +1089,7 @@ async function processIntent(queue, intent, env) {
         );
         directoryExpected = {
           ...baseExpected,
+          admissionMode: "scheduler_registry",
           registryLinkageDigest: prepared.registryLinkageDigest,
         };
         schedulerAssertion = await createPlatformSchedulerAssertion(env, directoryExpected, Date.now());
@@ -1163,6 +1174,15 @@ async function processIntent(queue, intent, env) {
     })) return;
     }
 
+    if (!registryClaim || expected?.admissionMode !== "scheduler_registry" ||
+        !SHA256.test(expected?.registryLinkageDigest ?? "")) {
+      await queue.release(intent.intentId, intent.leaseToken, {
+        retryable: false,
+        code: "TASK_ADMISSION_MODE_REQUIRED",
+      });
+      return;
+    }
+
     const signer = env?.PLATFORM_ADMISSION_SIGNER;
     if (!signer || typeof signer.fetch !== "function") {
       throw new Error("Platform Admission Signer binding is unavailable.");
@@ -1210,6 +1230,7 @@ async function processIntent(queue, intent, env) {
     const calculatedGrantDigest = await taskAdmissionGrantDigest(signerResult.grant);
     const grantClaims = parseGrantClaims(signerResult.grant);
     if (calculatedGrantDigest !== signerResult.grantDigest ||
+        grantClaims.admissionMode !== "scheduler_registry" ||
         grantClaims.requestDigest !== requestDigest ||
         grantClaims.schedulerAssertionDigest !== schedulerAssertionDigest ||
         grantClaims.directoryReceiptDigest !== directoryReceiptDigest ||
@@ -1239,7 +1260,8 @@ async function processIntent(queue, intent, env) {
   const requestDigest = await taskAdmissionRequestDigest(expected);
   const schedulerAssertionDigest = await taskAdmissionProofDigest(schedulerAssertion);
   const directoryReceiptDigest = await taskAdmissionProofDigest(directoryReceipt);
-  if (grantClaims.requestDigest !== requestDigest ||
+  if ((grantClaims.admissionMode ?? null) !== (expected.admissionMode ?? null) ||
+      grantClaims.requestDigest !== requestDigest ||
       grantClaims.schedulerAssertionDigest !== schedulerAssertionDigest ||
       grantClaims.directoryReceiptDigest !== directoryReceiptDigest ||
       grantClaims.registryLinkageDigest !== expected.registryLinkageDigest ||

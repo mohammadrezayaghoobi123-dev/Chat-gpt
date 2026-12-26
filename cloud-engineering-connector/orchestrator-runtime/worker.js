@@ -465,6 +465,12 @@ async function dispatch(request, env) {
     const result = await applyMembershipRevocationFence(input, caller, env, nowMs);
     return json({ result });
   }
+  // Human admission remains deliberately unavailable until the separately
+  // approved TenantDirectory named-RPC boundary is implemented. Reject before
+  // resolving the Ledger binding so this disabled route has no Ledger access.
+  if (operation === "createHumanTask") {
+    return json({ error: "tenant_directory_private_rpc_not_approved" }, 503);
+  }
   const ledger = ledgerFromEnvironment(env);
   if (operation === "prepareRegistryClaimForAdmission") {
     assertExactKeys(input, ["tenantId", "projectId", "taskId"]);
@@ -474,9 +480,6 @@ async function dispatch(request, env) {
   if (operation === "createScheduledTask") {
     const result = await createScheduledTask(input, { ...caller, ...actor }, env, ledger, nowMs);
     return json({ result });
-  }
-  if (operation === "createHumanTask") {
-    return json({ error: "tenant_directory_private_rpc_not_approved" }, 503);
   }
   return json({ error: "operation_not_allowed" }, 400);
 }

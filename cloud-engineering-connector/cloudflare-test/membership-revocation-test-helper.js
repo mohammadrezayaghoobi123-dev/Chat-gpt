@@ -53,8 +53,12 @@ export async function configureMembershipRevocationTransitionSigner(
 
 
 export async function configureMembershipRevocationRuntimeProofs(instance) {
+  // Preserve the existing Agent test key while adding an independent
+  // Runtime KID. Replacing the whole Ledger HMAC key ring here would make
+  // valid Agent assertions unverifiable in subsequent Lease tests.
   const workerAssertionKeys = JSON.stringify({
-    "runtime-worker": "a".repeat(64),
+    test: "a".repeat(64),
+    "runtime-worker": "b".repeat(64),
   });
   const workerAssertionKid = "runtime-worker";
   const runtimeAssertionKid = "runtime-revocation-key";

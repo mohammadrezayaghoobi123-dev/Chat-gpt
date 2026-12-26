@@ -322,6 +322,37 @@ describe("private Runtime Scheduler/Registry capability boundary", () => {
     expect(received.expectedTransitionId).toBe("transition-runtime-revocation");
     expect(Number.isSafeInteger(received.now)).toBe(true);
     expect(received.now).toBeGreaterThan(0);
+    await expect(verifyWorkerAssertion(LEDGER_HMAC_KEYS, received.workerAssertion, {
+      subject: "orchestrator-runtime",
+      role: "system",
+      operation: "applyMembershipRevocationFence",
+      nowMs: Date.now(),
+    })).resolves.toMatchObject({
+      subject: "orchestrator-runtime",
+      role: "system",
+      operation: "applyMembershipRevocationFence",
+    });
+    await expect(verifyOrchestratorWorkerAssertion(LEDGER_PUBLIC_KEYS, received.orchestratorAssertion, {
+      subject: "orchestrator-runtime",
+      role: "orchestrator",
+      operation: "applyMembershipRevocationFence",
+      actorId: "tenant-directory-control",
+      actorRole: "tenant_control",
+      jti: signed.caller.jti,
+      tenantId,
+      projectId: null,
+      taskId: null,
+      transitionId: "transition-runtime-revocation",
+      nowMs: Date.now(),
+    })).resolves.toMatchObject({
+      actorId: "tenant-directory-control",
+      actorRole: "tenant_control",
+      jti: signed.caller.jti,
+      tenantId,
+      projectId: null,
+      taskId: null,
+      transitionId: "transition-runtime-revocation",
+    });
   });
 
   it("keeps tenant-control and Scheduler capabilities mutually exclusive", async () => {

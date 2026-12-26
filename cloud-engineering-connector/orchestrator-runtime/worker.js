@@ -319,30 +319,40 @@ async function applyMembershipRevocationFence(input, caller, env, nowMs) {
       typeof workerAssertionKid !== "string" || !IDENTIFIER.test(workerAssertionKid)) {
     throw Object.assign(new Error("Ledger worker assertion signing is unavailable."), { status: 503 });
   }
-  const workerAssertion = await createScheduledWorkerAssertion(workerAssertionKeys, workerAssertionKid, {
-    subject: "orchestrator-runtime",
-    role: "system",
-    operation: "applyMembershipRevocationFence",
-    nowMs,
-  });
+  let workerAssertion;
+  try {
+    workerAssertion = await createScheduledWorkerAssertion(workerAssertionKeys, workerAssertionKid, {
+      subject: "orchestrator-runtime",
+      role: "system",
+      operation: "applyMembershipRevocationFence",
+      nowMs,
+    });
+  } catch {
+    throw Object.assign(new Error("Ledger worker assertion signing is unavailable."), { status: 503 });
+  }
   const privateKeySet = env.ORCHESTRATOR_LEDGER_SIGNING_PRIVATE_KEYS;
   const activeKid = env.ORCHESTRATOR_LEDGER_SIGNING_ACTIVE_KID;
   if (typeof privateKeySet !== "string" || privateKeySet.length < 1 ||
       typeof activeKid !== "string" || !IDENTIFIER.test(activeKid)) {
     throw Object.assign(new Error("Runtime signing is unavailable."), { status: 503 });
   }
-  const orchestratorAssertion = await createOrchestratorWorkerAssertion(privateKeySet, activeKid, {
-    subject: "orchestrator-runtime",
-    operation: "applyMembershipRevocationFence",
-    tenantId,
-    projectId: null,
-    taskId: null,
-    transitionId,
-    actorId: caller.principalId,
-    actorRole: caller.role,
-    jti: caller.jti,
-    nowMs,
-  });
+  let orchestratorAssertion;
+  try {
+    orchestratorAssertion = await createOrchestratorWorkerAssertion(privateKeySet, activeKid, {
+      subject: "orchestrator-runtime",
+      operation: "applyMembershipRevocationFence",
+      tenantId,
+      projectId: null,
+      taskId: null,
+      transitionId,
+      actorId: caller.principalId,
+      actorRole: caller.role,
+      jti: caller.jti,
+      nowMs,
+    });
+  } catch {
+    throw Object.assign(new Error("Runtime Ledger assertion signing is unavailable."), { status: 503 });
+  }
   // Preserve the existing tenant-keyed Ledger identity used by MCP control.
   // Scheduler/Admission continues to use the single global Ledger name.
   const ledger = ledgerFromEnvironment(env, tenantId);

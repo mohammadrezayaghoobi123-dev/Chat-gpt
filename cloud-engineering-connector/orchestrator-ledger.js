@@ -3761,12 +3761,14 @@ export class OrchestratorLedger extends DurableObject {
       }
 
       // Admission IDs, JTI values, and Task IDs are globally unique across
-      // every admission mode. Keep this replay check cross-mode; admission_mode
-      // is persisted below but must not scope away a conflicting historical ID.
+      // every admission mode. PR #792 OIDC Receipts store the JTI in
+      // admission_jti while Platform Receipts store it in jti; check both
+      // columns without allowing admission_mode to scope away a collision.
       const reusedGrant = sql.exec(
-        "SELECT admission_id, jti, task_id FROM orchestrator_task_admission_receipts " +
-          "WHERE admission_id = ? OR jti = ? OR task_id = ?",
-        verifiedAdmission.admissionId, verifiedAdmission.jti, normalizedTask.taskId,
+        "SELECT admission_id, jti, admission_jti, task_id FROM orchestrator_task_admission_receipts " +
+          "WHERE admission_id = ? OR jti = ? OR admission_jti = ? OR task_id = ?",
+        verifiedAdmission.admissionId, verifiedAdmission.jti,
+        verifiedAdmission.jti, normalizedTask.taskId,
       ).toArray()[0];
       if (reusedGrant) {
         return { created: false, reason: "TASK_ADMISSION_INVALID" };

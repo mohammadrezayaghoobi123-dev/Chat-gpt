@@ -623,7 +623,7 @@ function hasExpectedAdmissionReceiptV34Table(sql) {
       "AND tbl_name='orchestrator_task_admission_receipts'",
   ).toArray()[0]?.sql;
   const normalizedScopeIndexSql = typeof scopeIndexSql === "string"
-    ? scopeIndexSql.toLowerCase().replace(/\\s+/g, " ").trim().replace(/;$/, "")
+    ? scopeIndexSql.toLowerCase().replace(/\s+/g, " ").trim().replace(/;$/, "")
     : "";
   return normalizedScopeIndexSql ===
     "create index orchestrator_task_admission_receipts_by_scope " +

@@ -3167,7 +3167,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       const first = await createTask(instance, fixture, { orchestratorAssertion });
       expect(first.created).toBe(true);
       const consumedAfterFirst = tableCount(instance, "orchestrator_consumed_assertions");
-      expect(consumedAfterFirst).toBe(1);
+      expect(consumedAfterFirst).toBe(2);
 
       // createTask mints a fresh HMAC Ledger assertion on this call. Reusing
       // only the signed Runtime caller JTI must still be rejected atomically.

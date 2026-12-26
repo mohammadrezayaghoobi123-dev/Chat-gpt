@@ -3326,7 +3326,11 @@ export class OrchestratorLedger extends DurableObject {
     const payloadDigest = await sha256Canonical(semanticTransition);
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
-      const consumedNowMs = consumeWorkerAssertion(sql, verifiedWorkerAssertion, trustedNowMs);
+      const runtimeConsumedNowMs = consumeWorkerAssertion(sql, runtimeActor, trustedNowMs);
+      if (runtimeConsumedNowMs === null) {
+        return { applied: false, replay: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedWorkerAssertion, runtimeConsumedNowMs);
       if (consumedNowMs === null) {
         return { applied: false, replay: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
@@ -3942,7 +3946,11 @@ export class OrchestratorLedger extends DurableObject {
 
       // Consumption is in the same synchronous transaction as Task, Receipt,
       // Claim Candidate, Audit and Outbox persistence. SQL failures roll all of them back.
-      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, effectiveNowMs);
+      const runtimeConsumedNowMs = consumeWorkerAssertion(sql, verifiedRuntimeAssertion, effectiveNowMs);
+      if (runtimeConsumedNowMs === null) {
+        return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, runtimeConsumedNowMs);
       if (consumedNowMs === null) {
         return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
@@ -5900,8 +5908,10 @@ export class OrchestratorLedger extends DurableObject {
     }
 
     const trustedNowMs = Date.now();
+    let verifiedRuntime;
+    let verifiedRuntimeWorkerAssertion;
     try {
-      const verifiedRuntime = await verifyOrchestratorWorkerAssertion(
+      verifiedRuntime = await verifyOrchestratorWorkerAssertion(
         this.env?.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS,
         orchestratorAssertion,
         {
@@ -5918,7 +5928,7 @@ export class OrchestratorLedger extends DurableObject {
       );
       if (verifiedRuntime.actorId !== "orchestrator-scheduler" ||
           verifiedRuntime.actorRole !== "scheduler") throw fail("Runtime actor provenance is invalid.");
-      await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, runtimeAssertion, {
+      verifiedRuntimeWorkerAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, runtimeAssertion, {
         subject: "orchestrator-runtime",
         role: "agent",
         operation: "prepareRegistryClaimForAdmission",
@@ -5928,6 +5938,16 @@ export class OrchestratorLedger extends DurableObject {
         nowMs: trustedNowMs,
       });
     } catch {
+      return { registryRequired: true, claimed: false, reason: "AUTHENTICATED_RUNTIME_REQUIRED" };
+    }
+
+    const sql = this.ctx.storage.sql;
+    const runtimeProofConsumed = this.ctx.storage.transactionSync(() => {
+      const runtimeConsumedNowMs = consumeWorkerAssertion(sql, verifiedRuntime, trustedNowMs);
+      if (runtimeConsumedNowMs === null) return null;
+      return consumeWorkerAssertion(sql, verifiedRuntimeWorkerAssertion, runtimeConsumedNowMs);
+    });
+    if (runtimeProofConsumed === null) {
       return { registryRequired: true, claimed: false, reason: "AUTHENTICATED_RUNTIME_REQUIRED" };
     }
 
@@ -5975,7 +5995,6 @@ export class OrchestratorLedger extends DurableObject {
       attemptNumber: discovery.attemptNumber,
       requestDigest: discovery.requestDigest,
     });
-    const sql = this.ctx.storage.sql;
     const scope = {
       tenantId, projectId, taskId, environment,
       operationType: discovery.operationType,

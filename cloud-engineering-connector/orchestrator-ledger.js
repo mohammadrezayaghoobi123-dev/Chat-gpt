@@ -345,6 +345,31 @@ function hasExpectedValidationRequestIdempotencyStorage(sql) {
   return normalizeDdl(index?.sql) === expectedIndex;
 }
 
+function hasExpectedAdmissionReceiptV34Triggers(sql) {
+  const expected = new Map([
+    ["orchestrator_task_admission_receipts_no_update",
+      "create trigger orchestrator_task_admission_receipts_no_update before update on orchestrator_task_admission_receipts begin select raise(abort, 'task_admission_receipt_immutable'); end"],
+    ["orchestrator_task_admission_receipts_no_delete",
+      "create trigger orchestrator_task_admission_receipts_no_delete before delete on orchestrator_task_admission_receipts begin select raise(abort, 'task_admission_receipt_immutable'); end"],
+    ["orchestrator_task_admission_receipts_no_replace",
+      "create trigger orchestrator_task_admission_receipts_no_replace before insert on orchestrator_task_admission_receipts when exists ( select 1 from orchestrator_task_admission_receipts as existing where existing.admission_id = new.admission_id or existing.task_id = new.task_id or (existing.tenant_id = new.tenant_id and existing.project_id = new.project_id and existing.idempotency_key_digest = new.idempotency_key_digest) or (new.receipt_id is not null and existing.receipt_id = new.receipt_id) or (new.jti is not null and existing.jti = new.jti) or (new.jti is not null and existing.admission_jti = new.jti) or (new.admission_jti is not null and existing.jti = new.admission_jti) or (new.admission_jti is not null and existing.admission_jti = new.admission_jti) ) begin select raise(abort, 'task admission receipt identity cannot be replaced'); end"],
+  ]);
+  const rows = sql.exec(
+    "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'orchestrator_task_admission_receipts_no_update'," +
+      "'orchestrator_task_admission_receipts_no_delete'," +
+      "'orchestrator_task_admission_receipts_no_replace')",
+  ).toArray();
+  if (rows.length !== expected.size) return false;
+  for (const row of rows) {
+    const actual = typeof row.sql === "string"
+      ? row.sql.replace(/\\s+/g, " ").trim().toLowerCase()
+      : "";
+    if (actual !== expected.get(row.name)) return false;
+  }
+  return true;
+}
+
 function hasExpectedRegistryClaimIntentNoReplaceTrigger(sql) {
   const row = sql.exec(
     "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='orchestrator_registry_claim_attempts_no_replace'",
@@ -2797,7 +2822,8 @@ export class OrchestratorLedger extends DurableObject {
       const hasLinkageCheck = table && String(table.sql).replace(/\s+/g, " ").toLowerCase()
         .includes(linkageDdl.replace(/\s+/g, " ").toLowerCase());
       if (applied) {
-        if (!table || requiredV34.some(name => !columns.has(name)) || triggerNames.length !== 3 || !hasLinkageCheck) {
+        if (!table || requiredV34.some(name => !columns.has(name)) || triggerNames.length !== 3 ||
+            !hasExpectedAdmissionReceiptV34Triggers(sql) || !hasLinkageCheck) {
           throw fail("Schema version 34 is recorded but canonical Admission Receipt storage is damaged.", "LEDGER_SCHEMA_CORRUPT");
         }
         return;
@@ -2808,7 +2834,7 @@ export class OrchestratorLedger extends DurableObject {
       if (platformShape === humanShape) throw fail("Schema v34 cannot unambiguously classify the existing Admission Receipt shape.", "LEDGER_SCHEMA_CORRUPT");
 
       const rows = sql.exec("SELECT * FROM orchestrator_task_admission_receipts").toArray();
-      const seen = new Map(["admission_id","task_id","scope_idempotency","receipt_id","jti","issuer_jti"].map(key => [key,new Set()]));
+      const seen = new Map(["admission_id","task_id","scope_idempotency","receipt_id","jti","issuer_jti","grant_jti"].map(key => [key,new Set()]));
       for (const row of rows) {
         const human = humanShape;
         const required = ["admission_id","principal_id","tenant_id","project_id","task_id","task_digest","idempotency_key_digest","input_hash","membership_id","membership_version","policy_scope_epoch","policy_rule_version","policy_rule_resource_digest","policy_decision_id","issued_at","expires_at","key_id"];
@@ -2839,6 +2865,7 @@ export class OrchestratorLedger extends DurableObject {
           ["receipt_id",human?row.receipt_id:null],
           ["jti",human?null:row.jti],
           ["issuer_jti",human?JSON.stringify([row.issuer,row.admission_jti]):null],
+          ["grant_jti",human?row.admission_jti:row.jti],
         ];
         for (const [key,value] of identities) {
           if (value === null || value === undefined) continue;
@@ -2960,7 +2987,9 @@ export class OrchestratorLedger extends DurableObject {
             OR (existing.tenant_id = NEW.tenant_id AND existing.project_id = NEW.project_id AND existing.idempotency_key_digest = NEW.idempotency_key_digest)
             OR (NEW.receipt_id IS NOT NULL AND existing.receipt_id = NEW.receipt_id)
             OR (NEW.jti IS NOT NULL AND existing.jti = NEW.jti)
-            OR (NEW.issuer IS NOT NULL AND NEW.admission_jti IS NOT NULL AND existing.issuer = NEW.issuer AND existing.admission_jti = NEW.admission_jti)
+            OR (NEW.jti IS NOT NULL AND existing.admission_jti = NEW.jti)
+            OR (NEW.admission_jti IS NOT NULL AND existing.jti = NEW.admission_jti)
+            OR (NEW.admission_jti IS NOT NULL AND existing.admission_jti = NEW.admission_jti)
         )
         BEGIN SELECT RAISE(ABORT, 'Task Admission receipt identity cannot be replaced'); END
       `);
@@ -2968,7 +2997,8 @@ export class OrchestratorLedger extends DurableObject {
     });
     const v34Columns = new Set(sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray().map(row => row.name));
     if (!["receipt_row_id","receipt_id","admission_mode","issuer","jti","admission_jti","grant_digest","grant_sha256","rechecked_at","recheck_decision_id","consumed_at","evidence_json","evidence_sha256","replay_fingerprint_sha256","audit_event_id","admission_id","registry_linkage_digest","created_at"].every(name => v34Columns.has(name)) ||
-        !sql.exec("SELECT 1 FROM orchestrator_schema_migrations WHERE version = 34").toArray().length) {
+        !sql.exec("SELECT 1 FROM orchestrator_schema_migrations WHERE version = 34").toArray().length ||
+        !hasExpectedAdmissionReceiptV34Triggers(sql)) {
       throw fail("Schema version 34 requires the canonical immutable Admission Receipt superset.", "LEDGER_SCHEMA_CORRUPT");
     }
 
@@ -3029,6 +3059,7 @@ export class OrchestratorLedger extends DurableObject {
       ["receipt_row_id","receipt_id","admission_mode","issuer","jti","admission_jti","grant_digest","grant_sha256","rechecked_at","recheck_decision_id","consumed_at","evidence_json","evidence_sha256","replay_fingerprint_sha256","audit_event_id","created_at"]
         .every(name => admissionReceiptColumns.has(name)) &&
       admissionReceiptV34Triggers.length === 3 &&
+      hasExpectedAdmissionReceiptV34Triggers(sql) &&
       sql.exec("SELECT 1 FROM orchestrator_schema_migrations WHERE version = 34").toArray().length === 1;
     const admissionKeysetIntegrity =
       hasExpectedAdmissionKeysetTable(sql) && hasExpectedAdmissionKeysetTriggers(sql);

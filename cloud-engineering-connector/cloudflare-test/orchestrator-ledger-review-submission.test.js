@@ -757,10 +757,10 @@ describe("OrchestratorLedger atomic completion review submission", () => {
 
 
   it.each([
-    { field: "task_id", value: () => context => context.taskId + "-substituted", suffix: "task" },
-    { field: "tenant_id", value: () => () => TENANT_ID + "-substituted", suffix: "tenant" },
-    { field: "project_id", value: () => () => PROJECT_ID + "-substituted", suffix: "project" },
-  ])("rejects exact replay when persisted Outbox $field differs from its immutable review receipt", async ({ field, value, suffix }) => {
+    { field: "task_id", suffix: "task" },
+    { field: "tenant_id", suffix: "tenant" },
+    { field: "project_id", suffix: "project" },
+  ])("rejects exact replay when persisted Outbox $field differs from its immutable review receipt", async ({ field, suffix }) => {
     const ledger = env.ORCHESTRATOR_LEDGER.get(
       env.ORCHESTRATOR_LEDGER.idFromName("completion-review-submission-outbox-" + suffix + "-substitution"),
     );
@@ -784,11 +784,13 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_outbox_events'",
       ).toArray();
       for (const trigger of outboxTriggers) {
-        sql.exec("DROP TRIGGER \\"" + trigger.name.replaceAll("\\"", "\\"\\"") + "\\"");
+        sql.exec('DROP TRIGGER "' + trigger.name.replaceAll('"', '""') + '"');
       }
       const replacementValue = field === "task_id"
         ? context.taskId + "-substituted"
-        : value()();
+        : field === "tenant_id"
+          ? TENANT_ID + "-substituted"
+          : PROJECT_ID + "-substituted";
       sql.exec(
         "UPDATE orchestrator_outbox_events SET " + field + " = ? WHERE event_id = ?",
         replacementValue,

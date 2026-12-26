@@ -2450,7 +2450,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
 
   it("migrates PR792 OIDC-shaped receipts while preserving issuer and evidence without fabricating PR779 fields", async () => {
     const fixture = await makeAdmissionFixture({ suffix: "v34-pr792-preservation" });
-    const ledger = ledgerFor("v34-pr792-preservation-" + crypto.randomUUID());
+    const ledger = ledgerFor("v34-rollback-invalid-registry-linkage-" + crypto.randomUUID());
     let original;
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
@@ -2718,10 +2718,9 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       );
     });
 
-    await evictDurableObject(ledger);
     await runInDurableObject(ledger, instance => {
       const sql = instance.ctx.storage.sql;
-      expect(() => instance.ping()).toThrow(
+      expect(() => instance.ensureSchema()).toThrow(
         "Schema v34 refuses malformed historical Registry linkage evidence.",
       );
       const columns = new Set(sql.exec(

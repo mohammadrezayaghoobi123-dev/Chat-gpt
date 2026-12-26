@@ -356,6 +356,10 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
       }
       expect(String(insertError)).toContain("forced_outbox_completion_failure");
       expect(receiptCount(instance, eventId)).toBe(0);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ? AND operation = 'recordOutboxReceipt'",
+        CONSUMER_ID,
+      ).one().count).toBe(0);
       expect(storedOutbox(instance, eventId)).toMatchObject({
         status: "IN_PROGRESS",
         lease_generation: 1,
@@ -390,6 +394,10 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
         lease_until: 0,
       });
       expect(receiptCount(instance, eventId)).toBe(1);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ? AND operation = 'recordOutboxReceipt'",
+        CONSUMER_ID,
+      ).one().count).toBe(1);
     });
 
     await evictDurableObject(ledger);

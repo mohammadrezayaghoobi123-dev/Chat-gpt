@@ -51,8 +51,14 @@ const DIRECTORY_PROOF_KEYS = Object.freeze([
   "principalId", "projectId",
   "requestDigest", "resourceDigest", "taskDigest", "tenantId", "v",
 ]);
-const REGISTRY_DIRECTORY_PROOF_KEYS = Object.freeze([
+const LEGACY_REGISTRY_DIRECTORY_PROOF_KEYS = Object.freeze([
   ...DIRECTORY_PROOF_KEYS, "registryLinkageDigest",
+].sort(compareCanonicalStrings));
+const SCHEDULER_DIRECTORY_PROOF_KEYS = Object.freeze([
+  ...DIRECTORY_PROOF_KEYS, "admissionMode",
+].sort(compareCanonicalStrings));
+const REGISTRY_DIRECTORY_PROOF_KEYS = Object.freeze([
+  ...SCHEDULER_DIRECTORY_PROOF_KEYS, "registryLinkageDigest",
 ].sort(compareCanonicalStrings));
 
 // Match Array.prototype.sort()'s default UTF-16 code-unit ordering so
@@ -687,9 +693,15 @@ export async function verifyPlatformAdmissionProofs(proofs, expected) {
     const directory = await verifySignedAdmissionProof(
       proofs.trustedDirectoryPublicKeys, proofs.directoryReceipt, "pdr1",
       "tenant-directory", "platform-admission-signer",
-      expected.registryLinkageDigest !== undefined
-        ? REGISTRY_DIRECTORY_PROOF_KEYS
-        : DIRECTORY_PROOF_KEYS,
+      expected.admissionMode !== undefined
+        ? (expected.admissionMode !== "scheduler_registry"
+          ? (() => { throw reject(); })()
+          : (expected.registryLinkageDigest !== undefined
+            ? REGISTRY_DIRECTORY_PROOF_KEYS
+            : SCHEDULER_DIRECTORY_PROOF_KEYS))
+        : (expected.registryLinkageDigest !== undefined
+          ? LEGACY_REGISTRY_DIRECTORY_PROOF_KEYS
+          : DIRECTORY_PROOF_KEYS),
       nowMs,
     );
     proofStage = "proof-digest-binding";
@@ -710,6 +722,7 @@ export async function verifyPlatformAdmissionProofs(proofs, expected) {
         s.requestDigest !== requestDigest) throw reject();
     proofStage = "directory-policy-binding";
     if (d.decision !== "allow" ||
+        (expected.admissionMode !== undefined && d.admissionMode !== expected.admissionMode) ||
         d.principalId !== expected.principalId ||
         d.tenantId !== expected.tenantId ||
         d.projectId !== expected.projectId ||

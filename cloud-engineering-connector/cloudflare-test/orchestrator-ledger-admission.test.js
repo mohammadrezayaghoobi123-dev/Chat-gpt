@@ -500,6 +500,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         "orchestrator_outbox_events",
         "orchestrator_audit_events",
         "orchestrator_consumed_assertions",
+        "orchestrator_admission_keyset_high_water",
       ]) expect(tableCount(instance, table)).toBe(0);
     });
   });
@@ -1171,6 +1172,8 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
       expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
       expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+      expect(tableCount(instance, "orchestrator_audit_events")).toBe(0);
+      expect(tableCount(instance, "orchestrator_admission_keyset_high_water")).toBe(0);
       instance.ctx.storage.sql.exec("DROP TRIGGER reject_admission_receipt");
     });
   });

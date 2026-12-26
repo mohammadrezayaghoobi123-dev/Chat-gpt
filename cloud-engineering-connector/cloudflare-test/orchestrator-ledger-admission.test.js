@@ -2968,6 +2968,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       const readiness = instance.ping();
       expect(readiness.ok).toBe(false);
       expect(readiness.storage.admissionReceiptV34Integrity).toBe(false);
+      expect(readiness.storage.admissionReceiptLinkageIntegrity).toBe(false);
       expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
       expect(sql.exec(
         "PRAGMA foreign_key_list(orchestrator_task_admission_receipts)",

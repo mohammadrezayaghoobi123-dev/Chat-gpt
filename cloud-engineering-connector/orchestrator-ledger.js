@@ -3232,6 +3232,16 @@ export class OrchestratorLedger extends DurableObject {
     // Schema v35: Outbox Receipts are immutable evidence. Preserve all historical
     // rows; install the scoped index and guards atomically with the migration marker.
     this.ctx.storage.transactionSync(() => {
+      const outboxReceiptColumns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_outbox_receipts)").toArray().map(column => column.name),
+      );
+      const requiredOutboxReceiptColumns = [
+        "event_id", "event_type", "schema_version", "envelope_sha256",
+        "consumer_id", "received_at", "tenant_id", "project_id", "lease_generation",
+      ];
+      if (requiredOutboxReceiptColumns.some(name => !outboxReceiptColumns.has(name))) {
+        throw fail("Schema version 35 requires canonical Outbox Receipt schema.", "LEDGER_SCHEMA_CORRUPT");
+      }
       sql.exec(
         "CREATE INDEX IF NOT EXISTS orchestrator_outbox_receipts_by_tenant_project " +
           "ON orchestrator_outbox_receipts(tenant_id, project_id)",

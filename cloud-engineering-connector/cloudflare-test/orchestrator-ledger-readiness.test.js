@@ -13,6 +13,7 @@ async function expectReceiptGuardFailure({
   integrityField,
   schemaIntegrityField,
   triggerIntegrityField,
+  triggerIntegrityValue,
   expectedSchemaVersion,
   expectedError,
 }) {
@@ -23,7 +24,7 @@ async function expectReceiptGuardFailure({
     expect(status.ok).toBe(false);
     expect(status.storage[integrityField]).toBe(false);
     if (schemaIntegrityField) expect(status.storage[schemaIntegrityField]).toBe(false);
-    if (triggerIntegrityField) expect(status.storage[triggerIntegrityField]).toBe(true);
+    if (triggerIntegrityField) expect(status.storage[triggerIntegrityField]).toBe(triggerIntegrityValue);
     if (expectedSchemaVersion) expect(status.schemaVersion).toBe(expectedSchemaVersion);
     expect(() => instance.ensureSchema()).toThrow(expectedError);
   });
@@ -105,6 +106,7 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       mutation: attachUnexpectedReceiptTrigger,
       integrityField: "outboxReceiptIntegrity",
       triggerIntegrityField: "outboxReceiptTriggers",
+      triggerIntegrityValue: false,
       expectedError: /canonical Outbox Receipt schema and immutable guards/i,
     });
   });
@@ -117,6 +119,7 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       integrityField: "outboxReceiptIntegrity",
       schemaIntegrityField: "outboxReceiptSchemaIntegrity",
       triggerIntegrityField: "outboxReceiptTriggers",
+      triggerIntegrityValue: true,
       expectedSchemaVersion: 35,
       expectedError: /canonical Outbox Receipt schema and immutable guards/i,
     });

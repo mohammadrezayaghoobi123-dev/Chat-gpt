@@ -70,6 +70,10 @@ describe("OrchestratorLedger tenant/project idempotency isolation", () => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = keySet;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = authority.publicKeys;
       instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = authority.runtimePublicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify({
+        keysetVersion: 1,
+        keyStatusSet: { test: { status: "active" } },
+      });
       const create = async ({ taskId, tenantId, projectId, inputHash }) => {
         const task = {
           taskId, tenantId, projectId, state: "SCHEDULED", version: 1,

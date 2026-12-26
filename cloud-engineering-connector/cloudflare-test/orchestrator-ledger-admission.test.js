@@ -12,7 +12,6 @@ import {
 } from "../orchestrator-admission.js";
 import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createRegistryAdmissionReservationAssertion } from "../identity/registry-admission-reservation-assertion.js";
-import { makeDirectorySigningKey, makeRegistryPermit } from "./tenant-directory-registry-operation-fixtures.js";
 
 const WORKER_KEYS = JSON.stringify({ test: "f".repeat(64) });
 
@@ -229,31 +228,6 @@ async function prepareRealDirectoryReservation({ tenantId, projectId, taskId, ad
 }
 
 
-async function prepareActiveDirectoryRegistryOperation({ tenantId, projectId, taskId, suffix }) {
-  const directory = env.TENANT_DIRECTORY.get(env.TENANT_DIRECTORY.idFromName(tenantId));
-  const { keyPair, publicKeySet } = await makeDirectorySigningKey();
-  await runInDurableObject(directory, instance => {
-    instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
-    instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-    instance.env.TENANT_DIRECTORY_REGISTRY_PERMIT_PUBLIC_KEYS = publicKeySet;
-    instance.env.TENANT_DIRECTORY_REGISTRY_PERMIT_KEY_POLICY = JSON.stringify({
-      revision: 7, activeKid: "registryA", verifyOnlyUntil: {},
-    });
-  });
-  const prepared = await makeRegistryPermit({
-    keyPair, tenantId, projectId, taskId,
-    schedulerNamespace: "scheduler-" + suffix,
-    scheduledWindow: "window-" + suffix,
-    permitId: "permit-" + suffix,
-    permitJti: "permit-jti-" + suffix,
-  });
-  const accepted = await directory.acceptRegistryOperation({
-    permit: prepared.permit,
-    operationPayload: prepared.operationPayload,
-  });
-  if (accepted.accepted !== true) throw new Error("Directory Registry fixture acceptance failed.");
-  return directory;
-}
 
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
@@ -3170,134 +3144,5 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
   });
 
 
-  it("rejects replay of a consumed Runtime caller JTI on Registry claim preparation with a fresh worker assertion", async () => {
-    const suffix = crypto.randomUUID();
-    const tenantId = "tenant-registry-caller-replay-" + suffix;
-    const projectId = "project-registry-caller-replay-" + suffix;
-    const taskId = "task-registry-caller-replay-" + suffix;
-    const stub = await prepareActiveDirectoryRegistryOperation({ tenantId, projectId, taskId, suffix });
-
-    const fixture = await makeAdmissionFixture({ tenantId, projectId, taskId });
-    const ledger = ledgerFor("registry-caller-jti-replay-" + suffix);
-    await runInDurableObject(ledger, async instance => {
-      instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
-      instance.env.TENANT_DIRECTORY = {
-        idFromName: name => name,
-        get: name => {
-          expect(name).toBe(tenantId);
-          return stub;
-        },
-      };
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = fixture.runtimePublicKeys;
-      const callerJti = "scheduler-caller-jti-" + crypto.randomUUID();
-      const orchestratorAssertion = await createOrchestratorWorkerAssertion(
-        fixture.runtimePrivateKeys, "runtime", {
-          subject: "orchestrator-runtime",
-          operation: "prepareRegistryClaimForAdmission",
-          actorId: "orchestrator-scheduler",
-          actorRole: "scheduler",
-          jti: callerJti,
-          tenantId, projectId, taskId,
-          nowMs: Date.now(),
-        },
-      );
-      const makeRuntimeAssertion = () => createAgentWorkerAssertion(WORKER_KEYS, "test", {
-        subject: "orchestrator-runtime",
-        operation: "prepareRegistryClaimForAdmission",
-        tenantId, projectId, taskId,
-        nowMs: Date.now(),
-      });
-      const runtimeAssertion = await makeRuntimeAssertion();
-      instance.ctx.storage.sql.exec(
-        "CREATE TRIGGER reject_registry_claim_intent BEFORE INSERT ON orchestrator_registry_claim_attempts " +
-          "BEGIN SELECT RAISE(ABORT, 'TEST_REGISTRY_CLAIM_INTENT_ABORT'); END",
-      );
-      await expect(instance.prepareRegistryClaimForAdmission({
-        tenantId, projectId, taskId, runtimeAssertion, orchestratorAssertion,
-      })).rejects.toThrow("TEST_REGISTRY_CLAIM_INTENT_ABORT");
-      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
-      expect(tableCount(instance, "orchestrator_registry_claim_attempts")).toBe(0);
-      instance.ctx.storage.sql.exec("DROP TRIGGER reject_registry_claim_intent");
-
-      // The exact same proofs remain usable because the failed intent write
-      // must roll back both JTI consumption rows in the same SQLite transaction.
-      const first = await instance.prepareRegistryClaimForAdmission({
-        tenantId, projectId, taskId, runtimeAssertion, orchestratorAssertion,
-      });
-      expect(first).toMatchObject({ registryRequired: true, claimed: true, replay: false });
-
-      const consumedAfterFirst = tableCount(instance, "orchestrator_consumed_assertions");
-      expect(consumedAfterFirst).toBe(2);
-
-      const replay = await instance.prepareRegistryClaimForAdmission({
-        tenantId, projectId, taskId,
-        runtimeAssertion: await makeRuntimeAssertion(),
-        orchestratorAssertion,
-      });
-      expect(replay).toEqual({
-        registryRequired: true,
-        claimed: false,
-        reason: "AUTHENTICATED_RUNTIME_REQUIRED",
-      });
-      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(consumedAfterFirst);
-      expect(tableCount(instance, "orchestrator_registry_claim_attempts")).toBe(1);
-    });
-  });
-
-
-  it("rolls back both Runtime proof JTIs when Registry claim-intent insertion fails", async () => {
-    const suffix = crypto.randomUUID();
-    const tenantId = "tenant-registry-claim-rollback-" + suffix;
-    const projectId = "project-registry-claim-rollback-" + suffix;
-    const taskId = "task-registry-claim-rollback-" + suffix;
-    await prepareActiveDirectoryRegistryOperation({ tenantId, projectId, taskId, suffix });
-
-    const fixture = await makeAdmissionFixture({ tenantId, projectId, taskId });
-    const ledger = ledgerFor("registry-claim-intent-rollback-" + suffix);
-    await runInDurableObject(ledger, async instance => {
-      instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
-      instance.env.TENANT_DIRECTORY = env.TENANT_DIRECTORY;
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = fixture.runtimePublicKeys;
-      const callerJti = "scheduler-caller-jti-" + crypto.randomUUID();
-      const orchestratorAssertion = await createOrchestratorWorkerAssertion(
-        fixture.runtimePrivateKeys, "runtime", {
-          subject: "orchestrator-runtime",
-          operation: "prepareRegistryClaimForAdmission",
-          actorId: "orchestrator-scheduler",
-          actorRole: "scheduler",
-          jti: callerJti,
-          tenantId, projectId, taskId,
-          nowMs: Date.now(),
-        },
-      );
-      const runtimeAssertion = await createAgentWorkerAssertion(WORKER_KEYS, "test", {
-        subject: "orchestrator-runtime",
-        operation: "prepareRegistryClaimForAdmission",
-        tenantId, projectId, taskId,
-        nowMs: Date.now(),
-      });
-      const sql = instance.ctx.storage.sql;
-      sql.exec(
-        "CREATE TEMP TRIGGER fail_registry_claim_intent_insert " +
-        "BEFORE INSERT ON orchestrator_registry_claim_attempts " +
-        "WHEN NEW.tenant_id = '" + tenantId + "' " +
-        "BEGIN SELECT RAISE(ABORT, 'INJECTED_REGISTRY_CLAIM_INTENT_FAILURE'); END",
-      );
-
-      let failure;
-      try {
-        await instance.prepareRegistryClaimForAdmission({
-          tenantId, projectId, taskId, runtimeAssertion, orchestratorAssertion,
-        });
-      } catch (error) {
-        failure = error;
-      }
-      expect(failure?.message).toContain("INJECTED_REGISTRY_CLAIM_INTENT_FAILURE");
-      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
-      expect(tableCount(instance, "orchestrator_registry_claim_attempts")).toBe(0);
-    });
-  });
 
 });

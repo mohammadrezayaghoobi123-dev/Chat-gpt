@@ -21,9 +21,21 @@ const CLAIM_KEYS = Object.freeze([
   "resourceDigest", "schedulerAssertionDigest", "signerKeysetVersion", "sub", "taskDigest",
   "taskId", "tenantId", "v",
 ]);
-const REGISTRY_CLAIM_KEYS = Object.freeze([
+const LEGACY_REGISTRY_CLAIM_KEYS = Object.freeze([
   ...CLAIM_KEYS, "registryLinkageDigest",
 ].sort(compareCanonicalStrings));
+const REGISTRY_CLAIM_KEYS = Object.freeze([
+  ...CLAIM_KEYS, "admissionMode", "registryLinkageDigest",
+].sort(compareCanonicalStrings));
+
+function taskAdmissionClaimKeys(value) {
+  const hasRegistryLinkage = value?.registryLinkageDigest !== undefined;
+  if (value?.admissionMode !== undefined) {
+    if (value.admissionMode !== "scheduler_registry" || !hasRegistryLinkage) throw reject();
+    return REGISTRY_CLAIM_KEYS;
+  }
+  return hasRegistryLinkage ? LEGACY_REGISTRY_CLAIM_KEYS : CLAIM_KEYS;
+}
 
 const SCHEDULER_PROOF_KEYS = Object.freeze([
   "admissionId", "aud", "exp", "iat", "iss", "jti", "operation",
@@ -472,6 +484,10 @@ function validateClaimsInput(expected) {
   requireDigest(expected.schedulerAssertionDigest);
   requireDigest(expected.directoryReceiptDigest);
   if (expected.registryLinkageDigest !== undefined) requireDigest(expected.registryLinkageDigest);
+  if (expected.admissionMode !== undefined &&
+      (expected.admissionMode !== "scheduler_registry" || expected.registryLinkageDigest === undefined)) {
+    throw reject();
+  }
   if (typeof expected.jti !== "string" || !IDENTIFIER.test(expected.jti) || expected.jti.length < 16) {
     throw reject();
   }
@@ -518,6 +534,9 @@ function claimsForSigning(expected) {
     directoryReceiptDigest: expected.directoryReceiptDigest,
     ...(expected.registryLinkageDigest !== undefined
       ? { registryLinkageDigest: expected.registryLinkageDigest }
+      : {}),
+    ...(expected.admissionMode !== undefined
+      ? { admissionMode: expected.admissionMode }
       : {}),
     jti: expected.jti,
     iat: expected.issuedAt,
@@ -762,9 +781,7 @@ export function decodeTaskAdmissionGrantClaims(token) {
     const claims = JSON.parse(payloadText);
     if (!isRecord(claims) || canonicalJson(claims) !== payloadText) throw reject();
     const keys = Object.keys(claims).sort(compareCanonicalStrings);
-    const expectedKeys = claims.registryLinkageDigest !== undefined
-      ? REGISTRY_CLAIM_KEYS
-      : CLAIM_KEYS;
+    const expectedKeys = taskAdmissionClaimKeys(claims);
     if (keys.length !== expectedKeys.length ||
         keys.some((key, index) => key !== expectedKeys[index]) ||
         claims.v !== 1 || claims.iss !== "platform-admission-signer" ||
@@ -793,6 +810,9 @@ export function decodeTaskAdmissionGrantClaims(token) {
       ...(claims.registryLinkageDigest !== undefined
         ? { registryLinkageDigest: claims.registryLinkageDigest }
         : {}),
+      ...(claims.admissionMode !== undefined
+        ? { admissionMode: claims.admissionMode }
+        : {}),
       jti: claims.jti,
       issuedAt: claims.iat,
       expiresAt: claims.exp,
@@ -805,9 +825,7 @@ export function decodeTaskAdmissionGrantClaims(token) {
 
 function verifyExpectedClaims(claims, expected) {
   const expectedClaims = claimsForSigning(expected);
-  const expectedKeys = expected.registryLinkageDigest !== undefined
-    ? REGISTRY_CLAIM_KEYS
-    : CLAIM_KEYS;
+  const expectedKeys = taskAdmissionClaimKeys(expected);
   for (const key of expectedKeys) {
     if (claims[key] !== expectedClaims[key]) throw reject();
   }
@@ -839,9 +857,7 @@ export async function verifyTaskAdmissionGrant(publicKeySet, token, expected, ke
     const claims = JSON.parse(payloadText);
     if (!isRecord(claims) || canonicalJson(claims) !== payloadText) throw reject();
     const claimKeys = Object.keys(claims).sort(compareCanonicalStrings);
-    const expectedKeys = expected.registryLinkageDigest !== undefined
-      ? REGISTRY_CLAIM_KEYS
-      : CLAIM_KEYS;
+    const expectedKeys = taskAdmissionClaimKeys(expected);
     if (claimKeys.length !== expectedKeys.length ||
         claimKeys.some((key, index) => key !== expectedKeys[index])) throw reject();
     if (claims.v !== 1 || claims.iss !== "platform-admission-signer" ||

@@ -988,12 +988,14 @@ function hasExpectedOutboxReceiptV35Schema(sql) {
   const normalizedTableSql = typeof tableSql === "string"
     ? tableSql.toLowerCase().replace(/\s+/g, " ").trim()
     : "";
-  const requiredChecks = [
-    "check(schema_version = 1)",
-    "check(length(envelope_sha256) = 64)",
-    "check(lease_generation >= 0)",
-  ];
-  if (!requiredChecks.every(fragment => normalizedTableSql.includes(fragment))) return false;
+  const expectedTableSql =
+    "create table orchestrator_outbox_receipts ( event_id text primary key, event_type text not null, " +
+    "schema_version integer not null check(schema_version = 1), " +
+    "envelope_sha256 text not null check(length(envelope_sha256) = 64), " +
+    "consumer_id text not null, received_at integer not null , " +
+    "tenant_id text not null default '__legacy__', project_id text not null default '__legacy__', " +
+    "lease_generation integer not null default 0 check(lease_generation >= 0))";
+  if (normalizedTableSql !== expectedTableSql) return false;
 
   const scopeIndexSql = sql.exec(
     "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_outbox_receipts_by_tenant_project'",
@@ -3323,6 +3325,16 @@ export class OrchestratorLedger extends DurableObject {
         )
         BEGIN SELECT RAISE(ABORT, 'OUTBOX_RECEIPT_IMMUTABLE'); END
       `);
+      // Validate the complete persisted contract before recording v35. Any
+      // malformed table, index, CHECK, or immutable guard aborts this same
+      // transaction, rolling back every v35 object created above.
+      if (!hasExpectedOutboxReceiptV35Schema(sql) ||
+          !hasExpectedOutboxReceiptV35Triggers(sql)) {
+        throw fail(
+          "Schema version 35 requires canonical Outbox Receipt schema and immutable guards.",
+          "LEDGER_SCHEMA_CORRUPT",
+        );
+      }
       const applied = sql.exec(
         "SELECT version FROM orchestrator_schema_migrations WHERE version = 35",
       ).toArray()[0];

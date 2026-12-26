@@ -2845,4 +2845,86 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
   });
 
 
+
+  it("rejects a v34 Admission Receipt table whose Task and Audit foreign keys were removed after migration", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "v34-missing-receipt-foreign-keys" });
+    const ledger = ledgerFor("v34-missing-receipt-foreign-keys-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const created = await createTask(instance, fixture);
+      expect(created.created).toBe(true);
+
+      const sql = instance.ctx.storage.sql;
+      const tableName = "orchestrator_task_admission_receipts";
+      const tableSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+        tableName,
+      ).one().sql;
+      const ownedTriggers = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' AND tbl_name=? ORDER BY name",
+        tableName,
+      ).toArray();
+      const dependentTriggers = sql.exec(
+        "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name != ? " +
+          "AND instr(sql, ?) > 0 ORDER BY name",
+        tableName, tableName,
+      ).toArray();
+      const scopeIndex = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_task_admission_receipts_by_scope'",
+      ).one().sql;
+
+      expect(sql.exec("PRAGMA foreign_key_list(orchestrator_task_admission_receipts)").toArray())
+        .toHaveLength(2);
+      expect(ownedTriggers).toHaveLength(3);
+      expect(dependentTriggers.length).toBeGreaterThan(0);
+
+      for (const trigger of dependentTriggers) {
+        sql.exec("DROP TRIGGER \"" + trigger.name.replaceAll("\"", "\"\"") + "\"");
+      }
+      for (const trigger of ownedTriggers) {
+        const name = trigger.sql.match(/^CREATE TRIGGER\s+([^\s]+)/i)?.[1];
+        expect(name).toBeTruthy();
+        sql.exec("DROP TRIGGER \"" + name.replaceAll("\"", "\"\"") + "\"");
+      }
+      sql.exec("DROP INDEX orchestrator_task_admission_receipts_by_scope");
+
+      const weakenedTableSql = tableSql
+        .replace(/^CREATE TABLE orchestrator_task_admission_receipts/i,
+          "CREATE TABLE orchestrator_task_admission_receipts_weak")
+        .replace(/ REFERENCES orchestrator_tasks\(task_id\) ON DELETE RESTRICT/gi, "")
+        .replace(/ REFERENCES orchestrator_audit_events\(event_id\) ON DELETE RESTRICT/gi, "");
+      expect(weakenedTableSql).not.toBe(tableSql);
+      sql.exec(weakenedTableSql);
+      const columns = sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray()
+        .map(column => column.name);
+      sql.exec(
+        "INSERT INTO orchestrator_task_admission_receipts_weak (" + columns.join(",") + ") " +
+          "SELECT " + columns.join(",") + " FROM orchestrator_task_admission_receipts",
+      );
+      sql.exec("DROP TABLE orchestrator_task_admission_receipts");
+      sql.exec(
+        "ALTER TABLE orchestrator_task_admission_receipts_weak RENAME TO orchestrator_task_admission_receipts",
+      );
+      sql.exec(scopeIndex);
+      for (const trigger of ownedTriggers) sql.exec(trigger.sql);
+      for (const trigger of dependentTriggers) sql.exec(trigger.sql);
+
+      expect(sql.exec("PRAGMA foreign_key_list(orchestrator_task_admission_receipts)").toArray())
+        .toHaveLength(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version=34",
+      ).one().count).toBe(1);
+
+      expect(() => instance.ensureSchema()).toThrow(
+        "Schema version 34 is recorded but canonical Admission Receipt storage is damaged.",
+      );
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+      expect(sql.exec(
+        "PRAGMA foreign_key_list(orchestrator_task_admission_receipts)",
+      ).toArray()).toHaveLength(0);
+    });
+  });
+
 });

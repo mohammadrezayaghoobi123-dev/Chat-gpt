@@ -15,7 +15,7 @@ import {
 const CALLER_KEYS = JSON.stringify({
   scheduler: "a".repeat(64),
   mcp_ingress: "b".repeat(64),
-  tenant_control: "d".repeat(64),
+  "tenant-control": "d".repeat(64),
 });
 const LEDGER_HMAC_KEYS = JSON.stringify({ test: "c".repeat(64) });
 const CALLER_KIDS = Object.freeze({

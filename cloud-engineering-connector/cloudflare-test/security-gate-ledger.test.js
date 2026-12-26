@@ -256,10 +256,26 @@ describe("SecurityGateLedger admission and one-time claim", () => {
 
   it("marks expired unclaimed requests STALE and dead-letters their pending outbox atomically", async () => {
     const ledger = ledgerFor("security-gate-expired-claim");
-    await ledger.issueRequest(requestInput({ expiresAt: Date.now() + 100 }));
-    await new Promise(resolve => setTimeout(resolve, 150));
+    const nonceHash = "a".repeat(64);
+    await ledger.issueRequest(requestInput({ expiresAt: Date.now() + 5 * 60 * 1000 }));
+    let expiresAt;
+    await runInDurableObject(ledger, async instance => {
+      const row = instance.ctx.storage.sql
+        .exec("SELECT created_at FROM security_gate_requests WHERE nonce_hash = ?", nonceHash)
+        .toArray()[0];
+      expect(row).toBeDefined();
+      expiresAt = row.created_at + 1;
+      const updated = instance.ctx.storage.sql.exec(
+        "UPDATE security_gate_requests SET expires_at = ? WHERE nonce_hash = ? AND state = 'ISSUED' RETURNING nonce_hash",
+        expiresAt, nonceHash,
+      ).toArray();
+      expect(updated).toEqual([{ nonce_hash: nonceHash }]);
+    });
+    while (Date.now() <= expiresAt) {
+      await new Promise(resolve => setTimeout(resolve, 2));
+    }
     await expect(ledger.claimRequest({
-      nonceHash: "a".repeat(64), correlationId: "correlation-001", runId: "run-expired", runAttempt: 1,
+      nonceHash, correlationId: "correlation-001", runId: "run-expired", runAttempt: 1,
     })).resolves.toEqual({ claimed: false, reason: "STALE" });
     await runInDurableObject(ledger, async instance => {
       expect(instance.ctx.storage.sql

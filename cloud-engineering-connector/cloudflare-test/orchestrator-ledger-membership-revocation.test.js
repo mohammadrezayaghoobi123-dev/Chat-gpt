@@ -338,6 +338,8 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
       });
       const applied = await instance.applyMembershipRevocationFence({
         transitionAssertion: assertion,
+        expectedTenantId: envelope.tenantId,
+        expectedTransitionId: envelope.transitionId,
         now: Date.now(),
       });
       expect(applied).toMatchObject({ applied: true, replay: false, transitionId: envelope.transitionId });

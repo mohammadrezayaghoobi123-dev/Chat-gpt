@@ -3881,6 +3881,29 @@ export class OrchestratorLedger extends DurableObject {
         normalizedTask.tenantId, normalizedTask.projectId, idempotencyKey,
       );
       const expectedOutboxEventId = "task-admitted-" + grantDigest.slice(0, 40);
+      const expectedOutboxPayload = {
+        admissionId: verifiedAdmission.admissionId,
+        tenantId: normalizedTask.tenantId,
+        projectId: normalizedTask.projectId,
+        taskId: normalizedTask.taskId,
+        principalId: verifiedAdmission.sub,
+        taskDigest,
+        action: verifiedAdmission.action,
+        resourceDigest: verifiedAdmission.resourceDigest,
+        idempotencyKeyDigest,
+        inputHash,
+        membershipId: verifiedAdmission.membershipId,
+        membershipVersion: verifiedAdmission.membershipVersion,
+        policyScopeEpoch: verifiedAdmission.policyScopeEpoch,
+        policyRuleVersion: verifiedAdmission.policyRuleVersion,
+        policyRuleResourceDigest: verifiedAdmission.policyRuleResourceDigest,
+        policyDecisionId: verifiedAdmission.policyDecisionId,
+        ...(verifiedAdmission.registryLinkageDigest !== undefined
+          ? { registryLinkageDigest: verifiedAdmission.registryLinkageDigest }
+          : {}),
+        grantDigest,
+      };
+      const expectedOutboxPayloadJson = serializeBounded(expectedOutboxPayload, "outbox payload");
       const existing = sql.exec(
         "SELECT * FROM orchestrator_tasks WHERE idempotency_key = ? AND tenant_id = ? AND project_id = ?",
         scopedIdempotencyKey, normalizedTask.tenantId, normalizedTask.projectId,
@@ -3919,7 +3942,10 @@ export class OrchestratorLedger extends DurableObject {
         if (!outboxRow) {
           return { created: false, reason: "TASK_ADMISSION_OUTBOX_MISSING" };
         }
-        if (outboxRow.event_id !== expectedOutboxEventId) {
+        if (outboxRow.event_id !== expectedOutboxEventId ||
+            outboxRow.task_id !== normalizedTask.taskId ||
+            outboxRow.event_type !== "task.admitted" ||
+            outboxRow.payload_json !== expectedOutboxPayloadJson) {
           return { created: false, conflict: true, reason: "TASK_ADMISSION_OUTBOX_MISMATCH" };
         }
         if (requiresAdmissionAudit) {
@@ -4060,28 +4086,7 @@ export class OrchestratorLedger extends DurableObject {
         projectId: normalizedTask.projectId,
         eventType: "task.admitted",
         now: consumedNowMs,
-        payload: {
-          admissionId: verifiedAdmission.admissionId,
-          tenantId: normalizedTask.tenantId,
-          projectId: normalizedTask.projectId,
-          taskId: normalizedTask.taskId,
-          principalId: verifiedAdmission.sub,
-          taskDigest,
-          action: verifiedAdmission.action,
-          resourceDigest: verifiedAdmission.resourceDigest,
-          idempotencyKeyDigest,
-          inputHash,
-          membershipId: verifiedAdmission.membershipId,
-          membershipVersion: verifiedAdmission.membershipVersion,
-          policyScopeEpoch: verifiedAdmission.policyScopeEpoch,
-          policyRuleVersion: verifiedAdmission.policyRuleVersion,
-          policyRuleResourceDigest: verifiedAdmission.policyRuleResourceDigest,
-          policyDecisionId: verifiedAdmission.policyDecisionId,
-          ...(verifiedAdmission.registryLinkageDigest !== undefined
-            ? { registryLinkageDigest: verifiedAdmission.registryLinkageDigest }
-            : {}),
-          grantDigest,
-        },
+        payload: expectedOutboxPayload,
       });
       const outbox = enqueueOutboxInTransaction(sql, outboxInput);
       if (!outbox.enqueued) {

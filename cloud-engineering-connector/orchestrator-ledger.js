@@ -3789,7 +3789,7 @@ export class OrchestratorLedger extends DurableObject {
       auditActorId = verifiedRuntimeAssertion.actorId;
       auditActorRole = verifiedRuntimeAssertion.actorRole;
       auditEventType = "task.admitted";
-      auditCreatedAt = verifiedAssertion.issuedAt * 1000;
+      auditCreatedAt = verifiedAdmission.iat * 1000;
       const auditDetails = {
         admissionId: verifiedAdmission.admissionId,
         admissionMode: verifiedAdmission.admissionMode,

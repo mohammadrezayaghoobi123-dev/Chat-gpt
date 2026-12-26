@@ -666,9 +666,12 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
 
+      // The same signed Grant can be retried with a fresh Runtime assertion.
+      // Audit identity/time must remain stable even when those assertions have
+      // different NumericDate values.
       const results = await Promise.all([
-        createTask(instance, fixture),
-        createTask(instance, fixture),
+        createTask(instance, fixture, { now: fixture.now }),
+        createTask(instance, fixture, { now: fixture.now + 2000 }),
       ]);
 
       expect(results.filter(result => result.created === true)).toHaveLength(1);

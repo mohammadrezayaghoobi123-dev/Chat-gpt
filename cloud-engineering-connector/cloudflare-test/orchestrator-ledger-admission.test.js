@@ -478,7 +478,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
       expect(tableCount(instance, "orchestrator_outbox_events")).toBe(1);
       expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(1);
-      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(4);
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(2);
     });
   });
 
@@ -925,7 +925,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
       expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
       expect(tableCount(instance, "orchestrator_outbox_events")).toBe(1);
-      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(2);
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(4);
 
       const receipt = instance.ctx.storage.sql.exec(
         "SELECT * FROM orchestrator_task_admission_receipts WHERE admission_id = ?",

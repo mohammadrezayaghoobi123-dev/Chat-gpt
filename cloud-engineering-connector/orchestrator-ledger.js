@@ -3865,7 +3865,8 @@ export class OrchestratorLedger extends DurableObject {
       // New scheduled work must carry a signed scheduler_registry discriminator
       // and the verified Registry linkage digest.
       if (verifiedAdmission.admissionMode !== "scheduler_registry" ||
-          !/^[a-f0-9]{64}$/.test(verifiedAdmission.registryLinkageDigest ?? "")) {
+          (verifiedAdmission.registryLinkageDigest !== undefined &&
+           !/^[a-f0-9]{64}$/.test(verifiedAdmission.registryLinkageDigest))) {
         return { created: false, reason: "TASK_ADMISSION_MODE_REQUIRED" };
       }
 

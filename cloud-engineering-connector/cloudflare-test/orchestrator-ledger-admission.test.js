@@ -500,6 +500,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         "orchestrator_outbox_events",
         "orchestrator_audit_events",
         "orchestrator_consumed_assertions",
+        "orchestrator_admission_keyset_high_water",
       ]) expect(tableCount(instance, table)).toBe(0);
     });
   });
@@ -1076,6 +1077,88 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+  it("rejects Task Admission replay when the matching Outbox row has a substituted event ID", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "admission-outbox-replay-event-id-substitution" });
+    const ledger = ledgerFor("admission-outbox-replay-event-id-substitution-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const first = await createTask(instance, fixture);
+      expect(first.created).toBe(true);
+
+      const sql = instance.ctx.storage.sql;
+      const admittedOutbox = sql.exec(
+        "SELECT idempotency_key FROM orchestrator_outbox_events WHERE tenant_id = ? AND project_id = ? AND task_id = ? AND event_type = ?",
+        fixture.task.tenantId,
+        fixture.task.projectId,
+        fixture.task.taskId,
+        "task.admitted",
+      ).toArray()[0];
+      expect(admittedOutbox?.idempotency_key).toBeTruthy();
+      sql.exec(
+        "UPDATE orchestrator_outbox_events SET event_id = ? WHERE idempotency_key = ? AND tenant_id = ? AND project_id = ? AND task_id = ? AND event_type = ?",
+        "tampered-outbox-event-" + crypto.randomUUID(),
+        admittedOutbox.idempotency_key,
+        fixture.task.tenantId,
+        fixture.task.projectId,
+        fixture.task.taskId,
+        "task.admitted",
+      );
+
+      const replay = await createTask(instance, fixture, { now: Date.now() });
+      expect(replay).toMatchObject({
+        created: false,
+        conflict: true,
+        reason: "TASK_ADMISSION_OUTBOX_MISMATCH",
+      });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(1);
+    });
+  });
+
+  it("rejects Task Admission replay when the matching Outbox payload has been substituted", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "admission-outbox-replay-payload-substitution" });
+    const ledger = ledgerFor("admission-outbox-replay-payload-substitution-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const first = await createTask(instance, fixture);
+      expect(first.created).toBe(true);
+
+      const sql = instance.ctx.storage.sql;
+      const admittedOutbox = sql.exec(
+        "SELECT idempotency_key, payload_json FROM orchestrator_outbox_events WHERE tenant_id = ? AND project_id = ? AND task_id = ? AND event_type = ?",
+        fixture.task.tenantId,
+        fixture.task.projectId,
+        fixture.task.taskId,
+        "task.admitted",
+      ).toArray()[0];
+      expect(admittedOutbox?.idempotency_key).toBeTruthy();
+      const substitutedPayload = JSON.parse(admittedOutbox.payload_json);
+      substitutedPayload.taskDigest = "0".repeat(64);
+      sql.exec(
+        "UPDATE orchestrator_outbox_events SET payload_json = ? WHERE idempotency_key = ? AND tenant_id = ? AND project_id = ? AND task_id = ? AND event_type = ?",
+        JSON.stringify(substitutedPayload),
+        admittedOutbox.idempotency_key,
+        fixture.task.tenantId,
+        fixture.task.projectId,
+        fixture.task.taskId,
+        "task.admitted",
+      );
+
+      const replay = await createTask(instance, fixture, { now: Date.now() });
+      expect(replay).toMatchObject({
+        created: false,
+        conflict: true,
+        reason: "TASK_ADMISSION_OUTBOX_MISMATCH",
+      });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(1);
+    });
+  });
+
   it("binds the Admission Receipt to the exact project action and resource digest", async () => {
     const fixture = await makeAdmissionFixture({ action: "task.create" });
     const ledger = ledgerFor("admission-policy-scope-" + crypto.randomUUID());
@@ -1171,6 +1254,8 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
       expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
       expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+      expect(tableCount(instance, "orchestrator_audit_events")).toBe(0);
+      expect(tableCount(instance, "orchestrator_admission_keyset_high_water")).toBe(0);
       instance.ctx.storage.sql.exec("DROP TRIGGER reject_admission_receipt");
     });
   });
@@ -3001,5 +3086,74 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+
+
+  it("rejects generic Outbox replay when the persisted event ID was substituted", async () => {
+    const suffix = "outbox-event-id-replay-" + crypto.randomUUID();
+    const fixture = await makeAdmissionFixture({ suffix });
+    const ledger = ledgerFor(suffix);
+    await runInDurableObject(ledger, async instance => {
+      await createTaskWithAdmission(instance, fixture);
+      const sql = instance.ctx.storage.sql;
+      const workerId = "outbox-worker-" + suffix;
+      const eventId = "outbox-event-" + suffix;
+      const idempotencyKey = "outbox-idempotency-" + suffix;
+      const payload = { source: "generic-outbox-replay-test", taskId: fixture.task.taskId };
+      const now = Date.now();
+      const assertion = await createAgentWorkerAssertion(WORKER_KEYS, "test", {
+        subject: workerId,
+        operation: "enqueueOutbox",
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        taskId: fixture.task.taskId,
+        nowMs: now,
+      });
+      const first = await instance.enqueueOutbox({
+        eventId,
+        idempotencyKey,
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        eventType: "task.admitted.test",
+        payload,
+        workerId,
+        workerAssertion: assertion,
+        now,
+      });
+      expect(first.enqueued).toBe(true);
+
+      const substitutedEventId = "outbox-event-substituted-" + suffix;
+      sql.exec(
+        "UPDATE orchestrator_outbox_events SET event_id = ? WHERE event_id = ? AND tenant_id = ? AND project_id = ?",
+        substitutedEventId, eventId, fixture.task.tenantId, fixture.task.projectId,
+      );
+      const replayNow = Date.now();
+      const replayAssertion = await createAgentWorkerAssertion(WORKER_KEYS, "test", {
+        subject: workerId,
+        operation: "enqueueOutbox",
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        taskId: fixture.task.taskId,
+        nowMs: replayNow,
+      });
+      const replay = await instance.enqueueOutbox({
+        eventId,
+        idempotencyKey,
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        eventType: "task.admitted.test",
+        payload,
+        workerId,
+        workerAssertion: replayAssertion,
+        now: replayNow,
+      });
+      expect(replay).toMatchObject({
+        enqueued: false,
+        conflict: true,
+        reason: "IDEMPOTENCY_CONFLICT",
+      });
+    });
+  });
 
 });

@@ -28,6 +28,108 @@ function fail(message, code = "INVALID_INPUT") {
   return Object.assign(new TypeError(message), { code });
 }
 
+
+function extractSqliteCheckExpressions(ddl) {
+  if (typeof ddl !== "string") return [];
+  const expressions = [];
+  const isIdentifierCharacter = character => /[A-Za-z0-9_]/.test(character ?? "");
+  const skipQuoted = (source, start) => {
+    const opener = source[start];
+    const closer = opener === "[" ? "]" : opener;
+    let index = start + 1;
+    while (index < source.length) {
+      if (source[index] === closer) {
+        if (source[index + 1] === closer && opener !== "[") {
+          index += 2;
+          continue;
+        }
+        return index + 1;
+      }
+      index += 1;
+    }
+    return source.length;
+  };
+
+  let index = 0;
+  while (index < ddl.length) {
+    const character = ddl[index];
+    if (character === "'" || character === '"' || character === "\`" || character === "[") {
+      index = skipQuoted(ddl, index);
+      continue;
+    }
+    if (ddl.slice(index, index + 5).toLowerCase() !== "check" ||
+        isIdentifierCharacter(ddl[index - 1]) ||
+        isIdentifierCharacter(ddl[index + 5])) {
+      index += 1;
+      continue;
+    }
+
+    let open = index + 5;
+    while (/\s/.test(ddl[open] ?? "")) open += 1;
+    if (ddl[open] !== "(") {
+      index += 5;
+      continue;
+    }
+
+    let depth = 1;
+    let cursor = open + 1;
+    while (cursor < ddl.length && depth > 0) {
+      const current = ddl[cursor];
+      if (current === "'" || current === '"' || current === "\`" || current === "[") {
+        cursor = skipQuoted(ddl, cursor);
+        continue;
+      }
+      if (current === "(") depth += 1;
+      else if (current === ")") depth -= 1;
+      cursor += 1;
+    }
+    if (depth !== 0) return [];
+    expressions.push(ddl.slice(open + 1, cursor - 1).trim());
+    index = cursor;
+  }
+  return expressions;
+}
+
+function normalizeSqliteCheckExpression(expression) {
+  let normalized = "";
+  let pendingSpace = false;
+  let index = 0;
+  while (index < expression.length) {
+    const character = expression[index];
+    if (character === "'" || character === '"' || character === "\`" || character === "[") {
+      if (pendingSpace && normalized && !normalized.endsWith(" ")) normalized += " ";
+      pendingSpace = false;
+      const opener = character;
+      const closer = opener === "[" ? "]" : opener;
+      const start = index;
+      index += 1;
+      while (index < expression.length) {
+        if (expression[index] === closer) {
+          if (expression[index + 1] === closer && opener !== "[") {
+            index += 2;
+            continue;
+          }
+          index += 1;
+          break;
+        }
+        index += 1;
+      }
+      normalized += expression.slice(start, index);
+      continue;
+    }
+    if (/\s/.test(character)) {
+      pendingSpace = true;
+      index += 1;
+      continue;
+    }
+    if (pendingSpace && normalized && !normalized.endsWith(" ")) normalized += " ";
+    pendingSpace = false;
+    normalized += character.toLowerCase();
+    index += 1;
+  }
+  return normalized.trim();
+}
+
 function observeAdmissionKeysetHighWater(sql, keysetVersion, keysetFingerprint, observedAt) {
   const current = sql.exec(
     "SELECT keyset_version, keyset_fingerprint FROM orchestrator_admission_keyset_high_water WHERE singleton_id = 1",
@@ -402,7 +504,6 @@ function hasExpectedAdmissionReceiptV34Table(sql) {
           (defaultValue === null ? row.dflt_value === null : String(row.dflt_value) === defaultValue);
       })) return false;
 
-  const normalizedDdl = table.sql.toLowerCase().replace(/\s+/g, " ").trim();
   const requiredChecks = [
     "check(admission_mode in ('legacy_platform_admission','legacy_human_oidc','scheduler_registry','human_oidc'))",
     "check(action = '' or length(action) between 1 and 128)",
@@ -422,7 +523,14 @@ function hasExpectedAdmissionReceiptV34Table(sql) {
     "check(replay_fingerprint_sha256 is null or (length(replay_fingerprint_sha256) = 64 and replay_fingerprint_sha256 not glob '*[^0-9a-f]*'))",
     "check(registry_linkage_digest is null or (length(registry_linkage_digest) = 64 and registry_linkage_digest not glob '*[^0-9a-f]*'))",
   ];
-  if (!requiredChecks.every(fragment => normalizedDdl.includes(fragment))) return false;
+  const actualChecks = extractSqliteCheckExpressions(table.sql)
+    .map(normalizeSqliteCheckExpression)
+    .sort();
+  const expectedChecks = requiredChecks
+    .map(fragment => normalizeSqliteCheckExpression(fragment.slice(6, -1)))
+    .sort();
+  if (actualChecks.length !== expectedChecks.length ||
+      actualChecks.some((expression, index) => expression !== expectedChecks[index])) return false;
 
   const foreignKeys = sql.exec(
     "PRAGMA foreign_key_list(orchestrator_task_admission_receipts)",

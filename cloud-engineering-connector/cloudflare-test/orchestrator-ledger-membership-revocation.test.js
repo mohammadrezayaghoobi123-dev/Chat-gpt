@@ -265,24 +265,79 @@ describe("OrchestratorLedger atomic membership revocation fence", () => {
     });
   });
 
-  it("rejects a valid TenantDirectory assertion when the caller bypasses the Runtime boundary", async () => {
-    const { ledger, keyPair } = await configuredLedger("membership-revocation-fence-runtime-required");
+  it("rejects TenantDirectory assertions unless both Runtime proofs are present", async () => {
+    const { ledger, keyPair, runtimeProofs } = await configuredLedger("membership-revocation-fence-runtime-required");
     const envelope = claims();
     const assertion = await transitionAssertion(keyPair, envelope);
     await runInDurableObject(ledger, async instance => {
-      const result = await instance.applyMembershipRevocationFence({
+      const proofs = await runtimeProofs(envelope.tenantId, envelope.transitionId);
+      const missingWorkerProof = await instance.applyMembershipRevocationFence({
         transitionAssertion: assertion,
         expectedTenantId: envelope.tenantId,
         expectedTransitionId: envelope.transitionId,
+        orchestratorAssertion: proofs.orchestratorAssertion,
         now: Date.now(),
       });
-      expect(result).toEqual({ applied: false, replay: false, reason: "AUTHENTICATED_WORKER_REQUIRED" });
+      expect(missingWorkerProof).toEqual({
+        applied: false, replay: false, reason: "AUTHENTICATED_WORKER_REQUIRED",
+      });
+
+      const missingOrchestratorProof = await instance.applyMembershipRevocationFence({
+        transitionAssertion: assertion,
+        expectedTenantId: envelope.tenantId,
+        expectedTransitionId: envelope.transitionId,
+        workerAssertion: proofs.workerAssertion,
+        now: Date.now(),
+      });
+      expect(missingOrchestratorProof).toEqual({
+        applied: false, replay: false, reason: "AUTHENTICATED_WORKER_REQUIRED",
+      });
+
       expect(instance.getMembershipRevocationReceipt({ transitionId: envelope.transitionId })).toMatchObject({
         found: false, reason: "RECEIPT_NOT_FOUND",
       });
       expect(instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_membership_authorization_fences",
       ).one().count).toBe(0);
+    });
+  });
+
+  it("consumes the exact Runtime HMAC JTI atomically and rejects replay of that assertion pair", async () => {
+    const { ledger, keyPair, runtimeProofs } = await configuredLedger("membership-revocation-fence-runtime-jti-once");
+    const envelope = claims();
+    const assertion = await transitionAssertion(keyPair, envelope);
+    await runInDurableObject(ledger, async instance => {
+      const proofs = await runtimeProofs(envelope.tenantId, envelope.transitionId);
+      const first = await instance.applyMembershipRevocationFence({
+        transitionAssertion: assertion,
+        expectedTenantId: envelope.tenantId,
+        expectedTransitionId: envelope.transitionId,
+        ...proofs,
+        now: Date.now(),
+      });
+      expect(first).toMatchObject({ applied: true, replay: false, transitionId: envelope.transitionId });
+
+      const replay = await instance.applyMembershipRevocationFence({
+        transitionAssertion: assertion,
+        expectedTenantId: envelope.tenantId,
+        expectedTransitionId: envelope.transitionId,
+        ...proofs,
+        now: Date.now(),
+      });
+      expect(replay).toEqual({
+        applied: false, replay: false, reason: "AUTHENTICATED_WORKER_REQUIRED",
+      });
+      expect(instance.getMembershipRevocationReceipt({ transitionId: envelope.transitionId })).toMatchObject({
+        found: true, valid: true, receipt: { transitionId: envelope.transitionId },
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_membership_revocation_receipts WHERE transition_id = ?",
+        envelope.transitionId,
+      ).one().count).toBe(1);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_membership_authorization_fences WHERE tenant_id = ?",
+        envelope.tenantId,
+      ).one().count).toBe(1);
     });
   });
 

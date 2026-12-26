@@ -391,6 +391,7 @@ function admissionReceiptV34TableSql() {
   `;
 }
 
+// Whitespace-only normalization preserves case-sensitive SQL literals inside CHECK constraints.
 function hasExpectedAdmissionReceiptV34Table(sql) {
   const row = sql.exec(
     "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts'",

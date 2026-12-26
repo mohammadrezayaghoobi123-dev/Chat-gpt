@@ -5928,8 +5928,10 @@ export class OrchestratorLedger extends DurableObject {
     }
 
     const trustedNowMs = Date.now();
+    let verifiedRuntime;
+    let verifiedWorkerAssertion;
     try {
-      const verifiedRuntime = await verifyOrchestratorWorkerAssertion(
+      verifiedRuntime = await verifyOrchestratorWorkerAssertion(
         this.env?.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS,
         orchestratorAssertion,
         {
@@ -5946,7 +5948,7 @@ export class OrchestratorLedger extends DurableObject {
       );
       if (verifiedRuntime.actorId !== "orchestrator-scheduler" ||
           verifiedRuntime.actorRole !== "scheduler") throw fail("Runtime actor provenance is invalid.");
-      var verifiedWorkerAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, runtimeAssertion, {
+      verifiedWorkerAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, runtimeAssertion, {
         subject: "orchestrator-runtime",
         role: "agent",
         operation: "prepareRegistryClaimForAdmission",

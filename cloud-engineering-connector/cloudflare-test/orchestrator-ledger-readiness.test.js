@@ -62,6 +62,24 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
     });
   });
 
+  it("fails readiness closed when the immutable Admission Receipt cross-mode guard is weakened", async () => {
+    const ledger = ledgerFor("readiness-v34-weakened-admission-receipt-trigger");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_replace");
+      sql.exec(
+        "CREATE TRIGGER orchestrator_task_admission_receipts_no_replace " +
+          "BEFORE INSERT ON orchestrator_task_admission_receipts " +
+          "WHEN EXISTS (SELECT 1 FROM orchestrator_task_admission_receipts WHERE admission_id = NEW.admission_id) " +
+          "BEGIN SELECT RAISE(ABORT, 'Task Admission receipt identity cannot be replaced'); END",
+      );
+      const status = instance.ping();
+      expect(status.ok).toBe(false);
+      expect(status.storage.admissionReceiptV34Integrity).toBe(false);
+      expect(() => instance.ensureSchema()).toThrow(/canonical Admission Receipt storage is damaged/i);
+    });
+  });
+
   it("runs the deep SQLite integrity check only through an explicit diagnostic", async () => {
     const ledger = ledgerFor("explicit-integrity-diagnostic");
     await runInDurableObject(ledger, async instance => {

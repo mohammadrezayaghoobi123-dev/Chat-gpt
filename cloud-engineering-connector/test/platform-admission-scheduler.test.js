@@ -859,17 +859,42 @@ test("keeps unrelated Directory 409 responses terminal", async () => {
   });
 });
 
-test("reuses the exact stored Directory proof when Signer commits a Grant but its response is lost", async () => {
+test("reuses the exact Registry-bound Directory proof when Signer commits a Grant but its response is lost", async () => {
   const fixture = await schedulerSigningFixture();
   const queue = makeQueueStub({ intent: fixture.admissionIntent });
-  let directoryCalls = 0;
+  const registryLinkageDigest = "d".repeat(64);
+  const registryAcceptanceReceiptDigest = "e".repeat(64);
+  const claimLeaseUntil = Date.now() + 300_000;
+  const registryOperation = {
+    tenantId: fixture.task.tenantId,
+    projectId: fixture.task.projectId,
+    taskId: fixture.task.taskId,
+    environment: "staging",
+    operationType: "execution_start",
+    schedulerNamespace: "scheduler-namespace-001",
+    operationId: "registry-operation-retry-001",
+    outboxId: "registry-outbox-retry-001",
+    attemptNumber: 1,
+    requestDigest: "b".repeat(64),
+  };
+  const directoryPaths = [];
   let signerCalls = 0;
   let ledgerCalls = 0;
   let persistedGrant = null;
   let firstSignerBody = null;
   const ledger = {
     async prepareRegistryClaimForAdmission() {
-      return { registryRequired: false, claimed: false, reason: "REGISTRY_OPERATION_NOT_REQUIRED" };
+      return {
+        registryRequired: true,
+        claimed: true,
+        status: "CLAIMED",
+        registryOperation,
+        claimRequestId: "registry-claim-request-retry-001",
+        claimAssertionJti: "registry-claim-jti-retry-001",
+        claimGeneration: 3,
+        claimEventId: "registry-claim-event-retry-001",
+        leaseUntil: claimLeaseUntil,
+      };
     },
     async createTask() {
       ledgerCalls += 1;
@@ -883,9 +908,43 @@ test("reuses the exact stored Directory proof when Signer commits a Grant but it
     PLATFORM_ADMISSION_SCHEDULER_KEY_STATUS: JSON.stringify({ "scheduler-key-test": { status: "active" } }),
     DIRECTORY_POLICY_SIGNER: {
       async fetch(request) {
-        directoryCalls += 1;
+        const pathName = new URL(request.url).pathname;
+        directoryPaths.push(pathName);
         const body = await request.json();
-        return makeDirectoryAuthorizationResponse(body);
+        if (pathName.endsWith("/prepare-registry-admission")) {
+          return Response.json({
+            prepared: true,
+            admissionId: body.expected.admissionId,
+            tenantId: registryOperation.tenantId,
+            operationId: registryOperation.operationId,
+            outboxId: registryOperation.outboxId,
+            attemptNumber: registryOperation.attemptNumber,
+            registryAcceptanceReceiptDigest,
+            registryLinkageDigest,
+            claimGeneration: 3,
+            claimLeaseUntil,
+          }, { status: 200 });
+        }
+        if (pathName.endsWith("/reserve-registry-admission")) {
+          return Response.json({
+            reserved: true,
+            replay: directoryPaths.filter(path => path.endsWith("/reserve-registry-admission")).length > 1,
+            admissionId: body.expected.admissionId,
+            tenantId: registryOperation.tenantId,
+            operationId: registryOperation.operationId,
+            outboxId: registryOperation.outboxId,
+            attemptNumber: registryOperation.attemptNumber,
+            registryAcceptanceReceiptDigest,
+            registryLinkageDigest,
+            claimGeneration: 3,
+            keyId: "reservation-key-01",
+            keysetVersion: 1,
+          }, { status: 201 });
+        }
+        if (pathName.endsWith("/authorize-registry")) {
+          return makeDirectoryAuthorizationResponse(body);
+        }
+        throw new Error("Unexpected Directory Registry route: " + pathName);
       },
     },
     PLATFORM_ADMISSION_SIGNER: {
@@ -910,10 +969,17 @@ test("reuses the exact stored Directory proof when Signer commits a Grant but it
     },
     ...runtimeBindings(ledger, fixture.ledgerHmacKey),
   };
-  await scheduler.scheduled({ type: "scheduled", scheduledTime: Date.now() }, env);
-  assert.equal(directoryCalls, 1);
+
+  await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, env);
+  assert.deepEqual(directoryPaths, [
+    "/internal/v1/prepare-registry-admission",
+    "/internal/v1/reserve-registry-admission",
+    "/internal/v1/authorize-registry",
+  ]);
   assert.equal(signerCalls, 1);
   assert.equal(queue.state.storedProof.directoryReceipt, firstSignerBody.directoryReceipt);
+  assert.equal(queue.state.storedProof.expected.admissionMode, "scheduler_registry");
+  assert.equal(queue.state.storedProof.expected.registryLinkageDigest, registryLinkageDigest);
   assert.equal(queue.state.storedGrant, null);
   assert.equal(ledgerCalls, 0);
   assert.equal(queue.state.released.retryable, true);
@@ -929,11 +995,14 @@ test("reuses the exact stored Directory proof when Signer commits a Grant but it
     grantIssueRequestDigest: queue.state.grantIssueRequestDigest,
   };
   const retryQueue = makeQueueStub({ intent: retryIntent });
-  await scheduler.scheduled({ type: "scheduled", scheduledTime: Date.now() }, {
+  await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, {
     ...env,
     ADMISSION_INTENT_QUEUE: queueBinding(retryQueue),
   });
-  assert.equal(directoryCalls, 1);
+  assert.deepEqual(directoryPaths.slice(3), [
+    "/internal/v1/prepare-registry-admission",
+    "/internal/v1/reserve-registry-admission",
+  ]);
   assert.equal(signerCalls, 2);
   assert.equal(ledgerCalls, 1);
   assert.equal(retryQueue.state.storedProof, null);
@@ -941,7 +1010,6 @@ test("reuses the exact stored Directory proof when Signer commits a Grant but it
   assert.equal(retryQueue.state.released.retryable, false);
   assert.equal(retryQueue.state.released.code, "TEST_STOP");
 });
-
 
 test("retries expired stored proofs only when no Signer issue attempt was durably marked", async () => {
   const fixture = await schedulerSigningFixture();

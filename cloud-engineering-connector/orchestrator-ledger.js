@@ -415,11 +415,11 @@ function hasExpectedAdmissionReceiptV34Schema(sql) {
     UNIQUE(issuer, admission_jti)
   )`;
   const normalize = value => typeof value === "string"
-    ? value.replace(/\s+/g, " ").trim().toLowerCase()
+    ? value.replace(/\s+/g, " ").trim()
     : "";
   const splitTableDefinitions = ddl => {
     const normalized = normalize(ddl);
-    const prefix = "create table orchestrator_task_admission_receipts (";
+    const prefix = "CREATE TABLE orchestrator_task_admission_receipts (";
     if (!normalized.startsWith(prefix) || !normalized.endsWith(")")) return null;
     const body = normalized.slice(prefix.length, -1);
     const definitions = [];

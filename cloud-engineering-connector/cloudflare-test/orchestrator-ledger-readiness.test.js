@@ -69,6 +69,24 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
     });
   });
 
+  it("fails readiness closed when the Outbox Receipt tenant/project index definition is weakened", async () => {
+    const ledger = ledgerFor("readiness-v35-weakened-outbox-receipt-scope-index");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP INDEX orchestrator_outbox_receipts_by_tenant_project");
+      sql.exec(
+        "CREATE INDEX orchestrator_outbox_receipts_by_tenant_project " +
+          "ON orchestrator_outbox_receipts(tenant_id)",
+      );
+
+      const status = instance.ping();
+      expect(status.ok).toBe(false);
+      expect(status.storage.outboxReceiptSchemaIntegrity).toBe(false);
+      expect(status.storage.outboxReceiptTriggers).toBe(true);
+      expect(() => instance.ensureSchema()).toThrow(/canonical Outbox Receipt schema/i);
+    });
+  });
+
   it("fails closed when the reconciliation index name exists with an incorrect definition", async () => {
     const ledger = ledgerFor("readiness-v21-wrong-index-definition");
     await runInDurableObject(ledger, async instance => {

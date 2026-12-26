@@ -1117,6 +1117,48 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+  it("rejects Task Admission replay when the matching Outbox payload has been substituted", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "admission-outbox-replay-payload-substitution" });
+    const ledger = ledgerFor("admission-outbox-replay-payload-substitution-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const first = await createTask(instance, fixture);
+      expect(first.created).toBe(true);
+
+      const sql = instance.ctx.storage.sql;
+      const admittedOutbox = sql.exec(
+        "SELECT idempotency_key, payload_json FROM orchestrator_outbox_events WHERE tenant_id = ? AND project_id = ? AND task_id = ? AND event_type = ?",
+        fixture.task.tenantId,
+        fixture.task.projectId,
+        fixture.task.taskId,
+        "task.admitted",
+      ).toArray()[0];
+      expect(admittedOutbox?.idempotency_key).toBeTruthy();
+      const substitutedPayload = JSON.parse(admittedOutbox.payload_json);
+      substitutedPayload.taskDigest = "0".repeat(64);
+      sql.exec(
+        "UPDATE orchestrator_outbox_events SET payload_json = ? WHERE idempotency_key = ? AND tenant_id = ? AND project_id = ? AND task_id = ? AND event_type = ?",
+        JSON.stringify(substitutedPayload),
+        admittedOutbox.idempotency_key,
+        fixture.task.tenantId,
+        fixture.task.projectId,
+        fixture.task.taskId,
+        "task.admitted",
+      );
+
+      const replay = await createTask(instance, fixture, { now: Date.now() });
+      expect(replay).toMatchObject({
+        created: false,
+        conflict: true,
+        reason: "TASK_ADMISSION_OUTBOX_MISMATCH",
+      });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(1);
+    });
+  });
+
   it("binds the Admission Receipt to the exact project action and resource digest", async () => {
     const fixture = await makeAdmissionFixture({ action: "task.create" });
     const ledger = ledgerFor("admission-policy-scope-" + crypto.randomUUID());

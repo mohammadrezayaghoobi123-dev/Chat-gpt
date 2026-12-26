@@ -735,7 +735,7 @@ function hasExpectedOutboxReceiptV35Triggers(sql) {
   ).toArray();
   const actual = new Map(rows.map(row => [
     row.name,
-    String(row.sql ?? "").toLowerCase().replace(/\\s+/g, " ").trim().replace(/;$/, ""),
+    String(row.sql ?? "").toLowerCase().replace(/\s+/g, " ").trim().replace(/;$/, ""),
   ]));
   const expected = new Map([
     ["orchestrator_outbox_receipts_no_update",

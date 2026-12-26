@@ -404,6 +404,49 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
     });
   });
 
+
+  it("does not accept a CHECK expression supplied only by a SQL comment", async () => {
+    const ledger = ledgerFor("readiness-v34-commented-admission-check");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      const tableName = "orchestrator_task_admission_receipts";
+      const tableSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+        tableName,
+      ).toArray()[0]?.sql ?? "";
+      expect(tableSql).toContain("CHECK(membership_version > 0)");
+      expect(instance.ping().storage.admissionReceiptV34Integrity).toBe(true);
+
+      const triggers = sql.exec(
+        "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name=?",
+        tableName,
+      ).toArray();
+      const scopeIndex = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_task_admission_receipts_by_scope'",
+      ).toArray()[0]?.sql;
+      expect(scopeIndex).toBeTruthy();
+      for (const trigger of triggers) {
+        sql.exec("DROP TRIGGER \"" + trigger.name.replaceAll('"', '""') + "\"");
+      }
+      sql.exec("DROP INDEX orchestrator_task_admission_receipts_by_scope");
+      sql.exec("DROP TABLE orchestrator_task_admission_receipts");
+      const weakenedTableSql = tableSql.replace(
+        "CHECK(membership_version > 0)",
+        "/* CHECK(membership_version > 0) */",
+      );
+      expect(weakenedTableSql).not.toBe(tableSql);
+      sql.exec(weakenedTableSql);
+      sql.exec(scopeIndex);
+      for (const trigger of triggers) sql.exec(trigger.sql);
+
+      expect(instance.ping().storage.admissionReceiptV34Integrity).toBe(false);
+      expect(() => instance.ensureSchema()).toThrow(/canonical Admission Receipt storage is damaged/i);
+      expect(sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 34",
+      ).toArray()).toHaveLength(1);
+    });
+  });
+
   it("fails readiness closed when the immutable Admission Receipt cross-mode guard is weakened", async () => {
     const ledger = ledgerFor("readiness-v34-weakened-admission-receipt-trigger");
     await runInDurableObject(ledger, async instance => {

@@ -3735,23 +3735,6 @@ export class OrchestratorLedger extends DurableObject {
         },
         admissionKeysetPolicy,
       );
-      // Advance durable trust state only after the Grant's signature and all
-      // caller-bound claims have been verified. Invalid bearer material must
-      // never mutate the trusted keyset high-water mark.
-      const keysetObserved = this.ctx.storage.transactionSync(() =>
-        observeAdmissionKeysetHighWater(
-          this.ctx.storage.sql,
-          admissionKeysetPolicy.keysetVersion,
-          admissionKeysetFingerprint,
-          preflightNowMs,
-        ),
-      );
-      if (!keysetObserved) {
-        throw fail(
-          "Trusted Platform Admission keyset version rollback or same-version fingerprint change detected.",
-          "TASK_ADMISSION_INVALID",
-        );
-      }
     } catch {
       return { created: false, reason: "TASK_ADMISSION_INVALID" };
     }
@@ -3879,6 +3862,18 @@ export class OrchestratorLedger extends DurableObject {
         return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
       }
 
+      // Check rollback/fingerprint compatibility before replay resolution, but
+      // defer any high-water mutation until the new Task's commit transaction.
+      const currentAdmissionKeyset = sql.exec(
+        "SELECT keyset_version, keyset_fingerprint FROM orchestrator_admission_keyset_high_water WHERE singleton_id = 1",
+      ).toArray()[0];
+      if (currentAdmissionKeyset &&
+          (admissionKeysetPolicy.keysetVersion < currentAdmissionKeyset.keyset_version ||
+           (admissionKeysetPolicy.keysetVersion === currentAdmissionKeyset.keyset_version &&
+            admissionKeysetFingerprint !== currentAdmissionKeyset.keyset_fingerprint))) {
+        return { created: false, reason: "TASK_ADMISSION_INVALID" };
+      }
+
       const scopedIdempotencyKey = tenantProjectIdempotencyKey(
         normalizedTask.tenantId, normalizedTask.projectId, idempotencyKey,
       );
@@ -3999,6 +3994,18 @@ export class OrchestratorLedger extends DurableObject {
           (verifiedAdmission.registryLinkageDigest !== undefined &&
            !/^[a-f0-9]{64}$/.test(verifiedAdmission.registryLinkageDigest))) {
         return { created: false, reason: "TASK_ADMISSION_MODE_REQUIRED" };
+      }
+
+      // Persist the trusted keyset high-water mark only after both the
+      // signed Grant and Runtime worker assertion have been accepted. Keep it
+      // in this same transaction as Task, Receipt, Audit, Claim and Outbox.
+      if (!observeAdmissionKeysetHighWater(
+        sql,
+        admissionKeysetPolicy.keysetVersion,
+        admissionKeysetFingerprint,
+        consumedNowMs,
+      )) {
+        return { created: false, reason: "TASK_ADMISSION_INVALID" };
       }
 
       sql.exec(

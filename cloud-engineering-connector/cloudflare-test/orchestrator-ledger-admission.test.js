@@ -3149,6 +3149,9 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     const projectId = "project-registry-caller-replay-" + suffix;
     const taskId = "task-registry-caller-replay-" + suffix;
     const { stub, keyPair } = await prepareDirectory(tenantId);
+    await runInDurableObject(stub, instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+    });
     const prepared = await makeRegistryPermit({
       keyPair, tenantId, projectId, taskId,
       schedulerNamespace: "scheduler-" + suffix,

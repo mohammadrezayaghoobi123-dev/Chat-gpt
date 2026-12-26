@@ -253,12 +253,12 @@ function replaceAdmissionReceiptTableForSchemaCorruption(sql, transformTableSql)
   }
 
   for (const trigger of dependentTriggers) {
-    sql.exec("DROP TRIGGER \\"" + trigger.name.replaceAll("\\\"", "\\\"\\\"") + "\\\"");
+    sql.exec('DROP TRIGGER "' + trigger.name.replaceAll('"', '""') + '"');
   }
   for (const trigger of ownedTriggers) {
-    const name = trigger.sql.match(/^CREATE TRIGGER\\s+([^\\s]+)/i)?.[1];
+    const name = trigger.sql.match(/^CREATE TRIGGER\s+([^\s]+)/i)?.[1];
     if (!name) throw new Error("Admission Receipt owned trigger has no canonical name.");
-    sql.exec("DROP TRIGGER \\"" + name.replaceAll("\\\"", "\\\"\\\"") + "\\\"");
+    sql.exec('DROP TRIGGER "' + name.replaceAll('"', '""') + '"');
   }
   sql.exec("DROP INDEX orchestrator_task_admission_receipts_by_scope");
   sql.exec(weakenedTableSql);
@@ -3257,8 +3257,8 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         tableSql => tableSql
           .replace(/^CREATE TABLE orchestrator_task_admission_receipts/i,
             "CREATE TABLE orchestrator_task_admission_receipts_weak")
-          .replace(/ REFERENCES orchestrator_tasks\\(task_id\\) ON DELETE RESTRICT/gi, "")
-          .replace(/ REFERENCES orchestrator_audit_events\\(event_id\\) ON DELETE RESTRICT/gi, ""),
+          .replace(/ REFERENCES orchestrator_tasks\(task_id\) ON DELETE RESTRICT/gi, "")
+          .replace(/ REFERENCES orchestrator_audit_events\(event_id\) ON DELETE RESTRICT/gi, ""),
       );
       expect(ownedTriggers).toHaveLength(3);
       expect(dependentTriggers.length).toBeGreaterThan(0);
@@ -3297,8 +3297,8 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       const { ownedTriggers } = replaceAdmissionReceiptTableForSchemaCorruption(
         sql,
         tableSql => tableSql.replace(
-          /,\\s*UNIQUE\\s*\\(\\s*issuer\\s*,\\s*admission_jti\\s*\\)\\s*\\)/i,
-          "\\n)",
+          /,\s*UNIQUE\s*\(\s*issuer\s*,\s*admission_jti\s*\)\s*\)/i,
+          "\n)",
         ),
       );
       expect(ownedTriggers).toHaveLength(3);

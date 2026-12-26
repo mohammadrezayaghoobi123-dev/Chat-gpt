@@ -2,10 +2,41 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../worker.js";
 import { verifyTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
+import { runtimeRequestDigest, verifyRuntimeCallerAssertion } from "../orchestrator-runtime/caller-identity.js";
 
 const token = "tenant-directory-control-token-".padEnd(48, "x");
 const keySet = JSON.stringify({ control: "a".repeat(64) });
+const runtimeKeySet = JSON.stringify({ control: "d".repeat(64) });
 const tenantId = "tenant-control-test";
+
+function runtimeBinding({ result = {
+  applied: true, replay: false, transitionId: "transition-control-1",
+}, onRequest, error } = {}) {
+  return {
+    async fetch(request) {
+      if (error) throw error;
+      const body = await request.json();
+      assert.equal(body.operation, "applyMembershipRevocationFence");
+      assert.deepEqual(Object.keys(body).sort(), ["input", "operation"]);
+      const requestSha256 = await runtimeRequestDigest(body);
+      const caller = await verifyRuntimeCallerAssertion(
+        runtimeKeySet,
+        request.headers.get("x-orchestrator-caller-assertion") ?? "",
+        { operation: body.operation, requestSha256, nowMs: Date.now() },
+      );
+      assert.equal(caller.role, "tenant_control");
+      assert.equal(caller.principalId, "tenant-directory-control");
+      assert.equal(body.input.tenantId, tenantId);
+      assert.equal(body.input.transitionAssertion, "signed-transition-assertion");
+      if (onRequest) await onRequest(body, caller);
+      const value = typeof result === "function" ? await result(body.input, caller) : result;
+      return new Response(JSON.stringify({ result: value }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    },
+  };
+}
 const request = (body, authorization = "Bearer " + token) => new Request(
   "https://example.test/admin/tenant-directory",
   {
@@ -47,15 +78,9 @@ function baseEnv(overrides = {}) {
         },
       }),
     },
-    ORCHESTRATOR_LEDGER: {
-      idFromName: value => value,
-      get: () => ({
-        async applyMembershipRevocationFence(input) {
-          assert.equal(input.transitionAssertion, "signed-transition-assertion");
-          return { applied: true, replay: false, transitionId: "transition-control-1" };
-        },
-      }),
-    },
+    ORCHESTRATOR_TENANT_CONTROL_CALLER_ASSERTION_KEYS: runtimeKeySet,
+    ORCHESTRATOR_TENANT_CONTROL_CALLER_ASSERTION_ACTIVE_KID: "control",
+    ORCHESTRATOR_RUNTIME: runtimeBinding(),
     ...overrides,
   };
 }
@@ -100,6 +125,55 @@ test("Tenant Directory control plane rejects tenants outside the explicit creden
   const response = await worker.fetch(request({ action: "reconcile", tenantId: "tenant-outside-scope" }), env);
   assert.equal(response.status, 403);
   assert.deepEqual(await response.json(), { error: "tenant_scope_denied" });
+  assert.equal(directoryCalls, 0);
+});
+
+test("Tenant Directory control plane fails closed before mutating Directory when Runtime signing is unavailable", async () => {
+  let directoryCalls = 0;
+  const env = baseEnv({
+    ORCHESTRATOR_RUNTIME: undefined,
+    TENANT_DIRECTORY: {
+      idFromName: value => value,
+      get: () => ({
+        async beginMembershipRevocation() {
+          directoryCalls += 1;
+          throw new Error("Directory mutation must not start without Runtime authority");
+        },
+      }),
+    },
+  });
+  const response = await worker.fetch(request({
+    action: "revoke", tenantId, principalId: "principal-no-runtime",
+    expectedVersion: 1, transitionId: "transition-no-runtime",
+  }), env);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "orchestrator_runtime_unavailable" });
+  assert.equal(directoryCalls, 0);
+});
+
+test("Tenant Directory control plane rejects a shared multi-role caller key ring", async () => {
+  let directoryCalls = 0;
+  const env = baseEnv({
+    ORCHESTRATOR_TENANT_CONTROL_CALLER_ASSERTION_KEYS: JSON.stringify({
+      control: "d".repeat(64),
+      scheduler: "e".repeat(64),
+    }),
+    TENANT_DIRECTORY: {
+      idFromName: value => value,
+      get: () => ({
+        async beginMembershipRevocation() {
+          directoryCalls += 1;
+          throw new Error("Directory mutation must not start with a shared key ring");
+        },
+      }),
+    },
+  });
+  const response = await worker.fetch(request({
+    action: "revoke", tenantId, principalId: "principal-shared-key",
+    expectedVersion: 1, transitionId: "transition-shared-key",
+  }), env);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "orchestrator_runtime_unavailable" });
   assert.equal(directoryCalls, 0);
 });
 
@@ -149,16 +223,12 @@ test("Tenant Directory control plane signs and executes a revoke transition befo
         },
       }),
     },
-    ORCHESTRATOR_LEDGER: {
-      idFromName: value => value,
-      get: () => ({
-        async applyMembershipRevocationFence(input) {
-          applied += 1;
-          assert.equal(input.transitionAssertion, "signed-transition-assertion");
-          return { applied: true, replay: false, transitionId: "transition-control-1" };
-        },
-      }),
-    },
+    ORCHESTRATOR_RUNTIME: runtimeBinding({
+      onRequest(body) {
+        applied += 1;
+        assert.equal(body.input.transitionAssertion, "signed-transition-assertion");
+      },
+    }),
   });
   const response = await worker.fetch(request({
     action: "revoke",
@@ -246,10 +316,9 @@ test("Tenant Directory reconciliation reports incomplete work as accepted but no
 test("Tenant Directory control plane returns pending unknown state after a Ledger outage", async () => {
   let reconciliationCalls = 0;
   const env = baseEnv({
-    ORCHESTRATOR_LEDGER: {
-      idFromName: value => value,
-      get: () => { throw new Error("synthetic Ledger outage"); },
-    },
+    ORCHESTRATOR_RUNTIME: runtimeBinding({
+      error: new Error("synthetic Runtime outage"),
+    }),
     TENANT_DIRECTORY: {
       idFromName: value => value,
       get: () => ({
@@ -341,15 +410,10 @@ test("Tenant Directory control plane preserves a committed Ledger result when Di
         },
       }),
     },
-    ORCHESTRATOR_LEDGER: {
-      idFromName: value => value,
-      get: () => ({
-        async applyMembershipRevocationFence() {
-          ledgerApplied += 1;
-          return { applied: true, replay: false, transitionId: "transition-control-4" };
-        },
-      }),
-    },
+    ORCHESTRATOR_RUNTIME: runtimeBinding({
+      onRequest() { ledgerApplied += 1; },
+      result: { applied: true, replay: false, transitionId: "transition-control-4" },
+    }),
   });
   const response = await worker.fetch(request({
     action: "revoke", tenantId, principalId: "principal-control-4",
@@ -434,14 +498,9 @@ test("Tenant Directory control plane signs revocations during a governed two-key
         },
       }),
     },
-    ORCHESTRATOR_LEDGER: {
-      idFromName: value => value,
-      get: () => ({
-        async applyMembershipRevocationFence() {
-          return { applied: true, replay: false, transitionId: "transition-rotation-1" };
-        },
-      }),
-    },
+    ORCHESTRATOR_RUNTIME: runtimeBinding({
+      result: { applied: true, replay: false, transitionId: "transition-rotation-1" },
+    }),
   });
   const response = await worker.fetch(request({
     action: "revoke",
@@ -501,14 +560,9 @@ test("Tenant Directory control plane keeps revoke reconciliation unknown when it
         },
       }),
     },
-    ORCHESTRATOR_LEDGER: {
-      idFromName: value => value,
-      get: () => ({
-        async applyMembershipRevocationFence() {
-          return { applied: true, replay: false, transitionId };
-        },
-      }),
-    },
+    ORCHESTRATOR_RUNTIME: runtimeBinding({
+      result: { applied: true, replay: false, transitionId },
+    }),
   });
   const response = await worker.fetch(request({
     action: "revoke", tenantId, principalId: "principal-malformed-revoke",

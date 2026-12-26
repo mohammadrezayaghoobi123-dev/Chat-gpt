@@ -223,6 +223,9 @@ export async function taskAdmissionRequestDigest(expected) {
       idempotencyKeyDigest: requireDigest(expected.idempotencyKeyDigest),
       inputHash: requireDigest(expected.inputHash),
       admissionId: requireIdentifier(expected.admissionId),
+      ...(expected.admissionMode !== undefined
+        ? (expected.admissionMode === "scheduler_registry" ? { admissionMode: "scheduler_registry" } : (() => { throw reject(); })())
+        : {}),
       ...(expected.registryLinkageDigest !== undefined ? { registryLinkageDigest: requireDigest(expected.registryLinkageDigest) } : {}),
     });
   } catch {

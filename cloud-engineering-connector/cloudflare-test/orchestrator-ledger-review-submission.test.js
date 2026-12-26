@@ -756,6 +756,48 @@ describe("OrchestratorLedger atomic completion review submission", () => {
 
 
 
+  it("rejects exact replay when the persisted Outbox task_id differs from its immutable review receipt", async () => {
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-submission-outbox-task-substitution"),
+    );
+    await runInDurableObject(ledger, async instance => {
+      const context = await createReviewContext(instance, "outbox-task-substitution");
+      const jti = "review-submit-outbox-task-substitution-0123456789";
+      const reviewerAssertion = await submissionAssertion(context, supportedReport, jti);
+      const input = {
+        reviewRequestId: context.reviewRequestId,
+        reviewerId: REVIEWER_ID,
+        reviewerAssertion,
+        membershipAssertion: context.membershipAssertion,
+        reviewReport: supportedReport,
+        now: Date.now(),
+      };
+      const first = await instance.submitCompletionReview(input);
+      expect(first.submitted).toBe(true);
+
+      const sql = instance.ctx.storage.sql;
+      const outboxTriggers = sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_outbox_events'",
+      ).toArray();
+      for (const trigger of outboxTriggers) {
+        sql.exec("DROP TRIGGER \"" + trigger.name.replaceAll("\"", "\"\"") + "\"");
+      }
+      sql.exec(
+        "UPDATE orchestrator_outbox_events SET task_id = ? WHERE event_id = ?",
+        context.taskId + "-substituted",
+        first.reviewReceipt.receiptId,
+      );
+
+      await expect(instance.submitCompletionReview(input)).rejects.toMatchObject({
+        code: "LEDGER_SCHEMA_CORRUPT",
+      });
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE receipt_id = ?",
+        first.reviewReceipt.receiptId,
+      ).one().count).toBe(1);
+    });
+  });
+
   it("does not accept a claim-purpose assertion as a submission attestation", async () => {
     const ledger = env.ORCHESTRATOR_LEDGER.get(
       env.ORCHESTRATOR_LEDGER.idFromName("completion-review-submission-purpose-separation"),

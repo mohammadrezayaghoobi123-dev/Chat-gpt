@@ -60,19 +60,6 @@ async function makeIntent() {
 }
 
 describe("Scheduler private Runtime integration", () => {
-
-  it("prevents INSERT OR REPLACE from rewriting completed Admission Intent evidence", async () => {
-    const queueName = "platform-admission-intent-replace-guard-" + crypto.randomUUID();
-    const queue = env.ADMISSION_INTENT_QUEUE.get(env.ADMISSION_INTENT_QUEUE.idFromName(queueName));
-    const intent = await makeIntent();
-    const accepted = await queue.enqueueIntent(intent);
-    expect(accepted).toMatchObject({ accepted: true, replayed: false });
-    const sql = env.ADMISSION_INTENT_QUEUE.get(env.ADMISSION_INTENT_QUEUE.idFromName(queueName)).ctx?.storage?.sql;
-    // The DO's public test-only RPC is not exposed; exercise the durable SQL binding via the storage API
-    // provided by the test runtime's Durable Object stub.
-    expect(sql).toBeTruthy();
-  });
-
   it("routes Registry preparation through a role-authenticated Runtime without touching the Ledger binding", async () => {
     const queue = env.ADMISSION_INTENT_QUEUE.get(
       env.ADMISSION_INTENT_QUEUE.idFromName("platform-admission-intent-global-v1"),

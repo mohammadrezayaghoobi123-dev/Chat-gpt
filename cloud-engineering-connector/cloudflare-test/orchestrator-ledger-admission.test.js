@@ -912,6 +912,45 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         "SELECT admission_jti, admission_mode FROM orchestrator_task_admission_receipts WHERE task_id = ?",
         priorTaskId,
       ).one()).toEqual({ admission_jti: sharedJti, admission_mode: "legacy_human_oidc" });
+
+      const secondPlatformTaskId = "platform-cross-mode-trigger-task-" + suffix;
+      const secondTenantId = "platform-cross-mode-trigger-tenant-" + suffix;
+      const secondProjectId = "platform-cross-mode-trigger-project-" + suffix;
+      const secondTask = {
+        taskId: secondPlatformTaskId, tenantId: secondTenantId, projectId: secondProjectId,
+        state: "SCHEDULED", version: 1, createdAt: now, updatedAt: now,
+        executorId: "platform-cross-mode-trigger-worker-" + suffix, agentRound: 0,
+      };
+      sql.exec(
+        "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        secondPlatformTaskId, "platform-trigger-idempotency-" + suffix, "9".repeat(64),
+        secondTask.state, secondTask.version, JSON.stringify(secondTask),
+        secondTask.createdAt, secondTask.updatedAt, secondTenantId, secondProjectId,
+      );
+      expect(() => sql.exec(
+        "INSERT INTO orchestrator_task_admission_receipts (" +
+          "admission_mode, admission_id, jti, task_id, tenant_id, project_id, principal_id, " +
+          "task_digest, idempotency_key_digest, input_hash, membership_id, membership_version, " +
+          "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
+          "issued_at, expires_at, key_id, created_at" +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "legacy_platform_admission",
+        "platform-cross-mode-admission-" + suffix,
+        sharedJti,
+        secondPlatformTaskId,
+        secondTenantId,
+        secondProjectId,
+        "principal-platform-trigger-" + suffix,
+        "3".repeat(64),
+        "4".repeat(64),
+        "5".repeat(64),
+        "membership-platform-trigger-" + suffix,
+        1, 0, 1, "*", "policy-platform-trigger-" + suffix,
+        Math.floor(now / 1000), Math.floor(now / 1000) + 60,
+        "platform-key-" + suffix, now,
+      )).toThrow();
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
     });
   });
 

@@ -1748,21 +1748,26 @@ describe("OrchestratorLedger pre-admission Registry claim intent", () => {
       instance.env.LEDGER_WORKER_ASSERTION_ACTIVE_KID = "workerA";
       instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = runtimePublicKeys;
     });
-    await runInDurableObject(ledger, async instance => {
-      const sql = instance.ctx.storage.sql;
-      sql.exec(
+    await runInDurableObject(ledger, instance => {
+      instance.ctx.storage.sql.exec(
         "CREATE TRIGGER reject_registry_claim_intent BEFORE INSERT ON orchestrator_registry_claim_attempts " +
           "BEGIN SELECT RAISE(ABORT, 'TEST_REGISTRY_CLAIM_INTENT_ABORT'); END",
       );
-      try {
-        await expect(instance.prepareRegistryClaimForAdmission({
-          tenantId, projectId, taskId, runtimeAssertion, orchestratorAssertion,
-        })).rejects.toThrow("TEST_REGISTRY_CLAIM_INTENT_ABORT");
-        expect(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions").one().count).toBe(0);
-        expect(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_registry_claim_attempts").one().count).toBe(0);
-      } finally {
-        sql.exec("DROP TRIGGER reject_registry_claim_intent");
-      }
+    });
+    await expect(ledger.prepareRegistryClaimForAdmission({
+      tenantId, projectId, taskId, runtimeAssertion, orchestratorAssertion,
+    })).rejects.toThrow("TEST_REGISTRY_CLAIM_INTENT_ABORT");
+    const countsAfterAbort = await runInDurableObject(ledger, instance => ({
+      proofs: instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions",
+      ).one().count,
+      intents: instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_registry_claim_attempts",
+      ).one().count,
+    }));
+    expect(countsAfterAbort).toEqual({ proofs: 0, intents: 0 });
+    await runInDurableObject(ledger, instance => {
+      instance.ctx.storage.sql.exec("DROP TRIGGER reject_registry_claim_intent");
     });
     const retry = await ledger.prepareRegistryClaimForAdmission({
       tenantId, projectId, taskId, runtimeAssertion, orchestratorAssertion,

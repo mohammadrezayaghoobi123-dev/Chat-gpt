@@ -14,8 +14,10 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       const result = instance.ping();
 
       expect(result.ok).toBe(true);
-      expect(result.schemaVersion).toBe(34);
+      expect(result.schemaVersion).toBe(35);
       expect(result.storage.requiredTables).toBe(true);
+      expect(result.storage.outboxReceiptIntegrity).toBe(true);
+      expect(result.storage.outboxReceiptTriggers).toBe(true);
       expect(result.storage.completionReviewChallengeNonce).toBe(true);
       expect(result.storage.completionReviewReceipts).toBe(true);
       expect(result.storage.reconciliationIndex).toBe(true);
@@ -28,6 +30,27 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
     });
   });
 
+
+  it("fails readiness closed when a named Outbox Receipt trigger has a weakened definition", async () => {
+    const ledger = ledgerFor("readiness-v35-weakened-outbox-receipt-trigger");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER orchestrator_outbox_receipts_no_update");
+      sql.exec(
+        "CREATE TRIGGER orchestrator_outbox_receipts_no_update " +
+          "BEFORE UPDATE ON orchestrator_outbox_receipts " +
+          "WHEN NEW.event_id <> OLD.event_id " +
+          "BEGIN SELECT RAISE(ABORT, 'OUTBOX_RECEIPT_IMMUTABLE'); END",
+      );
+
+      const status = instance.ping();
+      expect(status.ok).toBe(false);
+      expect(status.schemaVersion).toBe(35);
+      expect(status.storage.outboxReceiptIntegrity).toBe(false);
+      expect(status.storage.outboxReceiptTriggers).toBe(false);
+      expect(() => instance.ensureSchema()).toThrow(/canonical immutable Outbox Receipt guards/i);
+    });
+  });
 
   it("fails closed when the reconciliation index name exists with an incorrect definition", async () => {
     const ledger = ledgerFor("readiness-v21-wrong-index-definition");
@@ -140,7 +163,7 @@ it("applies the v22 completion-review request migration idempotently and exposes
     expect(migrationRows).toHaveLength(1);
     expect(tableRows).toHaveLength(1);
     expect(triggerRows).toHaveLength(2);
-    expect(instance.ping().schemaVersion).toBe(34);
+    expect(instance.ping().schemaVersion).toBe(35);
     expect(instance.ping().storage.requiredTables).toBe(true);
     expect(instance.ping().storage.completionReviewReceipts).toBe(true);
   });
@@ -184,7 +207,7 @@ it("applies schema v24 immutable completion-review receipt migration idempotentl
     expect(triggerRows).toHaveLength(3);
     expect(instance.ping()).toMatchObject({
       ok: true,
-      schemaVersion: 34,
+      schemaVersion: 35,
       storage: {
         completionReviewReceipts: true,
         completionReviewLeases: true,

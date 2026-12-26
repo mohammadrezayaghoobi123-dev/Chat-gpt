@@ -574,6 +574,57 @@ function consumeWorkerAssertions(sql, assertions, nowMs) {
   return effectiveNowMs;
 }
 
+function consumeWorkerAssertionsForPreparedRetry(sql, assertions, nowMs) {
+  if (!Array.isArray(assertions) || assertions.length < 2 ||
+      !assertions[0] || typeof assertions[0].subject !== "string") return null;
+  const subject = assertions[0].subject;
+  const seen = new Set();
+  for (const assertion of assertions) {
+    if (!assertion || assertion.subject !== subject ||
+        typeof assertion.jti !== "string" || assertion.jti.length < 1 ||
+        typeof assertion.role !== "string" || typeof assertion.operation !== "string" ||
+        typeof assertion.kid !== "string" ||
+        !Number.isSafeInteger(assertion.issuedAt) ||
+        !Number.isSafeInteger(assertion.expiresAt) ||
+        seen.has(assertion.jti)) return null;
+    seen.add(assertion.jti);
+  }
+  const effectiveNowMs = advanceLedgerClock(sql, nowMs, "worker:" + subject);
+  if (effectiveNowMs === null) return null;
+  const nowSeconds = Math.floor(effectiveNowMs / 1000);
+  if (assertions.some(assertion =>
+    assertion.issuedAt > nowSeconds + 5 || assertion.expiresAt < nowSeconds - 5)) return null;
+  sql.exec(
+    "DELETE FROM orchestrator_consumed_assertions WHERE subject = ? AND expires_at < ?",
+    subject, nowSeconds - 600,
+  );
+  const missing = [];
+  for (const assertion of assertions) {
+    const row = sql.exec(
+      "SELECT subject, role, operation, key_id, issued_at, expires_at " +
+        "FROM orchestrator_consumed_assertions WHERE jti = ?",
+      assertion.jti,
+    ).toArray()[0] ?? null;
+    if (row) {
+      if (row.subject !== assertion.subject || row.role !== assertion.role ||
+          row.operation !== assertion.operation || row.key_id !== assertion.kid ||
+          row.issued_at !== assertion.issuedAt || row.expires_at !== assertion.expiresAt) return null;
+    } else {
+      missing.push(assertion);
+    }
+  }
+  // PREPARED is the sole recovery window: exact previously consumed proofs
+  // may accompany newly minted proofs, but every new JTI is consumed now.
+  for (const assertion of missing) {
+    sql.exec(
+      "INSERT INTO orchestrator_consumed_assertions (jti, subject, role, operation, key_id, issued_at, expires_at, consumed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      assertion.jti, assertion.subject, assertion.role, assertion.operation,
+      assertion.kid, assertion.issuedAt, assertion.expiresAt, nowSeconds,
+    );
+  }
+  return effectiveNowMs;
+}
+
 function consumeReviewerAssertion(sql, assertion, nowMs) {
   // Keep reviewer clocks isolated by principal while satisfying the existing
   // ledger-clock CHECK constraint, which admits only the worker: namespace.
@@ -6033,19 +6084,10 @@ export class OrchestratorLedger extends DurableObject {
 
     if (existing) {
       const retryProofState = this.ctx.storage.transactionSync(() => {
-        if (existing.status === "PREPARED") {
-          const rows = [verifiedWorkerAssertion, verifiedRuntime].map(assertion =>
-            sql.exec("SELECT * FROM orchestrator_consumed_assertions WHERE jti=?", assertion.jti).toArray()[0] ?? null);
-          const matches = rows.map((row, index) => {
-            const assertion = [verifiedWorkerAssertion, verifiedRuntime][index];
-            return row && row.subject === assertion.subject && row.role === assertion.role &&
-              row.operation === assertion.operation && row.key_id === assertion.kid &&
-              row.issued_at === assertion.issuedAt && row.expires_at === assertion.expiresAt;
-          });
-          if (matches.every(Boolean)) return "exact-retry";
-          if (matches.some(Boolean)) return null;
-        }
-        return consumeWorkerAssertions(sql, [verifiedWorkerAssertion, verifiedRuntime], trustedNowMs) === null
+        const consume = existing.status === "PREPARED"
+          ? consumeWorkerAssertionsForPreparedRetry
+          : consumeWorkerAssertions;
+        return consume(sql, [verifiedWorkerAssertion, verifiedRuntime], trustedNowMs) === null
           ? null : "consumed";
       });
       if (retryProofState === null) {

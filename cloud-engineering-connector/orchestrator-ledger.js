@@ -4000,15 +4000,6 @@ export class OrchestratorLedger extends DurableObject {
         normalizedTask.tenantId, normalizedTask.projectId,
       );
 
-      if (requiresAdmissionAudit) {
-        sql.exec(
-          "INSERT INTO orchestrator_audit_events (event_id, task_id, actor_id, actor_role, event_type, details_json, previous_hash, event_hash, created_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-          auditEventId, normalizedTask.taskId, auditActorId, auditActorRole,
-          auditEventType, auditDetailsJson, auditPreviousHash, auditEventHash,
-          auditCreatedAt, normalizedTask.tenantId, normalizedTask.projectId,
-        );
-      }
-
       sql.exec(
         "INSERT INTO orchestrator_task_admission_receipts (" +
           "admission_mode, admission_id, jti, task_id, tenant_id, project_id, principal_id, action, resource_digest, task_digest, " +
@@ -4066,12 +4057,14 @@ export class OrchestratorLedger extends DurableObject {
         throw fail("Task Admission Outbox event could not be committed.", "TASK_ADMISSION_OUTBOX_CONFLICT");
       }
 
-      sql.exec(
-        "INSERT INTO orchestrator_audit_events (event_id, task_id, actor_id, actor_role, event_type, details_json, previous_hash, event_hash, created_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        auditEventId, normalizedTask.taskId, auditActorId, auditActorRole,
-        auditEventType, auditDetailsJson, auditPreviousHash, auditEventHash,
-        auditCreatedAt, normalizedTask.tenantId, normalizedTask.projectId,
-      );
+      if (requiresAdmissionAudit) {
+        sql.exec(
+          "INSERT INTO orchestrator_audit_events (event_id, task_id, actor_id, actor_role, event_type, details_json, previous_hash, event_hash, created_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          auditEventId, normalizedTask.taskId, auditActorId, auditActorRole,
+          auditEventType, auditDetailsJson, auditPreviousHash, auditEventHash,
+          auditCreatedAt, normalizedTask.tenantId, normalizedTask.projectId,
+        );
+      }
 
       const receiptRow = sql.exec(
         "SELECT * FROM orchestrator_task_admission_receipts WHERE admission_id = ?",

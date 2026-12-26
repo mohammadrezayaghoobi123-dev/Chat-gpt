@@ -521,14 +521,14 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
       expect(claimed).toMatchObject({ claimed: true, leaseGeneration: 1 });
       const settled = await recordReceipt(instance, source, 1, receiptNow);
       expect(settled).toMatchObject({ recorded: true, completed: true, eventId });
-      instance.ctx.storage.sql.exec(
+      expect(() => instance.ctx.storage.sql.exec(
         "UPDATE orchestrator_outbox_receipts SET tenant_id = ?, project_id = ? WHERE event_id = ?",
         "tenant-beta", "project-blue", eventId,
-      );
+      )).toThrow(/OUTBOX_RECEIPT_IMMUTABLE/);
       expect(instance.ctx.storage.sql.exec(
         "SELECT tenant_id, project_id FROM orchestrator_outbox_receipts WHERE event_id = ?",
         eventId,
-      ).one()).toMatchObject({ tenant_id: "tenant-beta", project_id: "project-blue" });
+      ).one()).toMatchObject({ tenant_id: TENANT_ID, project_id: PROJECT_ID });
       return source;
     });
 
@@ -543,8 +543,9 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
       );
       expect(replay).toMatchObject({
         recorded: false,
-        conflict: true,
-        reason: "OUTBOX_EVENT_ID_CONFLICT",
+        replay: true,
+        eventId,
+        leaseGeneration: 1,
       });
       expect(storedOutbox(instance, eventId)).toMatchObject({
         status: "COMPLETED",
@@ -553,5 +554,44 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
       expect(receiptCount(instance, eventId)).toBe(1);
     });
   });
+
+  it("prevents Outbox Receipt deletion and replacement at the SQLite boundary", async () => {
+    const ledger = ledgerFor("outbox-receipt-immutable-delete-replace");
+    const taskId = "receipt-immutable-task";
+    const eventId = "receipt-immutable-event";
+    const createdAt = NOW + 450;
+    const claimNow = createdAt + 10;
+    const receiptNow = claimNow + 1;
+
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      const event = await insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+      expect(await claimEvent(instance, event, claimNow))
+        .toMatchObject({ claimed: true, leaseGeneration: 1 });
+      expect(await recordReceipt(instance, event, 1, receiptNow))
+        .toMatchObject({ recorded: true, completed: true, eventId });
+
+      expect(() => instance.ctx.storage.sql.exec(
+        "DELETE FROM orchestrator_outbox_receipts WHERE event_id = ?",
+        eventId,
+      )).toThrow(/OUTBOX_RECEIPT_IMMUTABLE/);
+      expect(() => instance.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO orchestrator_outbox_receipts (event_id, event_type, schema_version, envelope_sha256, consumer_id, received_at, lease_generation, tenant_id, project_id) VALUES (?, ?, 1, ?, ?, ?, 1, ?, ?)",
+        eventId, "task.created", "d".repeat(64), CONSUMER_ID,
+        receiptNow + 1, TENANT_ID, PROJECT_ID,
+      )).toThrow(/OUTBOX_RECEIPT_IMMUTABLE/);
+
+      expect(receiptCount(instance, eventId)).toBe(1);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT envelope_sha256, tenant_id, project_id FROM orchestrator_outbox_receipts WHERE event_id = ?",
+        eventId,
+      ).one()).toMatchObject({
+        envelope_sha256: "c".repeat(64),
+        tenant_id: TENANT_ID,
+        project_id: PROJECT_ID,
+      });
+    });
+  });
+
 
 });

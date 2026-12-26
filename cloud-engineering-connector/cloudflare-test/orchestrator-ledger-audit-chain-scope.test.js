@@ -117,12 +117,12 @@ describe("OrchestratorLedger tenant/project audit hash chains", () => {
       // TASK_ADMISSION_REQUIRED guard.
       sql.exec(
         "INSERT INTO orchestrator_task_admission_receipts (" +
-        "admission_id, jti, task_id, tenant_id, project_id, principal_id, task_digest, " +
+        "admission_id, admission_mode, jti, task_id, tenant_id, project_id, principal_id, task_digest, " +
         "idempotency_key_digest, input_hash, membership_id, membership_version, " +
         "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
         "issued_at, expires_at, key_id, grant_digest, created_at, registry_linkage_digest" +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        "owner-registry-release-admission", "owner-registry-release-admission-jti",
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "owner-registry-release-admission", "scheduler_registry", "owner-registry-release-admission-jti",
         "owner-registry-release-task", "tenant-beta", "project-blue", "scheduler",
         "d".repeat(64), "e".repeat(64), "f".repeat(64), "membership-owner-release",
         1, 0, 1, "a".repeat(64), "policy-owner-release",

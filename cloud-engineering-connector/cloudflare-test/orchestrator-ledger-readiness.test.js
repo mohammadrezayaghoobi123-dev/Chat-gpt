@@ -17,6 +17,7 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       expect(result.schemaVersion).toBe(35);
       expect(result.storage.requiredTables).toBe(true);
       expect(result.storage.outboxReceiptIntegrity).toBe(true);
+      expect(result.storage.outboxReceiptSchemaIntegrity).toBe(true);
       expect(result.storage.outboxReceiptTriggers).toBe(true);
       expect(result.storage.completionReviewChallengeNonce).toBe(true);
       expect(result.storage.completionReviewReceipts).toBe(true);

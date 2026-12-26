@@ -265,12 +265,13 @@ describe("OrchestratorLedger terminal task receipts", () => {
       );
       sql.exec(
         "INSERT INTO orchestrator_task_admission_receipts(" +
-        "admission_id, jti, task_id, tenant_id, project_id, principal_id, action, resource_digest, " +
+        "admission_id, admission_mode, jti, task_id, tenant_id, project_id, principal_id, action, resource_digest, " +
         "task_digest, idempotency_key_digest, input_hash, membership_id, membership_version, " +
         "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
         "issued_at, expires_at, key_id, grant_digest, created_at) " +
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         admission.admissionId,
+        "legacy_platform_admission",
         admission.jti,
         admission.taskId,
         admission.tenantId,

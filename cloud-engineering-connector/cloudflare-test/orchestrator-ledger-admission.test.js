@@ -2965,6 +2965,9 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(() => instance.ensureSchema()).toThrow(
         "Schema version 34 is recorded but canonical Admission Receipt storage is damaged.",
       );
+      const readiness = instance.ping();
+      expect(readiness.ok).toBe(false);
+      expect(readiness.storage.admissionReceiptV34Integrity).toBe(false);
       expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
       expect(sql.exec(
         "PRAGMA foreign_key_list(orchestrator_task_admission_receipts)",

@@ -417,7 +417,15 @@ function hasExpectedAdmissionReceiptV34Schema(sql) {
   const normalize = value => typeof value === "string"
     ? value.replace(/\\s+/g, " ").trim().toLowerCase()
     : "";
-  if (normalize(table?.sql) !== normalize(expectedTable)) return false;
+  const actualTable = normalize(table?.sql);
+  const canonicalTable = normalize(expectedTable);
+  if (actualTable !== canonicalTable) {
+    console.log("ADMISSION_RECEIPT_V34_DDL_DIAGNOSTIC", JSON.stringify({
+      actualTable,
+      canonicalTable,
+    }));
+    return false;
+  }
 
   const index = sql.exec(
     "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_task_admission_receipts_by_scope'",

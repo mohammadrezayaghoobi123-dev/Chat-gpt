@@ -45,6 +45,45 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
     });
   });
 
+  it("rejects pre-existing malformed v35 guards atomically without recording the migration marker", async () => {
+    const ledger = ledgerFor("migration-v35-preexisting-malformed-outbox-objects");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP TRIGGER orchestrator_outbox_receipts_no_update");
+      sql.exec(
+        "CREATE TRIGGER orchestrator_outbox_receipts_no_update " +
+          "BEFORE UPDATE ON orchestrator_outbox_receipts " +
+          "WHEN NEW.event_id <> OLD.event_id " +
+          "BEGIN SELECT RAISE(ABORT, 'OUTBOX_RECEIPT_IMMUTABLE'); END",
+      );
+      sql.exec("DROP INDEX orchestrator_outbox_receipts_by_tenant_project");
+      sql.exec(
+        "CREATE INDEX orchestrator_outbox_receipts_by_tenant_project " +
+          "ON orchestrator_outbox_receipts(project_id, tenant_id)",
+      );
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 35");
+
+      expect(() => instance.ensureSchema()).toThrow(
+        /canonical Outbox Receipt schema and immutable guards/i,
+      );
+
+      expect(sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 34",
+      ).toArray()).toHaveLength(1);
+      expect(sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 35",
+      ).toArray()).toHaveLength(0);
+      const triggerSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='orchestrator_outbox_receipts_no_update'",
+      ).toArray()[0]?.sql ?? "";
+      expect(triggerSql.toLowerCase()).toContain("when new.event_id <> old.event_id");
+      const indexSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_outbox_receipts_by_tenant_project'",
+      ).toArray()[0]?.sql ?? "";
+      expect(indexSql.toLowerCase()).toContain("(project_id, tenant_id)");
+    });
+  });
+
   it("keeps deep SQLite integrity scans off the readiness path", async () => {
     const ledger = ledgerFor("readiness-bounded-check");
     await runInDurableObject(ledger, async instance => {

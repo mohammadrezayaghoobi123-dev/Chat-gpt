@@ -229,6 +229,55 @@ async function prepareRealDirectoryReservation({ tenantId, projectId, taskId, ad
 
 
 
+function replaceAdmissionReceiptTableForSchemaCorruption(sql, transformTableSql) {
+  const tableName = "orchestrator_task_admission_receipts";
+  const tableSql = sql.exec(
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+    tableName,
+  ).one().sql;
+  const ownedTriggers = sql.exec(
+    "SELECT sql FROM sqlite_master WHERE type='trigger' AND tbl_name=? ORDER BY name",
+    tableName,
+  ).toArray();
+  const dependentTriggers = sql.exec(
+    "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name != ? " +
+      "AND instr(sql, ?) > 0 ORDER BY name",
+    tableName, tableName,
+  ).toArray();
+  const scopeIndex = sql.exec(
+    "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_task_admission_receipts_by_scope'",
+  ).one().sql;
+  const weakenedTableSql = transformTableSql(tableSql);
+  if (weakenedTableSql === tableSql) {
+    throw new Error("Admission Receipt corruption fixture did not alter the canonical table.");
+  }
+
+  for (const trigger of dependentTriggers) {
+    sql.exec('DROP TRIGGER "' + trigger.name.replaceAll('"', '""') + '"');
+  }
+  for (const trigger of ownedTriggers) {
+    const name = trigger.sql.match(/^CREATE TRIGGER\s+([^\s]+)/i)?.[1];
+    if (!name) throw new Error("Admission Receipt owned trigger has no canonical name.");
+    sql.exec('DROP TRIGGER "' + name.replaceAll('"', '""') + '"');
+  }
+  sql.exec("DROP INDEX orchestrator_task_admission_receipts_by_scope");
+  sql.exec(weakenedTableSql);
+  const columns = sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)")
+    .toArray().map(column => column.name);
+  sql.exec(
+    "INSERT INTO orchestrator_task_admission_receipts_weak (" + columns.join(",") + ") " +
+      "SELECT " + columns.join(",") + " FROM orchestrator_task_admission_receipts",
+  );
+  sql.exec("DROP TABLE orchestrator_task_admission_receipts");
+  sql.exec(
+    "ALTER TABLE orchestrator_task_admission_receipts_weak RENAME TO orchestrator_task_admission_receipts",
+  );
+  sql.exec(scopeIndex);
+  for (const trigger of ownedTriggers) sql.exec(trigger.sql);
+  for (const trigger of dependentTriggers) sql.exec(trigger.sql);
+  return { ownedTriggers, dependentTriggers };
+}
+
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
 }
@@ -3201,60 +3250,18 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(created.created).toBe(true);
 
       const sql = instance.ctx.storage.sql;
-      const tableName = "orchestrator_task_admission_receipts";
-      const tableSql = sql.exec(
-        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
-        tableName,
-      ).one().sql;
-      const ownedTriggers = sql.exec(
-        "SELECT sql FROM sqlite_master WHERE type='trigger' AND tbl_name=? ORDER BY name",
-        tableName,
-      ).toArray();
-      const dependentTriggers = sql.exec(
-        "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name != ? " +
-          "AND instr(sql, ?) > 0 ORDER BY name",
-        tableName, tableName,
-      ).toArray();
-      const scopeIndex = sql.exec(
-        "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_task_admission_receipts_by_scope'",
-      ).one().sql;
-
       expect(sql.exec("PRAGMA foreign_key_list(orchestrator_task_admission_receipts)").toArray())
         .toHaveLength(2);
+      const { ownedTriggers, dependentTriggers } = replaceAdmissionReceiptTableForSchemaCorruption(
+        sql,
+        tableSql => tableSql
+          .replace(/^CREATE TABLE orchestrator_task_admission_receipts/i,
+            "CREATE TABLE orchestrator_task_admission_receipts_weak")
+          .replace(/ REFERENCES orchestrator_tasks\(task_id\) ON DELETE RESTRICT/gi, "")
+          .replace(/ REFERENCES orchestrator_audit_events\(event_id\) ON DELETE RESTRICT/gi, ""),
+      );
       expect(ownedTriggers).toHaveLength(3);
       expect(dependentTriggers.length).toBeGreaterThan(0);
-
-      for (const trigger of dependentTriggers) {
-        sql.exec("DROP TRIGGER \"" + trigger.name.replaceAll("\"", "\"\"") + "\"");
-      }
-      for (const trigger of ownedTriggers) {
-        const name = trigger.sql.match(/^CREATE TRIGGER\s+([^\s]+)/i)?.[1];
-        expect(name).toBeTruthy();
-        sql.exec("DROP TRIGGER \"" + name.replaceAll("\"", "\"\"") + "\"");
-      }
-      sql.exec("DROP INDEX orchestrator_task_admission_receipts_by_scope");
-
-      const weakenedTableSql = tableSql
-        .replace(/^CREATE TABLE orchestrator_task_admission_receipts/i,
-          "CREATE TABLE orchestrator_task_admission_receipts_weak")
-        .replace(/ REFERENCES orchestrator_tasks\(task_id\) ON DELETE RESTRICT/gi, "")
-        .replace(/ REFERENCES orchestrator_audit_events\(event_id\) ON DELETE RESTRICT/gi, "");
-      expect(weakenedTableSql).not.toBe(tableSql);
-      sql.exec(weakenedTableSql);
-      const columns = sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray()
-        .map(column => column.name);
-      sql.exec(
-        "INSERT INTO orchestrator_task_admission_receipts_weak (" + columns.join(",") + ") " +
-          "SELECT " + columns.join(",") + " FROM orchestrator_task_admission_receipts",
-      );
-      sql.exec("DROP TABLE orchestrator_task_admission_receipts");
-      sql.exec(
-        "ALTER TABLE orchestrator_task_admission_receipts_weak RENAME TO orchestrator_task_admission_receipts",
-      );
-      sql.exec(scopeIndex);
-      for (const trigger of ownedTriggers) sql.exec(trigger.sql);
-      for (const trigger of dependentTriggers) sql.exec(trigger.sql);
-
       expect(sql.exec("PRAGMA foreign_key_list(orchestrator_task_admission_receipts)").toArray())
         .toHaveLength(0);
       expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
@@ -3276,4 +3283,50 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+
+  it("rejects a v34 Admission Receipt table whose composite uniqueness was replaced by a partial unique index", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "v34-partial-unique-index" });
+    const ledger = ledgerFor("v34-partial-unique-index-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const created = await createTask(instance, fixture);
+      expect(created.created).toBe(true);
+
+      const sql = instance.ctx.storage.sql;
+      const { ownedTriggers } = replaceAdmissionReceiptTableForSchemaCorruption(
+        sql,
+        tableSql => tableSql.replace(
+          /,\s*UNIQUE\s*\(\s*issuer\s*,\s*admission_jti\s*\)\s*\)/i,
+          "\n)",
+        ),
+      );
+      expect(ownedTriggers).toHaveLength(3);
+      expect(sql.exec("PRAGMA index_list(orchestrator_task_admission_receipts)").toArray()
+        .filter(index => Number(index.unique) === 1)).toHaveLength(6);
+
+      // This index has the expected columns but enforces uniqueness for no rows.
+      sql.exec(
+        "CREATE UNIQUE INDEX admission_receipts_partial_issuer_jti " +
+          "ON orchestrator_task_admission_receipts(issuer, admission_jti) WHERE 1=0",
+      );
+      const partial = sql.exec(
+        "PRAGMA index_list(orchestrator_task_admission_receipts)",
+      ).toArray().find(index => index.name === "admission_receipts_partial_issuer_jti");
+      expect(partial).toMatchObject({ unique: 1, origin: "c", partial: 1 });
+      expect(sql.exec("PRAGMA index_info(admission_receipts_partial_issuer_jti)").toArray()
+        .map(row => row.name)).toEqual(["issuer", "admission_jti"]);
+      expect(sql.exec("PRAGMA foreign_key_list(orchestrator_task_admission_receipts)").toArray())
+        .toHaveLength(2);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+
+      expect(() => instance.ensureSchema()).toThrow(
+        "Schema version 34 is recorded but canonical Admission Receipt storage is damaged.",
+      );
+      const readiness = instance.ping();
+      expect(readiness.ok).toBe(false);
+      expect(readiness.storage.admissionReceiptV34Integrity).toBe(false);
+      expect(readiness.storage.admissionReceiptLinkageIntegrity).toBe(false);
+    });
+  });
 });

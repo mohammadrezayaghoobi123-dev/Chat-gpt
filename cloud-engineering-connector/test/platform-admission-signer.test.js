@@ -170,7 +170,7 @@ test("Signer rejects a new Registry grant without an explicit signed admission m
   const response = await post(fixture.body, fixture.env);
   assert.equal(response.status, 400);
   const payload = await response.json();
-  assert.equal(payload.error.code, "ADMISSION_MODE_REQUIRED");
+  assert.equal(payload.error.code, "INVALID_ADMISSION_REQUEST");
   assert.equal(fixture.env.ISSUANCE_REGISTRY.storage.snapshot().size, 0);
 });
 

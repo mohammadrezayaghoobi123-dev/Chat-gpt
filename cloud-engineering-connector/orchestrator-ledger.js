@@ -5946,7 +5946,7 @@ export class OrchestratorLedger extends DurableObject {
       );
       if (verifiedRuntime.actorId !== "orchestrator-scheduler" ||
           verifiedRuntime.actorRole !== "scheduler") throw fail("Runtime actor provenance is invalid.");
-      await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, runtimeAssertion, {
+      var verifiedWorkerAssertion = await verifyWorkerAssertion(this.env?.LEDGER_WORKER_ASSERTION_KEYS, runtimeAssertion, {
         subject: "orchestrator-runtime",
         role: "agent",
         operation: "prepareRegistryClaimForAdmission",
@@ -5993,6 +5993,16 @@ export class OrchestratorLedger extends DurableObject {
       };
     }
 
+    // Consume the scheduler caller JTI and the Runtime-to-Ledger assertion
+    // together before any durable claim intent or external Directory mutation.
+    // A replay of either proof must fail without partially consuming the other.
+    const sql = this.ctx.storage.sql;
+    const consumedNowMs = this.ctx.storage.transactionSync(() =>
+      consumeWorkerAssertions(sql, [verifiedWorkerAssertion, verifiedRuntime], trustedNowMs));
+    if (consumedNowMs === null) {
+      return { registryRequired: true, claimed: false, reason: "AUTHENTICATED_RUNTIME_REQUIRED" };
+    }
+
     const leaseMs = 30_000;
     const claimRequestId = "rcl-" + await sha256Canonical({
       version: 1, tenantId, projectId, taskId, environment,
@@ -6003,7 +6013,6 @@ export class OrchestratorLedger extends DurableObject {
       attemptNumber: discovery.attemptNumber,
       requestDigest: discovery.requestDigest,
     });
-    const sql = this.ctx.storage.sql;
     const scope = {
       tenantId, projectId, taskId, environment,
       operationType: discovery.operationType,

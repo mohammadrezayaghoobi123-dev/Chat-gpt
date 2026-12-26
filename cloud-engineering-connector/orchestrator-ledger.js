@@ -3230,8 +3230,12 @@ export class OrchestratorLedger extends DurableObject {
       throw fail("Schema version 34 requires the canonical immutable Admission Receipt superset.", "LEDGER_SCHEMA_CORRUPT");
     } 
     // Schema v35: Outbox Receipts are immutable evidence. Preserve all historical
-    // rows; install guards atomically and fail closed if any guard is absent.
+    // rows; install the scoped index and guards atomically with the migration marker.
     this.ctx.storage.transactionSync(() => {
+      sql.exec(
+        "CREATE INDEX IF NOT EXISTS orchestrator_outbox_receipts_by_tenant_project " +
+          "ON orchestrator_outbox_receipts(tenant_id, project_id)",
+      );
       sql.exec(`
         CREATE TRIGGER IF NOT EXISTS orchestrator_outbox_receipts_no_update
         BEFORE UPDATE ON orchestrator_outbox_receipts

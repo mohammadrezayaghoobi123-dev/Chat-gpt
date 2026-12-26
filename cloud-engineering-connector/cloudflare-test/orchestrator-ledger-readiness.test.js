@@ -72,6 +72,9 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
     const ledger = ledgerFor("readiness-v35-outbox-receipt-missing-project-scope");
     await runInDurableObject(ledger, async instance => {
       const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_outbox_receipts_by_tenant_project'",
+      ).toArray()).toHaveLength(1);
       sql.exec("DROP INDEX orchestrator_outbox_receipts_by_tenant_project");
       sql.exec("ALTER TABLE orchestrator_outbox_receipts DROP COLUMN project_id");
 

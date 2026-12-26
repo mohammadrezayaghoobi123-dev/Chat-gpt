@@ -5096,6 +5096,9 @@ export class OrchestratorLedger extends DurableObject {
         if (!replayTask || replayTask.state !== existingReceipt.task_state_after ||
             replayTask.version !== existingReceipt.task_version_after ||
             !existingOutbox || existingOutbox.event_type !== "TASK_REVIEW_SUBMITTED" ||
+            existingOutbox.task_id !== existingReceipt.task_id ||
+            existingOutbox.tenant_id !== existingReceipt.tenant_id ||
+            existingOutbox.project_id !== existingReceipt.project_id ||
             existingOutbox.payload_json !== canonicalJson(replayOutboxPayload)) {
           throw fail("Review receipt replay is missing or mismatching its Task or Outbox record.", "LEDGER_SCHEMA_CORRUPT");
         }
@@ -5375,7 +5378,7 @@ export class OrchestratorLedger extends DurableObject {
         receiptId,
       ).toArray()[0];
       const persistedOutbox = sql.exec(
-        "SELECT event_type, status, payload_json FROM orchestrator_outbox_events " +
+        "SELECT task_id, tenant_id, project_id, event_type, status, payload_json FROM orchestrator_outbox_events " +
           "WHERE event_id = ? AND tenant_id = ? AND project_id = ?",
         receiptId, request.tenant_id, request.project_id,
       ).toArray()[0];
@@ -5415,7 +5418,10 @@ export class OrchestratorLedger extends DurableObject {
           persistedReceipt.task_state_after !== nextTask.state ||
           persistedReceipt.request_status_after !== nextRequestStatus ||
           persistedReceipt.created_at !== consumedNowMs ||
-          !persistedOutbox || persistedOutbox.event_type !== "TASK_REVIEW_SUBMITTED" ||
+          !persistedOutbox || persistedOutbox.task_id !== request.task_id ||
+          persistedOutbox.tenant_id !== request.tenant_id ||
+          persistedOutbox.project_id !== request.project_id ||
+          persistedOutbox.event_type !== "TASK_REVIEW_SUBMITTED" ||
           persistedOutbox.status !== "PENDING" ||
           persistedOutbox.payload_json !== canonicalJson(outboxPayload) ||
           consumedJti?.subject !== reviewerId ||

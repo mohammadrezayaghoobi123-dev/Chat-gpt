@@ -589,6 +589,29 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+  it("does not advance Admission keyset high-water before the Runtime worker assertion is accepted", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "unauthenticated-keyset-high-water" });
+    const claims = { ...fixture.claims, signerKeysetVersion: 2 };
+    const grant = await createTaskAdmissionGrant(fixture.privateKeys, "test", claims, fixture.proofs);
+    const ledger = ledgerFor("unauthenticated-keyset-high-water-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const result = await createTask(instance, fixture, {
+        grant,
+        keyPolicy: { keysetVersion: 2, keyStatusSet: { test: { status: "active" } } },
+        workerAssertion: "invalid-runtime-worker-assertion",
+      });
+      expect(result).toEqual({ created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT keyset_version FROM orchestrator_admission_keyset_high_water WHERE singleton_id = 1",
+      ).toArray()).toHaveLength(0);
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+    });
+  });
+
   it("persists the admission keyset high-water mark and rejects a lower version after observing a newer keyset", async () => {
     const newer = await makeAdmissionFixture();
     const newerClaims = { ...newer.claims, signerKeysetVersion: 2 };

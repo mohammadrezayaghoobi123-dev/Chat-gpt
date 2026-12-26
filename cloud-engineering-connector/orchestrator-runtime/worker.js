@@ -225,6 +225,9 @@ async function createScheduledTask(input, caller, env, ledger, nowMs) {
     ...(claims.registryLinkageDigest === undefined ? {} : {
       registryLinkageDigest: claims.registryLinkageDigest,
     }),
+    ...(claims.admissionMode === undefined ? {} : {
+      admissionMode: claims.admissionMode,
+    }),
     requestDigest: claims.requestDigest,
     schedulerAssertionDigest: claims.schedulerAssertionDigest,
     directoryReceiptDigest: claims.directoryReceiptDigest,

@@ -3208,10 +3208,22 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         tenantId, projectId, taskId,
         nowMs: Date.now(),
       });
+      const runtimeAssertion = await makeRuntimeAssertion();
+      instance.ctx.storage.sql.exec(
+        "CREATE TRIGGER reject_registry_claim_intent BEFORE INSERT ON orchestrator_registry_claim_attempts " +
+          "BEGIN SELECT RAISE(ABORT, 'TEST_REGISTRY_CLAIM_INTENT_ABORT'); END",
+      );
+      await expect(instance.prepareRegistryClaimForAdmission({
+        tenantId, projectId, taskId, runtimeAssertion, orchestratorAssertion,
+      })).rejects.toThrow("TEST_REGISTRY_CLAIM_INTENT_ABORT");
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+      expect(tableCount(instance, "orchestrator_registry_claim_attempts")).toBe(0);
+      instance.ctx.storage.sql.exec("DROP TRIGGER reject_registry_claim_intent");
+
+      // The exact same proofs remain usable because the failed intent write
+      // must roll back both JTI consumption rows in the same SQLite transaction.
       const first = await instance.prepareRegistryClaimForAdmission({
-        tenantId, projectId, taskId,
-        runtimeAssertion: await makeRuntimeAssertion(),
-        orchestratorAssertion,
+        tenantId, projectId, taskId, runtimeAssertion, orchestratorAssertion,
       });
       expect(first).toMatchObject({ registryRequired: true, claimed: true, replay: false });
 

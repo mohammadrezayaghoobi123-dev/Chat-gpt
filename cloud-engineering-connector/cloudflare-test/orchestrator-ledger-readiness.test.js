@@ -336,6 +336,9 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       ).toArray()[0]?.sql;
       expect(typeof tableSql).toBe("string");
       expect(tableSql).toContain("CHECK(membership_version > 0)");
+      // Prove the fixture is canonical before changing exactly one CHECK clause.
+      expect(instance.ping().storage.admissionReceiptV34Integrity).toBe(true);
+      expect(() => instance.ensureSchema()).not.toThrow();
 
       const indexes = sql.exec(
         "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name='orchestrator_task_admission_receipts' AND sql IS NOT NULL",

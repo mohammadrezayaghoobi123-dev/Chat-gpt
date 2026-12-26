@@ -837,4 +837,60 @@ describe("OrchestratorLedger terminal task receipts", () => {
     });
   });
 
+
+  it("fails readiness closed when an Admission Receipt required unique index is partial", async () => {
+    const ledger = ledgerFor("readiness-v34-partial-admission-receipt-unique-index");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(instance.ping().storage.admissionReceiptV34Integrity).toBe(true);
+      expect(() => instance.ensureSchema()).not.toThrow();
+
+      const tableSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts'",
+      ).toArray()[0]?.sql;
+      const scopeIndexSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_task_admission_receipts_by_scope'",
+      ).toArray()[0]?.sql;
+      const triggers = sql.exec(
+        "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_task_admission_receipts'",
+      ).toArray();
+      expect(typeof tableSql).toBe("string");
+      expect(typeof scopeIndexSql).toBe("string");
+      expect(triggers).toHaveLength(3);
+
+      for (const trigger of triggers) {
+        sql.exec("DROP TRIGGER \\"" + trigger.name.replaceAll('"', '""') + "\\"");
+      }
+      sql.exec("DROP TABLE orchestrator_task_admission_receipts");
+
+      let weakenedTableSql = tableSql
+        .replace("receipt_id TEXT UNIQUE,", "receipt_id TEXT,")
+        .replace("admission_id TEXT NOT NULL UNIQUE,", "admission_id TEXT NOT NULL,")
+        .replace("jti TEXT UNIQUE,", "jti TEXT,")
+        .replace("task_id TEXT NOT NULL UNIQUE REFERENCES", "task_id TEXT NOT NULL REFERENCES")
+        .replace("audit_event_id TEXT UNIQUE REFERENCES", "audit_event_id TEXT REFERENCES")
+        .replace("UNIQUE(tenant_id, project_id, idempotency_key_digest),", "")
+        .replace("UNIQUE(issuer, admission_jti)", "");
+      expect(weakenedTableSql).not.toBe(tableSql);
+      sql.exec(weakenedTableSql);
+
+      sql.exec("CREATE UNIQUE INDEX test_receipt_id_unique ON orchestrator_task_admission_receipts(receipt_id)");
+      sql.exec("CREATE UNIQUE INDEX test_admission_id_partial_unique ON orchestrator_task_admission_receipts(admission_id) WHERE admission_id IS NOT NULL AND 0");
+      sql.exec("CREATE UNIQUE INDEX test_jti_unique ON orchestrator_task_admission_receipts(jti)");
+      sql.exec("CREATE UNIQUE INDEX test_task_id_unique ON orchestrator_task_admission_receipts(task_id)");
+      sql.exec("CREATE UNIQUE INDEX test_audit_event_id_unique ON orchestrator_task_admission_receipts(audit_event_id)");
+      sql.exec("CREATE UNIQUE INDEX test_scope_idempotency_unique ON orchestrator_task_admission_receipts(tenant_id, project_id, idempotency_key_digest)");
+      sql.exec("CREATE UNIQUE INDEX test_issuer_admission_jti_unique ON orchestrator_task_admission_receipts(issuer, admission_jti)");
+      sql.exec(scopeIndexSql);
+      for (const trigger of triggers) sql.exec(trigger.sql);
+
+      const partialUnique = sql.exec(
+        "PRAGMA index_list(orchestrator_task_admission_receipts)",
+      ).toArray().find(index => index.name === "test_admission_id_partial_unique");
+      expect(Number(partialUnique?.partial)).toBe(1);
+      expect(instance.ping().storage.admissionReceiptV34Integrity).toBe(false);
+      expect(() => instance.ensureSchema()).toThrow(/canonical Admission Receipt storage is damaged/i);
+    });
+  });
+
 });

@@ -3763,6 +3763,67 @@ export class OrchestratorLedger extends DurableObject {
     }
 
     const sql = this.ctx.storage.sql;
+    const auditEventId = "task-admitted-" + grantDigest.slice(0, 40);
+    const auditActorId = verifiedRuntimeAssertion.actorId;
+    const auditActorRole = verifiedRuntimeAssertion.actorRole;
+    const auditEventType = "task.admitted";
+    const auditCreatedAt = verifiedAssertion.issuedAt * 1000;
+    const auditDetails = {
+      admissionId: verifiedAdmission.admissionId,
+      admissionMode: verifiedAdmission.admissionMode,
+      action: verifiedAdmission.action,
+      resourceDigest: verifiedAdmission.resourceDigest,
+      taskDigest,
+      idempotencyKeyDigest,
+      inputHash,
+      principalId: verifiedAdmission.sub,
+      membershipId: verifiedAdmission.membershipId,
+      membershipVersion: verifiedAdmission.membershipVersion,
+      policyScopeEpoch: verifiedAdmission.policyScopeEpoch,
+      policyRuleVersion: verifiedAdmission.policyRuleVersion,
+      policyRuleResourceDigest: verifiedAdmission.policyRuleResourceDigest,
+      policyDecisionId: verifiedAdmission.policyDecisionId,
+      jti: verifiedAdmission.jti,
+      grantDigest,
+      tenantId: normalizedTask.tenantId,
+      projectId: normalizedTask.projectId,
+      taskId: normalizedTask.taskId,
+      ...(verifiedAdmission.registryLinkageDigest !== undefined
+        ? { registryLinkageDigest: verifiedAdmission.registryLinkageDigest }
+        : {}),
+    };
+    const auditDetailsJson = serializeBounded(auditDetails, "audit details");
+    const previousAuditRow = sql.exec(
+      "SELECT event_hash FROM orchestrator_audit_events WHERE tenant_id = ? AND project_id = ? ORDER BY sequence DESC LIMIT 1",
+      normalizedTask.tenantId, normalizedTask.projectId,
+    ).toArray()[0];
+    const auditPreviousHash = previousAuditRow?.event_hash ?? null;
+    const auditEventHash = await sha256Canonical({
+      eventId: auditEventId,
+      taskId: normalizedTask.taskId,
+      actorId: auditActorId,
+      actorRole: auditActorRole,
+      eventType: auditEventType,
+      details: auditDetails,
+      occurredAt: auditCreatedAt,
+      previousHash: auditPreviousHash,
+    });
+    const preexistingAuditRow = sql.exec(
+      "SELECT * FROM orchestrator_audit_events WHERE event_id = ?",
+      auditEventId,
+    ).toArray()[0];
+    const preexistingAuditHash = preexistingAuditRow
+      ? await sha256Canonical({
+          eventId: preexistingAuditRow.event_id,
+          taskId: preexistingAuditRow.task_id,
+          actorId: preexistingAuditRow.actor_id,
+          actorRole: preexistingAuditRow.actor_role,
+          eventType: preexistingAuditRow.event_type,
+          details: parseJson(preexistingAuditRow.details_json, "audit details"),
+          occurredAt: preexistingAuditRow.created_at,
+          previousHash: preexistingAuditRow.previous_hash,
+        })
+      : null;
     return this.ctx.storage.transactionSync(() => {
       // Re-sample the Durable Object wall clock inside the commit boundary.
       // The request timestamp and asynchronous crypto time cannot authorize a
@@ -3785,8 +3846,16 @@ export class OrchestratorLedger extends DurableObject {
         return { created: false, reason: "TASK_ADMISSION_INVALID" };
       }
 
+      const latestAuditRow = sql.exec(
+        "SELECT event_hash FROM orchestrator_audit_events WHERE tenant_id = ? AND project_id = ? ORDER BY sequence DESC LIMIT 1",
+        normalizedTask.tenantId, normalizedTask.projectId,
+      ).toArray()[0];
+      if ((latestAuditRow?.event_hash ?? null) !== auditPreviousHash) {
+        return { created: false, reason: "AUDIT_CHAIN_CONTENTION" };
+      }
+
       // Consumption is in the same synchronous transaction as Task, Receipt,
-      // Claim Candidate and Outbox persistence. SQL failures roll all of them back.
+      // Claim Candidate, Audit and Outbox persistence. SQL failures roll all of them back.
       const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, effectiveNowMs);
       if (consumedNowMs === null) {
         return { created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
@@ -3832,6 +3901,25 @@ export class OrchestratorLedger extends DurableObject {
         if (!outboxRow) {
           return { created: false, reason: "TASK_ADMISSION_OUTBOX_MISSING" };
         }
+        const auditRow = sql.exec(
+          "SELECT * FROM orchestrator_audit_events WHERE event_id = ? AND tenant_id = ? AND project_id = ?",
+          auditEventId, normalizedTask.tenantId, normalizedTask.projectId,
+        ).toArray()[0];
+        if (!auditRow) {
+          return { created: false, reason: "TASK_ADMISSION_AUDIT_MISSING" };
+        }
+        if (auditRow.task_id !== normalizedTask.taskId ||
+            auditRow.actor_id !== auditActorId ||
+            auditRow.actor_role !== auditActorRole ||
+            auditRow.event_type !== auditEventType ||
+            auditRow.details_json !== auditDetailsJson ||
+            auditRow.event_hash !== preexistingAuditHash ||
+            !SHA256.test(auditRow.event_hash) ||
+            !preexistingAuditRow ||
+            auditRow.previous_hash !== preexistingAuditRow.previous_hash ||
+            auditRow.created_at !== preexistingAuditRow.created_at) {
+          return { created: false, conflict: true, reason: "TASK_ADMISSION_AUDIT_MISMATCH" };
+        }
         return {
           created: false,
           replay: true,
@@ -3839,6 +3927,14 @@ export class OrchestratorLedger extends DurableObject {
           admissionReceipt: taskAdmissionReceiptFromRow(receiptRow),
           outbox: { enqueued: false, replay: true, event: outboxFromRow(outboxRow) },
         };
+      }
+
+      const duplicateAuditEvent = sql.exec(
+        "SELECT event_id FROM orchestrator_audit_events WHERE event_id = ?",
+        auditEventId,
+      ).toArray()[0];
+      if (duplicateAuditEvent) {
+        return { created: false, conflict: true, reason: "TASK_ADMISSION_AUDIT_CONFLICT" };
       }
 
       const taskIdExisting = sql.exec(
@@ -3935,6 +4031,13 @@ export class OrchestratorLedger extends DurableObject {
       if (!outbox.enqueued) {
         throw fail("Task Admission Outbox event could not be committed.", "TASK_ADMISSION_OUTBOX_CONFLICT");
       }
+
+      sql.exec(
+        "INSERT INTO orchestrator_audit_events (event_id, task_id, actor_id, actor_role, event_type, details_json, previous_hash, event_hash, created_at, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        auditEventId, normalizedTask.taskId, auditActorId, auditActorRole,
+        auditEventType, auditDetailsJson, auditPreviousHash, auditEventHash,
+        auditCreatedAt, normalizedTask.tenantId, normalizedTask.projectId,
+      );
 
       const receiptRow = sql.exec(
         "SELECT * FROM orchestrator_task_admission_receipts WHERE admission_id = ?",

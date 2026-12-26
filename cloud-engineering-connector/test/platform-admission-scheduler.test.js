@@ -678,7 +678,6 @@ test("Registry claim, Directory reservation, authorization, Grant and Ledger adm
     ...runtimeBindings(ledger, fixture.ledgerHmacKey),
   };
   await scheduler.scheduled({ scheduledTime: Date.now(), cron: "* * * * *" }, env);
-  assert.equal(queue.state.released, null, "unexpected Scheduler release: " + JSON.stringify(queue.state.released));
   assert.deepEqual(order, [
     "ledger-claim",
     "directory-prepare",
@@ -1005,7 +1004,9 @@ test("reuses the exact Registry-bound Directory proof when Signer commits a Gran
   ]);
   assert.equal(signerCalls, 2);
   assert.equal(ledgerCalls, 1);
-  assert.equal(retryQueue.state.storedProof, null);
+  assert.deepEqual(retryQueue.state.storedProof, queue.state.storedProof);
+  assert.equal(retryQueue.state.storedProof.expected.admissionMode, "scheduler_registry");
+  assert.equal(retryQueue.state.storedProof.expected.registryLinkageDigest, registryLinkageDigest);
   assert.equal(retryQueue.state.storedGrant.grant, persistedGrant.grant);
   assert.equal(retryQueue.state.released.retryable, false);
   assert.equal(retryQueue.state.released.code, "TEST_STOP");

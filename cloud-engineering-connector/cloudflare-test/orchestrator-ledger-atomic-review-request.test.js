@@ -209,6 +209,17 @@ describe("OrchestratorLedger atomic completion review request", () => {
         now + 5, reviewRequestId,
       );
 
+      // Simulate persisted Outbox identity drift while preserving the review
+      // request, canonical payload, event id, and tenant/project scope.
+      instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_outbox_events SET task_id = ? WHERE event_id = ? AND tenant_id = ? AND project_id = ?",
+        "substituted-review-task", reviewRequestId, TENANT_ID, PROJECT_ID,
+      );
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT task_id FROM orchestrator_outbox_events WHERE event_id = ?",
+        reviewRequestId,
+      ).one().task_id).toBe("substituted-review-task");
+
       const retryAssertion = await assertion("beginCompletionReview", taskId, now + 6);
       const replay = await instance.beginCompletionReview({
         taskId,
@@ -223,32 +234,15 @@ describe("OrchestratorLedger atomic completion review request", () => {
         policyVersion: "completion-policy-v1",
         now: now + 6,
       });
-      expect(replay).toMatchObject({
-        started: true,
-        replay: true,
-        task: { taskId, state: "REVIEW_PENDING", version: current.version + 1 },
-        reviewRequest: { reviewRequestId, status: "IN_PROGRESS" },
-      });
-
-      expect(replay.outbox.event.status).toBe("COMPLETED");
-
-      const replayedAssertion = await instance.beginCompletionReview({
-        taskId,
-        tenantId: TENANT_ID,
-        projectId: PROJECT_ID,
-        expectedVersion: current.version,
-        workerId: WORKER_ID,
-        workerAssertion: retryAssertion,
-        leaseGeneration: claim.leaseGeneration,
-        reviewRequestId,
-        evidenceDigest: "e".repeat(64),
-        policyVersion: "completion-policy-v1",
-        now: now + 6,
-      });
-      expect(replayedAssertion).toEqual({
+      expect(replay).toEqual({
         started: false,
-        reason: "AUTHENTICATED_WORKER_REQUIRED",
+        reason: "REVIEW_REQUEST_CONFLICT",
+        task: expect.objectContaining({ taskId, state: "REVIEW_PENDING" }),
       });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT task_id FROM orchestrator_outbox_events WHERE event_id = ?",
+        reviewRequestId,
+      ).one().task_id).toBe("substituted-review-task");
 
       const conflictingReplay = await instance.beginCompletionReview({
         taskId,

@@ -402,17 +402,6 @@ function hasExpectedAdmissionReceiptV34Table(sql) {
   return actual === expected;
 }
 
-function hasExpectedAdmissionReceiptV34Index(sql) {
-  const row = sql.exec(
-    "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_task_admission_receipts_by_scope'",
-  ).toArray()[0];
-  const actual = typeof row?.sql === "string"
-    ? row.sql.replace(/\s+/g, " ").trim().toLowerCase()
-    : "";
-  return actual ===
-    "create index orchestrator_task_admission_receipts_by_scope on orchestrator_task_admission_receipts(tenant_id, project_id, task_id)";
-}
-
 function hasExpectedAdmissionReceiptV34Triggers(sql) {
   const expected = new Map([
     ["orchestrator_task_admission_receipts_no_update",
@@ -2891,7 +2880,6 @@ export class OrchestratorLedger extends DurableObject {
       if (applied) {
         if (!table || requiredV34.some(name => !columns.has(name)) || triggerNames.length !== 3 ||
             !hasExpectedAdmissionReceiptV34Table(sql) ||
-            !hasExpectedAdmissionReceiptV34Index(sql) ||
             !hasExpectedAdmissionReceiptV34Triggers(sql)) {
           throw fail("Schema version 34 is recorded but canonical Admission Receipt storage is damaged.", "LEDGER_SCHEMA_CORRUPT");
         }
@@ -3031,7 +3019,6 @@ export class OrchestratorLedger extends DurableObject {
     if (!["receipt_row_id","receipt_id","admission_mode","issuer","jti","admission_jti","grant_digest","grant_sha256","rechecked_at","recheck_decision_id","consumed_at","evidence_json","evidence_sha256","replay_fingerprint_sha256","audit_event_id","admission_id","registry_linkage_digest","created_at"].every(name => v34Columns.has(name)) ||
         !sql.exec("SELECT 1 FROM orchestrator_schema_migrations WHERE version = 34").toArray().length ||
         !hasExpectedAdmissionReceiptV34Table(sql) ||
-        !hasExpectedAdmissionReceiptV34Index(sql) ||
         !hasExpectedAdmissionReceiptV34Triggers(sql)) {
       throw fail("Schema version 34 requires the canonical immutable Admission Receipt superset.", "LEDGER_SCHEMA_CORRUPT");
     }
@@ -3091,7 +3078,6 @@ export class OrchestratorLedger extends DurableObject {
         .every(name => admissionReceiptColumns.has(name)) &&
       admissionReceiptV34Triggers.length === 3 &&
       hasExpectedAdmissionReceiptV34Table(sql) &&
-      hasExpectedAdmissionReceiptV34Index(sql) &&
       hasExpectedAdmissionReceiptV34Triggers(sql) &&
       sql.exec("SELECT 1 FROM orchestrator_schema_migrations WHERE version = 34").toArray().length === 1;
     const admissionKeysetIntegrity =

@@ -844,6 +844,41 @@ function hasExpectedOutboxReceiptV35Triggers(sql) {
     [...expected].every(([name, definition]) => actual.get(name) === definition);
 }
 
+function outboxReceiptV35TableSql() {
+  return `
+    CREATE TABLE orchestrator_outbox_receipts (
+      event_id TEXT PRIMARY KEY,
+      event_type TEXT NOT NULL,
+      schema_version INTEGER NOT NULL CHECK(schema_version = 1),
+      envelope_sha256 TEXT NOT NULL CHECK(length(envelope_sha256) = 64),
+      consumer_id TEXT NOT NULL,
+      received_at INTEGER NOT NULL ,
+      tenant_id TEXT NOT NULL DEFAULT '__legacy__',
+      project_id TEXT NOT NULL DEFAULT '__legacy__',
+      lease_generation INTEGER NOT NULL DEFAULT 0 CHECK(lease_generation >= 0))
+  `;
+}
+
+function hasExpectedOutboxReceiptV35Schema(sql) {
+  const tableSql = sql.exec(
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_outbox_receipts'",
+  ).toArray()[0]?.sql;
+  const actualTable = typeof tableSql === "string"
+    ? tableSql.replace(/\s+/g, " ").trim()
+    : "";
+  const expectedTable = outboxReceiptV35TableSql().replace(/\s+/g, " ").trim();
+  if (actualTable !== expectedTable) return false;
+
+  const scopeIndexSql = sql.exec(
+    "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_outbox_receipts_by_tenant_project'",
+  ).toArray()[0]?.sql;
+  const normalizedIndexSql = typeof scopeIndexSql === "string"
+    ? scopeIndexSql.toLowerCase().replace(/\s+/g, " ").trim().replace(/;$/, "")
+    : "";
+  return normalizedIndexSql ===
+    "create index orchestrator_outbox_receipts_by_tenant_project on orchestrator_outbox_receipts(tenant_id, project_id)";
+}
+
 function outboxFromRow(row) {
   if (!row) return null;
   return {
@@ -3158,9 +3193,10 @@ export class OrchestratorLedger extends DurableObject {
         "Enforce immutable Outbox receipt evidence without rewriting historical rows",
       );
     });
-    if (!hasExpectedOutboxReceiptV35Triggers(sql) ||
+    if (!hasExpectedOutboxReceiptV35Schema(sql) ||
+        !hasExpectedOutboxReceiptV35Triggers(sql) ||
         !sql.exec("SELECT 1 FROM orchestrator_schema_migrations WHERE version = 35").toArray().length) {
-      throw fail("Schema version 35 requires canonical immutable Outbox Receipt guards.", "LEDGER_SCHEMA_CORRUPT");
+      throw fail("Schema version 35 requires canonical Outbox Receipt schema and immutable guards.", "LEDGER_SCHEMA_CORRUPT");
     }
 
   }
@@ -3196,12 +3232,14 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_validation_request_idempotency",
     ].every(name => tableNames.has(name));
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
+    const outboxReceiptSchemaIntegrity = hasExpectedOutboxReceiptV35Schema(sql);
+    const outboxReceiptTriggers = hasExpectedOutboxReceiptV35Triggers(sql);
     const outboxReceiptIntegrity =
       tableNames.has("orchestrator_schema_migrations") &&
       Boolean(sql.exec(
         "SELECT 1 FROM orchestrator_schema_migrations WHERE version = 35",
       ).toArray()[0]) &&
-      hasExpectedOutboxReceiptV35Triggers(sql);
+      outboxReceiptSchemaIntegrity && outboxReceiptTriggers;
     const registryClaimTriggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
       "'orchestrator_registry_claim_attempts_transition_guard','orchestrator_registry_claim_attempts_no_delete','orchestrator_registry_claim_attempts_no_replace')",
@@ -3310,7 +3348,8 @@ export class OrchestratorLedger extends DurableObject {
         validationReceiptIntegrity,
         validationRequestIdempotencyIntegrity,
         outboxReceiptIntegrity,
-        outboxReceiptTriggers: outboxReceiptIntegrity,
+        outboxReceiptSchemaIntegrity,
+        outboxReceiptTriggers,
         registryClaimIntentStorage: tableNames.has("orchestrator_registry_claim_attempts"),
         registryClaimIntentIntegrity,
       },

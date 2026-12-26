@@ -396,9 +396,9 @@ function hasExpectedAdmissionReceiptV34Table(sql) {
     "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts'",
   ).toArray()[0];
   const actual = typeof row?.sql === "string"
-    ? row.sql.replace(/\s+/g, " ").trim().toLowerCase()
+    ? row.sql.replace(/\s+/g, " ").trim()
     : "";
-  const expected = admissionReceiptV34TableSql().replace(/\s+/g, " ").trim().toLowerCase();
+  const expected = admissionReceiptV34TableSql().replace(/\s+/g, " ").trim();
   return actual === expected;
 }
 

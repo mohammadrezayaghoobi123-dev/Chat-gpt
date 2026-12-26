@@ -374,9 +374,12 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       }
       sql.exec("DROP INDEX orchestrator_task_admission_receipts_by_scope");
       sql.exec("DROP TABLE orchestrator_task_admission_receipts");
+      // Keep the expected fragment inside a SQL string literal while removing
+      // the actual membership CHECK. Substring matching must not mistake text
+      // data for an executable CHECK expression.
       const weakenedTableSql = tableSql.replace(
         "CHECK(membership_version > 0)",
-        "CHECK(membership_version > 0 OR 1=1)",
+        "CHECK('CHECK(membership_version > 0)' = 'CHECK(membership_version > 0)')",
       );
       expect(weakenedTableSql).not.toBe(tableSql);
       sql.exec(weakenedTableSql);
@@ -395,7 +398,9 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       const persistedDdl = sql.exec(
         "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts'",
       ).toArray()[0]?.sql ?? "";
-      expect(persistedDdl).toContain("CHECK(membership_version > 0 OR 1=1)");
+      expect(persistedDdl).toContain(
+        "CHECK('CHECK(membership_version > 0)' = 'CHECK(membership_version > 0)')",
+      );
     });
   });
 

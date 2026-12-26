@@ -756,13 +756,17 @@ describe("OrchestratorLedger atomic completion review submission", () => {
 
 
 
-  it("rejects exact replay when the persisted Outbox task_id differs from its immutable review receipt", async () => {
+  it.each([
+    { field: "task_id", value: () => context => context.taskId + "-substituted", suffix: "task" },
+    { field: "tenant_id", value: () => () => TENANT_ID + "-substituted", suffix: "tenant" },
+    { field: "project_id", value: () => () => PROJECT_ID + "-substituted", suffix: "project" },
+  ])("rejects exact replay when persisted Outbox $field differs from its immutable review receipt", async ({ field, value, suffix }) => {
     const ledger = env.ORCHESTRATOR_LEDGER.get(
-      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-submission-outbox-task-substitution"),
+      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-submission-outbox-" + suffix + "-substitution"),
     );
     await runInDurableObject(ledger, async instance => {
-      const context = await createReviewContext(instance, "outbox-task-substitution");
-      const jti = "review-submit-outbox-task-substitution-0123456789";
+      const context = await createReviewContext(instance, "outbox-" + suffix + "-substitution");
+      const jti = "review-submit-outbox-" + suffix + "-substitution-0123456789";
       const reviewerAssertion = await submissionAssertion(context, supportedReport, jti);
       const input = {
         reviewRequestId: context.reviewRequestId,
@@ -780,96 +784,14 @@ describe("OrchestratorLedger atomic completion review submission", () => {
         "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_outbox_events'",
       ).toArray();
       for (const trigger of outboxTriggers) {
-        sql.exec("DROP TRIGGER \"" + trigger.name.replaceAll("\"", "\"\"") + "\"");
+        sql.exec("DROP TRIGGER \\"" + trigger.name.replaceAll("\\"", "\\"\\"") + "\\"");
       }
+      const replacementValue = field === "task_id"
+        ? context.taskId + "-substituted"
+        : value()();
       sql.exec(
-        "UPDATE orchestrator_outbox_events SET task_id = ? WHERE event_id = ?",
-        context.taskId + "-substituted",
-        first.reviewReceipt.receiptId,
-      );
-
-      await expect(instance.submitCompletionReview(input)).rejects.toMatchObject({
-        code: "LEDGER_SCHEMA_CORRUPT",
-      });
-      expect(sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE receipt_id = ?",
-        first.reviewReceipt.receiptId,
-      ).one().count).toBe(1);
-    });
-  });
-
-  it("rejects exact replay when the persisted Outbox tenant_id differs from its immutable review receipt", async () => {
-    const ledger = env.ORCHESTRATOR_LEDGER.get(
-      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-submission-outbox-tenant_id-substitution"),
-    );
-    await runInDurableObject(ledger, async instance => {
-      const context = await createReviewContext(instance, "outbox-tenant_id-substitution");
-      const jti = "review-submit-outbox-tenant_id-substitution-0123456789";
-      const reviewerAssertion = await submissionAssertion(context, supportedReport, jti);
-      const input = {
-        reviewRequestId: context.reviewRequestId,
-        reviewerId: REVIEWER_ID,
-        reviewerAssertion,
-        membershipAssertion: context.membershipAssertion,
-        reviewReport: supportedReport,
-        now: Date.now(),
-      };
-      const first = await instance.submitCompletionReview(input);
-      expect(first.submitted).toBe(true);
-
-      const sql = instance.ctx.storage.sql;
-      const outboxTriggers = sql.exec(
-        "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_outbox_events'",
-      ).toArray();
-      for (const trigger of outboxTriggers) {
-        sql.exec("DROP TRIGGER \"" + trigger.name.replaceAll("\"", "\"\"") + "\"");
-      }
-      sql.exec(
-        "UPDATE orchestrator_outbox_events SET tenant_id = ? WHERE event_id = ?",
-        TENANT_ID + "-substituted",
-        first.reviewReceipt.receiptId,
-      );
-
-      await expect(instance.submitCompletionReview(input)).rejects.toMatchObject({
-        code: "LEDGER_SCHEMA_CORRUPT",
-      });
-      expect(sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE receipt_id = ?",
-        first.reviewReceipt.receiptId,
-      ).one().count).toBe(1);
-    });
-  });
-
-
-  it("rejects exact replay when the persisted Outbox project_id differs from its immutable review receipt", async () => {
-    const ledger = env.ORCHESTRATOR_LEDGER.get(
-      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-submission-outbox-project_id-substitution"),
-    );
-    await runInDurableObject(ledger, async instance => {
-      const context = await createReviewContext(instance, "outbox-project_id-substitution");
-      const jti = "review-submit-outbox-project_id-substitution-0123456789";
-      const reviewerAssertion = await submissionAssertion(context, supportedReport, jti);
-      const input = {
-        reviewRequestId: context.reviewRequestId,
-        reviewerId: REVIEWER_ID,
-        reviewerAssertion,
-        membershipAssertion: context.membershipAssertion,
-        reviewReport: supportedReport,
-        now: Date.now(),
-      };
-      const first = await instance.submitCompletionReview(input);
-      expect(first.submitted).toBe(true);
-
-      const sql = instance.ctx.storage.sql;
-      const outboxTriggers = sql.exec(
-        "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_outbox_events'",
-      ).toArray();
-      for (const trigger of outboxTriggers) {
-        sql.exec("DROP TRIGGER \"" + trigger.name.replaceAll("\"", "\"\"") + "\"");
-      }
-      sql.exec(
-        "UPDATE orchestrator_outbox_events SET project_id = ? WHERE event_id = ?",
-        PROJECT_ID + "-substituted",
+        "UPDATE orchestrator_outbox_events SET " + field + " = ? WHERE event_id = ?",
+        replacementValue,
         first.reviewReceipt.receiptId,
       );
 

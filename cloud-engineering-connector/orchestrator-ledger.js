@@ -345,60 +345,119 @@ function hasExpectedValidationRequestIdempotencyStorage(sql) {
   return normalizeDdl(index?.sql) === expectedIndex;
 }
 
-function admissionReceiptV34TableSql() {
-  return `
-    CREATE TABLE orchestrator_task_admission_receipts (
-      receipt_row_id INTEGER PRIMARY KEY AUTOINCREMENT,
-      receipt_id TEXT UNIQUE,
-      admission_mode TEXT NOT NULL CHECK(admission_mode IN ('legacy_platform_admission','legacy_human_oidc','scheduler_registry','human_oidc')),
-      issuer TEXT,
-      admission_id TEXT NOT NULL UNIQUE,
-      jti TEXT UNIQUE,
-      admission_jti TEXT,
-      task_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT,
-      tenant_id TEXT NOT NULL,
-      project_id TEXT NOT NULL,
-      principal_id TEXT NOT NULL,
-      action TEXT NOT NULL DEFAULT '' CHECK(action = '' OR length(action) BETWEEN 1 AND 128),
-      resource_digest TEXT NOT NULL DEFAULT '' CHECK(resource_digest = '' OR (length(resource_digest) = 64 AND resource_digest NOT GLOB '*[^0-9a-f]*')),
-      task_digest TEXT NOT NULL CHECK(length(task_digest) = 64 AND task_digest NOT GLOB '*[^0-9a-f]*'),
-      idempotency_key_digest TEXT NOT NULL CHECK(length(idempotency_key_digest) = 64 AND idempotency_key_digest NOT GLOB '*[^0-9a-f]*'),
-      input_hash TEXT NOT NULL CHECK(length(input_hash) = 64 AND input_hash NOT GLOB '*[^0-9a-f]*'),
-      membership_id TEXT NOT NULL,
-      membership_version INTEGER NOT NULL CHECK(membership_version > 0),
-      policy_scope_epoch INTEGER NOT NULL CHECK(policy_scope_epoch >= 0),
-      policy_rule_version INTEGER NOT NULL CHECK(policy_rule_version > 0),
-      policy_rule_resource_digest TEXT NOT NULL,
-      policy_decision_id TEXT NOT NULL,
-      rechecked_at INTEGER,
-      recheck_decision_id TEXT,
-      issued_at INTEGER NOT NULL CHECK(issued_at > 0),
-      expires_at INTEGER NOT NULL CHECK(expires_at > issued_at),
-      consumed_at INTEGER,
-      key_id TEXT NOT NULL,
-      grant_digest TEXT CHECK(grant_digest IS NULL OR (length(grant_digest) = 64 AND grant_digest NOT GLOB '*[^0-9a-f]*')),
-      grant_sha256 TEXT CHECK(grant_sha256 IS NULL OR (length(grant_sha256) = 64 AND grant_sha256 NOT GLOB '*[^0-9a-f]*')),
-      evidence_json TEXT CHECK(evidence_json IS NULL OR json_valid(evidence_json)),
-      evidence_sha256 TEXT CHECK(evidence_sha256 IS NULL OR (length(evidence_sha256) = 64 AND evidence_sha256 NOT GLOB '*[^0-9a-f]*')),
-      replay_fingerprint_sha256 TEXT CHECK(replay_fingerprint_sha256 IS NULL OR (length(replay_fingerprint_sha256) = 64 AND replay_fingerprint_sha256 NOT GLOB '*[^0-9a-f]*')),
-      audit_event_id TEXT UNIQUE REFERENCES orchestrator_audit_events(event_id) ON DELETE RESTRICT,
-      registry_linkage_digest TEXT CHECK(registry_linkage_digest IS NULL OR (length(registry_linkage_digest) = 64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*')),
-      created_at INTEGER,
-      UNIQUE(tenant_id, project_id, idempotency_key_digest),
-      UNIQUE(issuer, admission_jti)
-    )
-  `;
-}
-
 function hasExpectedAdmissionReceiptV34Table(sql) {
-  const row = sql.exec(
+  const table = sql.exec(
     "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts'",
   ).toArray()[0];
-  const actual = typeof row?.sql === "string"
-    ? row.sql.replace(/\s+/g, " ").trim()
-    : "";
-  const expected = admissionReceiptV34TableSql().replace(/\s+/g, " ").trim();
-  return actual === expected;
+  if (typeof table?.sql !== "string") return false;
+
+  // Column order can legitimately differ when an older v15 database replays
+  // its idempotent action/resource migration after v34. The canonical column
+  // contract, constraints, unique identities and both foreign keys must not.
+  const columnRows = sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray();
+  const columns = new Map(columnRows.map(row => [row.name, row]));
+  const expectedColumns = [
+    ["receipt_row_id", "INTEGER", 0, 1, null],
+    ["receipt_id", "TEXT", 0, 0, null],
+    ["admission_mode", "TEXT", 1, 0, null],
+    ["issuer", "TEXT", 0, 0, null],
+    ["admission_id", "TEXT", 1, 0, null],
+    ["jti", "TEXT", 0, 0, null],
+    ["admission_jti", "TEXT", 0, 0, null],
+    ["task_id", "TEXT", 1, 0, null],
+    ["tenant_id", "TEXT", 1, 0, null],
+    ["project_id", "TEXT", 1, 0, null],
+    ["principal_id", "TEXT", 1, 0, null],
+    ["action", "TEXT", 1, 0, "''"],
+    ["resource_digest", "TEXT", 1, 0, "''"],
+    ["task_digest", "TEXT", 1, 0, null],
+    ["idempotency_key_digest", "TEXT", 1, 0, null],
+    ["input_hash", "TEXT", 1, 0, null],
+    ["membership_id", "TEXT", 1, 0, null],
+    ["membership_version", "INTEGER", 1, 0, null],
+    ["policy_scope_epoch", "INTEGER", 1, 0, null],
+    ["policy_rule_version", "INTEGER", 1, 0, null],
+    ["policy_rule_resource_digest", "TEXT", 1, 0, null],
+    ["policy_decision_id", "TEXT", 1, 0, null],
+    ["rechecked_at", "INTEGER", 0, 0, null],
+    ["recheck_decision_id", "TEXT", 0, 0, null],
+    ["issued_at", "INTEGER", 1, 0, null],
+    ["expires_at", "INTEGER", 1, 0, null],
+    ["consumed_at", "INTEGER", 0, 0, null],
+    ["key_id", "TEXT", 1, 0, null],
+    ["grant_digest", "TEXT", 0, 0, null],
+    ["grant_sha256", "TEXT", 0, 0, null],
+    ["evidence_json", "TEXT", 0, 0, null],
+    ["evidence_sha256", "TEXT", 0, 0, null],
+    ["replay_fingerprint_sha256", "TEXT", 0, 0, null],
+    ["audit_event_id", "TEXT", 0, 0, null],
+    ["registry_linkage_digest", "TEXT", 0, 0, null],
+    ["created_at", "INTEGER", 0, 0, null],
+  ];
+  if (columnRows.length !== expectedColumns.length ||
+      !expectedColumns.every(([name, type, notNull, primaryKey, defaultValue]) => {
+        const row = columns.get(name);
+        return row && String(row.type).toUpperCase() === type &&
+          Number(row.notnull) === notNull && Number(row.pk) === primaryKey &&
+          (defaultValue === null ? row.dflt_value === null : String(row.dflt_value) === defaultValue);
+      })) return false;
+
+  const normalizedDdl = table.sql.toLowerCase().replace(/\s+/g, " ").trim();
+  const requiredChecks = [
+    "check(admission_mode in ('legacy_platform_admission','legacy_human_oidc','scheduler_registry','human_oidc'))",
+    "check(action = '' or length(action) between 1 and 128)",
+    "check(resource_digest = '' or (length(resource_digest) = 64 and resource_digest not glob '*[^0-9a-f]*'))",
+    "check(length(task_digest) = 64 and task_digest not glob '*[^0-9a-f]*')",
+    "check(length(idempotency_key_digest) = 64 and idempotency_key_digest not glob '*[^0-9a-f]*')",
+    "check(length(input_hash) = 64 and input_hash not glob '*[^0-9a-f]*')",
+    "check(membership_version > 0)",
+    "check(policy_scope_epoch >= 0)",
+    "check(policy_rule_version > 0)",
+    "check(issued_at > 0)",
+    "check(expires_at > issued_at)",
+    "check(grant_digest is null or (length(grant_digest) = 64 and grant_digest not glob '*[^0-9a-f]*'))",
+    "check(grant_sha256 is null or (length(grant_sha256) = 64 and grant_sha256 not glob '*[^0-9a-f]*'))",
+    "check(evidence_json is null or json_valid(evidence_json))",
+    "check(evidence_sha256 is null or (length(evidence_sha256) = 64 and evidence_sha256 not glob '*[^0-9a-f]*'))",
+    "check(replay_fingerprint_sha256 is null or (length(replay_fingerprint_sha256) = 64 and replay_fingerprint_sha256 not glob '*[^0-9a-f]*'))",
+    "check(registry_linkage_digest is null or (length(registry_linkage_digest) = 64 and registry_linkage_digest not glob '*[^0-9a-f]*'))",
+  ];
+  if (!requiredChecks.every(fragment => normalizedDdl.includes(fragment))) return false;
+
+  const foreignKeys = sql.exec(
+    "PRAGMA foreign_key_list(orchestrator_task_admission_receipts)",
+  ).toArray();
+  const foreignKeyContracts = new Set(foreignKeys.map(row =>
+    [row.table, row.from, row.to, String(row.on_delete).toUpperCase()].join("|"),
+  ));
+  if (foreignKeys.length !== 2 ||
+      !foreignKeyContracts.has("orchestrator_tasks|task_id|task_id|RESTRICT") ||
+      !foreignKeyContracts.has("orchestrator_audit_events|audit_event_id|event_id|RESTRICT")) return false;
+
+  const uniqueIndexes = sql.exec(
+    "PRAGMA index_list(orchestrator_task_admission_receipts)",
+  ).toArray().filter(row => Number(row.unique) === 1);
+  if (uniqueIndexes.length !== 7) return false;
+  const uniqueColumnSets = new Set();
+  for (const index of uniqueIndexes) {
+    if (typeof index.name !== "string") return false;
+    const escapedName = index.name.replaceAll('"', '""');
+    const names = sql.exec("PRAGMA index_info(\"" + escapedName + "\")")
+      .toArray().sort((left, right) => Number(left.seqno) - Number(right.seqno))
+      .map(row => row.name);
+    uniqueColumnSets.add(names.join("|"));
+  }
+  const expectedUniqueColumnSets = [
+    "receipt_id",
+    "admission_id",
+    "jti",
+    "task_id",
+    "audit_event_id",
+    "tenant_id|project_id|idempotency_key_digest",
+    "issuer|admission_jti",
+  ];
+  return uniqueColumnSets.size === expectedUniqueColumnSets.length &&
+    expectedUniqueColumnSets.every(signature => uniqueColumnSets.has(signature));
 }
 
 function hasExpectedAdmissionReceiptV34Triggers(sql) {

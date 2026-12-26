@@ -71,6 +71,10 @@ async function makeRequest(overrides = {}) {
     expiresAt: issuedAt + 120,
     ...overrides,
   };
+  if (Object.prototype.hasOwnProperty.call(overrides, "registryLinkageDigest") &&
+      overrides.registryLinkageDigest === undefined) {
+    delete expected.registryLinkageDigest;
+  }
   const proofs = await createPlatformAdmissionProofFixture(expected, nowMs);
   const signerPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   const privateJwk = await crypto.subtle.exportKey("jwk", signerPair.privateKey);

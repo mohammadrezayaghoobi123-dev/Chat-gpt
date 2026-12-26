@@ -24,6 +24,9 @@ const CLAIM_KEYS = Object.freeze([
 const LEGACY_REGISTRY_CLAIM_KEYS = Object.freeze([
   ...CLAIM_KEYS, "registryLinkageDigest",
 ].sort(compareCanonicalStrings));
+const SCHEDULER_MODE_CLAIM_KEYS = Object.freeze([
+  ...CLAIM_KEYS, "admissionMode",
+].sort(compareCanonicalStrings));
 const REGISTRY_CLAIM_KEYS = Object.freeze([
   ...CLAIM_KEYS, "admissionMode", "registryLinkageDigest",
 ].sort(compareCanonicalStrings));
@@ -31,8 +34,8 @@ const REGISTRY_CLAIM_KEYS = Object.freeze([
 function taskAdmissionClaimKeys(value) {
   const hasRegistryLinkage = value?.registryLinkageDigest !== undefined;
   if (value?.admissionMode !== undefined) {
-    if (value.admissionMode !== "scheduler_registry" || !hasRegistryLinkage) throw reject();
-    return REGISTRY_CLAIM_KEYS;
+    if (value.admissionMode !== "scheduler_registry") throw reject();
+    return hasRegistryLinkage ? REGISTRY_CLAIM_KEYS : SCHEDULER_MODE_CLAIM_KEYS;
   }
   return hasRegistryLinkage ? LEGACY_REGISTRY_CLAIM_KEYS : CLAIM_KEYS;
 }
@@ -484,8 +487,7 @@ function validateClaimsInput(expected) {
   requireDigest(expected.schedulerAssertionDigest);
   requireDigest(expected.directoryReceiptDigest);
   if (expected.registryLinkageDigest !== undefined) requireDigest(expected.registryLinkageDigest);
-  if (expected.admissionMode !== undefined &&
-      (expected.admissionMode !== "scheduler_registry" || expected.registryLinkageDigest === undefined)) {
+  if (expected.admissionMode !== undefined && expected.admissionMode !== "scheduler_registry") {
     throw reject();
   }
   if (typeof expected.jti !== "string" || !IDENTIFIER.test(expected.jti) || expected.jti.length < 16) {

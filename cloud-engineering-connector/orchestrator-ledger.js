@@ -355,10 +355,7 @@ function hasExpectedAdmissionReceiptV34Triggers(sql) {
       "create trigger orchestrator_task_admission_receipts_no_replace before insert on orchestrator_task_admission_receipts when exists ( select 1 from orchestrator_task_admission_receipts as existing where existing.admission_id = new.admission_id or existing.task_id = new.task_id or (existing.tenant_id = new.tenant_id and existing.project_id = new.project_id and existing.idempotency_key_digest = new.idempotency_key_digest) or (new.receipt_id is not null and existing.receipt_id = new.receipt_id) or (new.jti is not null and existing.jti = new.jti) or (new.jti is not null and existing.admission_jti = new.jti) or (new.admission_jti is not null and existing.jti = new.admission_jti) or (new.admission_jti is not null and existing.admission_jti = new.admission_jti) ) begin select raise(abort, 'task admission receipt identity cannot be replaced'); end"],
   ]);
   const rows = sql.exec(
-    "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" +
-      "'orchestrator_task_admission_receipts_no_update'," +
-      "'orchestrator_task_admission_receipts_no_delete'," +
-      "'orchestrator_task_admission_receipts_no_replace')",
+    "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_task_admission_receipts'",
   ).toArray();
   if (rows.length !== expected.size) return false;
   for (const row of rows) {
@@ -922,10 +919,7 @@ function pruneConsumedReconciliationEvidenceInTransaction(sql, tenantId, project
 
 function hasExpectedOutboxReceiptV35Triggers(sql) {
   const rows = sql.exec(
-    "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" +
-      "'orchestrator_outbox_receipts_no_update'," +
-      "'orchestrator_outbox_receipts_no_delete'," +
-      "'orchestrator_outbox_receipts_no_replace')",
+    "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_outbox_receipts'",
   ).toArray();
   const actual = new Map(rows.map(row => [
     row.name,

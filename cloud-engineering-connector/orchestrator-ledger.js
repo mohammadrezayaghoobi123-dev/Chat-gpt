@@ -2841,6 +2841,10 @@ export class OrchestratorLedger extends DurableObject {
         const human = humanShape;
         const required = ["admission_id","principal_id","tenant_id","project_id","task_id","task_digest","idempotency_key_digest","input_hash","membership_id","membership_version","policy_scope_epoch","policy_rule_version","policy_rule_resource_digest","policy_decision_id","issued_at","expires_at","key_id"];
         if (required.some(name => row[name] === null || row[name] === undefined)) throw fail("Schema v34 found a receipt missing canonical identity or authorization evidence.", "LEDGER_SCHEMA_CORRUPT");
+        if (row.registry_linkage_digest !== null && row.registry_linkage_digest !== undefined &&
+            (typeof row.registry_linkage_digest !== "string" || !SHA256.test(row.registry_linkage_digest))) {
+          throw fail("Schema v34 refuses malformed historical Registry linkage evidence.", "LEDGER_SCHEMA_CORRUPT");
+        }
         if (human) {
           let evidence;
           try { evidence = JSON.parse(row.evidence_json); } catch { throw fail("Schema v34 refuses malformed historical OIDC evidence.", "LEDGER_SCHEMA_CORRUPT"); }
@@ -3547,7 +3551,12 @@ export class OrchestratorLedger extends DurableObject {
   async createTask({
     task, idempotencyKey, inputHash, now, workerId, workerAssertion,
     schedulerAssertion, directoryReceipt, admissionGrant, orchestratorAssertion,
+    _auditContentionAttempt = 0,
   } = {}) {
+    if (!Number.isSafeInteger(_auditContentionAttempt) || _auditContentionAttempt < 0 ||
+        _auditContentionAttempt > 4) {
+      return { created: false, reason: "AUDIT_CHAIN_CONTENTION" };
+    }
     if (!task || !hasTenantProjectScope(task.tenantId, task.projectId)) {
       return { created: false, reason: "TENANT_PROJECT_SCOPE_REQUIRED" };
     }
@@ -3841,7 +3850,7 @@ export class OrchestratorLedger extends DurableObject {
           })
         : null;
     }
-    return this.ctx.storage.transactionSync(() => {
+    const admissionResult = this.ctx.storage.transactionSync(() => {
       // Re-sample the Durable Object wall clock inside the commit boundary.
       // The request timestamp and asynchronous crypto time cannot authorize a
       // grant that expires before this transaction commits.
@@ -4077,6 +4086,14 @@ export class OrchestratorLedger extends DurableObject {
         outbox,
       };
     });
+    if (admissionResult?.reason === "AUDIT_CHAIN_CONTENTION" && _auditContentionAttempt < 4) {
+      return this.createTask({
+        task, idempotencyKey, inputHash, now, workerId, workerAssertion,
+        schedulerAssertion, directoryReceipt, admissionGrant, orchestratorAssertion,
+        _auditContentionAttempt: _auditContentionAttempt + 1,
+      });
+    }
+    return admissionResult;
   }
 
   getTerminalTaskReceipt(input = {}) {

@@ -1543,6 +1543,8 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       sql.exec("ALTER TABLE orchestrator_task_admission_receipts DROP COLUMN action");
       sql.exec("ALTER TABLE orchestrator_task_admission_receipts DROP COLUMN resource_digest");
       sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 16");
+      // The fixture reconstructs a pre-v34 table shape; remove the v34 marker so the canonical migration can run.
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 34");
 
       sql.exec(
         "INSERT INTO orchestrator_task_admission_receipts (" +

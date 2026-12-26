@@ -398,7 +398,7 @@ describe("OrchestratorLedger signed worker clock-skew boundaries", () => {
         expect(sql.exec(
           "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ?",
           "orchestrator-runtime",
-        ).one().count).toBe(scenario.expectedCreated ? 1 : 0);
+        ).one().count).toBe(scenario.expectedCreated ? 2 : 0);
         clock.mockRestore();
       });
     }

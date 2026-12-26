@@ -65,7 +65,7 @@ storage = "sqlite"
 SERVICE_MODE = "cloud"
 OAUTH_ISSUER = "https://chat-gpt111-staging.mohammadrezayaghoobi123.workers.dev"
 MCP_RESOURCE_URL = "https://chat-gpt111-staging.mohammadrezayaghoobi123.workers.dev/mcp"
-TENANT_CONTROL_CALLER_ASSERTION_ACTIVE_KID = "tenant-control"
+ORCHESTRATOR_TENANT_CONTROL_CALLER_ASSERTION_ACTIVE_KID = "tenant-control"
 TENANT_REGISTRY_ENVIRONMENT = "staging"
 TENANT_DIRECTORY_ENVIRONMENT = "staging"
 

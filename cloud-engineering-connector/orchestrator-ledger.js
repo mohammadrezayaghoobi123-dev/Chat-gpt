@@ -3638,6 +3638,9 @@ export class OrchestratorLedger extends DurableObject {
         idempotencyKeyDigest,
         inputHash,
         admissionId: decoded.claims.admissionId,
+        ...(decoded.claims.admissionMode !== undefined
+          ? { admissionMode: decoded.claims.admissionMode }
+          : {}),
         ...(decoded.claims.registryLinkageDigest !== undefined
           ? { registryLinkageDigest: decoded.claims.registryLinkageDigest }
           : {}),

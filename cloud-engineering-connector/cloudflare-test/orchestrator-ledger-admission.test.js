@@ -2290,27 +2290,48 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
     const ledger = ledgerFor("v33-platform-receipt-migration-" + crypto.randomUUID());
     let original;
-    await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      const created = await createTask(instance, fixture);
-      expect(created.created).toBe(true);
+    await runInDurableObject(ledger, instance => {
       const sql = instance.ctx.storage.sql;
-      const current = sql.exec(
-        "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?",
-        fixture.task.taskId,
-      ).one();
-      const legacyColumns = [
-        "admission_id", "jti", "task_id", "tenant_id", "project_id", "principal_id",
-        "action", "resource_digest", "task_digest", "idempotency_key_digest", "input_hash",
-        "membership_id", "membership_version", "policy_scope_epoch", "policy_rule_version",
-        "policy_rule_resource_digest", "policy_decision_id", "issued_at", "expires_at",
-        "key_id", "grant_digest", "created_at", "registry_linkage_digest",
-      ];
-      original = Object.fromEntries(legacyColumns.map(name => [name, current[name]]));
+      const task = fixture.task;
+      sql.exec(
+        "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        task.taskId, "legacy-idempotency-" + task.taskId, fixture.inputHash,
+        task.state, task.version, JSON.stringify(task), task.createdAt, task.updatedAt,
+        task.tenantId, task.projectId,
+      );
+
+      // This is a historical v33 Platform receipt fixture, not a new Task
+      // admission: mode-less historical Grants cannot authorize new Tasks.
+      const claims = fixture.claims;
+      original = {
+        admission_id: claims.admissionId,
+        jti: claims.jti,
+        task_id: task.taskId,
+        tenant_id: task.tenantId,
+        project_id: task.projectId,
+        principal_id: claims.principalId,
+        action: claims.action,
+        resource_digest: claims.resourceDigest,
+        task_digest: claims.taskDigest,
+        idempotency_key_digest: claims.idempotencyKeyDigest,
+        input_hash: fixture.inputHash,
+        membership_id: claims.membershipId,
+        membership_version: claims.membershipVersion,
+        policy_scope_epoch: claims.policyScopeEpoch,
+        policy_rule_version: claims.policyRuleVersion,
+        policy_rule_resource_digest: claims.policyRuleResourceDigest,
+        policy_decision_id: claims.policyDecisionId,
+        issued_at: claims.issuedAt,
+        expires_at: claims.expiresAt,
+        key_id: "test",
+        grant_digest: fixture.digest,
+        created_at: fixture.now,
+        registry_linkage_digest: null,
+      };
 
       // Reconstruct the pre-v34 PR #779 Platform table (v31 Registry linkage
-      // included), not a v34 table with its marker merely removed.
+      // included), not a v34 table with its migration marker merely removed.
       sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_update");
       sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_delete");
       sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_replace");
@@ -2345,13 +2366,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
           UNIQUE(tenant_id, project_id, idempotency_key_digest)
         )
       `);
-      const columns = [
-        "admission_id", "jti", "task_id", "tenant_id", "project_id", "principal_id",
-        "action", "resource_digest", "task_digest", "idempotency_key_digest", "input_hash",
-        "membership_id", "membership_version", "policy_scope_epoch", "policy_rule_version",
-        "policy_rule_resource_digest", "policy_decision_id", "issued_at", "expires_at",
-        "key_id", "grant_digest", "created_at", "registry_linkage_digest",
-      ];
+      const columns = Object.keys(original);
       sql.exec(
         "INSERT INTO orchestrator_task_admission_receipts (" + columns.join(",") + ") VALUES (" +
           columns.map(() => "?").join(",") + ")",

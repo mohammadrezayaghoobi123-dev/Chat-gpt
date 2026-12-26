@@ -3181,7 +3181,13 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     const ledger = ledgerFor("registry-caller-jti-replay-" + suffix);
     await runInDurableObject(ledger, async instance => {
       instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
-      instance.env.TENANT_DIRECTORY = env.TENANT_DIRECTORY;
+      instance.env.TENANT_DIRECTORY = {
+        idFromName: name => name,
+        get: name => {
+          expect(name).toBe(tenantId);
+          return stub;
+        },
+      };
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
       instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = fixture.runtimePublicKeys;
       const callerJti = "scheduler-caller-jti-" + crypto.randomUUID();

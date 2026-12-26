@@ -3147,7 +3147,10 @@ export class OrchestratorLedger extends DurableObject {
     };
   }
 
-  async applyMembershipRevocationFence({ transitionAssertion, expectedTenantId, expectedTransitionId, now } = {}) {
+  async applyMembershipRevocationFence({
+    transitionAssertion, expectedTenantId, expectedTransitionId,
+    workerAssertion, orchestratorAssertion, now,
+  } = {}) {
     const registry = this.env?.TENANT_AUTHORIZATION_TRANSITION_PUBLIC_KEYS;
     if (typeof registry !== "string" || registry.length < 2 || registry.length > 8192) {
       return { applied: false, replay: false, reason: "TRANSITION_AUTHORITY_NOT_CONFIGURED" };
@@ -3155,16 +3158,57 @@ export class OrchestratorLedger extends DurableObject {
     try {
       timestamp(now);
       if (typeof expectedTenantId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(expectedTenantId) ||
-          typeof expectedTransitionId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(expectedTransitionId)) {
-        throw new TypeError("Expected tenant and transition scope are required.");
+          typeof expectedTransitionId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(expectedTransitionId) ||
+          typeof workerAssertion !== "string" || workerAssertion.length < 1 || workerAssertion.length > 4096 ||
+          typeof orchestratorAssertion !== "string" || orchestratorAssertion.length < 1 || orchestratorAssertion.length > 4096) {
+        throw new TypeError("Expected tenant, transition and Runtime proof fields are required.");
       }
     } catch {
       return { applied: false, replay: false, reason: "INVALID_TRANSITION_INPUT" };
     }
 
-    // The host clock, not the caller timestamp, determines assertion validity
-    // and the Ledger commit timestamp.
+    // Both Runtime proofs are verified at the authoritative Ledger boundary.
+    // The HMAC assertion proves Runtime service identity; the Ed25519 assertion
+    // binds the verified tenant_control actor, operation, tenant and transition.
     const trustedNowMs = Date.now();
+    let verifiedWorkerAssertion;
+    try {
+      verifiedWorkerAssertion = await verifyWorkerAssertion(
+        this.env?.LEDGER_WORKER_ASSERTION_KEYS,
+        workerAssertion,
+        {
+          subject: "orchestrator-runtime",
+          role: "system",
+          operation: "applyMembershipRevocationFence",
+          nowMs: trustedNowMs,
+        },
+      );
+      const runtimeActor = await verifyOrchestratorWorkerAssertion(
+        this.env?.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS,
+        orchestratorAssertion,
+        {
+          subject: "orchestrator-runtime",
+          role: "orchestrator",
+          operation: "applyMembershipRevocationFence",
+          actorId: "tenant-directory-control",
+          actorRole: "tenant_control",
+          tenantId: expectedTenantId,
+          projectId: null,
+          taskId: null,
+          transitionId: expectedTransitionId,
+          nowMs: trustedNowMs,
+        },
+      );
+      if (runtimeActor.actorId !== "tenant-directory-control" ||
+          runtimeActor.actorRole !== "tenant_control" ||
+          runtimeActor.tenantId !== expectedTenantId ||
+          runtimeActor.transitionId !== expectedTransitionId) {
+        throw fail("Runtime actor scope is invalid.", "AUTHENTICATED_WORKER_REQUIRED");
+      }
+    } catch {
+      return { applied: false, replay: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+    }
+
     let transition;
     try {
       transition = await verifyMembershipRevocationTransition(
@@ -3190,6 +3234,10 @@ export class OrchestratorLedger extends DurableObject {
     const payloadDigest = await sha256Canonical(semanticTransition);
     const sql = this.ctx.storage.sql;
     return this.ctx.storage.transactionSync(() => {
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedWorkerAssertion, trustedNowMs);
+      if (consumedNowMs === null) {
+        return { applied: false, replay: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
       const existingReceipt = sql.exec(
         "SELECT * FROM orchestrator_membership_revocation_receipts WHERE transition_id=? OR transition_jti=?",
         transition.transitionId, transition.jti,

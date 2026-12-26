@@ -238,7 +238,7 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       expect(scopeIndex).toBeTruthy();
 
       for (const trigger of triggers) {
-        sql.exec("DROP TRIGGER \\"" + trigger.name.replaceAll("\\"", "\\"\\"") + "\\"");
+        sql.exec("DROP TRIGGER \"" + trigger.name.replaceAll('"', '""') + '"');
       }
       sql.exec("DROP INDEX orchestrator_task_admission_receipts_by_scope");
       sql.exec("ALTER TABLE orchestrator_task_admission_receipts RENAME TO orchestrator_task_admission_receipts_check_backup");
@@ -246,7 +246,7 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       const columns = sql.exec(
         "PRAGMA table_info(orchestrator_task_admission_receipts_check_backup)",
       ).toArray().map(column => column.name);
-      const quotedColumns = columns.map(name => "\\"" + name.replaceAll("\\"", "\\"\\"") + "\\"").join(", ");
+      const quotedColumns = columns.map(name => "\"" + name.replaceAll('"', '""') + '"').join(", ");
       sql.exec(
         "INSERT INTO orchestrator_task_admission_receipts (" + quotedColumns + ") " +
           "SELECT " + quotedColumns + " FROM orchestrator_task_admission_receipts_check_backup",

@@ -129,6 +129,9 @@ Runtime must expose only named, role-scoped operations. Proposed internal operat
 - prepareRegistryClaimForAdmission: Scheduler role only; Runtime verifies Scheduler caller assertion, derives Task scope, signs a Runtime→Ledger assertion that carries verified Scheduler actor/JTI and exact scope, then calls the Ledger preparation method.
 - createHumanTask: MCP-ingress role only; Runtime validates the human Grant and TenantDirectory policy, then calls the human-mode Ledger admission method.
 - createScheduledTask: Scheduler role only; Runtime validates the Platform Admission Grant/proof envelope, Registry linkage and Directory receipt, then calls the scheduler-mode Ledger admission method.
+- applyMembershipRevocationFence: dedicated tenant_control role only; Runtime accepts only the exact tenantId, transitionId and signed TenantDirectory transition assertion, selects the existing tenant-keyed Ledger Durable Object, and forwards the expected tenant/transition scope. Ledger independently verifies the Ed25519 transition assertion and rejects tenant or transition substitution before its transaction. The control Worker has a dedicated single-role caller key; it does not receive the Runtime verification key ring.
+
+The membership-revocation route is now implemented on this feature branch. Its source Wrangler config binds the MCP control Worker to the private Staging Runtime and declares a Staging-only signing-key contract. The key is intentionally not provisioned. Missing Runtime binding/key configuration fails closed (503); there is no direct Ledger mutation fallback. This does not authorize a live binding change, key provisioning or deployment.
 
 The Runtime must not mint a Scheduler identity or forward unsigned actor headers. Ledger should authenticate Runtime as its caller and verify the Runtime assertion binds the upstream verified caller role, principal, JTI, operation and exact Task scope. The current Ledger method's expectation of a direct Scheduler Worker assertion must be redesigned as part of this capability translation; do not simply pass a Runtime assertion into a verifier expecting a Scheduler assertion.
 
@@ -140,6 +143,7 @@ After PR #793's separate design approval and implementation:
 - MCP ingress receives only the MCP-scoped RPC entrypoint.
 - Grant private signing key remains isolated in the TenantDirectory Worker.
 - Runtime's current-policy recheck and Scheduler Registry Claim/Reservation use distinct role-scoped entrypoints.
+- The Runtime-only Ledger mutation path for membership revocation does not complete PR #793's TenantDirectory isolation work: the control Worker still uses the existing TenantDirectory provisioning adapter to begin and reconcile revocation. Named TenantDirectory RPC isolation remains separately gated.
 - The live Cloudflare inventory must be refreshed before any deployment; no live TenantDirectory or Ledger namespace was observed in the 2026-12-24 account snapshot.
 
 ### 4.4 Atomicity and recovery boundaries
@@ -168,7 +172,7 @@ For legacy retries, permit only an exact match to an already-persisted Task, imm
 
 1. Create a new feature branch from PR #779 exact head `08783e68db0946ff2cb1fb032c98b2f42b40de0e`, then forward-port PR #792's OIDC/Runtime changes and PR #788's independent Grant verification. Preserve the newer Registry schema and source; pin exact parent SHAs; do not merge any PR.
 2. Add contract tests first (RED) for both admission modes, issuer separation, Runtime-only Ledger authority, upstream caller binding and mixed-mode rejection.
-3. Add Runtime role-scoped operations and capability translation. Remove Scheduler direct Ledger DO binding and direct Ledger worker-key access only after equivalent Runtime path tests pass.
+3. Add Runtime role-scoped operations and capability translation. The tenant_control membership-revocation operation is source-implemented and covered by caller-role, scope-binding, fail-closed and replay/negative tests. Any remaining Scheduler-to-Ledger bypass must still be removed only after equivalent Runtime path tests pass.
 4. Add a transactional, lossless migration to the unified immutable Admission Receipt superset; preflight duplicate task/admission/JTI/idempotency keys and preserve legacy rows without fabricating missing evidence. Then add strict mode-specific Ledger validators while preserving Task/Receipt/Audit atomicity and one-time JTI consumption.
 5. Route Registry Claim/Reservation through dedicated TenantDirectory named RPC entrypoints from PR #793's approved architecture. Keep TenantDirectory private key isolated.
 6. Reconcile Directory Policy Signer and Platform Admission Signer contracts with the selected scheduler mode. Do not delete the Platform Admission Signer or silently switch issuer.
@@ -187,9 +191,10 @@ For legacy retries, permit only an exact match to an already-persisted Task, imm
 
 ## 7. Acceptance criteria
 
-- Exactly one Ledger mutation boundary for Task Admission and Registry claim operations: Orchestrator Runtime.
+- Exactly one Ledger mutation boundary for Task Admission, Registry claim and membership-revocation operations: Orchestrator Runtime.
 - Scheduler cannot bind directly to Ledger or possess Ledger worker assertion keys.
-- Existing MCP ingress membership-revocation fencing still calls Ledger directly; this is a separate mutation path discovered during implementation and remains an acceptance blocker until routed through Runtime or covered by a separately approved boundary.
+- MCP TenantDirectory control cannot mutate Ledger directly. Its revocation request must pass through the private Runtime using the tenant_control role and a dedicated caller key. Runtime selects the existing tenant-keyed Ledger object; Ledger verifies both the signed transition and exact expected tenant/transition scope before mutation. Missing Runtime/key configuration fails closed, with no direct Ledger fallback.
+- TenantDirectory begin/reconciliation still uses the existing control-plane access path; PR #793 named RPC isolation remains a separate acceptance gate.
 - MCP ingress cannot call scheduler-only operations.
 - Human and Scheduler/Registry admission modes are explicit, mutually exclusive, issuer-verified and fail closed.
 - Registry claim and reservation proofs bind tenant/project/task/environment/operation/outbox/attempt/request digest/generation/JTI.
@@ -208,4 +213,4 @@ Source implementation on the approved feature branch is authorized. This approva
 - merge PR #779, #792, #788, #793 or any other PR;
 - write to Main/default or Production.
 
-**Current classification:** SOURCE_IMPLEMENTATION_IN_PROGRESS / SCHEDULER_TO_RUNTIME_ROUTING_PRESENT / RUNTIME_ASSERTION_VERIFIED_AT_LEDGER_BOUNDARY / MCP_OIDC_IDENTITY_AND_HUMAN_GRANT_ISSUER_PORTED / 550_CLOUDFLARE_TESTS_PASS_ON_CURRENT_HEAD / FULL_HISTORY_SECRET_SCAN_PASS_ON_CURRENT_HEAD / SCHEMA_V34_AND_ADMISSION_MODE_SEPARATION_NOT_IMPLEMENTED / HUMAN_TASK_CALLER_UNKNOWN_AND_FAIL_CLOSED / MCP_MEMBERSHIP_REVOCATION_LEDGER_MUTATION_STILL_DIRECT / TENANTDIRECTORY_RPC_ISOLATION_REQUIRES_SEPARATE_APPROVAL / NO_KEY_PROVISIONING_OR_DEPLOYMENT_AUTHORIZED.
+**Current classification:** SOURCE_IMPLEMENTATION_IN_PROGRESS / SCHEMA_V34_MIGRATION_AND_CROSS_MODE_RECEIPT_REPLAY_CHECK_SOURCE_IMPLEMENTED / ADMISSION_MODE_VALIDATOR_COMPLETION_NOT_YET_PROVEN / SCHEDULER_TO_RUNTIME_ROUTING_SOURCE_PRESENT / RUNTIME_ASSERTION_VERIFIED_AT_LEDGER_BOUNDARY / TENANT_CONTROL_MEMBERSHIP_REVOCATION_ROUTED_THROUGH_RUNTIME_ON_FEATURE_BRANCH / LEDGER_BINDS_SIGNED_REVOCATION_TO_EXPECTED_TENANT_AND_TRANSITION / TENANT_CONTROL_SECRET_NOT_PROVISIONED / HUMAN_TASK_CALLER_UNKNOWN_AND_FAIL_CLOSED / TENANTDIRECTORY_RPC_ISOLATION_REQUIRES_SEPARATE_APPROVAL / CI_AND_FULL_HISTORY_SCAN_PENDING_ON_CURRENT_HEAD / NO_KEY_PROVISIONING_OR_DEPLOYMENT_AUTHORIZED.

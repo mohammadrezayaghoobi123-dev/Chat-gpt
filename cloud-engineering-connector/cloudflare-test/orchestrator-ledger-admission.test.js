@@ -2226,7 +2226,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
   });
 
 
-  it("migrates PR779 Admission Receipts to the v34 superset without inventing OIDC evidence", async () => {
+  it("preserves scheduler_registry Admission Receipts across Durable Object eviction without inventing OIDC evidence", async () => {
     const fixture = await makeAdmissionFixture({ suffix: "v34-pr779-preservation" });
     const ledger = ledgerFor("v34-pr779-preservation-" + crypto.randomUUID());
     let original;
@@ -2263,7 +2263,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?",
         fixture.task.taskId,
       ).one();
-      expect(migrated.admission_mode).toBe("legacy_platform_admission");
+      expect(migrated.admission_mode).toBe("scheduler_registry");
       expect(migrated.admission_id).toBe(original.admission_id);
       expect(migrated.jti).toBe(original.jti);
       expect(migrated.grant_digest).toBe(original.grant_digest);

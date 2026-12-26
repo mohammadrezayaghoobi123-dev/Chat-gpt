@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { canonicalJson } from "../orchestrator-protocol.js";
+import { createOrchestratorWorkerAssertion, createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
 
 function encodeBase64Url(bytes) {
   let binary = "";
@@ -18,9 +19,21 @@ async function transitionAssertion(keyPair, claims, kid = "transition-key-1") {
   return `${signedInput}.${encodeBase64Url(signature)}`;
 }
 
+const RUNTIME_WORKER_ASSERTION_KEYS = JSON.stringify({
+  "runtime-worker": "a".repeat(64),
+});
+const RUNTIME_WORKER_ASSERTION_KID = "runtime-worker";
+const RUNTIME_SIGNING_KID = "runtime-key-1";
+
 async function configuredLedger(name) {
   const ledger = env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
   const keyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const runtimeKeyPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
+  const runtimePrivateJwk = await crypto.subtle.exportKey("jwk", runtimeKeyPair.privateKey);
+  const runtimePublicJwk = await crypto.subtle.exportKey("jwk", runtimeKeyPair.publicKey);
+  delete runtimePublicJwk.d;
+  const runtimePrivateKeys = JSON.stringify({ [RUNTIME_SIGNING_KID]: runtimePrivateJwk });
+  const runtimePublicKeys = JSON.stringify({ [RUNTIME_SIGNING_KID]: runtimePublicJwk });
   const nowSeconds = Math.floor(Date.now() / 1000);
   const publicKey = encodeBase64Url(new Uint8Array(await crypto.subtle.exportKey("raw", keyPair.publicKey)));
   await runInDurableObject(ledger, instance => {
@@ -33,8 +46,39 @@ async function configuredLedger(name) {
         status: "ACTIVE",
       },
     });
+    instance.env.LEDGER_WORKER_ASSERTION_KEYS = RUNTIME_WORKER_ASSERTION_KEYS;
+    instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = runtimePublicKeys;
   });
-  return { ledger, keyPair };
+  const runtimeProofs = async (tenantId, transitionId, now = Date.now()) => {
+    const workerAssertion = await createScheduledWorkerAssertion(
+      RUNTIME_WORKER_ASSERTION_KEYS,
+      RUNTIME_WORKER_ASSERTION_KID,
+      {
+        subject: "orchestrator-runtime",
+        role: "system",
+        operation: "applyMembershipRevocationFence",
+        nowMs: now,
+      },
+    );
+    const orchestratorAssertion = await createOrchestratorWorkerAssertion(
+      runtimePrivateKeys,
+      RUNTIME_SIGNING_KID,
+      {
+        subject: "orchestrator-runtime",
+        operation: "applyMembershipRevocationFence",
+        actorId: "tenant-directory-control",
+        actorRole: "tenant_control",
+        jti: "tenant-control-caller-jti-" + crypto.randomUUID(),
+        tenantId,
+        projectId: null,
+        taskId: null,
+        transitionId,
+        nowMs: now,
+      },
+    );
+    return { workerAssertion, orchestratorAssertion };
+  };
+  return { ledger, keyPair, runtimeProofs };
 }
 
 function claims(overrides = {}) {

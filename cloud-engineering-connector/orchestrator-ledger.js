@@ -437,7 +437,11 @@ function hasExpectedAdmissionReceiptV34Table(sql) {
   const uniqueIndexes = sql.exec(
     "PRAGMA index_list(orchestrator_task_admission_receipts)",
   ).toArray().filter(row => Number(row.unique) === 1);
-  if (uniqueIndexes.length !== 7) return false;
+  // Canonical UNIQUE constraints must be table-owned and unconditional.
+  // A partial or manually-created unique index with the same columns can
+  // otherwise satisfy the column-set check while weakening identity fencing.
+  if (uniqueIndexes.length !== 7 ||
+      uniqueIndexes.some(row => row.origin !== "u" || Number(row.partial) !== 0)) return false;
   const uniqueColumnSets = new Set();
   for (const index of uniqueIndexes) {
     if (typeof index.name !== "string") return false;

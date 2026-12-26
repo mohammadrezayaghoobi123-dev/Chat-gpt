@@ -471,6 +471,41 @@ describe("private Runtime Scheduler/Registry capability boundary", () => {
     expect(await response.json()).toEqual({ error: "caller_not_authorized" });
   });
 
+  it("fails closed for an authenticated human caller before resolving the Ledger binding", async () => {
+    let ledgerResolutionCalls = 0;
+    let ledgerMutationCalls = 0;
+    const ledger = {
+      async createTask() { ledgerMutationCalls += 1; },
+      async createHumanTask() { ledgerMutationCalls += 1; },
+    };
+    const env = makeEnv(ledger, {
+      ORCHESTRATOR_LEDGER: {
+        idFromName(name) {
+          ledgerResolutionCalls += 1;
+          return name;
+        },
+        get() {
+          ledgerResolutionCalls += 1;
+          return ledger;
+        },
+      },
+    });
+    const principalId = "oidc:v1:" + "d".repeat(64);
+    const body = {
+      operation: "createHumanTask",
+      input: { principalId },
+    };
+    const signed = await signedRequest(body, "mcp_ingress", principalId);
+    const response = await runtime.fetch(signed.request, env);
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      error: "tenant_directory_private_rpc_not_approved",
+    });
+    expect(ledgerResolutionCalls).toBe(0);
+    expect(ledgerMutationCalls).toBe(0);
+  });
+
   it("rejects caller-supplied Ledger capabilities and timestamps before any Ledger call", async () => {
     let calls = 0;
     const ledger = {

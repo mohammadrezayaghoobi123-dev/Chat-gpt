@@ -461,6 +461,12 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         project_id: fixture.task.projectId,
       });
       expect(rows[0].event_hash).toMatch(/^[a-f0-9]{64}$/);
+      const receiptAuditLink = instance.ctx.storage.sql.exec(
+        "SELECT audit_event_id FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        fixture.task.taskId,
+      ).one().audit_event_id;
+      expect(receiptAuditLink).toBe(rows[0].event_id);
+      expect(result.admissionReceipt.auditEventId).toBe(rows[0].event_id);
       expect(JSON.parse(rows[0].details_json)).toMatchObject({
         admissionId: fixture.claims.admissionId,
         taskId: fixture.task.taskId,

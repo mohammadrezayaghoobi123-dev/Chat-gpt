@@ -5425,7 +5425,8 @@ export class OrchestratorLedger extends DurableObject {
           existingReviewLease.lease_generation === 0 &&
           existingReviewLease.lease_until === 0 &&
           current.version >= nextTaskVersion &&
-          existingOutbox?.event_type === "TASK_REVIEW_REQUESTED" &&
+          existingOutbox?.task_id === taskId &&
+          existingOutbox.event_type === "TASK_REVIEW_REQUESTED" &&
           existingOutbox.payload_json === canonicalJson(reviewPayload);
         if (!exactReplay) {
           return { started: false, reason: "REVIEW_REQUEST_CONFLICT", task: current };
@@ -5581,7 +5582,7 @@ export class OrchestratorLedger extends DurableObject {
         reviewRequestId, tenantId, projectId,
       ).toArray()[0];
       const persistedOutbox = sql.exec(
-        "SELECT event_type, status, payload_json FROM orchestrator_outbox_events " +
+        "SELECT task_id, event_type, status, payload_json FROM orchestrator_outbox_events " +
           "WHERE event_id = ? AND tenant_id = ? AND project_id = ?",
         reviewRequestId, tenantId, projectId,
       ).toArray()[0];
@@ -5597,9 +5598,10 @@ export class OrchestratorLedger extends DurableObject {
           persistedRequest.policy_version !== policyVersion ||
           persistedRequest.challenge_nonce !== challengeNonce ||
           persistedRequest.status !== "PENDING" ||
+          !persistedOutbox || persistedOutbox.task_id !== taskId ||
           !persistedReviewLease || persistedReviewLease.reviewer_id !== null ||
           persistedReviewLease.lease_generation !== 0 || persistedReviewLease.lease_until !== 0 ||
-          !persistedOutbox || persistedOutbox.event_type !== "TASK_REVIEW_REQUESTED" ||
+          persistedOutbox.event_type !== "TASK_REVIEW_REQUESTED" ||
           persistedOutbox.status !== "PENDING" ||
           persistedOutbox.payload_json !== canonicalJson(reviewPayload)) {
         throw fail("Review request or Outbox read-back verification failed; transaction rolled back.", "PERSISTENCE_VERIFICATION_FAILED");

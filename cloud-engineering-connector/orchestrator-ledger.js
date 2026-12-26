@@ -5995,16 +5995,7 @@ export class OrchestratorLedger extends DurableObject {
       };
     }
 
-    // Consume the scheduler caller JTI and the Runtime-to-Ledger assertion
-    // together before any durable claim intent or external Directory mutation.
-    // A replay of either proof must fail without partially consuming the other.
     const sql = this.ctx.storage.sql;
-    const consumedNowMs = this.ctx.storage.transactionSync(() =>
-      consumeWorkerAssertions(sql, [verifiedWorkerAssertion, verifiedRuntime], trustedNowMs));
-    if (consumedNowMs === null) {
-      return { registryRequired: true, claimed: false, reason: "AUTHENTICATED_RUNTIME_REQUIRED" };
-    }
-
     const leaseMs = 30_000;
     const claimRequestId = "rcl-" + await sha256Canonical({
       version: 1, tenantId, projectId, taskId, environment,
@@ -6040,6 +6031,28 @@ export class OrchestratorLedger extends DurableObject {
       return { registryRequired: true, claimed: false, reason: "REGISTRY_CLAIM_INTENT_CONFLICT" };
     }
 
+    if (existing) {
+      const retryProofState = this.ctx.storage.transactionSync(() => {
+        if (existing.status === "PREPARED") {
+          const rows = [verifiedWorkerAssertion, verifiedRuntime].map(assertion =>
+            sql.exec("SELECT * FROM orchestrator_consumed_assertions WHERE jti=?", assertion.jti).toArray()[0] ?? null);
+          const matches = rows.map((row, index) => {
+            const assertion = [verifiedWorkerAssertion, verifiedRuntime][index];
+            return row && row.subject === assertion.subject && row.role === assertion.role &&
+              row.operation === assertion.operation && row.key_id === assertion.kid &&
+              row.issued_at === assertion.issuedAt && row.expires_at === assertion.expiresAt;
+          });
+          if (matches.every(Boolean)) return "exact-retry";
+          if (matches.some(Boolean)) return null;
+        }
+        return consumeWorkerAssertions(sql, [verifiedWorkerAssertion, verifiedRuntime], trustedNowMs) === null
+          ? null : "consumed";
+      });
+      if (retryProofState === null) {
+        return { registryRequired: true, claimed: false, reason: "AUTHENTICATED_RUNTIME_REQUIRED" };
+      }
+    }
+
     if (!existing) {
       let claimAssertion;
       let verifiedClaimAssertion;
@@ -6071,7 +6084,10 @@ export class OrchestratorLedger extends DurableObject {
         return { registryRequired: true, claimed: false, reason: "REGISTRY_CLAIM_ASSERTION_UNAVAILABLE" };
       }
 
-      this.ctx.storage.transactionSync(() => {
+      const intentCreated = this.ctx.storage.transactionSync(() => {
+        if (consumeWorkerAssertions(sql, [verifiedWorkerAssertion, verifiedRuntime], trustedNowMs) === null) {
+          return false;
+        }
         sql.exec(
           "INSERT OR IGNORE INTO orchestrator_registry_claim_attempts (" +
           "claim_request_id, tenant_id, project_id, task_id, environment, operation_type, scheduler_namespace, " +
@@ -6083,7 +6099,11 @@ export class OrchestratorLedger extends DurableObject {
           discovery.attemptNumber, discovery.requestDigest, claimAssertion,
           verifiedClaimAssertion.jti, leaseMs, trustedNowMs, trustedNowMs,
         );
+        return true;
       });
+      if (!intentCreated) {
+        return { registryRequired: true, claimed: false, reason: "AUTHENTICATED_RUNTIME_REQUIRED" };
+      }
       existing = this.ctx.storage.transactionSync(() => sql.exec(
         "SELECT * FROM orchestrator_registry_claim_attempts WHERE claim_request_id=?",
         claimRequestId,

@@ -396,9 +396,9 @@ function hasExpectedAdmissionReceiptV34Table(sql) {
     "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts'",
   ).toArray()[0];
   const actual = typeof row?.sql === "string"
-    ? row.sql.replace(/\\s+/g, " ").trim().toLowerCase()
+    ? row.sql.replace(/\s+/g, " ").trim().toLowerCase()
     : "";
-  const expected = admissionReceiptV34TableSql().replace(/\\s+/g, " ").trim().toLowerCase();
+  const expected = admissionReceiptV34TableSql().replace(/\s+/g, " ").trim().toLowerCase();
   return actual === expected;
 }
 
@@ -407,7 +407,7 @@ function hasExpectedAdmissionReceiptV34Index(sql) {
     "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_task_admission_receipts_by_scope'",
   ).toArray()[0];
   const actual = typeof row?.sql === "string"
-    ? row.sql.replace(/\\s+/g, " ").trim().toLowerCase()
+    ? row.sql.replace(/\s+/g, " ").trim().toLowerCase()
     : "";
   return actual ===
     "create index orchestrator_task_admission_receipts_by_scope on orchestrator_task_admission_receipts(tenant_id, project_id, task_id)";

@@ -3175,7 +3175,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     const tenantId = "tenant-registry-caller-replay-" + suffix;
     const projectId = "project-registry-caller-replay-" + suffix;
     const taskId = "task-registry-caller-replay-" + suffix;
-    await prepareActiveDirectoryRegistryOperation({ tenantId, projectId, taskId, suffix });
+    const stub = await prepareActiveDirectoryRegistryOperation({ tenantId, projectId, taskId, suffix });
 
     const fixture = await makeAdmissionFixture({ tenantId, projectId, taskId });
     const ledger = ledgerFor("registry-caller-jti-replay-" + suffix);

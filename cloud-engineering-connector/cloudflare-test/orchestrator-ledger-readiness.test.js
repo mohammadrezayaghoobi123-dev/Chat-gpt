@@ -84,6 +84,77 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
     });
   });
 
+  it("rejects weakened pre-existing Outbox Receipt CHECK constraints atomically and preserves rows", async () => {
+    const ledger = ledgerFor("migration-v35-weakened-outbox-receipt-check");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      const eventId = "malformed-schema-event";
+      sql.exec(
+        "INSERT INTO orchestrator_outbox_receipts " +
+          "(event_id, event_type, schema_version, envelope_sha256, consumer_id, received_at, tenant_id, project_id, lease_generation) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        eventId, "task.admitted", 1, "a".repeat(64), "test-consumer", 1, "tenant-test", "project-test", 1,
+      );
+      sql.exec("DROP TRIGGER orchestrator_outbox_receipts_no_update");
+      sql.exec("DROP TRIGGER orchestrator_outbox_receipts_no_delete");
+      sql.exec("DROP TRIGGER orchestrator_outbox_receipts_no_replace");
+      sql.exec("DROP INDEX orchestrator_outbox_receipts_by_tenant_project");
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 35");
+      sql.exec(`
+        CREATE TABLE orchestrator_outbox_receipts_malformed (
+          event_id TEXT PRIMARY KEY,
+          event_type TEXT NOT NULL,
+          schema_version INTEGER NOT NULL CHECK(schema_version = 1 OR 1 = 1),
+          envelope_sha256 TEXT NOT NULL CHECK(length(envelope_sha256) = 64),
+          consumer_id TEXT NOT NULL,
+          received_at INTEGER NOT NULL,
+          tenant_id TEXT NOT NULL DEFAULT '__legacy__',
+          project_id TEXT NOT NULL DEFAULT '__legacy__',
+          lease_generation INTEGER NOT NULL DEFAULT 0 CHECK(lease_generation >= 0)
+        )
+      `);
+      sql.exec(
+        "INSERT INTO orchestrator_outbox_receipts_malformed " +
+          "(event_id, event_type, schema_version, envelope_sha256, consumer_id, received_at, tenant_id, project_id, lease_generation) " +
+          "SELECT event_id, event_type, schema_version, envelope_sha256, consumer_id, received_at, tenant_id, project_id, lease_generation " +
+          "FROM orchestrator_outbox_receipts",
+      );
+      sql.exec("DROP TABLE orchestrator_outbox_receipts");
+      sql.exec("ALTER TABLE orchestrator_outbox_receipts_malformed RENAME TO orchestrator_outbox_receipts");
+
+      expect(() => instance.ensureSchema()).toThrow(
+        /canonical Outbox Receipt schema and immutable guards/i,
+      );
+      expect(sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 34",
+      ).toArray()).toHaveLength(1);
+      expect(sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 35",
+      ).toArray()).toHaveLength(0);
+      expect(sql.exec(
+        "SELECT event_id, schema_version, tenant_id, project_id, lease_generation " +
+          "FROM orchestrator_outbox_receipts WHERE event_id = ?",
+        eventId,
+      ).toArray()).toEqual([{
+        event_id: eventId, schema_version: 1, tenant_id: "tenant-test",
+        project_id: "project-test", lease_generation: 1,
+      }]);
+      const tableSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_outbox_receipts'",
+      ).toArray()[0]?.sql ?? "";
+      expect(tableSql.toLowerCase()).toContain("check(schema_version = 1 or 1 = 1)");
+      expect(sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='index' AND name='orchestrator_outbox_receipts_by_tenant_project'",
+      ).toArray()).toHaveLength(0);
+      expect(sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+          "'orchestrator_outbox_receipts_no_update'," +
+          "'orchestrator_outbox_receipts_no_delete'," +
+          "'orchestrator_outbox_receipts_no_replace')",
+      ).toArray()).toHaveLength(0);
+    });
+  });
+
   it("keeps deep SQLite integrity scans off the readiness path", async () => {
     const ledger = ledgerFor("readiness-bounded-check");
     await runInDurableObject(ledger, async instance => {

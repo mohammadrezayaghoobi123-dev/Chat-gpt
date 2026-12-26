@@ -1297,12 +1297,12 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
 
       sql.exec(
         "INSERT INTO orchestrator_task_admission_receipts (" +
-          "admission_id, jti, task_id, tenant_id, project_id, principal_id, task_digest, " +
+          "admission_id, jti, admission_mode, task_id, tenant_id, project_id, principal_id, task_digest, " +
           "idempotency_key_digest, input_hash, membership_id, membership_version, " +
           "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
           "issued_at, expires_at, key_id, grant_digest, created_at" +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        "admission-v15-" + suffix, "jti-v15-" + suffix, taskId, tenantId, projectId,
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "admission-v15-" + suffix, "jti-v15-" + suffix, "legacy_platform_admission", taskId, tenantId, projectId,
         "principal-v15-" + suffix, "b".repeat(64), "c".repeat(64), "a".repeat(64),
         "membership-v15-" + suffix, 1, 1, 1, "*", "decision-v15-" + suffix,
         Math.floor(now / 1000), Math.floor(now / 1000) + 60, "legacy-key",
@@ -2185,6 +2185,10 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_delete");
       sql.exec("DROP INDEX orchestrator_task_admission_receipts_by_scope");
       sql.exec("DROP TABLE orchestrator_task_admission_receipts");
+      // This fixture reconstructs the PR #792 pre-v34 OIDC receipt shape.
+      // Remove the v34 marker so ensureSchema executes the migration instead
+      // of treating the intentionally replaced table as corrupted v34 storage.
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 34");
       sql.exec(`
         CREATE TABLE orchestrator_task_admission_receipts (
           receipt_id TEXT PRIMARY KEY,

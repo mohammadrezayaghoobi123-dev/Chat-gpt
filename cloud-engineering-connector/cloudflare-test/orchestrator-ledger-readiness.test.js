@@ -52,6 +52,23 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
     });
   });
 
+  it("fails readiness closed when the Outbox Receipt tenant/project schema is incomplete", async () => {
+    const ledger = ledgerFor("readiness-v35-outbox-receipt-missing-project-scope");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("DROP INDEX orchestrator_outbox_receipts_by_tenant_project");
+      sql.exec("ALTER TABLE orchestrator_outbox_receipts DROP COLUMN project_id");
+
+      const status = instance.ping();
+      expect(status.ok).toBe(false);
+      expect(status.schemaVersion).toBe(35);
+      expect(status.storage.outboxReceiptIntegrity).toBe(false);
+      expect(status.storage.outboxReceiptSchemaIntegrity).toBe(false);
+      expect(status.storage.outboxReceiptTriggers).toBe(true);
+      expect(() => instance.ensureSchema()).toThrow(/canonical Outbox Receipt schema/i);
+    });
+  });
+
   it("fails closed when the reconciliation index name exists with an incorrect definition", async () => {
     const ledger = ledgerFor("readiness-v21-wrong-index-definition");
     await runInDurableObject(ledger, async instance => {

@@ -3116,13 +3116,17 @@ export class OrchestratorLedger extends DurableObject {
     };
   }
 
-  async applyMembershipRevocationFence({ transitionAssertion, now } = {}) {
+  async applyMembershipRevocationFence({ transitionAssertion, expectedTenantId, expectedTransitionId, now } = {}) {
     const registry = this.env?.TENANT_AUTHORIZATION_TRANSITION_PUBLIC_KEYS;
     if (typeof registry !== "string" || registry.length < 2 || registry.length > 8192) {
       return { applied: false, replay: false, reason: "TRANSITION_AUTHORITY_NOT_CONFIGURED" };
     }
     try {
       timestamp(now);
+      if (typeof expectedTenantId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(expectedTenantId) ||
+          typeof expectedTransitionId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/.test(expectedTransitionId)) {
+        throw new TypeError("Expected tenant and transition scope are required.");
+      }
     } catch {
       return { applied: false, replay: false, reason: "INVALID_TRANSITION_INPUT" };
     }
@@ -3137,6 +3141,12 @@ export class OrchestratorLedger extends DurableObject {
       );
     } catch {
       return { applied: false, replay: false, reason: "AUTHENTICATED_TRANSITION_REQUIRED" };
+    }
+    // Bind the signed TenantDirectory transition to both the Runtime-selected
+    // tenant Ledger object and the exact transition requested by the caller.
+    // A valid assertion for another tenant/transition must not mutate this DO.
+    if (transition.tenantId !== expectedTenantId || transition.transitionId !== expectedTransitionId) {
+      return { applied: false, replay: false, reason: "TRANSITION_SCOPE_MISMATCH" };
     }
     // Retry assertions may be re-signed after expiry or key rotation. Bind the
     // immutable business transition, not transient signature metadata, so a

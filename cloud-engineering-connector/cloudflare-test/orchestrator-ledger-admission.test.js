@@ -2996,4 +2996,73 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+
+  it("rejects generic Outbox replay when the persisted canonical payload was substituted", async () => {
+    const suffix = "outbox-payload-replay-" + crypto.randomUUID();
+    const fixture = await makeAdmissionFixture({ suffix });
+    const ledger = ledgerFor(suffix);
+    await runInDurableObject(ledger, async instance => {
+      await createTaskWithAdmission(instance, fixture);
+      const sql = instance.ctx.storage.sql;
+      const workerId = "outbox-worker-" + suffix;
+      const eventId = "outbox-event-" + suffix;
+      const idempotencyKey = "outbox-idempotency-" + suffix;
+      const payload = { source: "generic-outbox-replay-test", taskId: fixture.task.taskId };
+      const now = Date.now();
+      const assertion = await createAgentWorkerAssertion(WORKER_KEYS, "test", {
+        subject: workerId,
+        operation: "enqueueOutbox",
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        taskId: fixture.task.taskId,
+        nowMs: now,
+      });
+      const first = await instance.enqueueOutbox({
+        eventId,
+        idempotencyKey,
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        eventType: "task.admitted.test",
+        payload,
+        workerId,
+        workerAssertion: assertion,
+        now,
+      });
+      expect(first.enqueued).toBe(true);
+
+      const substitutedPayload = JSON.stringify({ source: "tampered-outbox-replay-test", taskId: fixture.task.taskId });
+      sql.exec(
+        "UPDATE orchestrator_outbox_events SET payload_json = ? WHERE event_id = ? AND tenant_id = ? AND project_id = ?",
+        substitutedPayload, eventId, fixture.task.tenantId, fixture.task.projectId,
+      );
+      const replayNow = Date.now();
+      const replayAssertion = await createAgentWorkerAssertion(WORKER_KEYS, "test", {
+        subject: workerId,
+        operation: "enqueueOutbox",
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        taskId: fixture.task.taskId,
+        nowMs: replayNow,
+      });
+      const replay = await instance.enqueueOutbox({
+        eventId,
+        idempotencyKey,
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        eventType: "task.admitted.test",
+        payload,
+        workerId,
+        workerAssertion: replayAssertion,
+        now: replayNow,
+      });
+      expect(replay).toMatchObject({
+        enqueued: false,
+        conflict: true,
+        reason: "IDEMPOTENCY_CONFLICT",
+      });
+    });
+  });
+
 });

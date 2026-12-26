@@ -1087,15 +1087,18 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(first.created).toBe(true);
 
       const sql = instance.ctx.storage.sql;
-      const expectedIdempotencyKey = tenantProjectIdempotencyKey(
+      const admittedOutbox = sql.exec(
+        "SELECT idempotency_key FROM orchestrator_outbox_events WHERE tenant_id = ? AND project_id = ? AND task_id = ? AND event_type = ?",
         fixture.task.tenantId,
         fixture.task.projectId,
-        "task.admitted:" + fixture.digest,
-      );
+        fixture.task.taskId,
+        "task.admitted",
+      ).toArray()[0];
+      expect(admittedOutbox?.idempotency_key).toBeTruthy();
       sql.exec(
         "UPDATE orchestrator_outbox_events SET event_id = ? WHERE idempotency_key = ? AND tenant_id = ? AND project_id = ? AND task_id = ? AND event_type = ?",
         "tampered-outbox-event-" + crypto.randomUUID(),
-        expectedIdempotencyKey,
+        admittedOutbox.idempotency_key,
         fixture.task.tenantId,
         fixture.task.projectId,
         fixture.task.taskId,

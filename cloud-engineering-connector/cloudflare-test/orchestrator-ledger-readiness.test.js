@@ -133,6 +133,7 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       integrityField: "outboxReceiptIntegrity",
       schemaIntegrityField: "outboxReceiptSchemaIntegrity",
       triggerIntegrityField: "outboxReceiptTriggers",
+      triggerIntegrityValue: true,
       expectedSchemaVersion: 35,
       expectedError: /canonical Outbox Receipt schema and immutable guards/i,
     });

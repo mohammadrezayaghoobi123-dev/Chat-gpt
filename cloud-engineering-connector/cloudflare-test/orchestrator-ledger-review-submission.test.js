@@ -826,7 +826,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
       }
       sql.exec(
         "UPDATE orchestrator_outbox_events SET tenant_id = ? WHERE event_id = ?",
-        TENANT_ID,
+        TENANT_ID + "-substituted",
         first.reviewReceipt.receiptId,
       );
 
@@ -869,7 +869,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
       }
       sql.exec(
         "UPDATE orchestrator_outbox_events SET project_id = ? WHERE event_id = ?",
-        PROJECT_ID,
+        PROJECT_ID + "-substituted",
         first.reviewReceipt.receiptId,
       );
 

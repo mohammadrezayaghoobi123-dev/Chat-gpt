@@ -830,6 +830,91 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+  it("rejects a Platform JTI already consumed by a historical OIDC admission_jti", async () => {
+    const suffix = crypto.randomUUID();
+    const sharedJti = "cross-mode-shared-jti-" + suffix;
+    const fixture = await makeAdmissionFixture({ suffix: "platform-cross-mode-" + suffix, jti: sharedJti });
+    const ledger = ledgerFor("admission-cross-mode-jti-collision-" + suffix);
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const sql = instance.ctx.storage.sql;
+      const priorTaskId = "human-oidc-prior-task-" + suffix;
+      const priorTenantId = "human-oidc-prior-tenant-" + suffix;
+      const priorProjectId = "human-oidc-prior-project-" + suffix;
+      const now = Date.now();
+      const priorTask = {
+        taskId: priorTaskId,
+        tenantId: priorTenantId,
+        projectId: priorProjectId,
+        state: "SCHEDULED",
+        version: 1,
+        createdAt: now - 1000,
+        updatedAt: now - 1000,
+        executorId: "human-oidc-prior-worker-" + suffix,
+        agentRound: 0,
+      };
+      sql.exec(
+        "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        priorTaskId, "prior-human-idempotency-" + suffix, "a".repeat(64),
+        priorTask.state, priorTask.version, JSON.stringify(priorTask),
+        priorTask.createdAt, priorTask.updatedAt, priorTenantId, priorProjectId,
+      );
+      // v34 OIDC Receipts preserve their one-time JTI in admission_jti,
+      // whereas Platform Receipts store it in jti. The cross-mode guard must
+      // detect the collision even when tenant/project/task identities differ.
+      sql.exec(
+        "INSERT INTO orchestrator_task_admission_receipts (" +
+          "receipt_id, admission_mode, issuer, admission_id, admission_jti, task_id, " +
+          "tenant_id, project_id, principal_id, task_digest, idempotency_key_digest, " +
+          "input_hash, membership_id, membership_version, policy_scope_epoch, " +
+          "policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
+          "rechecked_at, recheck_decision_id, issued_at, expires_at, consumed_at, " +
+          "key_id, grant_sha256, evidence_json, evidence_sha256, replay_fingerprint_sha256" +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "human-oidc-receipt-" + suffix,
+        "legacy_human_oidc",
+        "oidc:v1",
+        "human-oidc-admission-" + suffix,
+        sharedJti,
+        priorTaskId,
+        priorTenantId,
+        priorProjectId,
+        "oidc:v1:" + "b".repeat(64),
+        "c".repeat(64),
+        "d".repeat(64),
+        "e".repeat(64),
+        "human-oidc-membership-" + suffix,
+        2,
+        1,
+        1,
+        "*",
+        "human-oidc-policy-" + suffix,
+        Math.floor(now / 1000) - 30,
+        "human-oidc-recheck-" + suffix,
+        Math.floor(now / 1000) - 60,
+        Math.floor(now / 1000) + 60,
+        Math.floor(now / 1000) - 10,
+        "oidc-key-" + suffix,
+        "f".repeat(64),
+        JSON.stringify({ issuer: "oidc:v1", principalId: "oidc:v1:" + "b".repeat(64) }),
+        "1".repeat(64),
+        "2".repeat(64),
+      );
+
+      const rejected = await createTask(instance, fixture);
+      expect(rejected).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+      expect(sql.exec(
+        "SELECT admission_jti, admission_mode FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        priorTaskId,
+      ).one()).toEqual({ admission_jti: sharedJti, admission_mode: "legacy_human_oidc" });
+    });
+  });
+
   it("binds the Admission Receipt to the exact project action and resource digest", async () => {
     const fixture = await makeAdmissionFixture({ action: "task.create" });
     const ledger = ledgerFor("admission-policy-scope-" + crypto.randomUUID());

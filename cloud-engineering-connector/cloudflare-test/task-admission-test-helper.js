@@ -196,6 +196,7 @@ export async function createTaskAdmissionProofs(instance, {
   provisionExecutionStart = false,
   runtimeAssertionNow = now,
   legacyPlatformAdmission = false,
+  registryLinkageDigest,
 } = {}) {
   if (typeof workerKeySet !== "string" || workerKeySet.length === 0) {
     throw new TypeError("A Worker assertion key set is required for this test fixture.");
@@ -260,12 +261,8 @@ export async function createTaskAdmissionProofs(instance, {
     policyDecisionId: authorization.policyDecisionId,
     admissionId: "admission-" + crypto.randomUUID(),
     signerKeysetVersion: 1,
-    ...(!legacyPlatformAdmission ? {
-      admissionMode: "scheduler_registry",
-      registryLinkageDigest: await admissionTextDigest(
-        "test-scheduler-registry-linkage:" + task.tenantId + ":" + task.projectId + ":" + task.taskId,
-      ),
-    } : {}),
+    ...(!legacyPlatformAdmission ? { admissionMode: "scheduler_registry" } : {}),
+    ...(registryLinkageDigest !== undefined ? { registryLinkageDigest } : {}),
     jti: "admission-jti-" + crypto.randomUUID(),
     issuedAt,
     expiresAt: issuedAt + 300,
@@ -302,6 +299,7 @@ export async function createTaskWithAdmission(instance, options = {}) {
     directoryReceipt: suppliedDirectoryReceipt,
     provisionExecutionStart = false,
     legacyPlatformAdmission = false,
+    registryLinkageDigest,
   } = options;
 
   const originalDateNow = Date.now;
@@ -324,6 +322,7 @@ export async function createTaskWithAdmission(instance, options = {}) {
           membershipId: effectiveMembershipId,
           provisionExecutionStart,
           legacyPlatformAdmission,
+          registryLinkageDigest,
         });
     const schedulerAssertion = suppliedSchedulerAssertion ?? generated?.proofs.schedulerAssertion;
     const directoryReceipt = suppliedDirectoryReceipt ?? generated?.proofs.directoryReceipt;

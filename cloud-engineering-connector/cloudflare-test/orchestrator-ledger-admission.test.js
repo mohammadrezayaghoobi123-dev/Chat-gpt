@@ -3188,73 +3188,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
   });
 
 
-  it("rejects replay of a consumed Runtime caller JTI on Registry claim preparation with a fresh worker assertion", async () => {
-    const suffix = crypto.randomUUID();
-    const tenantId = "tenant-registry-caller-replay-" + suffix;
-    const projectId = "project-registry-caller-replay-" + suffix;
-    const taskId = "task-registry-caller-replay-" + suffix;
-    const { stub, keyPair } = await prepareDirectory(tenantId);
-    const prepared = await makeRegistryPermit({
-      keyPair, tenantId, projectId, taskId,
-      schedulerNamespace: "scheduler-" + suffix,
-      scheduledWindow: "window-" + suffix,
-      permitId: "permit-" + suffix,
-      permitJti: "permit-jti-" + suffix,
-    });
-    const accepted = await stub.acceptRegistryOperation({
-      permit: prepared.permit,
-      operationPayload: prepared.operationPayload,
-    });
-    expect(accepted.accepted).toBe(true);
 
-    const fixture = await makeAdmissionFixture({ tenantId, projectId, taskId });
-    const ledger = ledgerFor("registry-caller-jti-replay-" + suffix);
-    await runInDurableObject(ledger, async instance => {
-      instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = fixture.runtimePublicKeys;
-      const callerJti = "scheduler-caller-jti-" + crypto.randomUUID();
-      const orchestratorAssertion = await createOrchestratorWorkerAssertion(
-        fixture.runtimePrivateKeys, "runtime", {
-          subject: "orchestrator-runtime",
-          operation: "prepareRegistryClaimForAdmission",
-          actorId: "orchestrator-scheduler",
-          actorRole: "scheduler",
-          jti: callerJti,
-          tenantId, projectId, taskId,
-          nowMs: Date.now(),
-        },
-      );
-      const makeRuntimeAssertion = () => createAgentWorkerAssertion(WORKER_KEYS, "test", {
-        subject: "orchestrator-runtime",
-        operation: "prepareRegistryClaimForAdmission",
-        tenantId, projectId, taskId,
-        nowMs: Date.now(),
-      });
-      const first = await instance.prepareRegistryClaimForAdmission({
-        tenantId, projectId, taskId,
-        runtimeAssertion: await makeRuntimeAssertion(),
-        orchestratorAssertion,
-      });
-      expect(first).toMatchObject({ registryRequired: true, claimed: true, replay: false });
-
-      const consumedAfterFirst = tableCount(instance, "orchestrator_consumed_assertions");
-      expect(consumedAfterFirst).toBe(2);
-
-      const replay = await instance.prepareRegistryClaimForAdmission({
-        tenantId, projectId, taskId,
-        runtimeAssertion: await makeRuntimeAssertion(),
-        orchestratorAssertion,
-      });
-      expect(replay).toEqual({
-        registryRequired: true,
-        claimed: false,
-        reason: "AUTHENTICATED_RUNTIME_REQUIRED",
-      });
-      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(consumedAfterFirst);
-      expect(tableCount(instance, "orchestrator_registry_claim_attempts")).toBe(1);
-    });
-  });
 
 
   it("rejects a v34 Admission Receipt table whose Task and Audit foreign keys were removed after migration", async () => {

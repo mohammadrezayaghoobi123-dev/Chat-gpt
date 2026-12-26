@@ -82,7 +82,7 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
         taskId: task.taskId,
         admissionId: admissionId ?? "admission-" + suffix,
       }),
-    } : {}),
+    } : (registryLinkageDigest !== undefined ? { registryLinkageDigest } : {})),
     admissionId: admissionId ?? "admission-" + suffix,
     signerKeysetVersion: 1,
     jti: jti ?? "admission-jti-" + crypto.randomUUID(),
@@ -741,8 +741,14 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
 
 
   it("rejects a historical mode-less Platform Grant for new Task creation without persistence", async () => {
-    const fixture = await makeAdmissionFixture({ legacyPlatformAdmission: true });
+    const legacyRegistryLinkageDigest = "d".repeat(64);
+    const fixture = await makeAdmissionFixture({
+      legacyPlatformAdmission: true,
+      registryLinkageDigest: legacyRegistryLinkageDigest,
+    });
     expect(decodeTaskAdmissionGrantClaims(fixture.grant).claims.admissionMode).toBeUndefined();
+    expect(decodeTaskAdmissionGrantClaims(fixture.grant).claims.registryLinkageDigest)
+      .toBe(legacyRegistryLinkageDigest);
     const ledger = ledgerFor("admission-legacy-mode-new-task-denied-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;

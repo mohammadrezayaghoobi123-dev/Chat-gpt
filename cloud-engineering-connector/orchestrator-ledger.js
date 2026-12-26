@@ -7876,7 +7876,9 @@ export class OrchestratorLedger extends DurableObject {
         const sameReceipt = existing.event_type === eventType &&
           existing.schema_version === schemaVersion &&
           existing.envelope_sha256 === envelopeSha256 &&
-          existing.consumer_id === consumerId;
+          existing.consumer_id === consumerId &&
+          existing.tenant_id === tenantId &&
+          existing.project_id === projectId;
         if (!sameReceipt) {
           return { recorded: false, conflict: true, reason: "OUTBOX_EVENT_ID_CONFLICT" };
         }

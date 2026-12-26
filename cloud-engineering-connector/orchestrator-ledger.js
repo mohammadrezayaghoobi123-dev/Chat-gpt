@@ -3008,6 +3008,45 @@ export class OrchestratorLedger extends DurableObject {
         !sql.exec("SELECT 1 FROM orchestrator_schema_migrations WHERE version = 34").toArray().length ||
         !hasExpectedAdmissionReceiptV34Triggers(sql)) {
       throw fail("Schema version 34 requires the canonical immutable Admission Receipt superset.", "LEDGER_SCHEMA_CORRUPT");
+    } 
+    // Schema v35: Outbox Receipts are immutable evidence. Preserve all historical
+    // rows; install guards atomically and fail closed if any guard is absent.
+    this.ctx.storage.transactionSync(() => {
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_outbox_receipts_no_update
+        BEFORE UPDATE ON orchestrator_outbox_receipts
+        BEGIN SELECT RAISE(ABORT, 'OUTBOX_RECEIPT_IMMUTABLE'); END
+      `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_outbox_receipts_no_delete
+        BEFORE DELETE ON orchestrator_outbox_receipts
+        BEGIN SELECT RAISE(ABORT, 'OUTBOX_RECEIPT_IMMUTABLE'); END
+      `);
+      sql.exec(`
+        CREATE TRIGGER IF NOT EXISTS orchestrator_outbox_receipts_no_replace
+        BEFORE INSERT ON orchestrator_outbox_receipts
+        WHEN EXISTS (
+          SELECT 1 FROM orchestrator_outbox_receipts AS existing
+          WHERE existing.event_id = NEW.event_id
+        )
+        BEGIN SELECT RAISE(ABORT, 'OUTBOX_RECEIPT_IMMUTABLE'); END
+      `);
+      const applied = sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 35",
+      ).toArray()[0];
+      if (!applied) sql.exec(
+        "INSERT INTO orchestrator_schema_migrations (version, applied_at, description) VALUES (35, ?, ?)",
+        Date.now(),
+        "Enforce immutable Outbox receipt evidence without rewriting historical rows",
+      );
+    });
+    const outboxReceiptTriggers = new Set(sql.exec(
+      "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
+      "'orchestrator_outbox_receipts_no_update','orchestrator_outbox_receipts_no_delete','orchestrator_outbox_receipts_no_replace')",
+    ).toArray().map(row => row.name));
+    if (outboxReceiptTriggers.size !== 3 ||
+        !sql.exec("SELECT 1 FROM orchestrator_schema_migrations WHERE version = 35").toArray().length) {
+      throw fail("Schema version 35 requires immutable Outbox Receipt guards.", "LEDGER_SCHEMA_CORRUPT");
     }
 
   }

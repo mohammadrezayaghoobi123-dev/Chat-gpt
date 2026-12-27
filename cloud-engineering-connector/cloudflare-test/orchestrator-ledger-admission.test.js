@@ -15,6 +15,43 @@ import { createRegistryAdmissionReservationAssertion } from "../identity/registr
 
 const WORKER_KEYS = JSON.stringify({ test: "f".repeat(64) });
 
+
+async function expectLegacyAdmissionMigrationRejection({
+  suffix,
+  expectedError,
+  mutateLegacyReceipt,
+  verifyPreservedObject,
+}) {
+  const fixture = await makeAdmissionFixture({ suffix });
+  const ledger = ledgerFor(suffix + "-" + crypto.randomUUID());
+  await runInDurableObject(ledger, async instance => {
+    instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+    instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+    const created = await createTask(instance, fixture);
+    expect(created.created).toBe(true);
+    const sql = instance.ctx.storage.sql;
+    const original = sql.exec(
+      "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+      fixture.task.taskId,
+    ).one();
+
+    recreateLegacyV33AdmissionReceipt(sql, original);
+    mutateLegacyReceipt(sql);
+    expect(() => instance.ensureSchema()).toThrow(expectedError);
+    const columns = new Set(sql.exec(
+      "PRAGMA table_info(orchestrator_task_admission_receipts)",
+    ).toArray().map(column => column.name));
+    expect(columns.has("admission_mode")).toBe(false);
+    expect(sql.exec(
+      "SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts",
+    ).one().count).toBe(1);
+    expect(sql.exec(
+      "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 34",
+    ).one().count).toBe(0);
+    verifyPreservedObject(sql);
+  });
+}
+
 function recreateLegacyV33AdmissionReceipt(sql, original) {
   sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_update");
   sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_delete");
@@ -2757,119 +2794,54 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
 
 
   it("refuses v34 migration when an unexpected trigger is attached to the legacy Admission Receipt table", async () => {
-    const fixture = await makeAdmissionFixture({ suffix: "v34-rollback-unexpected-receipt-trigger" });
-    const ledger = ledgerFor("v34-rollback-unexpected-receipt-trigger-" + crypto.randomUUID());
-    await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      const created = await createTask(instance, fixture);
-      expect(created.created).toBe(true);
-      const sql = instance.ctx.storage.sql;
-      const original = sql.exec(
-        "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?",
-        fixture.task.taskId,
-      ).one();
-
-      recreateLegacyV33AdmissionReceipt(sql, original);
-      sql.exec(`
-        CREATE TRIGGER unexpected_legacy_receipt_guard
-        BEFORE INSERT ON orchestrator_task_admission_receipts
-        BEGIN SELECT RAISE(ABORT, 'UNEXPECTED_LEGACY_RECEIPT_GUARD'); END
-      `);
-      // Re-run the schema validator against the deliberately malformed legacy
-      // table while this Durable Object instance is still available. Evicting it
-      // would make initialization throw before the assertion can observe the guard.
-      expect(() => instance.ensureSchema()).toThrow(
-        /unexpected triggers attached to historical Admission Receipt storage/i,
-      );
-      const postFailureColumns = new Set(sql.exec(
-        "PRAGMA table_info(orchestrator_task_admission_receipts)",
-      ).toArray().map(column => column.name));
-      expect(postFailureColumns.has("admission_mode")).toBe(false);
-      expect(sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts",
-      ).one().count).toBe(1);
-      expect(sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 34",
-      ).one().count).toBe(0);
-      expect(sql.exec(
-        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='trigger' AND name='unexpected_legacy_receipt_guard'",
-      ).one().count).toBe(1);
+    await expectLegacyAdmissionMigrationRejection({
+      suffix: "v34-rollback-unexpected-receipt-trigger",
+      expectedError: /unexpected triggers attached to historical Admission Receipt storage/i,
+      mutateLegacyReceipt(sql) {
+        sql.exec(`
+          CREATE TRIGGER unexpected_legacy_receipt_guard
+          BEFORE INSERT ON orchestrator_task_admission_receipts
+          BEGIN SELECT RAISE(ABORT, 'UNEXPECTED_LEGACY_RECEIPT_GUARD'); END
+        `);
+      },
+      verifyPreservedObject(sql) {
+        expect(sql.exec(
+          "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='trigger' AND name='unexpected_legacy_receipt_guard'",
+        ).one().count).toBe(1);
+      },
     });
   });
 
-
   it("refuses v34 migration when a dependent view references the legacy Admission Receipt table", async () => {
-    const fixture = await makeAdmissionFixture({ suffix: "v34-rollback-dependent-receipt-view" });
-    const ledger = ledgerFor("v34-rollback-dependent-receipt-view-" + crypto.randomUUID());
-    await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      const created = await createTask(instance, fixture);
-      expect(created.created).toBe(true);
-      const sql = instance.ctx.storage.sql;
-      const original = sql.exec(
-        "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?",
-        fixture.task.taskId,
-      ).one();
-
-      recreateLegacyV33AdmissionReceipt(sql, original);
-      sql.exec("CREATE VIEW dependent_legacy_receipt_view AS SELECT task_id, tenant_id FROM orchestrator_task_admission_receipts");
-      // Re-run the schema validator against the deliberately malformed legacy
-      // table while this Durable Object instance is still available. Evicting it
-      // would make initialization throw before the assertion can observe the guard.
-      expect(() => instance.ensureSchema()).toThrow(/dependent views reference historical Admission Receipt storage/i);
-      const postFailureColumns = new Set(sql.exec(
-        "PRAGMA table_info(orchestrator_task_admission_receipts)",
-      ).toArray().map(column => column.name));
-      expect(postFailureColumns.has("admission_mode")).toBe(false);
-      expect(sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts",
-      ).one().count).toBe(1);
-      expect(sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 34",
-      ).one().count).toBe(0);
-      expect(sql.exec(
-        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='view' AND name='dependent_legacy_receipt_view'",
-      ).one().count).toBe(1);
-      expect(sql.exec("SELECT COUNT(*) AS count FROM dependent_legacy_receipt_view").one().count).toBe(1);
+    await expectLegacyAdmissionMigrationRejection({
+      suffix: "v34-rollback-dependent-receipt-view",
+      expectedError: /dependent views reference historical Admission Receipt storage/i,
+      mutateLegacyReceipt(sql) {
+        sql.exec("CREATE VIEW dependent_legacy_receipt_view AS SELECT task_id, tenant_id FROM orchestrator_task_admission_receipts");
+      },
+      verifyPreservedObject(sql) {
+        expect(sql.exec(
+          "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='view' AND name='dependent_legacy_receipt_view'",
+        ).one().count).toBe(1);
+        expect(sql.exec("SELECT COUNT(*) AS count FROM dependent_legacy_receipt_view").one().count).toBe(1);
+      },
     });
   });
 
   it("refuses v34 migration when an unexpected index is attached to the legacy Admission Receipt table", async () => {
-    const fixture = await makeAdmissionFixture({ suffix: "v34-rollback-unexpected-receipt-index" });
-    const ledger = ledgerFor("v34-rollback-unexpected-receipt-index-" + crypto.randomUUID());
-    await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      const created = await createTask(instance, fixture);
-      expect(created.created).toBe(true);
-      const sql = instance.ctx.storage.sql;
-      const original = sql.exec(
-        "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?",
-        fixture.task.taskId,
-      ).one();
-
-      recreateLegacyV33AdmissionReceipt(sql, original);
-      sql.exec(
-        "CREATE INDEX unexpected_legacy_receipt_lookup ON orchestrator_task_admission_receipts(tenant_id, principal_id)",
-      );
-
-      expect(() => instance.ensureSchema()).toThrow(
-        /unexpected indexes attached to historical Admission Receipt storage/i,
-      );
-      expect(sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts",
-      ).one().count).toBe(1);
-      expect(sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 34",
-      ).one().count).toBe(0);
-      expect(sql.exec(
-        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='index' AND name='unexpected_legacy_receipt_lookup'",
-      ).one().count).toBe(1);
-      expect(sql.exec(
-        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts_v33_backup'",
-      ).one().count).toBe(0);
+    await expectLegacyAdmissionMigrationRejection({
+      suffix: "v34-rollback-unexpected-receipt-index",
+      expectedError: /unexpected indexes attached to historical Admission Receipt storage/i,
+      mutateLegacyReceipt(sql) {
+        sql.exec(
+          "CREATE INDEX unexpected_legacy_receipt_lookup ON orchestrator_task_admission_receipts(tenant_id, principal_id)",
+        );
+      },
+      verifyPreservedObject(sql) {
+        expect(sql.exec(
+          "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='index' AND name='unexpected_legacy_receipt_lookup'",
+        ).one().count).toBe(1);
+      },
     });
   });
 

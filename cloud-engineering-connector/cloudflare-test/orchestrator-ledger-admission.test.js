@@ -2851,6 +2851,9 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       ).one();
 
       recreateLegacyV33AdmissionReceipt(sql, original);
+      sql.exec(
+        "CREATE INDEX unexpected_legacy_receipt_lookup ON orchestrator_task_admission_receipts(tenant_id, principal_id)",
+      );
 
       expect(() => instance.ensureSchema()).toThrow(
         /unexpected indexes attached to historical Admission Receipt storage/i,

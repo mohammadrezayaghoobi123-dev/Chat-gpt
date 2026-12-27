@@ -345,6 +345,121 @@ function hasExpectedValidationRequestIdempotencyStorage(sql) {
   return normalizeDdl(index?.sql) === expectedIndex;
 }
 
+function hasExpectedAdmissionReceiptV34Table(sql) {
+  const table = sql.exec(
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts'",
+  ).toArray()[0];
+  if (typeof table?.sql !== "string") return false;
+
+  // Column order can legitimately differ when an older v15 database replays
+  // its idempotent action/resource migration after v34. The canonical column
+  // contract, constraints, unique identities and both foreign keys must not.
+  const columnRows = sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray();
+  const columns = new Map(columnRows.map(row => [row.name, row]));
+  const expectedColumns = [
+    ["receipt_row_id", "INTEGER", 0, 1, null],
+    ["receipt_id", "TEXT", 0, 0, null],
+    ["admission_mode", "TEXT", 1, 0, null],
+    ["issuer", "TEXT", 0, 0, null],
+    ["admission_id", "TEXT", 1, 0, null],
+    ["jti", "TEXT", 0, 0, null],
+    ["admission_jti", "TEXT", 0, 0, null],
+    ["task_id", "TEXT", 1, 0, null],
+    ["tenant_id", "TEXT", 1, 0, null],
+    ["project_id", "TEXT", 1, 0, null],
+    ["principal_id", "TEXT", 1, 0, null],
+    ["action", "TEXT", 1, 0, "''"],
+    ["resource_digest", "TEXT", 1, 0, "''"],
+    ["task_digest", "TEXT", 1, 0, null],
+    ["idempotency_key_digest", "TEXT", 1, 0, null],
+    ["input_hash", "TEXT", 1, 0, null],
+    ["membership_id", "TEXT", 1, 0, null],
+    ["membership_version", "INTEGER", 1, 0, null],
+    ["policy_scope_epoch", "INTEGER", 1, 0, null],
+    ["policy_rule_version", "INTEGER", 1, 0, null],
+    ["policy_rule_resource_digest", "TEXT", 1, 0, null],
+    ["policy_decision_id", "TEXT", 1, 0, null],
+    ["rechecked_at", "INTEGER", 0, 0, null],
+    ["recheck_decision_id", "TEXT", 0, 0, null],
+    ["issued_at", "INTEGER", 1, 0, null],
+    ["expires_at", "INTEGER", 1, 0, null],
+    ["consumed_at", "INTEGER", 0, 0, null],
+    ["key_id", "TEXT", 1, 0, null],
+    ["grant_digest", "TEXT", 0, 0, null],
+    ["grant_sha256", "TEXT", 0, 0, null],
+    ["evidence_json", "TEXT", 0, 0, null],
+    ["evidence_sha256", "TEXT", 0, 0, null],
+    ["replay_fingerprint_sha256", "TEXT", 0, 0, null],
+    ["audit_event_id", "TEXT", 0, 0, null],
+    ["registry_linkage_digest", "TEXT", 0, 0, null],
+    ["created_at", "INTEGER", 0, 0, null],
+  ];
+  if (columnRows.length !== expectedColumns.length ||
+      !expectedColumns.every(([name, type, notNull, primaryKey, defaultValue]) => {
+        const row = columns.get(name);
+        return row && String(row.type).toUpperCase() === type &&
+          Number(row.notnull) === notNull && Number(row.pk) === primaryKey &&
+          (defaultValue === null ? row.dflt_value === null : String(row.dflt_value) === defaultValue);
+      })) return false;
+
+  const normalizedDdl = table.sql.toLowerCase().replace(/\s+/g, " ").trim();
+  const requiredChecks = [
+    "check(admission_mode in ('legacy_platform_admission','legacy_human_oidc','scheduler_registry','human_oidc'))",
+    "check(action = '' or length(action) between 1 and 128)",
+    "check(resource_digest = '' or (length(resource_digest) = 64 and resource_digest not glob '*[^0-9a-f]*'))",
+    "check(length(task_digest) = 64 and task_digest not glob '*[^0-9a-f]*')",
+    "check(length(idempotency_key_digest) = 64 and idempotency_key_digest not glob '*[^0-9a-f]*')",
+    "check(length(input_hash) = 64 and input_hash not glob '*[^0-9a-f]*')",
+    "check(membership_version > 0)",
+    "check(policy_scope_epoch >= 0)",
+    "check(policy_rule_version > 0)",
+    "check(issued_at > 0)",
+    "check(expires_at > issued_at)",
+    "check(grant_digest is null or (length(grant_digest) = 64 and grant_digest not glob '*[^0-9a-f]*'))",
+    "check(grant_sha256 is null or (length(grant_sha256) = 64 and grant_sha256 not glob '*[^0-9a-f]*'))",
+    "check(evidence_json is null or json_valid(evidence_json))",
+    "check(evidence_sha256 is null or (length(evidence_sha256) = 64 and evidence_sha256 not glob '*[^0-9a-f]*'))",
+    "check(replay_fingerprint_sha256 is null or (length(replay_fingerprint_sha256) = 64 and replay_fingerprint_sha256 not glob '*[^0-9a-f]*'))",
+    "check(registry_linkage_digest is null or (length(registry_linkage_digest) = 64 and registry_linkage_digest not glob '*[^0-9a-f]*'))",
+  ];
+  if (!requiredChecks.every(fragment => normalizedDdl.includes(fragment))) return false;
+
+  const foreignKeys = sql.exec(
+    "PRAGMA foreign_key_list(orchestrator_task_admission_receipts)",
+  ).toArray();
+  const foreignKeyContracts = new Set(foreignKeys.map(row =>
+    [row.table, row.from, row.to, String(row.on_delete).toUpperCase()].join("|"),
+  ));
+  if (foreignKeys.length !== 2 ||
+      !foreignKeyContracts.has("orchestrator_tasks|task_id|task_id|RESTRICT") ||
+      !foreignKeyContracts.has("orchestrator_audit_events|audit_event_id|event_id|RESTRICT")) return false;
+
+  const uniqueIndexes = sql.exec(
+    "PRAGMA index_list(orchestrator_task_admission_receipts)",
+  ).toArray().filter(row => Number(row.unique) === 1);
+  if (uniqueIndexes.length !== 7) return false;
+  const uniqueColumnSets = new Set();
+  for (const index of uniqueIndexes) {
+    if (typeof index.name !== "string") return false;
+    const escapedName = index.name.replaceAll('"', '""');
+    const names = sql.exec("PRAGMA index_info(\"" + escapedName + "\")")
+      .toArray().sort((left, right) => Number(left.seqno) - Number(right.seqno))
+      .map(row => row.name);
+    uniqueColumnSets.add(names.join("|"));
+  }
+  const expectedUniqueColumnSets = [
+    "receipt_id",
+    "admission_id",
+    "jti",
+    "task_id",
+    "audit_event_id",
+    "tenant_id|project_id|idempotency_key_digest",
+    "issuer|admission_jti",
+  ];
+  return uniqueColumnSets.size === expectedUniqueColumnSets.length &&
+    expectedUniqueColumnSets.every(signature => uniqueColumnSets.has(signature));
+}
+
 function hasExpectedAdmissionReceiptV34Triggers(sql) {
   const expected = new Map([
     ["orchestrator_task_admission_receipts_no_update",
@@ -842,6 +957,52 @@ function hasExpectedOutboxReceiptV35Triggers(sql) {
   ]);
   return actual.size === expected.size &&
     [...expected].every(([name, definition]) => actual.get(name) === definition);
+}
+
+function hasExpectedOutboxReceiptV35Schema(sql) {
+  const columnRows = sql.exec("PRAGMA table_info(orchestrator_outbox_receipts)").toArray();
+  const columns = new Map(columnRows.map(row => [row.name, row]));
+  const expectedColumns = [
+    ["event_id", "TEXT", 0, 1, null],
+    ["event_type", "TEXT", 1, 0, null],
+    ["schema_version", "INTEGER", 1, 0, null],
+    ["envelope_sha256", "TEXT", 1, 0, null],
+    ["consumer_id", "TEXT", 1, 0, null],
+    ["received_at", "INTEGER", 1, 0, null],
+    ["tenant_id", "TEXT", 1, 0, "'__legacy__'"],
+    ["project_id", "TEXT", 1, 0, "'__legacy__'"],
+    ["lease_generation", "INTEGER", 1, 0, "0"],
+  ];
+  if (columnRows.length !== expectedColumns.length ||
+      !expectedColumns.every(([name, type, notNull, primaryKey, defaultValue], index) => {
+        const row = columnRows[index];
+        return row && row.name === name && columns.get(name) === row &&
+          String(row.type).toUpperCase() === type &&
+          Number(row.notnull) === notNull && Number(row.pk) === primaryKey &&
+          (defaultValue === null ? row.dflt_value === null : String(row.dflt_value) === defaultValue);
+      })) return false;
+
+  const tableSql = sql.exec(
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_outbox_receipts'",
+  ).toArray()[0]?.sql;
+  const normalizedTableSql = typeof tableSql === "string"
+    ? tableSql.toLowerCase().replace(/\s+/g, " ").trim()
+    : "";
+  const requiredChecks = [
+    "check(schema_version = 1)",
+    "check(length(envelope_sha256) = 64)",
+    "check(lease_generation >= 0)",
+  ];
+  if (!requiredChecks.every(fragment => normalizedTableSql.includes(fragment))) return false;
+
+  const scopeIndexSql = sql.exec(
+    "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_outbox_receipts_by_tenant_project'",
+  ).toArray()[0]?.sql;
+  const normalizedIndexSql = typeof scopeIndexSql === "string"
+    ? scopeIndexSql.toLowerCase().replace(/\s+/g, " ").trim().replace(/;$/, "")
+    : "";
+  return normalizedIndexSql ===
+    "create index orchestrator_outbox_receipts_by_tenant_project on orchestrator_outbox_receipts(tenant_id, project_id)";
 }
 
 function outboxFromRow(row) {
@@ -2940,12 +3101,10 @@ export class OrchestratorLedger extends DurableObject {
       const columns = new Set(sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray().map(row => row.name));
       const requiredV34 = ["receipt_row_id","receipt_id","admission_mode","issuer","jti","admission_jti","grant_digest","grant_sha256","rechecked_at","recheck_decision_id","consumed_at","evidence_json","evidence_sha256","replay_fingerprint_sha256","audit_event_id","admission_id","registry_linkage_digest","created_at"];
       const triggerNames = sql.exec("SELECT name FROM sqlite_master WHERE type='trigger' AND name IN ('orchestrator_task_admission_receipts_no_update','orchestrator_task_admission_receipts_no_delete','orchestrator_task_admission_receipts_no_replace')").toArray();
-      const linkageDdl = "registry_linkage_digest TEXT CHECK(registry_linkage_digest IS NULL OR (length(registry_linkage_digest) = 64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*'))";
-      const hasLinkageCheck = table && String(table.sql).replace(/\s+/g, " ").toLowerCase()
-        .includes(linkageDdl.replace(/\s+/g, " ").toLowerCase());
       if (applied) {
         if (!table || requiredV34.some(name => !columns.has(name)) || triggerNames.length !== 3 ||
-            !hasExpectedAdmissionReceiptV34Triggers(sql) || !hasLinkageCheck) {
+            !hasExpectedAdmissionReceiptV34Table(sql) ||
+            !hasExpectedAdmissionReceiptV34Triggers(sql)) {
           throw fail("Schema version 34 is recorded but canonical Admission Receipt storage is damaged.", "LEDGER_SCHEMA_CORRUPT");
         }
         return;
@@ -3124,12 +3283,27 @@ export class OrchestratorLedger extends DurableObject {
     const v34Columns = new Set(sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray().map(row => row.name));
     if (!["receipt_row_id","receipt_id","admission_mode","issuer","jti","admission_jti","grant_digest","grant_sha256","rechecked_at","recheck_decision_id","consumed_at","evidence_json","evidence_sha256","replay_fingerprint_sha256","audit_event_id","admission_id","registry_linkage_digest","created_at"].every(name => v34Columns.has(name)) ||
         !sql.exec("SELECT 1 FROM orchestrator_schema_migrations WHERE version = 34").toArray().length ||
+        !hasExpectedAdmissionReceiptV34Table(sql) ||
         !hasExpectedAdmissionReceiptV34Triggers(sql)) {
       throw fail("Schema version 34 requires the canonical immutable Admission Receipt superset.", "LEDGER_SCHEMA_CORRUPT");
     } 
-    // Schema v35: Outbox Receipts are immutable evidence. Preserve all historical
-    // rows; install guards atomically and fail closed if any guard is absent.
+    // Schema v35: Outbox Receipts are immutable evidence. Preserve historical rows;
+    // install the scoped index and immutable guards atomically with the marker.
     this.ctx.storage.transactionSync(() => {
+      const outboxReceiptColumns = new Set(
+        sql.exec("PRAGMA table_info(orchestrator_outbox_receipts)").toArray().map(column => column.name),
+      );
+      const requiredOutboxReceiptColumns = [
+        "event_id", "event_type", "schema_version", "envelope_sha256",
+        "consumer_id", "received_at", "tenant_id", "project_id", "lease_generation",
+      ];
+      if (requiredOutboxReceiptColumns.some(name => !outboxReceiptColumns.has(name))) {
+        throw fail("Schema version 35 requires canonical Outbox Receipt schema.", "LEDGER_SCHEMA_CORRUPT");
+      }
+      sql.exec(
+        "CREATE INDEX IF NOT EXISTS orchestrator_outbox_receipts_by_tenant_project " +
+          "ON orchestrator_outbox_receipts(tenant_id, project_id)",
+      );
       sql.exec(`
         CREATE TRIGGER IF NOT EXISTS orchestrator_outbox_receipts_no_update
         BEFORE UPDATE ON orchestrator_outbox_receipts
@@ -3158,9 +3332,10 @@ export class OrchestratorLedger extends DurableObject {
         "Enforce immutable Outbox receipt evidence without rewriting historical rows",
       );
     });
-    if (!hasExpectedOutboxReceiptV35Triggers(sql) ||
+    if (!hasExpectedOutboxReceiptV35Schema(sql) ||
+        !hasExpectedOutboxReceiptV35Triggers(sql) ||
         !sql.exec("SELECT 1 FROM orchestrator_schema_migrations WHERE version = 35").toArray().length) {
-      throw fail("Schema version 35 requires canonical immutable Outbox Receipt guards.", "LEDGER_SCHEMA_CORRUPT");
+      throw fail("Schema version 35 requires canonical Outbox Receipt schema and immutable guards.", "LEDGER_SCHEMA_CORRUPT");
     }
 
   }
@@ -3196,12 +3371,14 @@ export class OrchestratorLedger extends DurableObject {
       "orchestrator_validation_request_idempotency",
     ].every(name => tableNames.has(name));
     const reconciliationIndexOk = hasExpectedReconciliationIndex(this.ctx.storage.sql);
+    const outboxReceiptSchemaIntegrity = hasExpectedOutboxReceiptV35Schema(sql);
+    const outboxReceiptTriggers = hasExpectedOutboxReceiptV35Triggers(sql);
     const outboxReceiptIntegrity =
       tableNames.has("orchestrator_schema_migrations") &&
       Boolean(sql.exec(
         "SELECT 1 FROM orchestrator_schema_migrations WHERE version = 35",
       ).toArray()[0]) &&
-      hasExpectedOutboxReceiptV35Triggers(sql);
+      outboxReceiptSchemaIntegrity && outboxReceiptTriggers;
     const registryClaimTriggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (" +
       "'orchestrator_registry_claim_attempts_transition_guard','orchestrator_registry_claim_attempts_no_delete','orchestrator_registry_claim_attempts_no_replace')",
@@ -3212,12 +3389,7 @@ export class OrchestratorLedger extends DurableObject {
     const registryClaimIntentIntegrity =
       tableNames.has("orchestrator_registry_claim_attempts") &&
       registryClaimTriggers.length === 3 && hasExpectedRegistryClaimIntentNoReplaceTrigger(sql) && registryClaimIndexes.length === 1;
-    const admissionReceiptTableSql = sql.exec(
-      "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts'",
-    ).toArray()[0]?.sql ?? "";
-    const admissionReceiptLinkageDdl = "registry_linkage_digest TEXT CHECK(registry_linkage_digest IS NULL OR (length(registry_linkage_digest) = 64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*'))";
-    const admissionReceiptLinkageIntegrity = admissionReceiptTableSql.replace(/\s+/g, " ").toLowerCase()
-      .includes(admissionReceiptLinkageDdl.replace(/\s+/g, " ").toLowerCase());
+    const admissionReceiptLinkageIntegrity = hasExpectedAdmissionReceiptV34Table(sql);
     const admissionReceiptColumns = new Set(sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray().map(row => row.name));
     const admissionReceiptV34Triggers = sql.exec(
       "SELECT name FROM sqlite_master WHERE type='trigger' AND name IN ('orchestrator_task_admission_receipts_no_update','orchestrator_task_admission_receipts_no_delete','orchestrator_task_admission_receipts_no_replace')",
@@ -3226,6 +3398,7 @@ export class OrchestratorLedger extends DurableObject {
       ["receipt_row_id","receipt_id","admission_mode","issuer","jti","admission_jti","grant_digest","grant_sha256","rechecked_at","recheck_decision_id","consumed_at","evidence_json","evidence_sha256","replay_fingerprint_sha256","audit_event_id","created_at"]
         .every(name => admissionReceiptColumns.has(name)) &&
       admissionReceiptV34Triggers.length === 3 &&
+      hasExpectedAdmissionReceiptV34Table(sql) &&
       hasExpectedAdmissionReceiptV34Triggers(sql) &&
       sql.exec("SELECT 1 FROM orchestrator_schema_migrations WHERE version = 34").toArray().length === 1;
     const admissionKeysetIntegrity =
@@ -3310,7 +3483,8 @@ export class OrchestratorLedger extends DurableObject {
         validationReceiptIntegrity,
         validationRequestIdempotencyIntegrity,
         outboxReceiptIntegrity,
-        outboxReceiptTriggers: outboxReceiptIntegrity,
+        outboxReceiptSchemaIntegrity,
+        outboxReceiptTriggers,
         registryClaimIntentStorage: tableNames.has("orchestrator_registry_claim_attempts"),
         registryClaimIntentIntegrity,
       },
@@ -5336,7 +5510,7 @@ export class OrchestratorLedger extends DurableObject {
         receiptId,
       ).toArray()[0];
       const persistedOutbox = sql.exec(
-        "SELECT event_type, status, payload_json FROM orchestrator_outbox_events " +
+        "SELECT task_id, event_type, status, payload_json FROM orchestrator_outbox_events " +
           "WHERE event_id = ? AND tenant_id = ? AND project_id = ?",
         receiptId, request.tenant_id, request.project_id,
       ).toArray()[0];
@@ -5506,7 +5680,8 @@ export class OrchestratorLedger extends DurableObject {
           existingReviewLease.lease_generation === 0 &&
           existingReviewLease.lease_until === 0 &&
           current.version >= nextTaskVersion &&
-          existingOutbox?.event_type === "TASK_REVIEW_REQUESTED" &&
+          existingOutbox?.task_id === taskId &&
+          existingOutbox.event_type === "TASK_REVIEW_REQUESTED" &&
           existingOutbox.payload_json === canonicalJson(reviewPayload);
         if (!exactReplay) {
           return { started: false, reason: "REVIEW_REQUEST_CONFLICT", task: current };
@@ -5662,7 +5837,7 @@ export class OrchestratorLedger extends DurableObject {
         reviewRequestId, tenantId, projectId,
       ).toArray()[0];
       const persistedOutbox = sql.exec(
-        "SELECT event_type, status, payload_json FROM orchestrator_outbox_events " +
+        "SELECT task_id, event_type, status, payload_json FROM orchestrator_outbox_events " +
           "WHERE event_id = ? AND tenant_id = ? AND project_id = ?",
         reviewRequestId, tenantId, projectId,
       ).toArray()[0];
@@ -5680,7 +5855,8 @@ export class OrchestratorLedger extends DurableObject {
           persistedRequest.status !== "PENDING" ||
           !persistedReviewLease || persistedReviewLease.reviewer_id !== null ||
           persistedReviewLease.lease_generation !== 0 || persistedReviewLease.lease_until !== 0 ||
-          !persistedOutbox || persistedOutbox.event_type !== "TASK_REVIEW_REQUESTED" ||
+          !persistedOutbox || persistedOutbox.task_id !== taskId ||
+          persistedOutbox.event_type !== "TASK_REVIEW_REQUESTED" ||
           persistedOutbox.status !== "PENDING" ||
           persistedOutbox.payload_json !== canonicalJson(reviewPayload)) {
         throw fail("Review request or Outbox read-back verification failed; transaction rolled back.", "PERSISTENCE_VERIFICATION_FAILED");

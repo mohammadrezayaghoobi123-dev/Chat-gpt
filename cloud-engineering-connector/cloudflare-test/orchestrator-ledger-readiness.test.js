@@ -48,7 +48,43 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       expect(status.schemaVersion).toBe(35);
       expect(status.storage.outboxReceiptIntegrity).toBe(false);
       expect(status.storage.outboxReceiptTriggers).toBe(false);
-      expect(() => instance.ensureSchema()).toThrow(/canonical immutable Outbox Receipt guards/i);
+      expect(() => instance.ensureSchema()).toThrow(/canonical .*Outbox Receipt .*guards/i);
+    });
+  });
+
+  it("fails readiness closed when the Outbox Receipt schema contains an unexpected column", async () => {
+    const ledger = ledgerFor("readiness-v35-outbox-receipt-unexpected-column");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("ALTER TABLE orchestrator_outbox_receipts ADD COLUMN unexpected_metadata TEXT");
+
+      const status = instance.ping();
+      expect(status.ok).toBe(false);
+      expect(status.schemaVersion).toBe(35);
+      expect(status.storage.outboxReceiptIntegrity).toBe(false);
+      expect(status.storage.outboxReceiptSchemaIntegrity).toBe(false);
+      expect(status.storage.outboxReceiptTriggers).toBe(true);
+      expect(() => instance.ensureSchema()).toThrow(/canonical Outbox Receipt schema/i);
+    });
+  });
+
+  it("fails readiness closed when the Outbox Receipt tenant/project schema is incomplete", async () => {
+    const ledger = ledgerFor("readiness-v35-outbox-receipt-missing-project-scope");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_outbox_receipts_by_tenant_project'",
+      ).toArray()).toHaveLength(1);
+      sql.exec("DROP INDEX orchestrator_outbox_receipts_by_tenant_project");
+      sql.exec("ALTER TABLE orchestrator_outbox_receipts DROP COLUMN project_id");
+
+      const status = instance.ping();
+      expect(status.ok).toBe(false);
+      expect(status.schemaVersion).toBe(35);
+      expect(status.storage.outboxReceiptIntegrity).toBe(false);
+      expect(status.storage.outboxReceiptSchemaIntegrity).toBe(false);
+      expect(status.storage.outboxReceiptTriggers).toBe(true);
+      expect(() => instance.ensureSchema()).toThrow(/canonical Outbox Receipt schema/i);
     });
   });
 

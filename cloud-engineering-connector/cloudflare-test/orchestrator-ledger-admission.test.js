@@ -424,6 +424,47 @@ async function expectWeakAdmissionKeysetTriggerRejected(triggerName, replacement
   });
 }
 
+async function expectGenericOutboxReplayConflict(suffix, mutatePersistedOutbox) {
+  const fixture = await makeAdmissionFixture({ suffix });
+  const ledger = ledgerFor(suffix);
+  await runInDurableObject(ledger, async instance => {
+    await createTaskWithAdmission(instance, fixture);
+    const sql = instance.ctx.storage.sql;
+    const workerId = "outbox-worker-" + suffix;
+    const eventId = "outbox-event-" + suffix;
+    const idempotencyKey = "outbox-idempotency-" + suffix;
+    const payload = { source: "generic-outbox-replay-test", taskId: fixture.task.taskId };
+    const createAssertion = now => createAgentWorkerAssertion(WORKER_KEYS, "test", {
+      subject: workerId,
+      operation: "enqueueOutbox",
+      tenantId: fixture.task.tenantId,
+      projectId: fixture.task.projectId,
+      taskId: fixture.task.taskId,
+      nowMs: now,
+    });
+    const firstNow = Date.now();
+    const first = await instance.enqueueOutbox({
+      eventId, idempotencyKey, taskId: fixture.task.taskId,
+      tenantId: fixture.task.tenantId, projectId: fixture.task.projectId,
+      eventType: "task.admitted.test", payload, workerId,
+      workerAssertion: await createAssertion(firstNow), now: firstNow,
+    });
+    expect(first.enqueued).toBe(true);
+    await mutatePersistedOutbox(sql, { eventId, fixture, suffix });
+    const replayNow = Date.now();
+    const replay = await instance.enqueueOutbox({
+      eventId, idempotencyKey, taskId: fixture.task.taskId,
+      tenantId: fixture.task.tenantId, projectId: fixture.task.projectId,
+      eventType: "task.admitted.test", payload, workerId,
+      workerAssertion: await createAssertion(replayNow), now: replayNow,
+    });
+    expect(replay).toMatchObject({
+      enqueued: false,
+      conflict: true,
+      reason: "IDEMPOTENCY_CONFLICT",
+    });
+  });
+}
 describe("OrchestratorLedger atomic Task Admission boundary", () => {
   it("accepts a Grant at the trusted Ledger keyset version before testing a future version", async () => {
     const fixture = await makeAdmissionFixture();
@@ -2964,142 +3005,24 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
 
 
   it("rejects generic Outbox replay when the persisted event ID was substituted", async () => {
-    const suffix = "outbox-event-id-replay-" + crypto.randomUUID();
-    const fixture = await makeAdmissionFixture({ suffix });
-    const ledger = ledgerFor(suffix);
-    await runInDurableObject(ledger, async instance => {
-      await createTaskWithAdmission(instance, fixture);
-      const sql = instance.ctx.storage.sql;
-      const workerId = "outbox-worker-" + suffix;
-      const eventId = "outbox-event-" + suffix;
-      const idempotencyKey = "outbox-idempotency-" + suffix;
-      const payload = { source: "generic-outbox-replay-test", taskId: fixture.task.taskId };
-      const now = Date.now();
-      const assertion = await createAgentWorkerAssertion(WORKER_KEYS, "test", {
-        subject: workerId,
-        operation: "enqueueOutbox",
-        tenantId: fixture.task.tenantId,
-        projectId: fixture.task.projectId,
-        taskId: fixture.task.taskId,
-        nowMs: now,
-      });
-      const first = await instance.enqueueOutbox({
-        eventId,
-        idempotencyKey,
-        taskId: fixture.task.taskId,
-        tenantId: fixture.task.tenantId,
-        projectId: fixture.task.projectId,
-        eventType: "task.admitted.test",
-        payload,
-        workerId,
-        workerAssertion: assertion,
-        now,
-      });
-      expect(first.enqueued).toBe(true);
-
-      const substitutedEventId = "outbox-event-substituted-" + suffix;
-      sql.exec(
+    await expectGenericOutboxReplayConflict(
+      "outbox-event-id-replay-" + crypto.randomUUID(),
+      (sql, { eventId, fixture, suffix }) => sql.exec(
         "UPDATE orchestrator_outbox_events SET event_id = ? WHERE event_id = ? AND tenant_id = ? AND project_id = ?",
-        substitutedEventId, eventId, fixture.task.tenantId, fixture.task.projectId,
-      );
-      const replayNow = Date.now();
-      const replayAssertion = await createAgentWorkerAssertion(WORKER_KEYS, "test", {
-        subject: workerId,
-        operation: "enqueueOutbox",
-        tenantId: fixture.task.tenantId,
-        projectId: fixture.task.projectId,
-        taskId: fixture.task.taskId,
-        nowMs: replayNow,
-      });
-      const replay = await instance.enqueueOutbox({
-        eventId,
-        idempotencyKey,
-        taskId: fixture.task.taskId,
-        tenantId: fixture.task.tenantId,
-        projectId: fixture.task.projectId,
-        eventType: "task.admitted.test",
-        payload,
-        workerId,
-        workerAssertion: replayAssertion,
-        now: replayNow,
-      });
-      expect(replay).toMatchObject({
-        enqueued: false,
-        conflict: true,
-        reason: "IDEMPOTENCY_CONFLICT",
-      });
-    });
+        "outbox-event-substituted-" + suffix, eventId, fixture.task.tenantId, fixture.task.projectId,
+      ),
+    );
   });
-
-
   it("rejects generic Outbox replay when the persisted canonical payload was substituted", async () => {
-    const suffix = "outbox-payload-replay-" + crypto.randomUUID();
-    const fixture = await makeAdmissionFixture({ suffix });
-    const ledger = ledgerFor(suffix);
-    await runInDurableObject(ledger, async instance => {
-      await createTaskWithAdmission(instance, fixture);
-      const sql = instance.ctx.storage.sql;
-      const workerId = "outbox-worker-" + suffix;
-      const eventId = "outbox-event-" + suffix;
-      const idempotencyKey = "outbox-idempotency-" + suffix;
-      const payload = { source: "generic-outbox-replay-test", taskId: fixture.task.taskId };
-      const now = Date.now();
-      const assertion = await createAgentWorkerAssertion(WORKER_KEYS, "test", {
-        subject: workerId,
-        operation: "enqueueOutbox",
-        tenantId: fixture.task.tenantId,
-        projectId: fixture.task.projectId,
-        taskId: fixture.task.taskId,
-        nowMs: now,
-      });
-      const first = await instance.enqueueOutbox({
-        eventId,
-        idempotencyKey,
-        taskId: fixture.task.taskId,
-        tenantId: fixture.task.tenantId,
-        projectId: fixture.task.projectId,
-        eventType: "task.admitted.test",
-        payload,
-        workerId,
-        workerAssertion: assertion,
-        now,
-      });
-      expect(first.enqueued).toBe(true);
-
-      const substitutedPayload = JSON.stringify({ source: "tampered-outbox-replay-test", taskId: fixture.task.taskId });
-      sql.exec(
+    await expectGenericOutboxReplayConflict(
+      "outbox-payload-replay-" + crypto.randomUUID(),
+      (sql, { eventId, fixture }) => sql.exec(
         "UPDATE orchestrator_outbox_events SET payload_json = ? WHERE event_id = ? AND tenant_id = ? AND project_id = ?",
-        substitutedPayload, eventId, fixture.task.tenantId, fixture.task.projectId,
-      );
-      const replayNow = Date.now();
-      const replayAssertion = await createAgentWorkerAssertion(WORKER_KEYS, "test", {
-        subject: workerId,
-        operation: "enqueueOutbox",
-        tenantId: fixture.task.tenantId,
-        projectId: fixture.task.projectId,
-        taskId: fixture.task.taskId,
-        nowMs: replayNow,
-      });
-      const replay = await instance.enqueueOutbox({
-        eventId,
-        idempotencyKey,
-        taskId: fixture.task.taskId,
-        tenantId: fixture.task.tenantId,
-        projectId: fixture.task.projectId,
-        eventType: "task.admitted.test",
-        payload,
-        workerId,
-        workerAssertion: replayAssertion,
-        now: replayNow,
-      });
-      expect(replay).toMatchObject({
-        enqueued: false,
-        conflict: true,
-        reason: "IDEMPOTENCY_CONFLICT",
-      });
-    });
+        JSON.stringify({ source: "tampered-outbox-replay-test", taskId: fixture.task.taskId }),
+        eventId, fixture.task.tenantId, fixture.task.projectId,
+      ),
+    );
   });
-
   it("rejects replay of a previously consumed Runtime caller JTI even with a fresh Ledger worker assertion", async () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-runtime-caller-jti-replay-" + crypto.randomUUID());

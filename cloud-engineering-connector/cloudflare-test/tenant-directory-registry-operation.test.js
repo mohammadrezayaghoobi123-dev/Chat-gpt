@@ -1669,43 +1669,7 @@ describe("OrchestratorLedger pre-admission Registry claim intent", () => {
   it("rejects replay of a consumed Runtime caller JTI on a completed Registry claim with a fresh worker assertion", async () => {
     const context = await prepareRegistryClaimIntentContext("caller-replay");
     const { tenantId, projectId, taskId, ledger, orchestratorAssertion, makeRuntimeAssertion } = context;
-    await directory.acceptRegistryOperation({
-      permit: prepared.permit,
-      operationPayload: prepared.operationPayload,
-    });
-    const ledger = env.ORCHESTRATOR_LEDGER.get(
-      env.ORCHESTRATOR_LEDGER.idFromName("ledger-" + tenantId),
-    );
-    const runtimePair = await crypto.subtle.generateKey(
-      { name: "Ed25519" }, true, ["sign", "verify"],
-    );
-    const runtimePrivateJwk = await crypto.subtle.exportKey("jwk", runtimePair.privateKey);
-    const runtimePublicJwk = await crypto.subtle.exportKey("jwk", runtimePair.publicKey);
-    delete runtimePublicJwk.d;
-    const runtimePrivateKeys = JSON.stringify({ runtime: runtimePrivateJwk });
-    const runtimePublicKeys = JSON.stringify({ runtime: runtimePublicJwk });
-    const callerJti = "scheduler-caller-jti-" + crypto.randomUUID();
-    const orchestratorAssertion = await createOrchestratorWorkerAssertion(runtimePrivateKeys, "runtime", {
-      subject: "orchestrator-runtime",
-      operation: "prepareRegistryClaimForAdmission",
-      actorId: "orchestrator-scheduler",
-      actorRole: "scheduler",
-      jti: callerJti,
-      tenantId, projectId, taskId,
-      nowMs: Date.now(),
-    });
-    const makeRuntimeAssertion = () => createAgentWorkerAssertion(workerKeySet, "workerA", {
-      subject: "orchestrator-runtime",
-      operation: "prepareRegistryClaimForAdmission",
-      tenantId, projectId, taskId,
-      nowMs: Date.now(),
-    });
-    await runInDurableObject(ledger, instance => {
-      instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeySet;
-      instance.env.LEDGER_WORKER_ASSERTION_ACTIVE_KID = "workerA";
-      instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = runtimePublicKeys;
-    });
+
     const first = await ledger.prepareRegistryClaimForAdmission({
       tenantId, projectId, taskId,
       runtimeAssertion: await makeRuntimeAssertion(),
@@ -1740,43 +1704,7 @@ describe("OrchestratorLedger pre-admission Registry claim intent", () => {
   it("rolls back both Runtime proof JTIs when Registry claim-intent insertion fails", async () => {
     const context = await prepareRegistryClaimIntentContext("claim-rollback");
     const { tenantId, projectId, taskId, ledger, orchestratorAssertion, runtimeAssertion } = context;
-    await directory.acceptRegistryOperation({
-      permit: prepared.permit,
-      operationPayload: prepared.operationPayload,
-    });
-    const ledger = env.ORCHESTRATOR_LEDGER.get(
-      env.ORCHESTRATOR_LEDGER.idFromName("ledger-" + tenantId),
-    );
-    const runtimePair = await crypto.subtle.generateKey(
-      { name: "Ed25519" }, true, ["sign", "verify"],
-    );
-    const runtimePrivateJwk = await crypto.subtle.exportKey("jwk", runtimePair.privateKey);
-    const runtimePublicJwk = await crypto.subtle.exportKey("jwk", runtimePair.publicKey);
-    delete runtimePublicJwk.d;
-    const runtimePrivateKeys = JSON.stringify({ runtime: runtimePrivateJwk });
-    const runtimePublicKeys = JSON.stringify({ runtime: runtimePublicJwk });
-    const callerJti = "scheduler-caller-jti-" + crypto.randomUUID();
-    const orchestratorAssertion = await createOrchestratorWorkerAssertion(runtimePrivateKeys, "runtime", {
-      subject: "orchestrator-runtime",
-      operation: "prepareRegistryClaimForAdmission",
-      actorId: "orchestrator-scheduler",
-      actorRole: "scheduler",
-      jti: callerJti,
-      tenantId, projectId, taskId,
-      nowMs: Date.now(),
-    });
-    const runtimeAssertion = await createAgentWorkerAssertion(workerKeySet, "workerA", {
-      subject: "orchestrator-runtime",
-      operation: "prepareRegistryClaimForAdmission",
-      tenantId, projectId, taskId,
-      nowMs: Date.now(),
-    });
-    await runInDurableObject(ledger, instance => {
-      instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeySet;
-      instance.env.LEDGER_WORKER_ASSERTION_ACTIVE_KID = "workerA";
-      instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = runtimePublicKeys;
-    });
+
     await runInDurableObject(ledger, async instance => {
       const sql = instance.ctx.storage.sql;
       sql.exec(

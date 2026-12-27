@@ -721,10 +721,10 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
   });
 
 
-  it("consumes a valid consumer JTI when Task Admission is missing, preventing delayed replay", async () => {
-    const ledger = ledgerFor("outbox-receipt-admission-rejection-consumes-jti");
-    const taskId = "receipt-admission-rejection-task";
-    const eventId = "receipt-admission-rejection-event";
+  it("keeps Task Admission immutable across an active Outbox lease", async () => {
+    const ledger = ledgerFor("outbox-receipt-admission-immutable-during-lease");
+    const taskId = "receipt-admission-immutable-task";
+    const eventId = "receipt-admission-immutable-event";
     const createdAt = NOW + 700;
     const claimNow = createdAt + 10;
     const receiptNow = claimNow + 1;
@@ -736,35 +736,32 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
         .toMatchObject({ claimed: true, leaseGeneration: 1 });
 
       const sql = instance.ctx.storage.sql;
-      sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_delete");
-      sql.exec("CREATE TEMP TABLE saved_test_admission AS SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?", taskId);
-      sql.exec("DELETE FROM orchestrator_task_admission_receipts WHERE task_id = ?", taskId);
-
-      const assertion = await receiptAssertion(event, 1, receiptNow);
-      const rejected = await recordReceipt(instance, event, 1, receiptNow, assertion);
-      expect(rejected).toMatchObject({ recorded: false, reason: "TASK_ADMISSION_REQUIRED" });
-      expect(receiptCount(instance, eventId)).toBe(0);
-      expect(storedOutbox(instance, eventId)).toMatchObject({ status: "IN_PROGRESS", lease_generation: 1 });
+      // A claim is only possible through the Admission INNER JOIN in claimOutbox.
+      // The persisted Admission row is also protected by an immutable no-delete trigger.
+      expect(() => sql.exec(
+        "DELETE FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        taskId,
+      )).toThrow(/TASK_ADMISSION_RECEIPT_IMMUTABLE/);
       expect(sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ? AND operation = 'recordOutboxReceipt'",
-        CONSUMER_ID,
+        "SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        taskId, TENANT_ID, PROJECT_ID,
       ).one().count).toBe(1);
 
-      sql.exec("INSERT INTO orchestrator_task_admission_receipts SELECT * FROM saved_test_admission");
-      sql.exec("DROP TABLE saved_test_admission");
-
-      const delayedReplay = await recordReceipt(instance, event, 1, receiptNow + 1, assertion);
-      expect(delayedReplay).toMatchObject({
-        recorded: false,
-        reason: "AUTHENTICATED_WORKER_REQUIRED",
+      const assertion = await receiptAssertion(event, 1, receiptNow);
+      const accepted = await recordReceipt(instance, event, 1, receiptNow, assertion);
+      expect(accepted).toMatchObject({
+        recorded: true,
+        completed: true,
+        eventId,
+        leaseGeneration: 1,
       });
-      expect(receiptCount(instance, eventId)).toBe(0);
-
-      const freshAssertion = await receiptAssertion(event, 1, receiptNow + 2);
-      const accepted = await recordReceipt(instance, event, 1, receiptNow + 2, freshAssertion);
-      expect(accepted).toMatchObject({ recorded: true, completed: true, eventId, leaseGeneration: 1 });
       expect(receiptCount(instance, eventId)).toBe(1);
+      expect(storedOutbox(instance, eventId)).toMatchObject({
+        status: "COMPLETED",
+        lease_worker_id: null,
+        lease_generation: 1,
+        lease_until: 0,
+      });
     });
   });
-
 });

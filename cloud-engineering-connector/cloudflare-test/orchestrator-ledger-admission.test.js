@@ -2777,10 +2777,10 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(() => instance.ensureSchema()).toThrow(
         /unexpected triggers attached to historical Admission Receipt storage/i,
       );
-      const columns = new Set(sql.exec(
+      const postMigrationColumnNames = new Set(sql.exec(
         "PRAGMA table_info(orchestrator_task_admission_receipts)",
       ).toArray().map(column => column.name));
-      expect(columns.has("admission_mode")).toBe(false);
+      expect(postMigrationColumnNames.has("admission_mode")).toBe(false);
       expect(sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts",
       ).one().count).toBe(1);

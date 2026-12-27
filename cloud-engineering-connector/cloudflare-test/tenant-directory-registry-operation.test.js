@@ -1890,4 +1890,94 @@ describe("OrchestratorLedger pre-admission Registry claim intent", () => {
     expect(consumedAfterRetry).toBe(2);
   });
 
+  it("rejects cross-tenant substitution independently for Scheduler and worker proofs", async () => {
+    const suffix = crypto.randomUUID();
+    const sourceTenantId = "tenant-registry-proof-source-" + suffix;
+    const sourceProjectId = "project-registry-proof-source-" + suffix;
+    const sourceTaskId = "task-registry-proof-source-" + suffix;
+    const targetTenantId = "tenant-registry-proof-target-" + suffix;
+    const targetProjectId = "project-registry-proof-target-" + suffix;
+    const targetTaskId = "task-registry-proof-target-" + suffix;
+    const workerKeySet = JSON.stringify({ workerA: "a".repeat(64) });
+    const { stub: directory, keyPair } = await prepareDirectory(targetTenantId);
+    const prepared = await makeRegistryPermit({
+      keyPair, tenantId: targetTenantId, projectId: targetProjectId, taskId: targetTaskId,
+      schedulerNamespace: "scheduler-" + suffix,
+      scheduledWindow: "window-" + suffix,
+      permitId: "trp-permit-" + suffix,
+      permitJti: "trp-jti-" + suffix,
+    });
+    await directory.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("ledger-" + targetTenantId),
+    );
+    const runtimePair = await crypto.subtle.generateKey(
+      { name: "Ed25519" }, true, ["sign", "verify"],
+    );
+    const runtimePrivateJwk = await crypto.subtle.exportKey("jwk", runtimePair.privateKey);
+    const runtimePublicJwk = await crypto.subtle.exportKey("jwk", runtimePair.publicKey);
+    delete runtimePublicJwk.d;
+    const runtimePrivateKeys = JSON.stringify({ runtime: runtimePrivateJwk });
+    const runtimePublicKeys = JSON.stringify({ runtime: runtimePublicJwk });
+    await runInDurableObject(ledger, instance => {
+      instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeySet;
+      instance.env.LEDGER_WORKER_ASSERTION_ACTIVE_KID = "workerA";
+      instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = runtimePublicKeys;
+    });
+
+    const makeSchedulerAssertion = (tenantId, projectId, taskId) =>
+      createOrchestratorWorkerAssertion(runtimePrivateKeys, "runtime", {
+        subject: "orchestrator-runtime",
+        operation: "prepareRegistryClaimForAdmission",
+        actorId: "orchestrator-scheduler",
+        actorRole: "scheduler",
+        jti: "scheduler-caller-jti-" + crypto.randomUUID(),
+        tenantId, projectId, taskId,
+        nowMs: Date.now(),
+      });
+    const makeWorkerAssertion = (tenantId, projectId, taskId) =>
+      createAgentWorkerAssertion(workerKeySet, "workerA", {
+        subject: "orchestrator-runtime",
+        operation: "prepareRegistryClaimForAdmission",
+        tenantId, projectId, taskId,
+        nowMs: Date.now(),
+      });
+    const targetScope = {
+      tenantId: targetTenantId, projectId: targetProjectId, taskId: targetTaskId,
+    };
+
+    const schedulerScopeSubstitution = await ledger.prepareRegistryClaimForAdmission({
+      ...targetScope,
+      runtimeAssertion: await makeWorkerAssertion(targetTenantId, targetProjectId, targetTaskId),
+      orchestratorAssertion: await makeSchedulerAssertion(sourceTenantId, sourceProjectId, sourceTaskId),
+    });
+    expect(schedulerScopeSubstitution).toEqual({
+      registryRequired: true, claimed: false, reason: "AUTHENTICATED_RUNTIME_REQUIRED",
+    });
+
+    const workerScopeSubstitution = await ledger.prepareRegistryClaimForAdmission({
+      ...targetScope,
+      runtimeAssertion: await makeWorkerAssertion(sourceTenantId, sourceProjectId, sourceTaskId),
+      orchestratorAssertion: await makeSchedulerAssertion(targetTenantId, targetProjectId, targetTaskId),
+    });
+    expect(workerScopeSubstitution).toEqual({
+      registryRequired: true, claimed: false, reason: "AUTHENTICATED_RUNTIME_REQUIRED",
+    });
+
+    const finalState = await runInDurableObject(ledger, instance => ({
+      consumed: instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions",
+      ).one().count,
+      intents: instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_registry_claim_attempts",
+      ).one().count,
+    }));
+    expect(finalState).toEqual({ consumed: 0, intents: 0 });
+  });
+
 });

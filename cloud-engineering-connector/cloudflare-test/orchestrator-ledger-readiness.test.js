@@ -904,4 +904,85 @@ describe("OrchestratorLedger terminal task receipts", () => {
     });
   });
 
+
+  it("fails readiness closed when required Admission Receipt unique indexes use non-canonical collation or sort order", async () => {
+    const ledger = ledgerFor("readiness-v34-non-canonical-unique-index-key-metadata");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(instance.ping().storage.admissionReceiptV34Integrity).toBe(true);
+      expect(() => instance.ensureSchema()).not.toThrow();
+
+      const tableSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts'",
+      ).toArray()[0]?.sql;
+      const scopeIndexSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_task_admission_receipts_by_scope'",
+      ).toArray()[0]?.sql;
+      const triggers = sql.exec(
+        "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_task_admission_receipts'",
+      ).toArray();
+      expect(typeof tableSql).toBe("string");
+      expect(typeof scopeIndexSql).toBe("string");
+      expect(triggers).toHaveLength(3);
+
+      for (const trigger of triggers) {
+        sql.exec('DROP TRIGGER "' + trigger.name.replaceAll('"', '""') + '"');
+      }
+      sql.exec("DROP TABLE orchestrator_task_admission_receipts");
+
+      const weakenedTableSql = tableSql
+        .replace("receipt_id TEXT UNIQUE,", "receipt_id TEXT,")
+        .replace("admission_id TEXT NOT NULL UNIQUE,", "admission_id TEXT NOT NULL,")
+        .replace("jti TEXT UNIQUE,", "jti TEXT,")
+        .replace("task_id TEXT NOT NULL UNIQUE REFERENCES", "task_id TEXT NOT NULL REFERENCES")
+        .replace("audit_event_id TEXT UNIQUE REFERENCES", "audit_event_id TEXT REFERENCES")
+        .replace("          created_at INTEGER,\n          UNIQUE(tenant_id, project_id, idempotency_key_digest),\n          UNIQUE(issuer, admission_jti)", "          created_at INTEGER");
+      expect(weakenedTableSql).not.toBe(tableSql);
+      sql.exec(weakenedTableSql);
+
+      const installUniqueIndexes = (receiptIdDefinition, jtiDefinition) => {
+        sql.exec("CREATE UNIQUE INDEX test_receipt_id_unique ON orchestrator_task_admission_receipts(" + receiptIdDefinition + ")");
+        sql.exec("CREATE UNIQUE INDEX test_admission_id_unique ON orchestrator_task_admission_receipts(admission_id)");
+        sql.exec("CREATE UNIQUE INDEX test_jti_unique ON orchestrator_task_admission_receipts(" + jtiDefinition + ")");
+        sql.exec("CREATE UNIQUE INDEX test_task_id_unique ON orchestrator_task_admission_receipts(task_id)");
+        sql.exec("CREATE UNIQUE INDEX test_audit_event_id_unique ON orchestrator_task_admission_receipts(audit_event_id)");
+        sql.exec("CREATE UNIQUE INDEX test_scope_idempotency_unique ON orchestrator_task_admission_receipts(tenant_id, project_id, idempotency_key_digest)");
+        sql.exec("CREATE UNIQUE INDEX test_issuer_admission_jti_unique ON orchestrator_task_admission_receipts(issuer, admission_jti)");
+      };
+      const dropUniqueIndexes = () => {
+        for (const name of [
+          "test_receipt_id_unique",
+          "test_admission_id_unique",
+          "test_jti_unique",
+          "test_task_id_unique",
+          "test_audit_event_id_unique",
+          "test_scope_idempotency_unique",
+          "test_issuer_admission_jti_unique",
+        ]) sql.exec('DROP INDEX "' + name + '"');
+      };
+
+      installUniqueIndexes("receipt_id COLLATE NOCASE", "jti");
+      sql.exec(scopeIndexSql);
+      for (const trigger of triggers) sql.exec(trigger.sql);
+
+      const receiptIndex = sql.exec(
+        "PRAGMA index_list(orchestrator_task_admission_receipts)",
+      ).toArray().find(index => index.name === "test_receipt_id_unique");
+      const receiptKey = sql.exec('PRAGMA index_xinfo("test_receipt_id_unique")')
+        .toArray().find(column => Number(column.key) === 1);
+      expect(Number(receiptIndex?.partial)).toBe(0);
+      expect(receiptKey).toMatchObject({ name: "receipt_id", coll: "NOCASE", desc: 0 });
+      expect(instance.ping().storage.admissionReceiptV34Integrity).toBe(false);
+      expect(() => instance.ensureSchema()).toThrow(/canonical Admission Receipt storage is damaged/i);
+
+      dropUniqueIndexes();
+      installUniqueIndexes("receipt_id", "jti DESC");
+      const descendingKey = sql.exec('PRAGMA index_xinfo("test_jti_unique")')
+        .toArray().find(column => Number(column.key) === 1);
+      expect(descendingKey).toMatchObject({ name: "jti", coll: "BINARY", desc: 1 });
+      expect(instance.ping().storage.admissionReceiptV34Integrity).toBe(false);
+      expect(() => instance.ensureSchema()).toThrow(/canonical Admission Receipt storage is damaged/i);
+    });
+  });
+
 });

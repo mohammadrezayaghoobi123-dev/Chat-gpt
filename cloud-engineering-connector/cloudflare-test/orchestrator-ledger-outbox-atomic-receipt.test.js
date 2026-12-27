@@ -1543,3 +1543,108 @@ it("serializes an expired generation-1 completeOutbox racing generation-2 reclai
     ).one().count).toBe(0);
   });
 });
+
+
+it("serializes an expired generation-1 permanent failure racing generation-2 reclaim without dead-lettering or consuming the stale publisher JTI", async () => {
+  const ledger = ledgerFor("outbox-deadletter-vs-reclaim-race");
+  const taskId = "deadletter-reclaim-race-task";
+  const eventId = "deadletter-reclaim-race-event";
+  const createdAt = NOW + 1900;
+  const firstClaimAt = createdAt + 10;
+  const firstLeaseMs = 1_000;
+  const raceAt = firstClaimAt + firstLeaseMs + 1;
+
+  await runInDurableObject(ledger, async instance => {
+    instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+    const event = await insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+    const first = await claimEvent(instance, event, firstClaimAt, firstLeaseMs);
+    expect(first).toMatchObject({ claimed: true, leaseGeneration: 1 });
+
+    const staleAssertion = await assertionFor(PUBLISHER_ID, "publisher", "failOutbox", raceAt);
+    const staleJti = assertionJti(staleAssertion);
+    const [reclaimed, staleFailure] = await Promise.all([
+      claimEvent(instance, event, raceAt, 5_000),
+      instance.failOutbox({
+        eventId,
+        workerId: PUBLISHER_ID,
+        workerAssertion: staleAssertion,
+        leaseGeneration: 1,
+        retryable: false,
+        errorCode: "STALE_PERMANENT_FAILURE",
+        now: raceAt,
+      }),
+    ]);
+
+    expect(reclaimed).toMatchObject({
+      claimed: true,
+      leaseGeneration: 2,
+      reconciliationRequired: true,
+    });
+    expect(staleFailure).toMatchObject({
+      failed: false,
+      reason: "LEASE_FENCE_MISMATCH",
+    });
+    expect(storedOutbox(instance, eventId)).toMatchObject({
+      status: "IN_PROGRESS",
+      attempts: 2,
+      lease_worker_id: PUBLISHER_ID,
+      lease_generation: 2,
+      lease_until: raceAt + 5_000,
+      retry_state: "READY",
+      last_error_code: null,
+      dead_lettered_at: null,
+    });
+    expect(instance.ctx.storage.sql.exec(
+      "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ? AND operation = 'failOutbox'",
+      staleJti,
+    ).one().count).toBe(0);
+
+    const currentAssertion = await assertionFor(
+      PUBLISHER_ID, "publisher", "failOutbox", raceAt + 1,
+    );
+    const currentJti = assertionJti(currentAssertion);
+    const currentFailure = await instance.failOutbox({
+      eventId,
+      workerId: PUBLISHER_ID,
+      workerAssertion: currentAssertion,
+      leaseGeneration: 2,
+      retryable: false,
+      errorCode: "CURRENT_PERMANENT_FAILURE",
+      now: raceAt + 1,
+    });
+    expect(currentFailure).toMatchObject({
+      failed: true,
+      retryScheduled: false,
+      deadLettered: true,
+      nextAttemptAt: null,
+      event: {
+        eventId,
+        status: "PENDING",
+        attempts: 2,
+        retryState: "DEAD_LETTER",
+        leaseWorkerId: null,
+        leaseGeneration: 2,
+        leaseUntil: 0,
+        lastErrorCode: "CURRENT_PERMANENT_FAILURE",
+      },
+    });
+    expect(storedOutbox(instance, eventId)).toMatchObject({
+      status: "PENDING",
+      attempts: 2,
+      lease_worker_id: null,
+      lease_generation: 2,
+      lease_until: 0,
+      retry_state: "DEAD_LETTER",
+      last_error_code: "CURRENT_PERMANENT_FAILURE",
+      dead_lettered_at: raceAt + 1,
+    });
+    expect(instance.ctx.storage.sql.exec(
+      "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ? AND operation = 'failOutbox'",
+      currentJti,
+    ).one().count).toBe(1);
+    expect(instance.ctx.storage.sql.exec(
+      "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ? AND operation = 'failOutbox'",
+      staleJti,
+    ).one().count).toBe(0);
+  });
+});

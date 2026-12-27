@@ -2615,6 +2615,18 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 34",
       ).one().count).toBe(0);
+
+      // SQLite identifiers are case-insensitive. Migration must preserve external
+      // triggers even when their receipt-table reference uses mixed-case spelling.
+      sql.exec(`
+        CREATE TRIGGER preserve_uppercase_receipt_reference
+        BEFORE UPDATE ON orchestrator_tasks
+        WHEN EXISTS (
+          SELECT 1 FROM ORCHESTRATOR_TASK_ADMISSION_RECEIPTS
+          WHERE task_id = OLD.task_id
+        )
+        BEGIN SELECT RAISE(ABORT, 'PRESERVED_RECEIPT_REFERENCE'); END
+      `);
     });
 
     await evictDurableObject(ledger);
@@ -2663,6 +2675,10 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         "DELETE FROM orchestrator_task_admission_receipts WHERE task_id = ?",
         fixture.task.taskId,
       )).toThrow();
+      expect(() => sql.exec(
+        "UPDATE orchestrator_tasks SET updated_at = updated_at + 1 WHERE task_id = ?",
+        fixture.task.taskId,
+      )).toThrow(/PRESERVED_RECEIPT_REFERENCE/);
     });
   });
 

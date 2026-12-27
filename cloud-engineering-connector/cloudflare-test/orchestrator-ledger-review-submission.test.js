@@ -264,6 +264,19 @@ async function submissionAssertion(context, report, jti, leaseGeneration = 1, ov
   return signReviewer(context.keyPair.privateKey, claims);
 }
 
+function expectCompletionReviewRollback(instance, context, jti, taskScope, taskBefore, requestBefore, leaseBefore, candidateBefore) {
+  const sql = instance.ctx.storage.sql;
+  expect(instance.getTask(taskScope)).toEqual(taskBefore);
+  expect(sql.exec("SELECT status, updated_at FROM orchestrator_completion_review_requests WHERE review_request_id = ?", context.reviewRequestId).one()).toEqual(requestBefore);
+  expect(sql.exec("SELECT reviewer_id, lease_generation, lease_until, updated_at FROM orchestrator_completion_review_leases WHERE review_request_id = ?", context.reviewRequestId).one()).toEqual(leaseBefore);
+  if (candidateBefore !== undefined) {
+    expect(sql.exec("SELECT task_id, executor_id, created_at, tenant_id, project_id FROM orchestrator_claim_candidates WHERE task_id = ?", context.taskId).one()).toEqual(candidateBefore);
+  }
+  expect(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id = ?", context.reviewRequestId).one().count).toBe(0);
+  expect(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE event_type = 'TASK_REVIEW_SUBMITTED' AND task_id = ?", context.taskId).one().count).toBe(0);
+  expect(sql.exec("SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ? AND subject = ? AND operation = 'submitCompletionReview'", jti, REVIEWER_ID).one().count).toBe(0);
+}
+
 describe("OrchestratorLedger atomic completion review submission", () => {
   it("rejects completion submission without a TenantDirectory-signed active membership assertion", async () => {
     const ledger = env.ORCHESTRATOR_LEDGER.get(
@@ -1191,27 +1204,7 @@ membershipAssertion: context.membershipAssertion,
         now: Date.now(),
       })).rejects.toThrow();
 
-      expect(instance.getTask(taskScope)).toEqual(taskBefore);
-      expect(sql.exec(
-        "SELECT status, updated_at FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
-        context.reviewRequestId,
-      ).one()).toEqual(requestBefore);
-      expect(sql.exec(
-        "SELECT reviewer_id, lease_generation, lease_until, updated_at FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
-        context.reviewRequestId,
-      ).one()).toEqual(leaseBefore);
-      expect(sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id = ?",
-        context.reviewRequestId,
-      ).one().count).toBe(0);
-      expect(sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE event_type = 'TASK_REVIEW_SUBMITTED' AND task_id = ?",
-        context.taskId,
-      ).one().count).toBe(0);
-      expect(sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ? AND subject = ? AND operation = 'submitCompletionReview'",
-        jti, REVIEWER_ID,
-      ).one().count).toBe(0);
+      expectCompletionReviewRollback(instance, context, jti, taskScope, taskBefore, requestBefore, leaseBefore);
     });
   });
 
@@ -1274,31 +1267,7 @@ membershipAssertion: context.membershipAssertion,
         now: Date.now(),
       })).rejects.toThrow("injected completion review claim-candidate failure");
 
-      expect(instance.getTask(taskScope)).toEqual(taskBefore);
-      expect(sql.exec(
-        "SELECT status, updated_at FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
-        context.reviewRequestId,
-      ).one()).toEqual(requestBefore);
-      expect(sql.exec(
-        "SELECT reviewer_id, lease_generation, lease_until, updated_at FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
-        context.reviewRequestId,
-      ).one()).toEqual(leaseBefore);
-      expect(sql.exec(
-        "SELECT task_id, executor_id, created_at, tenant_id, project_id FROM orchestrator_claim_candidates WHERE task_id = ?",
-        context.taskId,
-      ).one()).toEqual(candidateBefore);
-      expect(sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id = ?",
-        context.reviewRequestId,
-      ).one().count).toBe(0);
-      expect(sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE event_type = 'TASK_REVIEW_SUBMITTED' AND task_id = ?",
-        context.taskId,
-      ).one().count).toBe(0);
-      expect(sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ? AND subject = ? AND operation = 'submitCompletionReview'",
-        jti, REVIEWER_ID,
-      ).one().count).toBe(0);
+      expectCompletionReviewRollback(instance, context, jti, taskScope, taskBefore, requestBefore, leaseBefore, candidateBefore);
     });
   });
 

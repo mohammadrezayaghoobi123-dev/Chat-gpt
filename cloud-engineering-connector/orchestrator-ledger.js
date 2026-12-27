@@ -28,6 +28,151 @@ function fail(message, code = "INVALID_INPUT") {
   return Object.assign(new TypeError(message), { code });
 }
 
+function skipSqliteComment(source, start) {
+  if (source[start] === "-" && source[start + 1] === "-") {
+    const newline = source.indexOf("\n", start + 2);
+    return newline < 0 ? source.length : newline + 1;
+  }
+  if (source[start] === "/" && source[start + 1] === "*") {
+    const end = source.indexOf("*/", start + 2);
+    return end < 0 ? -1 : end + 2;
+  }
+  return start;
+}
+
+function skipSqliteQuoted(source, start) {
+  const opener = source[start];
+  const closer = opener === "[" ? "]" : opener;
+  let index = start + 1;
+  while (index < source.length) {
+    if (source[index] === closer) {
+      if (source[index + 1] === closer && opener !== "[") {
+        index += 2;
+        continue;
+      }
+      return index + 1;
+    }
+    index += 1;
+  }
+  return -1;
+}
+
+function skipSqliteTrivia(source, start) {
+  let index = start;
+  while (index < source.length) {
+    if (/\s/.test(source[index])) {
+      index += 1;
+      continue;
+    }
+    const commentEnd = skipSqliteComment(source, index);
+    if (commentEnd !== index) {
+      if (commentEnd < 0) return -1;
+      index = commentEnd;
+      continue;
+    }
+    break;
+  }
+  return index;
+}
+
+function extractSqliteCheckExpressions(ddl) {
+  if (typeof ddl !== "string") return [];
+  const expressions = [];
+  const isIdentifierCharacter = character => /[A-Za-z0-9_]/.test(character ?? "");
+  const isQuote = character =>
+    character === "'" || character === '"' || character === String.fromCharCode(96) || character === "[";
+
+  let index = 0;
+  while (index < ddl.length) {
+    const commentEnd = skipSqliteComment(ddl, index);
+    if (commentEnd !== index) {
+      if (commentEnd < 0) return [];
+      index = commentEnd;
+      continue;
+    }
+    if (isQuote(ddl[index])) {
+      const quoteEnd = skipSqliteQuoted(ddl, index);
+      if (quoteEnd < 0) return [];
+      index = quoteEnd;
+      continue;
+    }
+    if (ddl.slice(index, index + 5).toLowerCase() !== "check" ||
+        isIdentifierCharacter(ddl[index - 1]) ||
+        isIdentifierCharacter(ddl[index + 5])) {
+      index += 1;
+      continue;
+    }
+
+    const open = skipSqliteTrivia(ddl, index + 5);
+    if (open < 0) return [];
+    if (ddl[open] !== "(") {
+      index += 5;
+      continue;
+    }
+
+    let depth = 1;
+    let cursor = open + 1;
+    while (cursor < ddl.length && depth > 0) {
+      const commentEnd = skipSqliteComment(ddl, cursor);
+      if (commentEnd !== cursor) {
+        if (commentEnd < 0) return [];
+        cursor = commentEnd;
+        continue;
+      }
+      if (isQuote(ddl[cursor])) {
+        const quoteEnd = skipSqliteQuoted(ddl, cursor);
+        if (quoteEnd < 0) return [];
+        cursor = quoteEnd;
+        continue;
+      }
+      if (ddl[cursor] === "(") depth += 1;
+      else if (ddl[cursor] === ")") depth -= 1;
+      cursor += 1;
+    }
+    if (depth !== 0) return [];
+    expressions.push(ddl.slice(open + 1, cursor - 1).trim());
+    index = cursor;
+  }
+  return expressions;
+}
+
+function normalizeSqliteCheckExpression(expression) {
+  let normalized = "";
+  let pendingSpace = false;
+  let index = 0;
+  const isQuote = character =>
+    character === "'" || character === '"' || character === String.fromCharCode(96) || character === "[";
+  while (index < expression.length) {
+    const commentEnd = skipSqliteComment(expression, index);
+    if (commentEnd !== index) {
+      if (commentEnd < 0) return "";
+      pendingSpace = true;
+      index = commentEnd;
+      continue;
+    }
+    const character = expression[index];
+    if (isQuote(character)) {
+      if (pendingSpace && normalized && !normalized.endsWith(" ")) normalized += " ";
+      pendingSpace = false;
+      const quoteEnd = skipSqliteQuoted(expression, index);
+      if (quoteEnd < 0) return "";
+      normalized += expression.slice(index, quoteEnd);
+      index = quoteEnd;
+      continue;
+    }
+    if (/\s/.test(character)) {
+      pendingSpace = true;
+      index += 1;
+      continue;
+    }
+    if (pendingSpace && normalized && !normalized.endsWith(" ")) normalized += " ";
+    pendingSpace = false;
+    normalized += character.toLowerCase();
+    index += 1;
+  }
+  return normalized.trim();
+}
+
 function observeAdmissionKeysetHighWater(sql, keysetVersion, keysetFingerprint, observedAt) {
   const current = sql.exec(
     "SELECT keyset_version, keyset_fingerprint FROM orchestrator_admission_keyset_high_water WHERE singleton_id = 1",
@@ -402,7 +547,6 @@ function hasExpectedAdmissionReceiptV34Table(sql) {
           (defaultValue === null ? row.dflt_value === null : String(row.dflt_value) === defaultValue);
       })) return false;
 
-  const normalizedDdl = table.sql.toLowerCase().replace(/\s+/g, " ").trim();
   const requiredChecks = [
     "check(admission_mode in ('legacy_platform_admission','legacy_human_oidc','scheduler_registry','human_oidc'))",
     "check(action = '' or length(action) between 1 and 128)",
@@ -422,17 +566,31 @@ function hasExpectedAdmissionReceiptV34Table(sql) {
     "check(replay_fingerprint_sha256 is null or (length(replay_fingerprint_sha256) = 64 and replay_fingerprint_sha256 not glob '*[^0-9a-f]*'))",
     "check(registry_linkage_digest is null or (length(registry_linkage_digest) = 64 and registry_linkage_digest not glob '*[^0-9a-f]*'))",
   ];
-  if (!requiredChecks.every(fragment => normalizedDdl.includes(fragment))) return false;
+  const actualChecks = extractSqliteCheckExpressions(table.sql)
+    .map(normalizeSqliteCheckExpression)
+    .sort();
+  const expectedChecks = requiredChecks
+    .map(fragment => normalizeSqliteCheckExpression(fragment.slice(6, -1)))
+    .sort();
+  if (actualChecks.length !== expectedChecks.length ||
+      actualChecks.some((expression, index) => expression !== expectedChecks[index])) return false;
 
   const foreignKeys = sql.exec(
     "PRAGMA foreign_key_list(orchestrator_task_admission_receipts)",
   ).toArray();
   const foreignKeyContracts = new Set(foreignKeys.map(row =>
-    [row.table, row.from, row.to, String(row.on_delete).toUpperCase()].join("|"),
+    [
+      row.table,
+      row.from,
+      row.to,
+      String(row.on_delete).toUpperCase(),
+      String(row.on_update).toUpperCase(),
+      String(row.match).toUpperCase(),
+    ].join("|"),
   ));
   if (foreignKeys.length !== 2 ||
-      !foreignKeyContracts.has("orchestrator_tasks|task_id|task_id|RESTRICT") ||
-      !foreignKeyContracts.has("orchestrator_audit_events|audit_event_id|event_id|RESTRICT")) return false;
+      !foreignKeyContracts.has("orchestrator_tasks|task_id|task_id|RESTRICT|NO ACTION|NONE") ||
+      !foreignKeyContracts.has("orchestrator_audit_events|audit_event_id|event_id|RESTRICT|NO ACTION|NONE")) return false;
 
   const uniqueIndexes = sql.exec(
     "PRAGMA index_list(orchestrator_task_admission_receipts)",
@@ -440,11 +598,22 @@ function hasExpectedAdmissionReceiptV34Table(sql) {
   if (uniqueIndexes.length !== 7) return false;
   const uniqueColumnSets = new Set();
   for (const index of uniqueIndexes) {
+    if (Number(index.partial) !== 0) return false;
     if (typeof index.name !== "string") return false;
     const escapedName = index.name.replaceAll('"', '""');
-    const names = sql.exec("PRAGMA index_info(\"" + escapedName + "\")")
-      .toArray().sort((left, right) => Number(left.seqno) - Number(right.seqno))
-      .map(row => row.name);
+    // index_info omits collation and sort direction. Inspect only actual
+    // key columns (key=1), preserving their declared order; reject expression
+    // keys and any non-canonical collation or descending sort.
+    const keyColumns = sql.exec("PRAGMA index_xinfo(\"" + escapedName + "\")")
+      .toArray()
+      .filter(row => Number(row.key) === 1)
+      .sort((left, right) => Number(left.seqno) - Number(right.seqno));
+    if (keyColumns.length === 0 || keyColumns.some(row =>
+      typeof row.name !== "string" || row.name.length === 0 ||
+      String(row.coll).toUpperCase() !== "BINARY" ||
+      Number(row.desc) !== 0
+    )) return false;
+    const names = keyColumns.map(row => row.name);
     uniqueColumnSets.add(names.join("|"));
   }
   const expectedUniqueColumnSets = [
@@ -456,8 +625,20 @@ function hasExpectedAdmissionReceiptV34Table(sql) {
     "tenant_id|project_id|idempotency_key_digest",
     "issuer|admission_jti",
   ];
-  return uniqueColumnSets.size === expectedUniqueColumnSets.length &&
-    expectedUniqueColumnSets.every(signature => uniqueColumnSets.has(signature));
+  if (uniqueColumnSets.size !== expectedUniqueColumnSets.length ||
+      !expectedUniqueColumnSets.every(signature => uniqueColumnSets.has(signature))) return false;
+
+  const scopeIndexSql = sql.exec(
+    "SELECT sql FROM sqlite_master " +
+      "WHERE type='index' AND name='orchestrator_task_admission_receipts_by_scope' " +
+      "AND tbl_name='orchestrator_task_admission_receipts'",
+  ).toArray()[0]?.sql;
+  const normalizedScopeIndexSql = typeof scopeIndexSql === "string"
+    ? scopeIndexSql.toLowerCase().replace(/\s+/g, " ").trim().replace(/;$/, "")
+    : "";
+  return normalizedScopeIndexSql ===
+    "create index orchestrator_task_admission_receipts_by_scope " +
+    "on orchestrator_task_admission_receipts(tenant_id, project_id, task_id)";
 }
 
 function hasExpectedAdmissionReceiptV34Triggers(sql) {
@@ -470,10 +651,8 @@ function hasExpectedAdmissionReceiptV34Triggers(sql) {
       "create trigger orchestrator_task_admission_receipts_no_replace before insert on orchestrator_task_admission_receipts when exists ( select 1 from orchestrator_task_admission_receipts as existing where existing.admission_id = new.admission_id or existing.task_id = new.task_id or (existing.tenant_id = new.tenant_id and existing.project_id = new.project_id and existing.idempotency_key_digest = new.idempotency_key_digest) or (new.receipt_id is not null and existing.receipt_id = new.receipt_id) or (new.jti is not null and existing.jti = new.jti) or (new.jti is not null and existing.admission_jti = new.jti) or (new.admission_jti is not null and existing.jti = new.admission_jti) or (new.admission_jti is not null and existing.admission_jti = new.admission_jti) ) begin select raise(abort, 'task admission receipt identity cannot be replaced'); end"],
   ]);
   const rows = sql.exec(
-    "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" +
-      "'orchestrator_task_admission_receipts_no_update'," +
-      "'orchestrator_task_admission_receipts_no_delete'," +
-      "'orchestrator_task_admission_receipts_no_replace')",
+    "SELECT name, sql FROM sqlite_master " +
+      "WHERE type='trigger' AND tbl_name='orchestrator_task_admission_receipts'",
   ).toArray();
   if (rows.length !== expected.size) return false;
   for (const row of rows) {
@@ -938,10 +1117,8 @@ function pruneConsumedReconciliationEvidenceInTransaction(sql, tenantId, project
 
 function hasExpectedOutboxReceiptV35Triggers(sql) {
   const rows = sql.exec(
-    "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN (" +
-      "'orchestrator_outbox_receipts_no_update'," +
-      "'orchestrator_outbox_receipts_no_delete'," +
-      "'orchestrator_outbox_receipts_no_replace')",
+    "SELECT name, sql FROM sqlite_master " +
+      "WHERE type='trigger' AND tbl_name='orchestrator_outbox_receipts'",
   ).toArray();
   const actual = new Map(rows.map(row => [
     row.name,
@@ -3168,7 +3345,7 @@ export class OrchestratorLedger extends DurableObject {
       const dependentReceiptTriggers = sql.exec(
         "SELECT name, sql FROM sqlite_master WHERE type='trigger' " +
           "AND tbl_name != 'orchestrator_task_admission_receipts' " +
-          "AND instr(sql, 'orchestrator_task_admission_receipts') > 0",
+          "AND instr(lower(sql), 'orchestrator_task_admission_receipts') > 0",
       ).toArray();
       for (const trigger of dependentReceiptTriggers) {
         if (typeof trigger.name !== "string" || typeof trigger.sql !== "string" || !trigger.sql.trim()) {

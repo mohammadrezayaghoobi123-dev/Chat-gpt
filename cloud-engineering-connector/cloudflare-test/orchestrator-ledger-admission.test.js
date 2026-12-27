@@ -2606,6 +2606,18 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
       `);
 
+      // SQLite identifiers are case-insensitive. Migration must preserve external
+      // triggers even when their receipt-table reference uses mixed-case spelling.
+      sql.exec(`
+        CREATE TRIGGER preserve_uppercase_receipt_reference
+        BEFORE UPDATE ON orchestrator_tasks
+        WHEN EXISTS (
+          SELECT 1 FROM ORCHESTRATOR_TASK_ADMISSION_RECEIPTS
+          WHERE task_id = OLD.task_id
+        )
+        BEGIN SELECT RAISE(ABORT, 'PRESERVED_RECEIPT_REFERENCE'); END
+      `);
+
       const reconstructedColumns = new Set(sql.exec(
         "PRAGMA table_info(orchestrator_task_admission_receipts)",
       ).toArray().map(column => column.name));
@@ -2663,6 +2675,15 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         "DELETE FROM orchestrator_task_admission_receipts WHERE task_id = ?",
         fixture.task.taskId,
       )).toThrow();
+      const preservedTrigger = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'preserve_uppercase_receipt_reference'",
+      ).one();
+      expect(preservedTrigger.sql).toContain("ORCHESTRATOR_TASK_ADMISSION_RECEIPTS");
+      expect(preservedTrigger.sql).not.toContain("orchestrator_task_admission_receipts_v33_backup");
+      expect(() => sql.exec(
+        "UPDATE orchestrator_tasks SET updated_at = updated_at + 1 WHERE task_id = ?",
+        fixture.task.taskId,
+      )).toThrow(/PRESERVED_RECEIPT_REFERENCE/);
     });
   });
 

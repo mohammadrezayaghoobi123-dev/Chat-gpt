@@ -838,7 +838,6 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
       ).one().count).toBe(1);
     });
   });
-})
 
   it("rolls back failOutbox publisher JTI consumption when the Outbox failure transition aborts", async () => {
     const ledger = ledgerFor("outbox-failure-transition-rollback");

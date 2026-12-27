@@ -8452,6 +8452,13 @@ export class OrchestratorLedger extends DurableObject {
             source.lease_generation === existing.lease_generation &&
             existing.lease_generation === leaseGeneration &&
             source.lease_worker_id === null && source.lease_until === 0) {
+          // A same-generation replay still authenticates and consumes its own
+          // assertion. This preserves one-time JTI semantics while allowing
+          // stale-generation receipts to be fenced before any JTI side effect.
+          const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+          if (consumedNowMs === null) {
+            return { recorded: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+          }
           return { recorded: false, replay: true, eventId, leaseGeneration };
         }
         return {

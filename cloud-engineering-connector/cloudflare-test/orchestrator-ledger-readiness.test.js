@@ -254,6 +254,25 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
     });
   });
 
+
+  it("fails readiness closed when an unexpected trigger is attached to the Outbox Receipt table", async () => {
+    const ledger = ledgerFor("readiness-v35-unexpected-outbox-receipt-trigger");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec(
+        "CREATE TRIGGER unexpected_outbox_receipt_side_effect AFTER INSERT ON orchestrator_outbox_receipts BEGIN SELECT 1; END",
+      );
+
+      const status = instance.ping();
+      expect(status.ok).toBe(false);
+      expect(status.storage.outboxReceiptIntegrity).toBe(false);
+      expect(status.storage.outboxReceiptTriggers).toBe(false);
+      expect(() => instance.ensureSchema()).toThrow(
+        /canonical Outbox Receipt schema and immutable guards/i,
+      );
+    });
+  });
+
   it("fails readiness closed when the Outbox Receipt schema contains an unexpected column", async () => {
     const ledger = ledgerFor("readiness-v35-outbox-receipt-unexpected-column");
     await runInDurableObject(ledger, async instance => {
@@ -320,6 +339,148 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       const result = instance.ping();
       expect(result.ok).toBe(false);
       expect(result.storage.reconciliationIndex).toBe(false);
+    });
+  });
+
+  it("fails readiness closed when a persisted Admission Receipt CHECK constraint is weakened", async () => {
+    const ledger = ledgerFor("readiness-v34-weakened-admission-receipt-check");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 34",
+      ).toArray()).toHaveLength(1);
+
+      const tableSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts'",
+      ).toArray()[0]?.sql;
+      expect(typeof tableSql).toBe("string");
+      expect(tableSql).toContain("CHECK(membership_version > 0)");
+      // Prove the fixture is canonical before changing exactly one CHECK clause.
+      expect(instance.ping().storage.admissionReceiptV34Integrity).toBe(true);
+      expect(() => instance.ensureSchema()).not.toThrow();
+
+      const indexes = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name='orchestrator_task_admission_receipts' AND sql IS NOT NULL",
+      ).toArray().map(row => row.sql);
+      const triggers = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_task_admission_receipts'",
+      ).toArray().map(row => row.sql);
+      const originalCount = sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts",
+      ).one().count;
+
+      const readNonCheckContract = () => ({
+        columns: sql.exec("PRAGMA table_info(orchestrator_task_admission_receipts)").toArray()
+          .map(row => [row.name, row.type, Number(row.notnull), Number(row.pk), row.dflt_value]),
+        foreignKeys: sql.exec("PRAGMA foreign_key_list(orchestrator_task_admission_receipts)").toArray()
+          .map(row => [row.table, row.from, row.to, String(row.on_delete).toUpperCase()])
+          .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+        uniqueIndexes: sql.exec("PRAGMA index_list(orchestrator_task_admission_receipts)").toArray()
+          .filter(row => Number(row.unique) === 1)
+          .map(row => sql.exec('PRAGMA index_info("' + row.name.replaceAll('"', '""') + '")')
+            .toArray().sort((a, b) => Number(a.seqno) - Number(b.seqno)).map(column => column.name).join("|"))
+          .sort(),
+        triggers: sql.exec(
+          "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_task_admission_receipts' ORDER BY name",
+        ).toArray().map(row => [row.name, row.sql]),
+      });
+      const originalNonCheckContract = readNonCheckContract();
+
+      for (const trigger of sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_task_admission_receipts'",
+      ).toArray()) {
+        sql.exec("DROP TRIGGER \"" + trigger.name.replaceAll('"', '""') + "\"");
+      }
+      sql.exec("DROP INDEX orchestrator_task_admission_receipts_by_scope");
+      sql.exec("DROP TABLE orchestrator_task_admission_receipts");
+      // Keep the expected fragment inside a SQL string literal while removing
+      // the actual membership CHECK. Substring matching must not mistake text
+      // data for an executable CHECK expression.
+      const weakenedTableSql = tableSql.replace(
+        "CHECK(membership_version > 0)",
+        "CHECK('CHECK(membership_version > 0)' = 'CHECK(membership_version > 0)')",
+      );
+      expect(weakenedTableSql).not.toBe(tableSql);
+      sql.exec(weakenedTableSql);
+      for (const indexSql of indexes) sql.exec(indexSql);
+      for (const triggerSql of triggers) sql.exec(triggerSql);
+
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts",
+      ).one().count).toBe(originalCount);
+      expect(readNonCheckContract()).toEqual(originalNonCheckContract);
+      expect(sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 34",
+      ).toArray()).toHaveLength(1);
+      expect(instance.ping().storage.admissionReceiptV34Integrity).toBe(false);
+      expect(() => instance.ensureSchema()).toThrow(/canonical Admission Receipt storage is damaged/i);
+      const persistedDdl = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts'",
+      ).toArray()[0]?.sql ?? "";
+      expect(persistedDdl).toContain(
+        "CHECK('CHECK(membership_version > 0)' = 'CHECK(membership_version > 0)')",
+      );
+    });
+  });
+
+
+
+  it("fails readiness closed when an unexpected trigger is attached to the Admission Receipt table", async () => {
+    const ledger = ledgerFor("readiness-v34-unexpected-admission-receipt-trigger");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec(
+        "CREATE TRIGGER unexpected_admission_receipt_side_effect AFTER INSERT ON orchestrator_task_admission_receipts BEGIN SELECT 1; END",
+      );
+
+      const status = instance.ping();
+      expect(status.ok).toBe(false);
+      expect(status.storage.admissionReceiptV34Integrity).toBe(false);
+      expect(() => instance.ensureSchema()).toThrow(
+        /canonical Admission Receipt storage is damaged/i,
+      );
+    });
+  });
+
+  it("does not accept a CHECK expression supplied only by a SQL comment", async () => {
+    const ledger = ledgerFor("readiness-v34-commented-admission-check");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      const tableName = "orchestrator_task_admission_receipts";
+      const tableSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+        tableName,
+      ).toArray()[0]?.sql ?? "";
+      expect(tableSql).toContain("CHECK(membership_version > 0)");
+      expect(instance.ping().storage.admissionReceiptV34Integrity).toBe(true);
+
+      const triggers = sql.exec(
+        "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name=?",
+        tableName,
+      ).toArray();
+      const scopeIndex = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_task_admission_receipts_by_scope'",
+      ).toArray()[0]?.sql;
+      expect(scopeIndex).toBeTruthy();
+      for (const trigger of triggers) {
+        sql.exec("DROP TRIGGER \"" + trigger.name.replaceAll('"', '""') + "\"");
+      }
+      sql.exec("DROP INDEX orchestrator_task_admission_receipts_by_scope");
+      sql.exec("DROP TABLE orchestrator_task_admission_receipts");
+      const weakenedTableSql = tableSql.replace(
+        "CHECK(membership_version > 0)",
+        "/* CHECK(membership_version > 0) */",
+      );
+      expect(weakenedTableSql).not.toBe(tableSql);
+      sql.exec(weakenedTableSql);
+      sql.exec(scopeIndex);
+      for (const trigger of triggers) sql.exec(trigger.sql);
+
+      expect(instance.ping().storage.admissionReceiptV34Integrity).toBe(false);
+      expect(() => instance.ensureSchema()).toThrow(/canonical Admission Receipt storage is damaged/i);
+      expect(sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 34",
+      ).toArray()).toHaveLength(1);
     });
   });
 
@@ -589,4 +750,158 @@ describe("OrchestratorLedger terminal task receipts", () => {
       projectId,
     })).resolves.toMatchObject({ found: false, valid: false, terminal: false });
   });
+  it("fails readiness closed when an Admission Receipt foreign-key update action is weakened", async () => {
+    const ledger = ledgerFor("readiness-v34-weakened-admission-receipt-foreign-key-update");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 34",
+      ).toArray()).toHaveLength(1);
+      expect(instance.ping().storage.admissionReceiptV34Integrity).toBe(true);
+      expect(() => instance.ensureSchema()).not.toThrow();
+
+      const tableSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts'",
+      ).toArray()[0]?.sql;
+      expect(typeof tableSql).toBe("string");
+      const indexes = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name='orchestrator_task_admission_receipts' AND sql IS NOT NULL",
+      ).toArray().map(row => row.sql);
+      const triggers = sql.exec(
+        "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_task_admission_receipts'",
+      ).toArray();
+      const columnsBefore = sql.exec(
+        "PRAGMA table_info(orchestrator_task_admission_receipts)",
+      ).toArray().map(row => [row.name, row.type, Number(row.notnull), Number(row.pk), row.dflt_value]);
+      const rowCountBefore = sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts",
+      ).one().count;
+
+      for (const trigger of triggers) {
+        sql.exec("DROP TRIGGER \"" + trigger.name.replaceAll('"', '""') + "\"");
+      }
+      sql.exec("DROP TABLE orchestrator_task_admission_receipts");
+      const weakenedTableSql = tableSql.replace(
+        "REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT",
+        "REFERENCES orchestrator_tasks(task_id) ON UPDATE CASCADE ON DELETE RESTRICT",
+      );
+      expect(weakenedTableSql).not.toBe(tableSql);
+      sql.exec(weakenedTableSql);
+      for (const indexSql of indexes) sql.exec(indexSql);
+      for (const trigger of triggers) sql.exec(trigger.sql);
+
+      const foreignKeys = sql.exec(
+        "PRAGMA foreign_key_list(orchestrator_task_admission_receipts)",
+      ).toArray();
+      expect(foreignKeys.find(row => row.from === "task_id")?.on_update).toBe("CASCADE");
+      expect(sql.exec(
+        "PRAGMA table_info(orchestrator_task_admission_receipts)",
+      ).toArray().map(row => [row.name, row.type, Number(row.notnull), Number(row.pk), row.dflt_value]))
+        .toEqual(columnsBefore);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts",
+      ).one().count).toBe(rowCountBefore);
+      expect(instance.ping().storage.admissionReceiptV34Integrity).toBe(false);
+      expect(() => instance.ensureSchema()).toThrow(/canonical Admission Receipt storage is damaged/i);
+      expect(sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 34",
+      ).toArray()).toHaveLength(1);
+    });
+  });
+
+  it("fails readiness closed when the Admission Receipt scope index has a non-canonical definition", async () => {
+    const ledger = ledgerFor("readiness-v34-non-canonical-admission-receipt-index");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(instance.ping().storage.admissionReceiptV34Integrity).toBe(true);
+      expect(() => instance.ensureSchema()).not.toThrow();
+
+      const originalIndex = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_task_admission_receipts_by_scope'",
+      ).toArray()[0]?.sql;
+      expect(originalIndex).toContain("(tenant_id, project_id, task_id)");
+      sql.exec("DROP INDEX orchestrator_task_admission_receipts_by_scope");
+      sql.exec(
+        "CREATE INDEX orchestrator_task_admission_receipts_by_scope " +
+          "ON orchestrator_task_admission_receipts(project_id, tenant_id, task_id)",
+      );
+
+      const status = instance.ping();
+      expect(status.ok).toBe(false);
+      expect(status.storage.admissionReceiptV34Integrity).toBe(false);
+      expect(() => instance.ensureSchema()).toThrow(/canonical Admission Receipt storage is damaged/i);
+      const persistedIndex = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_task_admission_receipts_by_scope'",
+      ).toArray()[0]?.sql;
+      expect(persistedIndex).toContain("(project_id, tenant_id, task_id)");
+    });
+  });
+
+
+  it("fails readiness closed when an Admission Receipt required unique index is partial", async () => {
+    const ledger = ledgerFor("readiness-v34-partial-admission-receipt-unique-index");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(instance.ping().storage.admissionReceiptV34Integrity).toBe(true);
+      expect(() => instance.ensureSchema()).not.toThrow();
+
+      const tableSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts'",
+      ).toArray()[0]?.sql;
+      const scopeIndexSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND name='orchestrator_task_admission_receipts_by_scope'",
+      ).toArray()[0]?.sql;
+      const triggers = sql.exec(
+        "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_task_admission_receipts'",
+      ).toArray();
+      expect(typeof tableSql).toBe("string");
+      expect(typeof scopeIndexSql).toBe("string");
+      expect(triggers).toHaveLength(3);
+
+      for (const trigger of triggers) {
+        sql.exec('DROP TRIGGER "' + trigger.name.replaceAll('"', '""') + '"');
+      }
+      sql.exec("DROP TABLE orchestrator_task_admission_receipts");
+
+      let weakenedTableSql = tableSql
+        .replace("receipt_id TEXT UNIQUE,", "receipt_id TEXT,")
+        .replace("admission_id TEXT NOT NULL UNIQUE,", "admission_id TEXT NOT NULL,")
+        .replace("jti TEXT UNIQUE,", "jti TEXT,")
+        .replace("task_id TEXT NOT NULL UNIQUE REFERENCES", "task_id TEXT NOT NULL REFERENCES")
+        .replace("audit_event_id TEXT UNIQUE REFERENCES", "audit_event_id TEXT REFERENCES")
+        .replace("          created_at INTEGER,\n          UNIQUE(tenant_id, project_id, idempotency_key_digest),\n          UNIQUE(issuer, admission_jti)", "          created_at INTEGER");
+      expect(weakenedTableSql).not.toBe(tableSql);
+      sql.exec(weakenedTableSql);
+
+      sql.exec("CREATE UNIQUE INDEX test_receipt_id_unique ON orchestrator_task_admission_receipts(receipt_id)");
+      sql.exec("CREATE UNIQUE INDEX test_admission_id_partial_unique ON orchestrator_task_admission_receipts(admission_id) WHERE admission_id IS NOT NULL");
+      sql.exec("CREATE UNIQUE INDEX test_jti_unique ON orchestrator_task_admission_receipts(jti)");
+      sql.exec("CREATE UNIQUE INDEX test_task_id_unique ON orchestrator_task_admission_receipts(task_id)");
+      sql.exec("CREATE UNIQUE INDEX test_audit_event_id_unique ON orchestrator_task_admission_receipts(audit_event_id)");
+      sql.exec("CREATE UNIQUE INDEX test_scope_idempotency_unique ON orchestrator_task_admission_receipts(tenant_id, project_id, idempotency_key_digest)");
+      sql.exec("CREATE UNIQUE INDEX test_issuer_admission_jti_unique ON orchestrator_task_admission_receipts(issuer, admission_jti)");
+      sql.exec(scopeIndexSql);
+      for (const trigger of triggers) sql.exec(trigger.sql);
+
+      const partialUnique = sql.exec(
+        "PRAGMA index_list(orchestrator_task_admission_receipts)",
+      ).toArray().find(index => index.name === "test_admission_id_partial_unique");
+      expect(Number(partialUnique?.partial)).toBe(1);
+      const uniqueIndexes = sql.exec(
+        "PRAGMA index_list(orchestrator_task_admission_receipts)",
+      ).toArray().filter(index => Number(index.unique) === 1);
+      const uniqueSignatures = uniqueIndexes.map(index =>
+        sql.exec('PRAGMA index_info("' + index.name.replaceAll('"', '""') + '")')
+          .toArray().sort((left, right) => Number(left.seqno) - Number(right.seqno))
+          .map(column => column.name).join("|"),
+      ).sort();
+      expect(uniqueSignatures).toEqual([
+        "admission_id", "audit_event_id", "issuer|admission_jti", "jti",
+        "receipt_id", "task_id", "tenant_id|project_id|idempotency_key_digest",
+      ].sort());
+      expect(instance.ping().storage.admissionReceiptV34Integrity).toBe(false);
+      expect(() => instance.ensureSchema()).toThrow(/canonical Admission Receipt storage is damaged/i);
+    });
+  });
+
 });

@@ -346,7 +346,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
       expect(await external.deliver(event)).toMatchObject({ status: 202, effects: 1 });
 
       instance.ctx.storage.sql.exec(
-        "CREATE TRIGGER fail_outbox_receipt_insert BEFORE INSERT ON orchestrator_outbox_receipts BEGIN SELECT RAISE(ABORT, 'forced_receipt_insert_failure'); END",
+        "CREATE TRIGGER fail_outbox_completion BEFORE UPDATE OF status ON orchestrator_outbox_events WHEN NEW.status = 'COMPLETED' BEGIN SELECT RAISE(ABORT, 'forced_outbox_completion_failure'); END",
       );
       let insertError;
       try {
@@ -354,8 +354,12 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
       } catch (error) {
         insertError = error;
       }
-      expect(String(insertError)).toContain("forced_receipt_insert_failure");
+      expect(String(insertError)).toContain("forced_outbox_completion_failure");
       expect(receiptCount(instance, eventId)).toBe(0);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ? AND operation = 'recordOutboxReceipt'",
+        CONSUMER_ID,
+      ).one().count).toBe(0);
       expect(storedOutbox(instance, eventId)).toMatchObject({
         status: "IN_PROGRESS",
         lease_generation: 1,
@@ -371,7 +375,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
         lease_generation: 1,
       });
       expect(receiptCount(instance, eventId)).toBe(0);
-      expect(() => instance.ctx.storage.sql.exec("DROP TRIGGER fail_outbox_receipt_insert")).not.toThrow();
+      expect(() => instance.ctx.storage.sql.exec("DROP TRIGGER fail_outbox_completion")).not.toThrow();
 
       const duplicateDelivery = await external.deliver(event);
       expect(duplicateDelivery).toMatchObject({ status: 202, attempts: 2, effects: 1 });
@@ -390,6 +394,10 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
         lease_until: 0,
       });
       expect(receiptCount(instance, eventId)).toBe(1);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ? AND operation = 'recordOutboxReceipt'",
+        CONSUMER_ID,
+      ).one().count).toBe(1);
     });
 
     await evictDurableObject(ledger);

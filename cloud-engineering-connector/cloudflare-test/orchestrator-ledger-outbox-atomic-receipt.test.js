@@ -1319,3 +1319,50 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
       ).one().count).toBe(0);
     });
   });
+
+it("serializes an expired generation-1 Receipt racing generation-2 reclaim without consuming the stale JTI", async () => {
+  const ledger = ledgerFor("outbox-receipt-vs-reclaim-race");
+  const taskId = "receipt-reclaim-race-task";
+  const eventId = "receipt-reclaim-race-event";
+  const createdAt = NOW + 1600;
+  const firstClaimAt = createdAt + 10;
+  const firstLeaseMs = 1_000;
+  const raceAt = firstClaimAt + firstLeaseMs + 1;
+
+  await runInDurableObject(ledger, async instance => {
+    instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+    const event = await insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+    const first = await claimEvent(instance, event, firstClaimAt, firstLeaseMs);
+    expect(first).toMatchObject({ claimed: true, leaseGeneration: 1 });
+
+    const staleAssertion = await receiptAssertion(event, 1, raceAt);
+    const staleJti = assertionJti(staleAssertion);
+    const [reclaimed, staleReceipt] = await Promise.all([
+      claimEvent(instance, event, raceAt, 5_000),
+      recordReceipt(instance, event, 1, raceAt, staleAssertion),
+    ]);
+
+    expect(reclaimed).toMatchObject({
+      claimed: true,
+      leaseGeneration: 2,
+      reconciliationRequired: true,
+    });
+    expect(staleReceipt).toMatchObject({
+      recorded: false,
+      blocked: true,
+      reason: "OUTBOX_LEASE_FENCE_MISMATCH",
+    });
+    expect(storedOutbox(instance, eventId)).toMatchObject({
+      status: "IN_PROGRESS",
+      attempts: 2,
+      lease_worker_id: PUBLISHER_ID,
+      lease_generation: 2,
+      lease_until: raceAt + 5_000,
+    });
+    expect(receiptCount(instance, eventId)).toBe(0);
+    expect(instance.ctx.storage.sql.exec(
+      "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ? AND operation = 'recordOutboxReceipt'",
+      staleJti,
+    ).one().count).toBe(0);
+  });
+});

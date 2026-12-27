@@ -1697,6 +1697,90 @@ describe("OrchestratorLedger pre-admission Registry claim intent", () => {
     expect(consumedAfterReplay).toBe(consumedAfterFirst);
   });
 
+  it("rejects replay of a consumed worker assertion JTI with a fresh Scheduler Runtime assertion", async () => {
+    const suffix = crypto.randomUUID();
+    const tenantId = "tenant-registry-worker-replay-" + suffix;
+    const projectId = "project-registry-worker-replay-" + suffix;
+    const taskId = "task-registry-worker-replay-" + suffix;
+    const workerKeySet = JSON.stringify({ workerA: "a".repeat(64) });
+    const { stub: directory, keyPair } = await prepareDirectory(tenantId);
+    const prepared = await makeRegistryPermit({
+      keyPair, tenantId, projectId, taskId,
+      schedulerNamespace: "scheduler-" + suffix,
+      scheduledWindow: "window-" + suffix,
+      permitId: "trp-permit-" + suffix,
+      permitJti: "trp-jti-" + suffix,
+    });
+    await directory.acceptRegistryOperation({
+      permit: prepared.permit,
+      operationPayload: prepared.operationPayload,
+    });
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("ledger-" + tenantId),
+    );
+    const runtimePair = await crypto.subtle.generateKey(
+      { name: "Ed25519" }, true, ["sign", "verify"],
+    );
+    const runtimePrivateJwk = await crypto.subtle.exportKey("jwk", runtimePair.privateKey);
+    const runtimePublicJwk = await crypto.subtle.exportKey("jwk", runtimePair.publicKey);
+    delete runtimePublicJwk.d;
+    const runtimePrivateKeys = JSON.stringify({ runtime: runtimePrivateJwk });
+    const runtimePublicKeys = JSON.stringify({ runtime: runtimePublicJwk });
+    const makeOrchestratorAssertion = () => createOrchestratorWorkerAssertion(runtimePrivateKeys, "runtime", {
+      subject: "orchestrator-runtime",
+      operation: "prepareRegistryClaimForAdmission",
+      actorId: "orchestrator-scheduler",
+      actorRole: "scheduler",
+      jti: "scheduler-caller-jti-" + crypto.randomUUID(),
+      tenantId, projectId, taskId,
+      nowMs: Date.now(),
+    });
+    const makeRuntimeAssertion = () => createAgentWorkerAssertion(workerKeySet, "workerA", {
+      subject: "orchestrator-runtime",
+      operation: "prepareRegistryClaimForAdmission",
+      tenantId, projectId, taskId,
+      nowMs: Date.now(),
+    });
+    await runInDurableObject(ledger, instance => {
+      instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeySet;
+      instance.env.LEDGER_WORKER_ASSERTION_ACTIVE_KID = "workerA";
+      instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = runtimePublicKeys;
+    });
+    const runtimeAssertion = await makeRuntimeAssertion();
+    const first = await ledger.prepareRegistryClaimForAdmission({
+      tenantId, projectId, taskId,
+      runtimeAssertion,
+      orchestratorAssertion: await makeOrchestratorAssertion(),
+    });
+    expect(first).toMatchObject({ registryRequired: true, claimed: true, replay: false });
+    const consumedAfterFirst = await runInDurableObject(ledger, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions",
+      ).one().count,
+    );
+    expect(consumedAfterFirst).toBe(2);
+
+    // Reuse only the HMAC worker assertion; mint a fresh Ed25519 Scheduler
+    // assertion so this specifically exercises the worker proof's consumed JTI.
+    const replay = await ledger.prepareRegistryClaimForAdmission({
+      tenantId, projectId, taskId,
+      runtimeAssertion,
+      orchestratorAssertion: await makeOrchestratorAssertion(),
+    });
+    expect(replay).toEqual({
+      registryRequired: true,
+      claimed: false,
+      reason: "AUTHENTICATED_RUNTIME_REQUIRED",
+    });
+    const consumedAfterReplay = await runInDurableObject(ledger, instance =>
+      instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions",
+      ).one().count,
+    );
+    expect(consumedAfterReplay).toBe(consumedAfterFirst);
+  });
+
   it("rolls back both Runtime proof JTIs when Registry claim-intent insertion fails", async () => {
     const suffix = crypto.randomUUID();
     const tenantId = "tenant-registry-claim-rollback-" + suffix;

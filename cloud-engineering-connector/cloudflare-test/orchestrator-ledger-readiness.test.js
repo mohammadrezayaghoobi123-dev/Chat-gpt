@@ -17,6 +17,7 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       expect(result.schemaVersion).toBe(35);
       expect(result.storage.requiredTables).toBe(true);
       expect(result.storage.outboxReceiptIntegrity).toBe(true);
+      expect(result.storage.outboxReceiptSchemaIntegrity).toBe(true);
       expect(result.storage.outboxReceiptTriggers).toBe(true);
       expect(result.storage.completionReviewChallengeNonce).toBe(true);
       expect(result.storage.completionReviewReceipts).toBe(true);
@@ -48,9 +49,26 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       expect(status.schemaVersion).toBe(35);
       expect(status.storage.outboxReceiptIntegrity).toBe(false);
       expect(status.storage.outboxReceiptTriggers).toBe(false);
-      expect(() => instance.ensureSchema()).toThrow(/canonical immutable Outbox Receipt guards/i);
+      expect(() => instance.ensureSchema()).toThrow(/canonical Outbox Receipt schema and immutable guards/i);
     });
   });
+
+  it("fails readiness closed when the Outbox Receipt table contains non-canonical extra columns", async () => {
+    const ledger = ledgerFor("readiness-v35-noncanonical-outbox-receipt-extra-column");
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      sql.exec("ALTER TABLE orchestrator_outbox_receipts ADD COLUMN unexpected_metadata TEXT");
+
+      const status = instance.ping();
+      expect(status.ok).toBe(false);
+      expect(status.schemaVersion).toBe(35);
+      expect(status.storage.outboxReceiptIntegrity).toBe(false);
+      expect(status.storage.outboxReceiptSchemaIntegrity).toBe(false);
+      expect(status.storage.outboxReceiptTriggers).toBe(true);
+      expect(() => instance.ensureSchema()).toThrow(/canonical Outbox Receipt schema/i);
+    });
+  });
+
 
   it("fails closed when the reconciliation index name exists with an incorrect definition", async () => {
     const ledger = ledgerFor("readiness-v21-wrong-index-definition");

@@ -888,6 +888,19 @@ describe("OrchestratorLedger terminal task receipts", () => {
         "PRAGMA index_list(orchestrator_task_admission_receipts)",
       ).toArray().find(index => index.name === "test_admission_id_partial_unique");
       expect(Number(partialUnique?.partial)).toBe(1);
+      const uniqueIndexes = sql.exec(
+        "PRAGMA index_list(orchestrator_task_admission_receipts)",
+      ).toArray().filter(index => Number(index.unique) === 1);
+      expect(uniqueIndexes).toHaveLength(7);
+      const uniqueSignatures = uniqueIndexes.map(index =>
+        sql.exec('PRAGMA index_info("' + index.name.replaceAll('"', '""') + '")')
+          .toArray().sort((left, right) => Number(left.seqno) - Number(right.seqno))
+          .map(column => column.name).join("|"),
+      ).sort();
+      expect(uniqueSignatures).toEqual([
+        "admission_id", "audit_event_id", "issuer|admission_jti", "jti",
+        "receipt_id", "task_id", "tenant_id|project_id|idempotency_key_digest",
+      ].sort());
       expect(instance.ping().storage.admissionReceiptV34Integrity).toBe(false);
       expect(() => instance.ensureSchema()).toThrow(/canonical Admission Receipt storage is damaged/i);
     });

@@ -1303,6 +1303,20 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       reason: "DIRECTORY_ACTIVE_OPERATION_NOT_FOUND",
     });
 
+    const wrongProject = await stub.discoverActiveRegistryOperation({
+      tenantId,
+      projectId: "project-not-this-one",
+      taskId: prepared.taskId,
+      environment: "staging",
+      operationType: "execution_start",
+      schedulerNamespace: "scheduler-default",
+    });
+    expect(wrongProject).toMatchObject({
+      found: false,
+      valid: false,
+      reason: "DIRECTORY_ACTIVE_OPERATION_NOT_FOUND",
+    });
+
     const wrongTenant = await runInDurableObject(stub, instance => {
       try {
         return instance.discoverActiveRegistryOperation({

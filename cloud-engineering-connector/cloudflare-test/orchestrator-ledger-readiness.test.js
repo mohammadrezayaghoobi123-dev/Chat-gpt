@@ -959,3 +959,57 @@ it("fails readiness closed when a required Admission Receipt unique index change
     );
   });
 });
+
+it("fails readiness closed when a required Admission Receipt unique index changes sort direction", async () => {
+  const ledger = ledgerFor("readiness-v34-unique-index-xinfo-desc");
+  await runInDurableObject(ledger, async instance => {
+    const sql = instance.ctx.storage.sql;
+    expect(instance.ping().storage.admissionReceiptV34Integrity).toBe(true);
+    expect(() => instance.ensureSchema()).not.toThrow();
+
+    const tableSql = sql.exec(
+      "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts'",
+    ).toArray()[0]?.sql;
+    const indexes = sql.exec(
+      "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name='orchestrator_task_admission_receipts' AND sql IS NOT NULL",
+    ).toArray().map(row => row.sql);
+    const triggers = sql.exec(
+      "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_task_admission_receipts'",
+    ).toArray();
+    expect(typeof tableSql).toBe("string");
+    expect(triggers).toHaveLength(3);
+
+    for (const trigger of triggers) {
+      sql.exec('DROP TRIGGER "' + trigger.name.replaceAll('"', '""') + '"');
+    }
+    sql.exec("DROP TABLE orchestrator_task_admission_receipts");
+    const alteredTableSql = tableSql.replace(
+      "admission_id TEXT NOT NULL UNIQUE,",
+      "admission_id TEXT NOT NULL,",
+    );
+    expect(alteredTableSql).not.toBe(tableSql);
+    expect(alteredTableSql.endsWith(")")).toBe(true);
+    sql.exec(alteredTableSql.slice(0, -1) + ", UNIQUE(admission_id DESC))");
+    for (const indexSql of indexes) sql.exec(indexSql);
+    for (const trigger of triggers) sql.exec(trigger.sql);
+
+    const uniqueIndex = sql.exec(
+      "PRAGMA index_list(orchestrator_task_admission_receipts)",
+    ).toArray().filter(row => Number(row.unique) === 1).find(index => {
+      const escapedName = index.name.replaceAll('"', '""');
+      return sql.exec('PRAGMA index_info("' + escapedName + '")').toArray()
+        .some(column => column.name === "admission_id");
+    });
+    expect(typeof uniqueIndex?.name).toBe("string");
+    const xinfo = sql.exec(
+      'PRAGMA index_xinfo("' + uniqueIndex.name.replaceAll('"', '""') + '")',
+    ).toArray();
+    expect(xinfo.find(row => Number(row.key) === 1 && row.name === "admission_id")?.desc)
+      .toBe(1);
+
+    expect(instance.ping().storage.admissionReceiptV34Integrity).toBe(false);
+    expect(() => instance.ensureSchema()).toThrow(
+      /canonical Admission Receipt storage is damaged/i,
+    );
+  });
+});

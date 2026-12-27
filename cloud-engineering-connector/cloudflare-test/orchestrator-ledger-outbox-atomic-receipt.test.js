@@ -945,4 +945,107 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
     });
   });
 
+
+  it("rolls back failOutbox dead-letter transition and publisher JTI consumption atomically", async () => {
+    const ledger = ledgerFor("outbox-dead-letter-transition-rollback");
+    const taskId = "dead-letter-rollback-task";
+    const eventId = "dead-letter-rollback-event";
+    const createdAt = NOW + 1200;
+    const claimNow = createdAt + 10;
+    const failNow = claimNow + 1;
+    let publisherAssertion;
+
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      const event = await insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+      const claimed = await claimEvent(instance, event, claimNow);
+      expect(claimed).toMatchObject({ claimed: true, leaseGeneration: 1 });
+      publisherAssertion = await assertionFor(
+        PUBLISHER_ID, "publisher", "failOutbox", failNow,
+      );
+
+      instance.ctx.storage.sql.exec(
+        "CREATE TRIGGER fail_dead_letter_transition BEFORE UPDATE OF retry_state ON orchestrator_outbox_events WHEN OLD.event_id = '" + eventId + "' AND NEW.retry_state = 'DEAD_LETTER' BEGIN SELECT RAISE(ABORT, 'forced_dead_letter_transition'); END",
+      );
+      let failureError;
+      try {
+        await instance.failOutbox({
+          eventId,
+          workerId: PUBLISHER_ID,
+          workerAssertion: publisherAssertion,
+          leaseGeneration: 1,
+          retryable: false,
+          errorCode: "TEST_PERMANENT_FAILURE",
+          now: failNow,
+        });
+      } catch (error) {
+        failureError = error;
+      }
+      expect(String(failureError)).toContain("forced_dead_letter_transition");
+      expect(storedOutbox(instance, eventId)).toMatchObject({
+        status: "IN_PROGRESS",
+        attempts: 1,
+        lease_worker_id: PUBLISHER_ID,
+        lease_generation: 1,
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ? AND operation = 'failOutbox'",
+        PUBLISHER_ID,
+      ).one().count).toBe(0);
+    });
+
+    await evictDurableObject(ledger);
+
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      expect(storedOutbox(instance, eventId)).toMatchObject({
+        status: "IN_PROGRESS",
+        attempts: 1,
+        lease_worker_id: PUBLISHER_ID,
+        lease_generation: 1,
+      });
+      expect(() => instance.ctx.storage.sql.exec("DROP TRIGGER fail_dead_letter_transition")).not.toThrow();
+
+      const failed = await instance.failOutbox({
+        eventId,
+        workerId: PUBLISHER_ID,
+        workerAssertion: publisherAssertion,
+        leaseGeneration: 1,
+        retryable: false,
+        errorCode: "TEST_PERMANENT_FAILURE",
+        now: failNow,
+      });
+      expect(failed).toMatchObject({
+        failed: true,
+        retryScheduled: false,
+        deadLettered: true,
+        nextAttemptAt: null,
+        event: {
+          eventId,
+          status: "PENDING",
+          attempts: 1,
+          retryState: "DEAD_LETTER",
+          leaseWorkerId: null,
+          leaseGeneration: 1,
+          leaseUntil: 0,
+          lastErrorCode: "TEST_PERMANENT_FAILURE",
+        },
+      });
+      expect(storedOutbox(instance, eventId)).toMatchObject({
+        status: "PENDING",
+        attempts: 1,
+        lease_worker_id: null,
+        lease_generation: 1,
+        lease_until: 0,
+        retry_state: "DEAD_LETTER",
+        last_error_code: "TEST_PERMANENT_FAILURE",
+      });
+      expect(storedOutbox(instance, eventId).dead_lettered_at).toBe(failNow);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ? AND operation = 'failOutbox'",
+        PUBLISHER_ID,
+      ).one().count).toBe(1);
+    });
+  });
+
 });

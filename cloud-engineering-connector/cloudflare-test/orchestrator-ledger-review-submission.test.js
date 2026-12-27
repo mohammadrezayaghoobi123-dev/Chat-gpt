@@ -296,6 +296,21 @@ async function expectSubmissionRejectedWithoutJti({
   });
 }
 
+async function submitSupportedReview(instance, context, jti) {
+  const reviewerAssertion = await submissionAssertion(context, supportedReport, jti);
+  const input = {
+    reviewRequestId: context.reviewRequestId,
+    reviewerId: REVIEWER_ID,
+    reviewerAssertion,
+    membershipAssertion: context.membershipAssertion,
+    reviewReport: supportedReport,
+    now: Date.now(),
+  };
+  const first = await instance.submitCompletionReview(input);
+  expect(first.submitted).toBe(true);
+  return { input, first };
+}
+
 describe("OrchestratorLedger atomic completion review submission", () => {
   it("rejects completion submission without a TenantDirectory-signed active membership assertion", async () => {
     const ledger = env.ORCHESTRATOR_LEDGER.get(
@@ -730,18 +745,8 @@ describe("OrchestratorLedger atomic completion review submission", () => {
     await runInDurableObject(ledger, async instance => {
       const context = await createReviewContext(instance, "exact-replay");
       const jti = "review-submit-exact-replay-0123456789";
-      const reviewerAssertion = await submissionAssertion(context, supportedReport, jti);
-      const input = {
-        reviewRequestId: context.reviewRequestId,
-        reviewerId: REVIEWER_ID,
-        reviewerAssertion,
-        membershipAssertion: context.membershipAssertion,
-        reviewReport: supportedReport,
-        now: Date.now(),
-      };
-      const first = await instance.submitCompletionReview(input);
+      const { input, first } = await submitSupportedReview(instance, context, jti);
       const replay = await instance.submitCompletionReview(input);
-      expect(first.submitted).toBe(true);
       expect(replay).toMatchObject({
         submitted: true,
         replay: true,
@@ -773,17 +778,7 @@ describe("OrchestratorLedger atomic completion review submission", () => {
     await runInDurableObject(ledger, async instance => {
       const context = await createReviewContext(instance, "outbox-task-substitution");
       const jti = "review-submit-outbox-task-substitution-0123456789";
-      const reviewerAssertion = await submissionAssertion(context, supportedReport, jti);
-      const input = {
-        reviewRequestId: context.reviewRequestId,
-        reviewerId: REVIEWER_ID,
-        reviewerAssertion,
-        membershipAssertion: context.membershipAssertion,
-        reviewReport: supportedReport,
-        now: Date.now(),
-      };
-      const first = await instance.submitCompletionReview(input);
-      expect(first.submitted).toBe(true);
+      const { input, first } = await submitSupportedReview(instance, context, jti);
 
       const sql = instance.ctx.storage.sql;
       const outboxTriggers = sql.exec(

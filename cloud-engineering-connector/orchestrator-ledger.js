@@ -601,9 +601,19 @@ function hasExpectedAdmissionReceiptV34Table(sql) {
     if (Number(index.partial) !== 0) return false;
     if (typeof index.name !== "string") return false;
     const escapedName = index.name.replaceAll('"', '""');
-    const names = sql.exec("PRAGMA index_info(\"" + escapedName + "\")")
-      .toArray().sort((left, right) => Number(left.seqno) - Number(right.seqno))
-      .map(row => row.name);
+    // index_info omits collation and sort direction. Inspect only actual
+    // key columns (key=1), preserving their declared order; reject expression
+    // keys and any non-canonical collation or descending sort.
+    const keyColumns = sql.exec("PRAGMA index_xinfo(\"" + escapedName + "\")")
+      .toArray()
+      .filter(row => Number(row.key) === 1)
+      .sort((left, right) => Number(left.seqno) - Number(right.seqno));
+    if (keyColumns.length === 0 || keyColumns.some(row =>
+      typeof row.name !== "string" || row.name.length === 0 ||
+      String(row.coll).toUpperCase() !== "BINARY" ||
+      Number(row.desc) !== 0
+    )) return false;
+    const names = keyColumns.map(row => row.name);
     uniqueColumnSets.add(names.join("|"));
   }
   const expectedUniqueColumnSets = [

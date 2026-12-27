@@ -1366,3 +1366,79 @@ it("serializes an expired generation-1 Receipt racing generation-2 reclaim witho
     ).one().count).toBe(0);
   });
 });
+
+it("serializes an expired generation-1 failOutbox racing generation-2 reclaim without consuming the stale publisher JTI", async () => {
+  const ledger = ledgerFor("outbox-fail-vs-reclaim-race");
+  const taskId = "fail-reclaim-race-task";
+  const eventId = "fail-reclaim-race-event";
+  const createdAt = NOW + 1700;
+  const firstClaimAt = createdAt + 10;
+  const firstLeaseMs = 1_000;
+  const raceAt = firstClaimAt + firstLeaseMs + 1;
+
+  await runInDurableObject(ledger, async instance => {
+    instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+    const event = await insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+    const first = await claimEvent(instance, event, firstClaimAt, firstLeaseMs);
+    expect(first).toMatchObject({ claimed: true, leaseGeneration: 1 });
+
+    const staleAssertion = await assertionFor(PUBLISHER_ID, "publisher", "failOutbox", raceAt);
+    const staleJti = assertionJti(staleAssertion);
+    const [reclaimed, staleFailure] = await Promise.all([
+      claimEvent(instance, event, raceAt, 5_000),
+      instance.failOutbox({
+        eventId,
+        workerId: PUBLISHER_ID,
+        workerAssertion: staleAssertion,
+        leaseGeneration: 1,
+        retryable: true,
+        errorCode: "STALE_GENERATION_FAILURE",
+        now: raceAt,
+      }),
+    ]);
+
+    expect(reclaimed).toMatchObject({
+      claimed: true,
+      leaseGeneration: 2,
+      reconciliationRequired: true,
+    });
+    expect(staleFailure).toMatchObject({
+      failed: false,
+      reason: "LEASE_FENCE_MISMATCH",
+    });
+    expect(storedOutbox(instance, eventId)).toMatchObject({
+      status: "IN_PROGRESS",
+      attempts: 2,
+      lease_worker_id: PUBLISHER_ID,
+      lease_generation: 2,
+      lease_until: raceAt + 5_000,
+    });
+    expect(receiptCount(instance, eventId)).toBe(0);
+    expect(instance.ctx.storage.sql.exec(
+      "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ? AND operation = 'failOutbox'",
+      staleJti,
+    ).one().count).toBe(0);
+
+    const currentFailure = await instance.failOutbox({
+      eventId,
+      workerId: PUBLISHER_ID,
+      workerAssertion: await assertionFor(PUBLISHER_ID, "publisher", "failOutbox", raceAt + 1),
+      leaseGeneration: 2,
+      retryable: true,
+      errorCode: "CURRENT_GENERATION_FAILURE",
+      now: raceAt + 1,
+    });
+    expect(currentFailure).toMatchObject({
+      failed: true,
+      retryScheduled: true,
+      deadLettered: false,
+      event: {
+        status: "PENDING",
+        attempts: 2,
+        retryState: "RETRY_WAIT",
+        leaseWorkerId: null,
+        leaseGeneration: 2,
+      },
+    });
+  });
+});

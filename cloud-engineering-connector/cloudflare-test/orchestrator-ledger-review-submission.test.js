@@ -1218,4 +1218,88 @@ membershipAssertion: context.membershipAssertion,
 
 
 
+
+  it("rolls back Reviewer JTI, Receipt, Task, request, Lease and Outbox when claim-candidate cleanup fails", async () => {
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-claim-candidate-failure-rollback"),
+    );
+    await runInDurableObject(ledger, async instance => {
+      const context = await createReviewContext(instance, "claim-candidate-failure-rollback");
+      const sql = instance.ctx.storage.sql;
+      const jti = "review-submit-claim-candidate-failure-rollback-012345";
+      const taskScope = {
+        taskId: context.taskId,
+        tenantId: context.request.tenant_id,
+        projectId: context.request.project_id,
+      };
+      const taskBefore = instance.getTask(taskScope);
+      const requestBefore = sql.exec(
+        "SELECT status, updated_at FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
+        context.reviewRequestId,
+      ).one();
+      const leaseBefore = sql.exec(
+        "SELECT reviewer_id, lease_generation, lease_until, updated_at FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
+        context.reviewRequestId,
+      ).one();
+
+      sql.exec(
+        "INSERT INTO orchestrator_claim_candidates (task_id, executor_id, created_at, tenant_id, project_id) " +
+          "VALUES (?, ?, ?, ?, ?) ON CONFLICT(task_id) DO NOTHING",
+        context.taskId, WORKER_ID, Date.now(), TENANT_ID, PROJECT_ID,
+      );
+      const candidateBefore = sql.exec(
+        "SELECT task_id, executor_id, created_at, tenant_id, project_id FROM orchestrator_claim_candidates WHERE task_id = ?",
+        context.taskId,
+      ).one();
+      expect(candidateBefore).toMatchObject({
+        task_id: context.taskId,
+        executor_id: WORKER_ID,
+        tenant_id: TENANT_ID,
+        project_id: PROJECT_ID,
+      });
+
+      sql.exec(
+        "CREATE TRIGGER inject_completion_review_claim_candidate_failure " +
+          "BEFORE DELETE ON orchestrator_claim_candidates " +
+          "WHEN OLD.task_id = '" + context.taskId + "' " +
+          "BEGIN SELECT RAISE(ABORT, 'injected completion review claim-candidate failure'); END",
+      );
+
+      await expect(instance.submitCompletionReview({
+        reviewRequestId: context.reviewRequestId,
+        reviewerId: REVIEWER_ID,
+        reviewerAssertion: await submissionAssertion(context, supportedReport, jti),
+        membershipAssertion: context.membershipAssertion,
+        reviewReport: supportedReport,
+        now: Date.now(),
+      })).rejects.toThrow("injected completion review claim-candidate failure");
+
+      expect(instance.getTask(taskScope)).toEqual(taskBefore);
+      expect(sql.exec(
+        "SELECT status, updated_at FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
+        context.reviewRequestId,
+      ).one()).toEqual(requestBefore);
+      expect(sql.exec(
+        "SELECT reviewer_id, lease_generation, lease_until, updated_at FROM orchestrator_completion_review_leases WHERE review_request_id = ?",
+        context.reviewRequestId,
+      ).one()).toEqual(leaseBefore);
+      expect(sql.exec(
+        "SELECT task_id, executor_id, created_at, tenant_id, project_id FROM orchestrator_claim_candidates WHERE task_id = ?",
+        context.taskId,
+      ).one()).toEqual(candidateBefore);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE review_request_id = ?",
+        context.reviewRequestId,
+      ).one().count).toBe(0);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE event_type = 'TASK_REVIEW_SUBMITTED' AND task_id = ?",
+        context.taskId,
+      ).one().count).toBe(0);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ? AND subject = ? AND operation = 'submitCompletionReview'",
+        jti, REVIEWER_ID,
+      ).one().count).toBe(0);
+    });
+  });
+
 });

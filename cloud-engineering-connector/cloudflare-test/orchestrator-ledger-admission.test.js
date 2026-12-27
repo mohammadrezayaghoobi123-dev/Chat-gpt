@@ -15,6 +15,74 @@ import { createRegistryAdmissionReservationAssertion } from "../identity/registr
 
 const WORKER_KEYS = JSON.stringify({ test: "f".repeat(64) });
 
+function recreateLegacyV33AdmissionReceipt(sql, original) {
+  sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_update");
+  sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_delete");
+  sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_replace");
+  sql.exec("DROP INDEX IF EXISTS orchestrator_task_admission_receipts_by_scope");
+  sql.exec("DROP TABLE orchestrator_task_admission_receipts");
+  sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 34");
+  sql.exec(`
+    CREATE TABLE orchestrator_task_admission_receipts (
+      admission_id TEXT PRIMARY KEY,
+      jti TEXT NOT NULL UNIQUE,
+      task_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT,
+      tenant_id TEXT NOT NULL,
+      project_id TEXT NOT NULL,
+      principal_id TEXT NOT NULL,
+      action TEXT NOT NULL DEFAULT '',
+      resource_digest TEXT NOT NULL DEFAULT '',
+      task_digest TEXT NOT NULL,
+      idempotency_key_digest TEXT NOT NULL,
+      input_hash TEXT NOT NULL,
+      membership_id TEXT NOT NULL,
+      membership_version INTEGER NOT NULL,
+      policy_scope_epoch INTEGER NOT NULL,
+      policy_rule_version INTEGER NOT NULL,
+      policy_rule_resource_digest TEXT NOT NULL,
+      policy_decision_id TEXT NOT NULL,
+      issued_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      key_id TEXT NOT NULL,
+      grant_digest TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      registry_linkage_digest TEXT
+    )
+  `);
+  const columns = [
+    "admission_id", "jti", "task_id", "tenant_id", "project_id", "principal_id",
+    "action", "resource_digest", "task_digest", "idempotency_key_digest", "input_hash",
+    "membership_id", "membership_version", "policy_scope_epoch", "policy_rule_version",
+    "policy_rule_resource_digest", "policy_decision_id", "issued_at", "expires_at",
+    "key_id", "grant_digest", "created_at", "registry_linkage_digest",
+  ];
+  sql.exec(
+    "INSERT INTO orchestrator_task_admission_receipts (" + columns.join(",") + ") VALUES (" +
+      columns.map(() => "?").join(",") + ")",
+    ...columns.map(name => original[name]),
+  );
+  sql.exec(
+    "CREATE INDEX orchestrator_task_admission_receipts_by_scope ON orchestrator_task_admission_receipts(tenant_id, project_id, task_id)",
+  );
+  sql.exec(`
+    CREATE TRIGGER orchestrator_task_admission_receipts_no_update
+    BEFORE UPDATE ON orchestrator_task_admission_receipts
+    BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
+  `);
+  sql.exec(`
+    CREATE TRIGGER orchestrator_task_admission_receipts_no_delete
+    BEFORE DELETE ON orchestrator_task_admission_receipts
+    BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
+  `);
+  sql.exec(`
+    CREATE TRIGGER orchestrator_task_admission_receipts_no_replace
+    BEFORE INSERT ON orchestrator_task_admission_receipts
+    WHEN EXISTS (SELECT 1 FROM orchestrator_task_admission_receipts WHERE admission_id = NEW.admission_id)
+    BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
+  `);
+}
+
+
 async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tenantId, projectId,
   idempotencyKey, inputHash, admissionId, jti, action = "task.create", resourceDigest,
   registryLinkageDigest, legacyPlatformAdmission = false, state = "SCHEDULED" } = {}) {
@@ -2702,70 +2770,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         fixture.task.taskId,
       ).one();
 
-      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_update");
-      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_delete");
-      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_replace");
-      sql.exec("DROP INDEX IF EXISTS orchestrator_task_admission_receipts_by_scope");
-      sql.exec("DROP TABLE orchestrator_task_admission_receipts");
-      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 34");
-      sql.exec(`
-        CREATE TABLE orchestrator_task_admission_receipts (
-          admission_id TEXT PRIMARY KEY,
-          jti TEXT NOT NULL UNIQUE,
-          task_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT,
-          tenant_id TEXT NOT NULL,
-          project_id TEXT NOT NULL,
-          principal_id TEXT NOT NULL,
-          action TEXT NOT NULL DEFAULT '',
-          resource_digest TEXT NOT NULL DEFAULT '',
-          task_digest TEXT NOT NULL,
-          idempotency_key_digest TEXT NOT NULL,
-          input_hash TEXT NOT NULL,
-          membership_id TEXT NOT NULL,
-          membership_version INTEGER NOT NULL,
-          policy_scope_epoch INTEGER NOT NULL,
-          policy_rule_version INTEGER NOT NULL,
-          policy_rule_resource_digest TEXT NOT NULL,
-          policy_decision_id TEXT NOT NULL,
-          issued_at INTEGER NOT NULL,
-          expires_at INTEGER NOT NULL,
-          key_id TEXT NOT NULL,
-          grant_digest TEXT NOT NULL,
-          created_at INTEGER NOT NULL,
-          registry_linkage_digest TEXT
-        )
-      `);
-      const columns = [
-        "admission_id", "jti", "task_id", "tenant_id", "project_id", "principal_id",
-        "action", "resource_digest", "task_digest", "idempotency_key_digest", "input_hash",
-        "membership_id", "membership_version", "policy_scope_epoch", "policy_rule_version",
-        "policy_rule_resource_digest", "policy_decision_id", "issued_at", "expires_at",
-        "key_id", "grant_digest", "created_at", "registry_linkage_digest",
-      ];
-      sql.exec(
-        "INSERT INTO orchestrator_task_admission_receipts (" + columns.join(",") + ") VALUES (" +
-          columns.map(() => "?").join(",") + ")",
-        ...columns.map(name => original[name]),
-      );
-      sql.exec(
-        "CREATE INDEX orchestrator_task_admission_receipts_by_scope ON orchestrator_task_admission_receipts(tenant_id, project_id, task_id)",
-      );
-      sql.exec(`
-        CREATE TRIGGER orchestrator_task_admission_receipts_no_update
-        BEFORE UPDATE ON orchestrator_task_admission_receipts
-        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
-      `);
-      sql.exec(`
-        CREATE TRIGGER orchestrator_task_admission_receipts_no_delete
-        BEFORE DELETE ON orchestrator_task_admission_receipts
-        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
-      `);
-      sql.exec(`
-        CREATE TRIGGER orchestrator_task_admission_receipts_no_replace
-        BEFORE INSERT ON orchestrator_task_admission_receipts
-        WHEN EXISTS (SELECT 1 FROM orchestrator_task_admission_receipts WHERE admission_id = NEW.admission_id)
-        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
-      `);
+      recreateLegacyV33AdmissionReceipt(sql, original);
       sql.exec(`
         CREATE TRIGGER unexpected_legacy_receipt_guard
         BEFORE INSERT ON orchestrator_task_admission_receipts
@@ -2808,70 +2813,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         fixture.task.taskId,
       ).one();
 
-      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_update");
-      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_delete");
-      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_replace");
-      sql.exec("DROP INDEX IF EXISTS orchestrator_task_admission_receipts_by_scope");
-      sql.exec("DROP TABLE orchestrator_task_admission_receipts");
-      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 34");
-      sql.exec(`
-        CREATE TABLE orchestrator_task_admission_receipts (
-          admission_id TEXT PRIMARY KEY,
-          jti TEXT NOT NULL UNIQUE,
-          task_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT,
-          tenant_id TEXT NOT NULL,
-          project_id TEXT NOT NULL,
-          principal_id TEXT NOT NULL,
-          action TEXT NOT NULL DEFAULT '',
-          resource_digest TEXT NOT NULL DEFAULT '',
-          task_digest TEXT NOT NULL,
-          idempotency_key_digest TEXT NOT NULL,
-          input_hash TEXT NOT NULL,
-          membership_id TEXT NOT NULL,
-          membership_version INTEGER NOT NULL,
-          policy_scope_epoch INTEGER NOT NULL,
-          policy_rule_version INTEGER NOT NULL,
-          policy_rule_resource_digest TEXT NOT NULL,
-          policy_decision_id TEXT NOT NULL,
-          issued_at INTEGER NOT NULL,
-          expires_at INTEGER NOT NULL,
-          key_id TEXT NOT NULL,
-          grant_digest TEXT NOT NULL,
-          created_at INTEGER NOT NULL,
-          registry_linkage_digest TEXT
-        )
-      `);
-      const columns = [
-        "admission_id", "jti", "task_id", "tenant_id", "project_id", "principal_id",
-        "action", "resource_digest", "task_digest", "idempotency_key_digest", "input_hash",
-        "membership_id", "membership_version", "policy_scope_epoch", "policy_rule_version",
-        "policy_rule_resource_digest", "policy_decision_id", "issued_at", "expires_at",
-        "key_id", "grant_digest", "created_at", "registry_linkage_digest",
-      ];
-      sql.exec(
-        "INSERT INTO orchestrator_task_admission_receipts (" + columns.join(",") + ") VALUES (" +
-          columns.map(() => "?").join(",") + ")",
-        ...columns.map(name => original[name]),
-      );
-      sql.exec(
-        "CREATE INDEX orchestrator_task_admission_receipts_by_scope ON orchestrator_task_admission_receipts(tenant_id, project_id, task_id)",
-      );
-      sql.exec(`
-        CREATE TRIGGER orchestrator_task_admission_receipts_no_update
-        BEFORE UPDATE ON orchestrator_task_admission_receipts
-        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
-      `);
-      sql.exec(`
-        CREATE TRIGGER orchestrator_task_admission_receipts_no_delete
-        BEFORE DELETE ON orchestrator_task_admission_receipts
-        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
-      `);
-      sql.exec(`
-        CREATE TRIGGER orchestrator_task_admission_receipts_no_replace
-        BEFORE INSERT ON orchestrator_task_admission_receipts
-        WHEN EXISTS (SELECT 1 FROM orchestrator_task_admission_receipts WHERE admission_id = NEW.admission_id)
-        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
-      `);
+      recreateLegacyV33AdmissionReceipt(sql, original);
       sql.exec("CREATE VIEW dependent_legacy_receipt_view AS SELECT task_id, tenant_id FROM orchestrator_task_admission_receipts");
       // Re-run the schema validator against the deliberately malformed legacy
       // table while this Durable Object instance is still available. Evicting it
@@ -2908,73 +2850,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         fixture.task.taskId,
       ).one();
 
-      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_update");
-      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_delete");
-      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_replace");
-      sql.exec("DROP INDEX IF EXISTS orchestrator_task_admission_receipts_by_scope");
-      sql.exec("DROP TABLE orchestrator_task_admission_receipts");
-      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 34");
-      sql.exec(`
-        CREATE TABLE orchestrator_task_admission_receipts (
-          admission_id TEXT PRIMARY KEY,
-          jti TEXT NOT NULL UNIQUE,
-          task_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT,
-          tenant_id TEXT NOT NULL,
-          project_id TEXT NOT NULL,
-          principal_id TEXT NOT NULL,
-          action TEXT NOT NULL DEFAULT '',
-          resource_digest TEXT NOT NULL DEFAULT '',
-          task_digest TEXT NOT NULL,
-          idempotency_key_digest TEXT NOT NULL,
-          input_hash TEXT NOT NULL,
-          membership_id TEXT NOT NULL,
-          membership_version INTEGER NOT NULL,
-          policy_scope_epoch INTEGER NOT NULL,
-          policy_rule_version INTEGER NOT NULL,
-          policy_rule_resource_digest TEXT NOT NULL,
-          policy_decision_id TEXT NOT NULL,
-          issued_at INTEGER NOT NULL,
-          expires_at INTEGER NOT NULL,
-          key_id TEXT NOT NULL,
-          grant_digest TEXT NOT NULL,
-          created_at INTEGER NOT NULL,
-          registry_linkage_digest TEXT
-        )
-      `);
-      const receiptColumnNames = [
-        "admission_id", "jti", "task_id", "tenant_id", "project_id", "principal_id",
-        "action", "resource_digest", "task_digest", "idempotency_key_digest", "input_hash",
-        "membership_id", "membership_version", "policy_scope_epoch", "policy_rule_version",
-        "policy_rule_resource_digest", "policy_decision_id", "issued_at", "expires_at",
-        "key_id", "grant_digest", "created_at", "registry_linkage_digest",
-      ];
-      sql.exec(
-        "INSERT INTO orchestrator_task_admission_receipts (" + receiptColumnNames.join(",") + ") VALUES (" +
-          receiptColumnNames.map(() => "?").join(",") + ")",
-        ...receiptColumnNames.map(name => original[name]),
-      );
-      sql.exec(
-        "CREATE INDEX orchestrator_task_admission_receipts_by_scope ON orchestrator_task_admission_receipts(tenant_id, project_id, task_id)",
-      );
-      sql.exec(
-        "CREATE INDEX unexpected_legacy_receipt_lookup ON orchestrator_task_admission_receipts(tenant_id, principal_id)",
-      );
-      sql.exec(`
-        CREATE TRIGGER orchestrator_task_admission_receipts_no_update
-        BEFORE UPDATE ON orchestrator_task_admission_receipts
-        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
-      `);
-      sql.exec(`
-        CREATE TRIGGER orchestrator_task_admission_receipts_no_delete
-        BEFORE DELETE ON orchestrator_task_admission_receipts
-        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
-      `);
-      sql.exec(`
-        CREATE TRIGGER orchestrator_task_admission_receipts_no_replace
-        BEFORE INSERT ON orchestrator_task_admission_receipts
-        WHEN EXISTS (SELECT 1 FROM orchestrator_task_admission_receipts WHERE admission_id = NEW.admission_id)
-        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
-      `);
+      recreateLegacyV33AdmissionReceipt(sql, original);
 
       expect(() => instance.ensureSchema()).toThrow(
         /unexpected indexes attached to historical Admission Receipt storage/i,

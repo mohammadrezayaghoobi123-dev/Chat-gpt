@@ -2793,6 +2793,27 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
   });
 
 
+  it("refuses v34 migration when an unexpected column is attached to the legacy Admission Receipt table", async () => {
+    await expectLegacyAdmissionMigrationRejection({
+      suffix: "v34-rollback-unexpected-receipt-column",
+      expectedError: /unexpected columns attached to historical Admission Receipt storage/i,
+      mutateLegacyReceipt(sql) {
+        sql.exec(
+          "ALTER TABLE orchestrator_task_admission_receipts ADD COLUMN unexpected_legacy_extension TEXT NOT NULL DEFAULT 'preserve-me'",
+        );
+      },
+      verifyPreservedObject(sql) {
+        const columns = new Set(sql.exec(
+          "PRAGMA table_info(orchestrator_task_admission_receipts)",
+        ).toArray().map(column => column.name));
+        expect(columns.has("unexpected_legacy_extension")).toBe(true);
+        expect(sql.exec(
+          "SELECT unexpected_legacy_extension FROM orchestrator_task_admission_receipts",
+        ).one().unexpected_legacy_extension).toBe("preserve-me");
+      },
+    });
+  });
+
   it("refuses v34 migration when an unexpected trigger is attached to the legacy Admission Receipt table", async () => {
     await expectLegacyAdmissionMigrationRejection({
       suffix: "v34-rollback-unexpected-receipt-trigger",

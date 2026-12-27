@@ -450,7 +450,7 @@ function hasExpectedAdmissionReceiptV34Schema(sql) {
     if (quote !== null || depth !== 0) return null;
     definitions.push(body.slice(start).trim());
     if (definitions.some(definition => !definition)) return null;
-    return definitions.sort();
+    return definitions.sort((left, right) => left.localeCompare(right, "en"));
   };
   const actualDefinitions = splitTableDefinitions(table?.sql);
   const expectedDefinitions = splitTableDefinitions(expectedTable);

@@ -94,7 +94,7 @@ async function insertTaskAndOutbox(instance, { taskId, eventId, createdAt }) {
 
 function storedOutbox(instance, eventId) {
   return instance.ctx.storage.sql.exec(
-    "SELECT event_id, status, attempts, lease_worker_id, lease_generation, lease_until FROM orchestrator_outbox_events WHERE event_id = ?",
+    "SELECT event_id, status, attempts, lease_worker_id, lease_generation, lease_until, retry_state, next_attempt_at, last_error_code, dead_lettered_at FROM orchestrator_outbox_events WHERE event_id = ?",
     eventId,
   ).toArray()[0] ?? null;
 }

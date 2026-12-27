@@ -3345,7 +3345,7 @@ export class OrchestratorLedger extends DurableObject {
       const dependentReceiptTriggers = sql.exec(
         "SELECT name, sql FROM sqlite_master WHERE type='trigger' " +
           "AND tbl_name != 'orchestrator_task_admission_receipts' " +
-          "AND instr(sql, 'orchestrator_task_admission_receipts') > 0",
+          "AND instr(lower(sql), 'orchestrator_task_admission_receipts') > 0",
       ).toArray();
       for (const trigger of dependentReceiptTriggers) {
         if (typeof trigger.name !== "string" || typeof trigger.sql !== "string" || !trigger.sql.trim()) {

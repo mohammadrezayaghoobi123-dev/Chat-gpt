@@ -66,9 +66,15 @@ async function makeRequest(overrides = {}) {
     policyRuleResourceDigest: "*",
     policyDecisionId: "policy-signer-test",
     admissionId: "admission-signer-test",
+    admissionMode: "scheduler_registry",
+    registryLinkageDigest: "d".repeat(64),
     expiresAt: issuedAt + 120,
     ...overrides,
   };
+  if (Object.prototype.hasOwnProperty.call(overrides, "registryLinkageDigest") &&
+      overrides.registryLinkageDigest === undefined) {
+    delete expected.registryLinkageDigest;
+  }
   const proofs = await createPlatformAdmissionProofFixture(expected, nowMs);
   const signerPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   const privateJwk = await crypto.subtle.exportKey("jwk", signerPair.privateKey);
@@ -140,6 +146,29 @@ test("independent Platform Admission Signer issues a verifiable grant from trust
   assert.equal(result.grantDigest, await taskAdmissionGrantDigest(result.grant));
 });
 
+test("Signer issues scheduler mode without Registry linkage when the operation does not require Registry", async () => {
+  const fixture = await makeRequest({ registryLinkageDigest: undefined });
+  const response = await post(fixture.body, fixture.env);
+  assert.equal(response.status, 201);
+  const result = await response.json();
+  const claims = decodeTaskAdmissionGrantClaims(result.grant).claims;
+  assert.equal(claims.admissionMode, "scheduler_registry");
+  assert.equal(claims.registryLinkageDigest, undefined);
+  const verified = await verifyTaskAdmissionGrant(fixture.publicKeys, result.grant, {
+    ...fixture.expected,
+    requestDigest: claims.requestDigest,
+    signerKeysetVersion: claims.signerKeysetVersion,
+    schedulerAssertionDigest: claims.schedulerAssertionDigest,
+    directoryReceiptDigest: claims.directoryReceiptDigest,
+    jti: claims.jti,
+    issuedAt: claims.iat,
+    expiresAt: claims.exp,
+    nowMs: Date.now(),
+  });
+  assert.equal(verified.admissionMode, "scheduler_registry");
+  assert.equal(verified.registryLinkageDigest, undefined);
+});
+
 test("Registry-linked admission carries the exact linkage digest through Directory proof and Grant claims", async () => {
   const linkageDigest = "d".repeat(64);
   const fixture = await makeRequest({ registryLinkageDigest: linkageDigest });
@@ -160,6 +189,16 @@ test("Registry-linked admission carries the exact linkage digest through Directo
     nowMs: Date.now(),
   });
   assert.equal(verified.registryLinkageDigest, linkageDigest);
+});
+
+test("Signer rejects a new Registry grant without an explicit signed admission mode", async () => {
+  const fixture = await makeRequest();
+  delete fixture.body.expected.admissionMode;
+  const response = await post(fixture.body, fixture.env);
+  assert.equal(response.status, 400);
+  const payload = await response.json();
+  assert.equal(payload.error.code, "INVALID_ADMISSION_REQUEST");
+  assert.equal(fixture.env.ISSUANCE_REGISTRY.storage.snapshot().size, 0);
 });
 
 test("Registry-linked admission rejects a substituted linkage digest before grant issuance", async () => {

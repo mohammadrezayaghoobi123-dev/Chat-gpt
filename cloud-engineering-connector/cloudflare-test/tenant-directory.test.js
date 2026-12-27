@@ -9,7 +9,10 @@ import {
 } from "../identity/tenant-context.js";
 import { createTenantDirectoryAdminAssertion, verifyTenantDirectoryAdminAssertion } from "../identity/tenant-directory-assertion.js";
 import { createTenantDirectoryAdapters } from "../identity/tenant-directory-adapter.js";
-import { configureMembershipRevocationTransitionSigner as configureTransitionSigner } from "./membership-revocation-test-helper.js";
+import {
+  configureMembershipRevocationRuntimeProofs,
+  configureMembershipRevocationTransitionSigner as configureTransitionSigner,
+} from "./membership-revocation-test-helper.js";
 import { verifyTenantMembershipAssertion } from "../orchestrator-membership-identity.js";
 import { createAgentWorkerAssertion } from "../orchestrator-worker-identity.js";
 
@@ -1286,10 +1289,17 @@ describe("persistent Tenant Directory", () => {
     expect(beforeFence).toMatchObject({ finalized: false, pending: true, reason: "LEDGER_RECEIPT_NOT_FOUND" });
     await expect(adapters.membershipStore.getActiveMembership({ tenantId, principalId })).resolves.toBeNull();
 
-    const applied = await runInDurableObject(ledger, instance => instance.applyMembershipRevocationFence({
-      transitionAssertion: begun.transitionAssertion,
-      now: Date.now(),
-    }));
+    const applied = await runInDurableObject(ledger, async instance => {
+      const runtimeProofs = await configureMembershipRevocationRuntimeProofs(instance);
+      const nowMs = Date.now();
+      return instance.applyMembershipRevocationFence({
+        transitionAssertion: begun.transitionAssertion,
+        expectedTenantId: tenantId,
+        expectedTransitionId: transitionId,
+        ...(await runtimeProofs(tenantId, transitionId, nowMs)),
+        now: nowMs,
+      });
+    });
     expect(applied).toMatchObject({ applied: true, replay: false, transitionId });
     const receiptLookup = await runInDurableObject(ledger, instance =>
       instance.getMembershipRevocationReceipt({ transitionId }),
@@ -1403,10 +1413,17 @@ describe("persistent Tenant Directory", () => {
     const { adapters, ledger, now } = fixture;
     await provisionRevocationMembership(fixture, principalId, membershipId, now);
     const begun = await beginRevocation(fixture, principalId, transitionId, now + 1);
-    await runInDurableObject(ledger, instance => instance.applyMembershipRevocationFence({
-      transitionAssertion: begun.transitionAssertion,
-      now: Date.now(),
-    }));
+    await runInDurableObject(ledger, async instance => {
+      const runtimeProofs = await configureMembershipRevocationRuntimeProofs(instance);
+      const nowMs = Date.now();
+      return instance.applyMembershipRevocationFence({
+        transitionAssertion: begun.transitionAssertion,
+        expectedTenantId: tenantId,
+        expectedTransitionId: transitionId,
+        ...(await runtimeProofs(tenantId, transitionId, nowMs)),
+        now: nowMs,
+      });
+    });
 
     const recovered = await adapters.provisioningStore.reconcileMembershipRevocations({ tenantId, limit: 10 });
     expect(recovered).toMatchObject({ examined: 1, finalized: 1, pending: 0, failed: 0 });
@@ -1465,10 +1482,17 @@ describe("persistent Tenant Directory", () => {
       transitionId: "transition-reconcile-b-committed",
       now: baseNow + 10,
     });
-    await runInDurableObject(ledger, instance => instance.applyMembershipRevocationFence({
-      transitionAssertion: committed.transitionAssertion,
-      now: Date.now(),
-    }));
+    await runInDurableObject(ledger, async instance => {
+      const runtimeProofs = await configureMembershipRevocationRuntimeProofs(instance);
+      const nowMs = Date.now();
+      return instance.applyMembershipRevocationFence({
+        transitionAssertion: committed.transitionAssertion,
+        expectedTenantId: tenantId,
+        expectedTransitionId: "transition-reconcile-b-committed",
+        ...(await runtimeProofs(tenantId, "transition-reconcile-b-committed", nowMs)),
+        now: nowMs,
+      });
+    });
 
     const firstPage = await adapters.provisioningStore.reconcileMembershipRevocations({
       tenantId,

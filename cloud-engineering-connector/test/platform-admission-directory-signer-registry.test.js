@@ -145,7 +145,11 @@ async function makeFixture({ expiredLease = false, contextValid = true, receiptT
     claimLeaseUntil: context.claimLeaseUntil,
   };
   const registryLinkageDigest = await taskRegistryLinkageDigest(linkage);
-  const expected = { ...expectedBase, registryLinkageDigest };
+  const expected = {
+    ...expectedBase,
+    admissionMode: "scheduler_registry",
+    registryLinkageDigest,
+  };
   const requestDigest = await taskAdmissionRequestDigest(expected);
   const schedulerPair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   const schedulerPublic = await crypto.subtle.exportKey("jwk", schedulerPair.publicKey);

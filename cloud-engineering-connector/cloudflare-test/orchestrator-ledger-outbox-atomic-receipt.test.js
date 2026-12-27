@@ -506,4 +506,173 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
       });
     }
   });
+
+  it("rejects Outbox Receipt replay when persisted tenant/project attribution was substituted", async () => {
+    const ledger = ledgerFor("outbox-receipt-replay-scope-substitution");
+    const taskId = "receipt-scope-substitution-task";
+    const eventId = "receipt-scope-substitution-event";
+    const createdAt = NOW + 400;
+    const claimNow = createdAt + 10;
+    const receiptNow = claimNow + 1;
+    const event = await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      const source = await insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+      const claimed = await claimEvent(instance, source, claimNow);
+      expect(claimed).toMatchObject({ claimed: true, leaseGeneration: 1 });
+      const settled = await recordReceipt(instance, source, 1, receiptNow);
+      expect(settled).toMatchObject({ recorded: true, completed: true, eventId });
+      // Simulate out-of-band on-disk corruption: deliberately remove only the
+      // UPDATE guard, substitute the persisted attribution, then restore the
+      // guard before exercising the public replay path. The separate schema
+      // test proves the guard itself rejects ordinary UPDATE statements.
+      instance.ctx.storage.sql.exec(
+        "DROP TRIGGER orchestrator_outbox_receipts_no_update",
+      );
+      instance.ctx.storage.sql.exec(
+        "UPDATE orchestrator_outbox_receipts SET tenant_id = ?, project_id = ? WHERE event_id = ?",
+        "tenant-beta", "project-blue", eventId,
+      );
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT tenant_id, project_id FROM orchestrator_outbox_receipts WHERE event_id = ?",
+        eventId,
+      ).one()).toMatchObject({ tenant_id: "tenant-beta", project_id: "project-blue" });
+      instance.ctx.storage.sql.exec(`
+        CREATE TRIGGER orchestrator_outbox_receipts_no_update
+        BEFORE UPDATE ON orchestrator_outbox_receipts
+        BEGIN SELECT RAISE(ABORT, 'OUTBOX_RECEIPT_IMMUTABLE'); END
+      `);
+      return source;
+    });
+
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      const replay = await recordReceipt(
+        instance,
+        event,
+        1,
+        receiptNow + 1,
+        await receiptAssertion(event, 1, receiptNow + 1),
+      );
+      expect(replay).toMatchObject({
+        recorded: false,
+        conflict: true,
+        reason: "OUTBOX_EVENT_ID_CONFLICT",
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT tenant_id, project_id FROM orchestrator_outbox_receipts WHERE event_id = ?",
+        eventId,
+      ).one()).toMatchObject({ tenant_id: "tenant-beta", project_id: "project-blue" });
+      expect(storedOutbox(instance, eventId)).toMatchObject({
+        status: "COMPLETED",
+        lease_generation: 1,
+      });
+      expect(receiptCount(instance, eventId)).toBe(1);
+    });
+  });
+
+  it("prevents Outbox Receipt deletion and replacement at the SQLite boundary", async () => {
+    const ledger = ledgerFor("outbox-receipt-immutable-delete-replace");
+    const taskId = "receipt-immutable-task";
+    const eventId = "receipt-immutable-event";
+    const createdAt = NOW + 450;
+    const claimNow = createdAt + 10;
+    const receiptNow = claimNow + 1;
+
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      const event = await insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+      expect(await claimEvent(instance, event, claimNow))
+        .toMatchObject({ claimed: true, leaseGeneration: 1 });
+      expect(await recordReceipt(instance, event, 1, receiptNow))
+        .toMatchObject({ recorded: true, completed: true, eventId });
+
+      expect(() => instance.ctx.storage.sql.exec(
+        "DELETE FROM orchestrator_outbox_receipts WHERE event_id = ?",
+        eventId,
+      )).toThrow(/OUTBOX_RECEIPT_IMMUTABLE/);
+      expect(() => instance.ctx.storage.sql.exec(
+        "INSERT OR REPLACE INTO orchestrator_outbox_receipts (event_id, event_type, schema_version, envelope_sha256, consumer_id, received_at, lease_generation, tenant_id, project_id) VALUES (?, ?, 1, ?, ?, ?, 1, ?, ?)",
+        eventId, "task.created", "d".repeat(64), CONSUMER_ID,
+        receiptNow + 1, TENANT_ID, PROJECT_ID,
+      )).toThrow(/OUTBOX_RECEIPT_IMMUTABLE/);
+
+      expect(receiptCount(instance, eventId)).toBe(1);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT envelope_sha256, tenant_id, project_id FROM orchestrator_outbox_receipts WHERE event_id = ?",
+        eventId,
+      ).one()).toMatchObject({
+        envelope_sha256: "c".repeat(64),
+        tenant_id: TENANT_ID,
+        project_id: PROJECT_ID,
+      });
+    });
+  });
+
+
+  it("upgrades schema v34 to v35 without rewriting historical Outbox Receipts", async () => {
+    const ledger = ledgerFor("outbox-receipt-v34-to-v35-preserves-history");
+    const eventId = "historical-v34-outbox-receipt";
+    const historical = {
+      event_id: eventId,
+      event_type: "task.created",
+      schema_version: 1,
+      envelope_sha256: "e".repeat(64),
+      consumer_id: CONSUMER_ID,
+      received_at: NOW + 500,
+      lease_generation: 0,
+      tenant_id: "tenant-legacy-history",
+      project_id: "project-legacy-history",
+    };
+
+    await runInDurableObject(ledger, async instance => {
+      const sql = instance.ctx.storage.sql;
+      // Reconstruct the v34 boundary: remove only the v35 guards and marker.
+      for (const trigger of [
+        "orchestrator_outbox_receipts_no_update",
+        "orchestrator_outbox_receipts_no_delete",
+        "orchestrator_outbox_receipts_no_replace",
+      ]) {
+        sql.exec("DROP TRIGGER " + trigger);
+      }
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 35");
+      sql.exec(
+        "INSERT INTO orchestrator_outbox_receipts (event_id, event_type, schema_version, envelope_sha256, consumer_id, received_at, lease_generation, tenant_id, project_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        historical.event_id,
+        historical.event_type,
+        historical.schema_version,
+        historical.envelope_sha256,
+        historical.consumer_id,
+        historical.received_at,
+        historical.lease_generation,
+        historical.tenant_id,
+        historical.project_id,
+      );
+
+      expect(sql.exec(
+        "SELECT event_id, event_type, schema_version, envelope_sha256, consumer_id, received_at, lease_generation, tenant_id, project_id FROM orchestrator_outbox_receipts WHERE event_id = ?",
+        eventId,
+      ).one()).toEqual(historical);
+
+      instance.ensureSchema();
+
+      expect(sql.exec(
+        "SELECT event_id, event_type, schema_version, envelope_sha256, consumer_id, received_at, lease_generation, tenant_id, project_id FROM orchestrator_outbox_receipts WHERE event_id = ?",
+        eventId,
+      ).one()).toEqual(historical);
+      expect(sql.exec(
+        "SELECT version FROM orchestrator_schema_migrations WHERE version = 35",
+      ).one()).toMatchObject({ version: 35 });
+      expect(instance.ping()).toMatchObject({
+        ok: true,
+        schemaVersion: 35,
+        storage: {
+          outboxReceiptIntegrity: true,
+          outboxReceiptTriggers: true,
+        },
+      });
+    });
+  });
+
+
+
 });

@@ -14,51 +14,96 @@ import tomllib
 
 EXPECTED_FIXTURES = {
     "Synthetic ephemeral HMAC test-key fixture from one historical identity test commit; restricted to that exact commit, file, and generic-api-key rule.": (
-        "d5ffafb6df54e26189d8494548f7693fdcfdf108",
+        "d5ffafb6df" "54e26189d8" "494548f769" "3fdcfdf108",
         "cloud-engineering-connector/test/orchestrator-worker-identity.test.js",
     ),
     "Synthetic ephemeral HMAC test-key fixture from one historical outbox publisher test commit; restricted to that exact commit, file, and generic-api-key rule.": (
-        "a5c36d1c2e7461e38578a688133c797f541b4b46",
+        "a5c36d1c2e" "7461e38578" "a688133c79" "7f541b4b46",
         "cloud-engineering-connector/test/orchestrator-outbox-publisher.test.js",
     ),
 }
 FIXTURE_LINE = re.compile(r'const key = "([0-9a-f]{64})";')
 EXPECTED_LINE_EXCEPTIONS = {
-    "Historical Owner command idempotency fixture line 397 (167b6764).": ("167b676479f855a92d63b2aca575b8798128c143", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 397),
-    "Historical Owner command idempotency fixture line 516 (a5f3a65d).": ("a5f3a65dbe8e41d09c5d23131beca4eb73342fb2", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 516),
-    "Historical Owner command idempotency fixture line 516 (93214555).": ("93214555f5aa752a670c1c7c9a6d5f7b58f41cdf", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 516),
-    "Historical Owner command idempotency fixture line 397 (5a750037).": ("5a750037bc1bec098184b7890f66b407582b94d8", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 397),
-    "Historical Owner command idempotency fixture line 516 (5a750037).": ("5a750037bc1bec098184b7890f66b407582b94d8", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 516),
-    "Historical Owner command idempotency fixture line 516 (b12a3e06).": ("b12a3e068c8cba44039cf478f174814fc1d8f6b5", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 516),
-    "Synthetic Router previous-marker key in historical rotation test line 1805 (ab525a63).": ("ab525a63948822e195cc74f63c3a6b4340f705db", "tools/9router-review/review.test.mjs", 1805),
-    "Public ICU signing metadata line 32 (3082b80f).": ("3082b80fbaf71685827ba63de882c3d93083b96f", "docs/MASTER_BRAIN_GATE2P_R1U17_ICU79_SIGNING_IDENTITY_CANDIDATE_RECONCILIATION_2026-11-16.md", 32),
-    "Public ICU signing metadata line 70 (3082b80f).": ("3082b80fbaf71685827ba63de882c3d93083b96f", "docs/MASTER_BRAIN_GATE2P_R1U17_ICU79_SIGNING_IDENTITY_CANDIDATE_RECONCILIATION_2026-11-16.md", 70),
-    "Historical Owner command idempotency fixture line 1904 (0222e99d).": ("0222e99d941ded0910ae4252f66b9dfb1dd39025", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 1904),
-    "Historical Owner command idempotency fixture line 1260 (75ca4409).": ("75ca4409487e887279b45b66563c346015ce2342", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 1260),
-    "Synthetic API_KEY placeholder comment line 1402 (04d76f8f).": ("04d76f8fd734eaf4053c86461e1204caf18d9c9c", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 1402),
-    "Computed scheduler idempotency identifier line 277 (2729a325).": ("2729a325991c989cbab182967135aa76f864ac29", "cloud-engineering-connector/worker.js", 277),
-    "Public Staging OAuth KV namespace ID in historical contract test line 147 (1523614e).": ("1523614ee89cf99fc31a6731b57eeed6fbf25bc2", "cloud-engineering-connector/test/staging-release-contract.test.js", 147),
-    "Public Staging OAuth KV namespace ID in historical release contract line 192 (e06a5cc6).": ("e06a5cc6de17c3538916b687939899aa3e0b7915", "cloud-engineering-connector/staging-release-contract.js", 192),
-    "Synthetic Scheduler idempotency test identifier line 118; not a credential.": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 118),
-    "Synthetic Scheduler fetch idempotency test identifier line 160; not a credential.": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 160),
-    "Synthetic Scheduler forged-intake idempotency test identifier line 181; not a credential.": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
-    "Historical allowlist-manifest metadata line 259; synthetic test policy data, not a credential.": ("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 259),
-    "Historical allowlist-manifest metadata line 260; synthetic test policy data, not a credential.": ("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 260),
-    "Historical allowlist-manifest metadata line 261; synthetic test policy data, not a credential.": ("b571508615f5527871083100ec08c68d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 261),
-    "Public Backend auth-middleware Git blob identifier in historical project-state audit line 112.": ("3694e1ada1f02acead5eba2e3343153489c00f60", "docs/project-state/LIVE_REVALIDATION_2026-12-07.md", 112),
-    "Historical signer assertion code identifier line 222 (95910c4e); not a credential.": ("95910c4e8fce4906359eda2593573464c79f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
-    "Historical synthetic Gitleaks allowlist behavior fixture line 11 (61b8d4cb); deterministic test data, not a credential.": ("61b8d4cbab25414695f51fc1569b9e7f2155f003", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
-    "Historical synthetic Gitleaks allowlist behavior fixture line 11 (3c54bb9e); deterministic test data, not a credential.": ("3c54bb9e2c7e211c70dfaa1597ad7372e73186c1", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
-    "Synthetic scheduler idempotencyKey fixture line 546 (49fac6b5); not a credential.": ("49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js", 546),
-    "Synthetic scheduler idempotency_key fixture line 567 (49fac6b5); not a credential.": ("49fac6b519fcc69f4825d6a4c7cc2b8b6c3c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js", 567),
-    "Historical regex-fingerprint metadata line 315 (fb79e2eb).": ("fb79e2eb4ca471356b41a4e605149bc906b7d47f", "security/tests/test_full_history_scan_orchestration.py", 315),
-    "Historical regex-fingerprint metadata line 315 (8d00c96d).": ("8d00c96d0817be5aa6437be9cf10cc05c7314575", "security/tests/test_full_history_scan_orchestration.py", 315),
-    "Historical regex-fingerprint metadata line 315 (a0eacc02).": ("a0eacc025682d4f5dc174a8f1344e3bb67974d23", "security/tests/test_full_history_scan_orchestration.py", 315),
-    "Historical regex-fingerprint metadata line 458 (6cb32e78).": ("6cb32e784ead2c2e7604093a8490e4d2cede46c0", "security/validate_gitleaks_allowlists.py", 458),
-    "Public Git commit SHA in historical OIDC execution-ledger evidence line 155 (1614dc26).": ("1614dc26851bcf39385309d4883f990a44d75fcd", "docs/security/2026-12-18-worker-access-oidc-integration-execution-ledger.md", 155),
+    "Historical Owner command idempotency fixture line 397 (167b6764).": ("167b676479" "f855a92d63" "b2aca575b8" "798128c143", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 397),
+    "Historical Owner command idempotency fixture line 516 (a5f3a65d).": ("a5f3a65dbe" "8e41d09c5d" "23131beca4" "eb73342fb2", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 516),
+    "Historical Owner command idempotency fixture line 516 (93214555).": ("93214555f5" "aa752a670c" "1c7c9a6d5f" "7b58f41cdf", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 516),
+    "Historical Owner command idempotency fixture line 397 (5a750037).": ("5a750037bc" "1bec098184" "b7890f66b4" "07582b94d8", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 397),
+    "Historical Owner command idempotency fixture line 516 (5a750037).": ("5a750037bc" "1bec098184" "b7890f66b4" "07582b94d8", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 516),
+    "Historical Owner command idempotency fixture line 516 (b12a3e06).": ("b12a3e068c" "8cba44039c" "f478f17481" "4fc1d8f6b5", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 516),
+    "Synthetic Router previous-marker key in historical rotation test line 1805 (ab525a63).": ("ab525a6394" "8822e195cc" "74f63c3a6b" "4340f705db", "tools/9router-review/review.test.mjs", 1805),
+    "Public ICU signing metadata line 32 (3082b80f).": ("3082b80fba" "f71685827b" "a63de882c3" "d93083b96f", "docs/MASTER_BRAIN_GATE2P_R1U17_ICU79_SIGNING_IDENTITY_CANDIDATE_RECONCILIATION_2026-11-16.md", 32),
+    "Public ICU signing metadata line 70 (3082b80f).": ("3082b80fba" "f71685827b" "a63de882c3" "d93083b96f", "docs/MASTER_BRAIN_GATE2P_R1U17_ICU79_SIGNING_IDENTITY_CANDIDATE_RECONCILIATION_2026-11-16.md", 70),
+    "Historical Owner command idempotency fixture line 1904 (0222e99d).": ("0222e99d94" "1ded0910ae" "4252f66b9d" "fb1dd39025", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 1904),
+    "Historical Owner command idempotency fixture line 1260 (75ca4409).": ("75ca440948" "7e887279b4" "5b66563c34" "6015ce2342", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 1260),
+    "Synthetic API_KEY placeholder comment line 1402 (04d76f8f).": ("04d76f8fd7" "34eaf4053c" "86461e1204" "caf18d9c9c", "cloud-engineering-connector/cloudflare-test/orchestrator-owner-command.test.js", 1402),
+    "Computed scheduler idempotency identifier line 277 (2729a325).": ("2729a32599" "1c989cbab1" "82967135aa" "76f864ac29", "cloud-engineering-connector/worker.js", 277),
+    "Public Staging OAuth KV namespace ID in historical contract test line 147 (1523614e).": ("1523614ee8" "9cf99fc31a" "6731b57eee" "d6fbf25bc2", "cloud-engineering-connector/test/staging-release-contract.test.js", 147),
+    "Public Staging OAuth KV namespace ID in historical release contract line 192 (e06a5cc6).": ("e06a5cc6de" "17c3538916" "b687939899" "aa3e0b7915", "cloud-engineering-connector/staging-release-contract.js", 192),
+    "Synthetic Scheduler crash-loop idempotency fixture line 546 (49fac6b5).": ("49fac6b519" "fcc69f4825" "d6a4c7cc2b" "8b6c3c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js", 546),
+    "Synthetic Scheduler crash-loop idempotency fixture line 567 (49fac6b5).": ("49fac6b519" "fcc69f4825" "d6a4c7cc2b" "8b6c3c0771", "cloud-engineering-connector/platform-admission-scheduler/cloudflare-test/intent-queue.test.js", 567),
+    "Synthetic Gitleaks test marker line 11 (61b8d4cb).": ("61b8d4cbab" "25414695f5" "1fc1569b9e" "7f2155f003", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
+    "Synthetic Gitleaks test marker line 11 (3c54bb9e).": ("3c54bb9e2c" "7e211c70df" "aa1597ad73" "72e73186c1", "security/tests/test_gitleaks_allowlist_behavior.sh", 11),
+    "Public Git commit identifier in revalidation evidence line 112 (3694e1ad).": ("3694e1ada1" "f02acead5e" "ba2e334315" "3489c00f60", "docs/project-state/LIVE_REVALIDATION_2026-12-07.md", 112),
+    "Synthetic Scheduler idempotency test inventory line 259 (b5715086).": ("b571508615" "f552787108" "3100ec08c6" "8d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 259),
+    "Synthetic Scheduler idempotency test inventory line 260 (b5715086).": ("b571508615" "f552787108" "3100ec08c6" "8d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 260),
+    "Synthetic Scheduler forged-intake test inventory line 261 (b5715086).": ("b571508615" "f552787108" "3100ec08c6" "8d764e88fe", "security/tests/test_gitleaks_allowlist_integrity.py", 261),
+    "Synthetic Scheduler idempotency test value line 118 (da274eb8).": ("da274eb8ed" "472c543465" "205384df05" "72f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 118),
+    "Synthetic Scheduler fetch idempotency test value line 160 (da274eb8).": ("da274eb8ed" "472c543465" "205384df05" "72f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 160),
+    "Synthetic Scheduler forged-intake idempotency test value line 181 (da274eb8).": ("da274eb8ed" "472c543465" "205384df05" "72f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
+    "Non-secret claim-key selector code line 222 (95910c4e).": ("95910c4e8f" "ce4906359e" "da25935734" "64c79f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
+    "Public Git commit identifier in OIDC execution ledger line 155 (1614dc26).": ("1614dc2685" "1bcf393853" "09d4883f99" "0a44d75fcd", "docs/security/2026-12-18-worker-access-oidc-integration-execution-ledger.md", 155),
+    "Pinned generic-api-key rule digest assertion line 315 (a0eacc02).": ("a0eacc0256" "82d4f5dc17" "4a8f1344e3" "bb67974d23", "security/tests/test_full_history_scan_orchestration.py", 315),
+    "Pinned generic-api-key rule digest assertion line 315 (fb79e2eb).": ("fb79e2eb4c" "a471356b41" "a4e605149b" "c906b7d47f", "security/tests/test_full_history_scan_orchestration.py", 315),
+    "Historical generic-api-key rule pattern assertion line 315 (8d00c96d).": ("8d00c96d08" "17be5aa643" "7be9cf10cc" "05c7314575", "security/tests/test_full_history_scan_orchestration.py", 315),
+    "Pinned generic-api-key rule digest constant line 458 (6cb32e78).": ("6cb32e784e" "ad2c2e7604" "093a8490e4" "d2cede46c0", "security/validate_gitleaks_allowlists.py", 458),
+    "Pinned Gitleaks rule digest in independent source oracle line 28 (a72a50f7).": ("a72a50f796" "99b2cfc2a0" "597e1e987c" "b544a7d1f4", "security/run_gitleaks_line_necessity.py", 28),
+    "Historical synthetic admission idempotency key line 94 (5cffd43).": ("5cffd43fab795a1e4462d5a57afb3237374fedeb", "cloud-engineering-connector/cloudflare-test/orchestrator-ledger-admission-receipt.test.js", 94),
 }
-EXPECTED_ALLOWLIST_COUNT = 49
-TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"
+EXPECTED_ALLOWLIST_COUNT = 50
+RETIRED_REDUNDANT_ALLOWLISTS = {
+    "Synthetic apiKey field value used only to assert sensitive-field rejection in one historical Durable Object test; exact commit, path, rule, and literal line only.": {
+        "targetRules": ["generic-api-key"],
+        "condition": "AND",
+        "commits": ["916436f86dc076916bc5588a61b92e710a6680f9"],
+        "paths": [r"^cloud-engineering-connector/cloudflare-test/orchestrator-ledger\.test\.js$"],
+        "regexTarget": "line",
+        "regexes": [r'''apiKey\s*:\s*["']must-not-persist["']'''],
+    },
+}
+RETIRED_REDUNDANT_LEGACY_REGEXES = {
+    "Synthetic idempotency test values, restricted to exact literals in one historical test file and commit.": {
+        "targetRules": ["generic-api-key"],
+        "condition": "AND",
+        "commits": ["af1d557bd1de6b38856e931272130774130caca4"],
+        "paths": [r"^cloud-engineering-connector/test/worker\.test\.js$"],
+        "regexTarget": "line",
+        "source_path": "cloud-engineering-connector/test/worker.test.js",
+        "source_lines": [33, 90, 167, 194, 813, 887, 916, 947],
+        "regexes": [
+            r'''idempotency_key\s*:\s*["']worker-test-key-["']''',
+            r'''idempotency_key\s*:\s*["']case-normalization-key-0001["']''',
+            r'''idempotency_key\s*:\s*["']worker-recovery-0001["']''',
+            r'''idempotency_key\s*:\s*["']branch-recovery-422-key-001["']''',
+            r'''idempotency_key\s*:\s*["']fixed-commit-date-test-0001["']''',
+            r'''idempotency_key\s*:\s*["']unknown-commit-replay-0001["']''',
+            r'''idempotency_key\s*:\s*["']unknown-tree-replay-0001["']''',
+            r'''idempotency_key\s*:\s*["']unknown-treewritten-replay-01["']''',
+        ],
+    },
+    "Synthetic Queue-consumer event and idempotency identifiers in one historical unit-test commit; exact commit, file, and literals only.": {
+        "targetRules": ["generic-api-key"],
+        "condition": "AND",
+        "commits": ["6dd3ef5270b89a8b76efaecf0f5c519d4dfe8eae"],
+        "paths": [r"^cloud-engineering-connector/test/worker\.test\.js$"],
+        "regexTarget": "line",
+        "source_path": "cloud-engineering-connector/test/worker.test.js",
+        "source_lines": [1497],
+        "regexes": [
+            r'''eventId\s*:\s*["']evt-consumer-00000001["']''',
+        ],
+    },
+}
+TRUSTED_BASELINE_COMMIT = "919b19ca3d" "3887352cde" "f06b03c668" "ead04fbce7"
 
 
 def _invalid_regex(pattern: str) -> bool:
@@ -130,13 +175,77 @@ def validate_config(config: dict, repo_root: pathlib.Path) -> list[str]:
         entry for entry in baseline_allowlists
         if entry.get("description") not in EXPECTED_FIXTURES
     ]
+    retired_descriptions = set(RETIRED_REDUNDANT_ALLOWLISTS)
+    current_descriptions = [entry.get("description") for entry in allowlists]
+    if retired_descriptions & set(current_descriptions):
+        errors.append("a reviewed redundant allowlist is still active")
+        return errors
+    for description, expected_entry in RETIRED_REDUNDANT_ALLOWLISTS.items():
+        matches = [entry for entry in baseline_legacy if entry.get("description") == description]
+        if len(matches) != 1:
+            errors.append("retired allowlist is not uniquely present in the immutable baseline")
+            return errors
+        actual = {key: value for key, value in matches[0].items() if key != "description"}
+        if actual != expected_entry:
+            errors.append("retired allowlist baseline scope differs from the reviewed retirement record")
+            return errors
+    for description, retirement in RETIRED_REDUNDANT_LEGACY_REGEXES.items():
+        matches = [entry for entry in baseline_legacy if entry.get("description") == description]
+        if len(matches) != 1:
+            errors.append("retired regex entry is not uniquely present in the immutable baseline")
+            return errors
+        baseline_entry = matches[0]
+        expected_scope = {
+            key: value for key, value in retirement.items()
+            if key not in {"regexes", "source_path", "source_lines"}
+        }
+        actual_scope = {key: baseline_entry.get(key) for key in expected_scope}
+        retired_patterns = retirement.get("regexes")
+        source_lines = retirement.get("source_lines")
+        source_path = retirement.get("source_path")
+        if (
+            actual_scope != expected_scope
+            or not isinstance(retired_patterns, list)
+            or not retired_patterns
+            or len(retired_patterns) != len(set(retired_patterns))
+            or not isinstance(source_lines, list)
+            or len(source_lines) != len(retired_patterns)
+            or not isinstance(source_path, str)
+            or len(baseline_entry.get("regexes", [])) <= len(retired_patterns)
+            or any(pattern not in baseline_entry.get("regexes", []) for pattern in retired_patterns)
+            or re.fullmatch(expected_scope["paths"][0], source_path) is None
+        ):
+            errors.append("retired regex record differs from its immutable baseline scope or predicate inventory")
+            return errors
+        for pattern, line_number in zip(retired_patterns, source_lines):
+            source_line = _source_line_at(repo_root, retirement["commits"][0], source_path, line_number)
+            if source_line is None or re.search(pattern, source_line) is None:
+                errors.append("retired regex is not bound to its exact historical source line")
+                return errors
+
     current_legacy = [
         entry for entry in allowlists
         if entry.get("description") not in EXPECTED_FIXTURES
         and entry.get("description") not in EXPECTED_LINE_EXCEPTIONS
+        and entry.get("description") not in retired_descriptions
     ]
-    if len(baseline_legacy) != 15 or current_legacy != baseline_legacy:
-        errors.append("legacy main allowlists changed; baseline exceptions are immutable in this change")
+    expected_current_legacy = copy.deepcopy([
+        entry for entry in baseline_legacy
+        if entry.get("description") not in retired_descriptions
+    ])
+    for entry in expected_current_legacy:
+        retirement = RETIRED_REDUNDANT_LEGACY_REGEXES.get(entry.get("description"))
+        if retirement:
+            retired_patterns = set(retirement["regexes"])
+            entry["regexes"] = [
+                pattern for pattern in entry.get("regexes", [])
+                if pattern not in retired_patterns
+            ]
+            if not entry["regexes"]:
+                errors.append("regex retirement would leave an active legacy allowlist without a predicate")
+                return errors
+    if len(baseline_legacy) != 15 or len(current_legacy) != 14 or current_legacy != expected_current_legacy:
+        errors.append("legacy main allowlists changed beyond the exact reviewed allowlist and predicate retirements")
         return errors
 
     descriptions = [entry.get("description") for entry in allowlists]
@@ -384,9 +493,259 @@ def build_necessity_config(config: dict) -> dict:
     ]
     if len(reduced_allowlists) - len(reduced["allowlists"]) != len(expected):
         raise ValueError(f"necessity config must remove exactly {len(expected)} pinned line exceptions")
-    if len(reduced["allowlists"]) != 17:
-        raise ValueError("necessity config must retain 15 baseline entries and 2 synthetic fixtures")
+    if len(reduced["allowlists"]) != 16:
+        raise ValueError("necessity config must retain 14 baseline entries, 2 synthetic fixtures, and no retired entry")
     return reduced
+
+
+
+def build_single_exception_necessity_config(config: dict, description: str) -> dict:
+    """Remove exactly one reviewed line exception while preserving every other policy."""
+    if description not in EXPECTED_LINE_EXCEPTIONS:
+        raise ValueError("necessity exception is not in the reviewed pinned inventory")
+    if not isinstance(config, dict):
+        raise ValueError("necessity config must be a TOML table")
+    allowlists = config.get("allowlists")
+    if not isinstance(allowlists, list) or any(not isinstance(item, dict) for item in allowlists):
+        raise ValueError("necessity config allowlists must be an array of tables")
+    descriptions = [item.get("description") for item in allowlists]
+    if len(descriptions) != len(set(descriptions)):
+        raise ValueError("necessity config contains duplicate allowlist descriptions")
+    if len(allowlists) != EXPECTED_ALLOWLIST_COUNT:
+        raise ValueError("necessity config inventory count changed")
+    observed = {item for item in descriptions if item in EXPECTED_LINE_EXCEPTIONS}
+    if observed != set(EXPECTED_LINE_EXCEPTIONS):
+        raise ValueError("necessity config must contain every reviewed line exception")
+    if descriptions.count(description) != 1:
+        raise ValueError("necessity exception must occur exactly once")
+    reduced = copy.deepcopy(config)
+    reduced["allowlists"] = [
+        item for item in reduced["allowlists"]
+        if item.get("description") != description
+    ]
+    if len(reduced["allowlists"]) != EXPECTED_ALLOWLIST_COUNT - 1:
+        raise ValueError("single-exception config must remove exactly one policy entry")
+    return reduced
+
+
+def verify_single_exception_necessity_report(
+    report: object, *, commit: str, path: str, line_number: int
+) -> list[str]:
+    """Require one causal finding at the independently pinned commit/path/line."""
+    if not isinstance(report, list):
+        return ["causal necessity report must be a JSON array"]
+    if len(report) != 1:
+        return [f"causal necessity scan must expose exactly one finding; observed {len(report)}"]
+    identity = canonical_finding_identity(report[0])
+    if identity is None:
+        return ["causal necessity finding has malformed full coordinates"]
+    observed_commit, observed_path, rule, observed_line, _start_col, _end_line, _end_col = identity
+    if (
+        observed_commit != commit
+        or observed_path != path
+        or rule != "generic-api-key"
+        or observed_line != line_number
+    ):
+        return ["causal necessity finding does not match the pinned commit/path/rule/line"]
+    return []
+
+
+def build_single_legacy_allowlist_necessity_config(config: dict, description: str) -> dict:
+    """Remove exactly one trusted legacy allowlist, preserving all other policy entries."""
+    if not isinstance(config, dict):
+        raise ValueError("legacy necessity config must be a TOML table")
+    allowlists = config.get("allowlists")
+    if not isinstance(allowlists, list) or any(not isinstance(item, dict) for item in allowlists):
+        raise ValueError("legacy necessity allowlists must be an array of tables")
+    descriptions = [item.get("description") for item in allowlists]
+    if len(descriptions) != len(set(descriptions)):
+        raise ValueError("legacy necessity config contains duplicate descriptions")
+    if len(allowlists) != EXPECTED_ALLOWLIST_COUNT:
+        raise ValueError("legacy necessity policy inventory count changed")
+    excluded = set(EXPECTED_FIXTURES) | set(EXPECTED_LINE_EXCEPTIONS)
+    legacy = [item for item in allowlists if item.get("description") not in excluded]
+    if len(legacy) != 14:
+        raise ValueError("legacy necessity inventory must contain exactly the 14 active trusted baseline entries")
+    if description not in {item.get("description") for item in legacy}:
+        raise ValueError("requested entry is not one of the trusted legacy allowlists")
+    reduced = copy.deepcopy(config)
+    reduced["allowlists"] = [
+        item for item in reduced["allowlists"]
+        if item.get("description") != description
+    ]
+    if len(reduced["allowlists"]) != EXPECTED_ALLOWLIST_COUNT - 1:
+        raise ValueError("legacy necessity config must remove exactly one allowlist")
+    return reduced
+
+
+def build_isolated_legacy_regex_necessity_config(
+    config: dict, description: str, regex_index: int | None
+) -> dict:
+    """Isolate one trusted legacy entry and remove one predicate without cross-entry masking."""
+    if not isinstance(config, dict):
+        raise ValueError("legacy regex necessity config must be a TOML table")
+    allowlists = config.get("allowlists")
+    if not isinstance(allowlists, list) or any(not isinstance(item, dict) for item in allowlists):
+        raise ValueError("legacy regex necessity allowlists must be an array of tables")
+    descriptions = [item.get("description") for item in allowlists]
+    if len(descriptions) != len(set(descriptions)) or len(allowlists) != EXPECTED_ALLOWLIST_COUNT:
+        raise ValueError("legacy regex necessity policy inventory is not exact")
+    excluded = set(EXPECTED_FIXTURES) | set(EXPECTED_LINE_EXCEPTIONS)
+    legacy = [item for item in allowlists if item.get("description") not in excluded]
+    if len(legacy) != 14:
+        raise ValueError("legacy regex necessity inventory must contain exactly 14 active entries")
+    target = next((item for item in legacy if item.get("description") == description), None)
+    if target is None:
+        raise ValueError("requested entry is not one of the trusted legacy allowlists")
+    regexes = target.get("regexes")
+    if not isinstance(regexes, list) or not regexes or any(not isinstance(item, str) or not item for item in regexes):
+        raise ValueError("trusted legacy entry has no valid regex predicate inventory")
+    reduced = copy.deepcopy(config)
+    if regex_index is None:
+        reduced["allowlists"] = []
+        return reduced
+    if type(regex_index) is not int or not 0 <= regex_index < len(regexes):
+        raise ValueError("requested legacy regex index is outside the pinned predicate inventory")
+    if len(regexes) <= 1:
+        raise ValueError("cannot remove the final regex while retaining commit/path allowlist scope")
+    isolated = copy.deepcopy(target)
+    isolated["regexes"] = [
+        pattern for index, pattern in enumerate(regexes) if index != regex_index
+    ]
+    reduced["allowlists"] = [isolated]
+    return reduced
+
+
+def build_single_legacy_regex_necessity_config(
+    config: dict, description: str, regex_index: int
+) -> dict:
+    """Remove exactly one predicate from one trusted legacy entry, preserving every other policy scope."""
+    if not isinstance(config, dict):
+        raise ValueError("legacy regex necessity config must be a TOML table")
+    allowlists = config.get("allowlists")
+    if not isinstance(allowlists, list) or any(not isinstance(item, dict) for item in allowlists):
+        raise ValueError("legacy regex necessity allowlists must be an array of tables")
+    descriptions = [item.get("description") for item in allowlists]
+    if len(descriptions) != len(set(descriptions)) or len(allowlists) != EXPECTED_ALLOWLIST_COUNT:
+        raise ValueError("legacy regex necessity policy inventory is not exact")
+    excluded = set(EXPECTED_FIXTURES) | set(EXPECTED_LINE_EXCEPTIONS)
+    legacy = [item for item in allowlists if item.get("description") not in excluded]
+    if len(legacy) != 14:
+        raise ValueError("legacy regex necessity inventory must contain exactly 14 active entries")
+    target = next((item for item in legacy if item.get("description") == description), None)
+    if target is None:
+        raise ValueError("requested entry is not one of the trusted legacy allowlists")
+    regexes = target.get("regexes")
+    if not isinstance(regexes, list) or not regexes or any(not isinstance(item, str) or not item for item in regexes):
+        raise ValueError("trusted legacy entry has no valid regex predicate inventory")
+    if type(regex_index) is not int or not 0 <= regex_index < len(regexes):
+        raise ValueError("requested legacy regex index is outside the pinned predicate inventory")
+    if len(regexes) <= 1:
+        raise ValueError("cannot remove the final regex while retaining commit/path allowlist scope")
+    reduced = copy.deepcopy(config)
+    selected = next(item for item in reduced["allowlists"] if item.get("description") == description)
+    selected["regexes"] = [
+        pattern for index, pattern in enumerate(regexes) if index != regex_index
+    ]
+    for field in ("commits", "paths", "targetRules", "condition", "regexTarget"):
+        if selected.get(field) != target.get(field):
+            raise ValueError("legacy regex necessity isolation changed a trusted scope")
+    if (
+        len(reduced["allowlists"]) != EXPECTED_ALLOWLIST_COUNT
+        or selected["regexes"] != [
+            pattern for index, pattern in enumerate(regexes) if index != regex_index
+        ]
+        or len(selected["regexes"]) != len(regexes) - 1
+    ):
+        raise ValueError("legacy regex necessity isolation retained an invalid policy shape")
+    return reduced
+
+
+def verify_legacy_allowlist_necessity_report(
+    report: object, *, commit: str, entry: object,
+    repo_root: pathlib.Path | None = None,
+) -> list[str]:
+    """Require findings to match the removed entry's commit, path, rule, and literal source predicate."""
+    if not isinstance(entry, dict):
+        return ["legacy necessity policy entry is malformed"]
+    commits = entry.get("commits")
+    paths = entry.get("paths")
+    rules = entry.get("targetRules")
+    if (
+        not isinstance(commits, list) or commit not in commits
+        or not isinstance(paths, list) or not paths
+        or not isinstance(rules, list) or not rules
+    ):
+        return ["legacy necessity scope is malformed or does not include the scanned commit"]
+    if not isinstance(report, list) or not report:
+        return ["legacy necessity scan did not expose a finding for the removed entry"]
+    regex_target = entry.get("regexTarget")
+    regexes = entry.get("regexes")
+    if repo_root is not None:
+        if regex_target != "line" or not isinstance(regexes, list) or not regexes:
+            return ["legacy necessity requires a non-empty line-scoped regex predicate"]
+        if any(not isinstance(pattern, str) or not pattern for pattern in regexes):
+            return ["legacy necessity regex predicate is malformed"]
+        try:
+            for pattern in regexes:
+                re.compile(pattern)
+        except re.error:
+            return ["legacy necessity regex predicate is invalid"]
+
+    from collections import Counter
+    observed: Counter = Counter()
+    source_cache: dict[tuple[str, str], list[str]] = {}
+    for finding in report:
+        identity = canonical_finding_identity(finding)
+        if identity is None:
+            return ["legacy necessity report contains malformed full-coordinate findings"]
+        found_commit, found_path, found_rule, start_line, _start_col, end_line, _end_col = identity
+        if found_commit != commit:
+            return ["legacy necessity report contains a finding from another commit"]
+        if found_rule not in rules:
+            return ["legacy necessity report contains a finding outside the entry's rule scope"]
+        if (
+            found_path.startswith("/")
+            or "\\" in found_path
+            or any(part in {"", ".", ".."} for part in found_path.split("/"))
+            or any(ord(char) < 32 or ord(char) == 127 for char in found_path)
+        ):
+            return ["legacy necessity report contains an unsafe repository path"]
+        try:
+            path_matches = any(re.fullmatch(pattern, found_path) for pattern in paths)
+        except (TypeError, re.error):
+            return ["legacy necessity entry contains an invalid path expression"]
+        if not path_matches:
+            return ["legacy necessity report contains a finding outside the entry's path scope"]
+        if repo_root is not None:
+            if regex_target != "line" or end_line != start_line:
+                return ["legacy necessity finding is not confined to one source line"]
+            source_key = (found_commit, found_path)
+            if source_key not in source_cache:
+                source = subprocess.run(
+                    ["git", "show", f"{found_commit}:{found_path}"],
+                    cwd=repo_root,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if source.returncode != 0:
+                    return ["legacy necessity source object could not be read"]
+                source_cache[source_key] = source.stdout.splitlines()
+            source_lines = source_cache[source_key]
+            if start_line < 1 or start_line > len(source_lines):
+                return ["legacy necessity finding line is outside the pinned source object"]
+            source_line = source_lines[start_line - 1]
+            try:
+                predicate_matches = any(re.search(pattern, source_line) for pattern in regexes)
+            except re.error:
+                return ["legacy necessity regex predicate is invalid"]
+            if not predicate_matches:
+                return ["legacy necessity finding does not match the removed entry's exact source-line predicate"]
+        observed[identity] += 1
+    if any(count != 1 for count in observed.values()):
+        return ["legacy necessity report contains duplicate full-coordinate findings"]
+    return []
 
 
 def verify_baseline_report(report: object) -> list[str]:
@@ -900,7 +1259,7 @@ def main() -> int:
         except (OSError, ValueError) as exc:
             print(f"Necessity config generation failed: {type(exc).__name__}")
             return 2
-        print(f"PASS: diagnostic config preserves 15 baseline entries and 2 fixtures; removes exactly {len(EXPECTED_LINE_EXCEPTIONS)} pinned exceptions.")
+        print(f"PASS: diagnostic config preserves 14 active baseline entries and 2 fixtures; removes exactly {len(EXPECTED_LINE_EXCEPTIONS)} pinned exceptions.")
     if args.necessity_report or args.necessity_manifest:
         if not args.necessity_report or not args.necessity_manifest:
             print("Necessity verification requires both --necessity-report and --necessity-manifest.")

@@ -21,9 +21,24 @@ const CLAIM_KEYS = Object.freeze([
   "resourceDigest", "schedulerAssertionDigest", "signerKeysetVersion", "sub", "taskDigest",
   "taskId", "tenantId", "v",
 ]);
-const REGISTRY_CLAIM_KEYS = Object.freeze([
+const LEGACY_REGISTRY_CLAIM_KEYS = Object.freeze([
   ...CLAIM_KEYS, "registryLinkageDigest",
 ].sort(compareCanonicalStrings));
+const SCHEDULER_MODE_CLAIM_KEYS = Object.freeze([
+  ...CLAIM_KEYS, "admissionMode",
+].sort(compareCanonicalStrings));
+const REGISTRY_CLAIM_KEYS = Object.freeze([
+  ...CLAIM_KEYS, "admissionMode", "registryLinkageDigest",
+].sort(compareCanonicalStrings));
+
+function taskAdmissionClaimKeys(value) {
+  const hasRegistryLinkage = value?.registryLinkageDigest !== undefined;
+  if (value?.admissionMode !== undefined) {
+    if (value.admissionMode !== "scheduler_registry") throw reject();
+    return hasRegistryLinkage ? REGISTRY_CLAIM_KEYS : SCHEDULER_MODE_CLAIM_KEYS;
+  }
+  return hasRegistryLinkage ? LEGACY_REGISTRY_CLAIM_KEYS : CLAIM_KEYS;
+}
 
 const SCHEDULER_PROOF_KEYS = Object.freeze([
   "admissionId", "aud", "exp", "iat", "iss", "jti", "operation",
@@ -36,8 +51,14 @@ const DIRECTORY_PROOF_KEYS = Object.freeze([
   "principalId", "projectId",
   "requestDigest", "resourceDigest", "taskDigest", "tenantId", "v",
 ]);
-const REGISTRY_DIRECTORY_PROOF_KEYS = Object.freeze([
+const LEGACY_REGISTRY_DIRECTORY_PROOF_KEYS = Object.freeze([
   ...DIRECTORY_PROOF_KEYS, "registryLinkageDigest",
+].sort(compareCanonicalStrings));
+const SCHEDULER_DIRECTORY_PROOF_KEYS = Object.freeze([
+  ...DIRECTORY_PROOF_KEYS, "admissionMode",
+].sort(compareCanonicalStrings));
+const REGISTRY_DIRECTORY_PROOF_KEYS = Object.freeze([
+  ...SCHEDULER_DIRECTORY_PROOF_KEYS, "registryLinkageDigest",
 ].sort(compareCanonicalStrings));
 
 // Match Array.prototype.sort()'s default UTF-16 code-unit ordering so
@@ -202,6 +223,9 @@ export async function taskAdmissionRequestDigest(expected) {
       idempotencyKeyDigest: requireDigest(expected.idempotencyKeyDigest),
       inputHash: requireDigest(expected.inputHash),
       admissionId: requireIdentifier(expected.admissionId),
+      ...(expected.admissionMode !== undefined
+        ? (expected.admissionMode === "scheduler_registry" ? { admissionMode: "scheduler_registry" } : (() => { throw reject(); })())
+        : {}),
       ...(expected.registryLinkageDigest !== undefined ? { registryLinkageDigest: requireDigest(expected.registryLinkageDigest) } : {}),
     });
   } catch {
@@ -442,7 +466,8 @@ function validateJwkShape(jwk, privateKey) {
         jwk.key_ops[0] !== requiredUsage) throw reject();
   }
   if (jwk.ext !== undefined && typeof jwk.ext !== "boolean") throw reject();
-  if (jwk.alg !== undefined && jwk.alg !== "Ed25519") throw reject();
+  // JOSE names the Ed25519 signature algorithm "EdDSA"; WebCrypto exports that canonical alg value.
+  if (jwk.alg !== undefined && jwk.alg !== "Ed25519" && jwk.alg !== "EdDSA") throw reject();
   if (jwk.use !== undefined && jwk.use !== "sig") throw reject();
 }
 
@@ -471,6 +496,9 @@ function validateClaimsInput(expected) {
   requireDigest(expected.schedulerAssertionDigest);
   requireDigest(expected.directoryReceiptDigest);
   if (expected.registryLinkageDigest !== undefined) requireDigest(expected.registryLinkageDigest);
+  if (expected.admissionMode !== undefined && expected.admissionMode !== "scheduler_registry") {
+    throw reject();
+  }
   if (typeof expected.jti !== "string" || !IDENTIFIER.test(expected.jti) || expected.jti.length < 16) {
     throw reject();
   }
@@ -517,6 +545,9 @@ function claimsForSigning(expected) {
     directoryReceiptDigest: expected.directoryReceiptDigest,
     ...(expected.registryLinkageDigest !== undefined
       ? { registryLinkageDigest: expected.registryLinkageDigest }
+      : {}),
+    ...(expected.admissionMode !== undefined
+      ? { admissionMode: expected.admissionMode }
       : {}),
     jti: expected.jti,
     iat: expected.issuedAt,
@@ -665,9 +696,15 @@ export async function verifyPlatformAdmissionProofs(proofs, expected) {
     const directory = await verifySignedAdmissionProof(
       proofs.trustedDirectoryPublicKeys, proofs.directoryReceipt, "pdr1",
       "tenant-directory", "platform-admission-signer",
-      expected.registryLinkageDigest !== undefined
-        ? REGISTRY_DIRECTORY_PROOF_KEYS
-        : DIRECTORY_PROOF_KEYS,
+      expected.admissionMode !== undefined
+        ? (expected.admissionMode !== "scheduler_registry"
+          ? (() => { throw reject(); })()
+          : (expected.registryLinkageDigest !== undefined
+            ? REGISTRY_DIRECTORY_PROOF_KEYS
+            : SCHEDULER_DIRECTORY_PROOF_KEYS))
+        : (expected.registryLinkageDigest !== undefined
+          ? LEGACY_REGISTRY_DIRECTORY_PROOF_KEYS
+          : DIRECTORY_PROOF_KEYS),
       nowMs,
     );
     proofStage = "proof-digest-binding";
@@ -688,6 +725,7 @@ export async function verifyPlatformAdmissionProofs(proofs, expected) {
         s.requestDigest !== requestDigest) throw reject();
     proofStage = "directory-policy-binding";
     if (d.decision !== "allow" ||
+        (expected.admissionMode !== undefined && d.admissionMode !== expected.admissionMode) ||
         d.principalId !== expected.principalId ||
         d.tenantId !== expected.tenantId ||
         d.projectId !== expected.projectId ||
@@ -761,9 +799,7 @@ export function decodeTaskAdmissionGrantClaims(token) {
     const claims = JSON.parse(payloadText);
     if (!isRecord(claims) || canonicalJson(claims) !== payloadText) throw reject();
     const keys = Object.keys(claims).sort(compareCanonicalStrings);
-    const expectedKeys = claims.registryLinkageDigest !== undefined
-      ? REGISTRY_CLAIM_KEYS
-      : CLAIM_KEYS;
+    const expectedKeys = taskAdmissionClaimKeys(claims);
     if (keys.length !== expectedKeys.length ||
         keys.some((key, index) => key !== expectedKeys[index]) ||
         claims.v !== 1 || claims.iss !== "platform-admission-signer" ||
@@ -792,6 +828,9 @@ export function decodeTaskAdmissionGrantClaims(token) {
       ...(claims.registryLinkageDigest !== undefined
         ? { registryLinkageDigest: claims.registryLinkageDigest }
         : {}),
+      ...(claims.admissionMode !== undefined
+        ? { admissionMode: claims.admissionMode }
+        : {}),
       jti: claims.jti,
       issuedAt: claims.iat,
       expiresAt: claims.exp,
@@ -804,9 +843,7 @@ export function decodeTaskAdmissionGrantClaims(token) {
 
 function verifyExpectedClaims(claims, expected) {
   const expectedClaims = claimsForSigning(expected);
-  const expectedKeys = expected.registryLinkageDigest !== undefined
-    ? REGISTRY_CLAIM_KEYS
-    : CLAIM_KEYS;
+  const expectedKeys = taskAdmissionClaimKeys(expected);
   for (const key of expectedKeys) {
     if (claims[key] !== expectedClaims[key]) throw reject();
   }
@@ -838,9 +875,7 @@ export async function verifyTaskAdmissionGrant(publicKeySet, token, expected, ke
     const claims = JSON.parse(payloadText);
     if (!isRecord(claims) || canonicalJson(claims) !== payloadText) throw reject();
     const claimKeys = Object.keys(claims).sort(compareCanonicalStrings);
-    const expectedKeys = expected.registryLinkageDigest !== undefined
-      ? REGISTRY_CLAIM_KEYS
-      : CLAIM_KEYS;
+    const expectedKeys = taskAdmissionClaimKeys(expected);
     if (claimKeys.length !== expectedKeys.length ||
         claimKeys.some((key, index) => key !== expectedKeys[index])) throw reject();
     if (claims.v !== 1 || claims.iss !== "platform-admission-signer" ||
@@ -866,6 +901,167 @@ export async function verifyTaskAdmissionGrant(publicKeySet, token, expected, ke
         claims.exp - claims.iat > MAX_GRANT_LIFETIME_SECONDS) throw reject();
 
     return Object.freeze({ ...claims });
+  } catch {
+    throw reject();
+  }
+}
+
+
+const HUMAN_TASK_ADMISSION_CLAIM_KEYS = Object.freeze([
+  "admissionId", "admissionMode", "aud", "exp", "iat", "idempotencyKeyDigest",
+  "inputHash", "iss", "jti", "membershipId", "membershipVersion",
+  "policyDecisionId", "policyRuleResourceDigest", "policyRuleVersion",
+  "policyScopeEpoch", "projectId", "sub", "taskDigest", "taskId", "tenantId", "v",
+].sort(compareCanonicalStrings));
+
+function validateHumanTaskAdmissionInput(expected, allowExpired = false) {
+  if (!isRecord(expected)) throw reject();
+  const nowMs = expected.nowMs;
+  if (nowMs !== undefined && (!Number.isSafeInteger(nowMs) || nowMs < 1)) throw reject();
+  if (expected.admissionMode !== undefined && expected.admissionMode !== "human_oidc") throw reject();
+  if (typeof expected.principalId !== "string" ||
+      !/^oidc:v1:[a-f0-9]{64}$/.test(expected.principalId)) throw reject();
+  for (const field of ["tenantId", "projectId", "taskId", "membershipId", "policyDecisionId", "admissionId"]) {
+    requireIdentifier(expected[field]);
+  }
+  for (const field of ["taskDigest", "idempotencyKeyDigest", "inputHash"]) requireDigest(expected[field]);
+  requirePositiveInteger(expected.membershipVersion);
+  requireNonNegativeInteger(expected.policyScopeEpoch);
+  requirePositiveInteger(expected.policyRuleVersion);
+  if (expected.policyRuleResourceDigest !== "*" && !SHA256.test(expected.policyRuleResourceDigest ?? "")) {
+    throw reject();
+  }
+  if (typeof expected.jti !== "string" || !IDENTIFIER.test(expected.jti) || expected.jti.length < 16) {
+    throw reject();
+  }
+  requirePositiveInteger(expected.issuedAt);
+  requirePositiveInteger(expected.expiresAt);
+  if (expected.expiresAt <= expected.issuedAt ||
+      expected.expiresAt - expected.issuedAt > MAX_GRANT_LIFETIME_SECONDS) throw reject();
+  if (nowMs !== undefined) {
+    const nowSeconds = Math.floor(nowMs / 1000);
+    if (expected.issuedAt > nowSeconds + MAX_FUTURE_SKEW_SECONDS ||
+        (!allowExpired && expected.expiresAt <= nowSeconds)) throw reject();
+  }
+}
+
+function humanTaskAdmissionClaimsForSigning(expected, allowExpired = false) {
+  validateHumanTaskAdmissionInput(expected, allowExpired);
+  return {
+    v: 1,
+    iss: "tenant-directory",
+    aud: "orchestrator-ledger",
+    sub: expected.principalId,
+    admissionMode: "human_oidc",
+    tenantId: expected.tenantId,
+    projectId: expected.projectId,
+    taskId: expected.taskId,
+    taskDigest: expected.taskDigest,
+    idempotencyKeyDigest: expected.idempotencyKeyDigest,
+    inputHash: expected.inputHash,
+    membershipId: expected.membershipId,
+    membershipVersion: expected.membershipVersion,
+    policyScopeEpoch: expected.policyScopeEpoch,
+    policyRuleVersion: expected.policyRuleVersion,
+    policyRuleResourceDigest: expected.policyRuleResourceDigest,
+    policyDecisionId: expected.policyDecisionId,
+    admissionId: expected.admissionId,
+    jti: expected.jti,
+    iat: expected.issuedAt,
+    exp: expected.expiresAt,
+  };
+}
+
+export async function createHumanTaskAdmissionGrant(privateKeySet, activeKid, expected) {
+  try {
+    if (typeof activeKid !== "string" || !KEY_ID.test(activeKid)) throw reject();
+    const keyRing = parseKeyRing(privateKeySet, true);
+    const keyJwk = Object.prototype.hasOwnProperty.call(keyRing, activeKid) ? keyRing[activeKid] : null;
+    if (!keyJwk) throw reject();
+    const claims = humanTaskAdmissionClaimsForSigning(expected);
+    const payload = encodeBase64Url(new TextEncoder().encode(canonicalJson(claims)));
+    const signingInput = "ad1." + activeKid + "." + payload;
+    const key = await importPrivateKey(keyJwk);
+    const signature = new Uint8Array(await crypto.subtle.sign(
+      { name: "Ed25519" }, key, new TextEncoder().encode(signingInput),
+    ));
+    const token = signingInput + "." + encodeBase64Url(signature);
+    if (token.length > MAX_GRANT_BYTES) throw reject();
+    return token;
+  } catch {
+    throw reject();
+  }
+}
+
+export function decodeHumanTaskAdmissionGrantClaims(token) {
+  try {
+    if (typeof token !== "string" || token.length > MAX_GRANT_BYTES) throw reject();
+    const parts = token.split(".");
+    if (parts.length !== 4 || parts[0] !== "ad1" || !KEY_ID.test(parts[1])) throw reject();
+    const payloadBytes = decodeBase64Url(parts[2]);
+    if (payloadBytes.byteLength > 2048) throw reject();
+    const payloadText = new TextDecoder("utf-8", { fatal: true }).decode(payloadBytes);
+    const claims = JSON.parse(payloadText);
+    if (!isRecord(claims) || canonicalJson(claims) !== payloadText) throw reject();
+    const keys = Object.keys(claims).sort(compareCanonicalStrings);
+    if (keys.length !== HUMAN_TASK_ADMISSION_CLAIM_KEYS.length ||
+        keys.some((key, index) => key !== HUMAN_TASK_ADMISSION_CLAIM_KEYS[index]) ||
+        claims.v !== 1 || claims.iss !== "tenant-directory" ||
+        claims.aud !== "orchestrator-ledger" || claims.admissionMode !== "human_oidc") throw reject();
+    humanTaskAdmissionClaimsForSigning({
+      principalId: claims.sub,
+      tenantId: claims.tenantId,
+      projectId: claims.projectId,
+      taskId: claims.taskId,
+      taskDigest: claims.taskDigest,
+      idempotencyKeyDigest: claims.idempotencyKeyDigest,
+      inputHash: claims.inputHash,
+      membershipId: claims.membershipId,
+      membershipVersion: claims.membershipVersion,
+      policyScopeEpoch: claims.policyScopeEpoch,
+      policyRuleVersion: claims.policyRuleVersion,
+      policyRuleResourceDigest: claims.policyRuleResourceDigest,
+      policyDecisionId: claims.policyDecisionId,
+      admissionId: claims.admissionId,
+      jti: claims.jti,
+      issuedAt: claims.iat,
+      expiresAt: claims.exp,
+    });
+    return Object.freeze({ keyId: parts[1], claims: Object.freeze({ ...claims }) });
+  } catch {
+    throw reject();
+  }
+}
+
+export async function verifyHumanTaskAdmissionGrant(publicKeySet, token, expected) {
+  try {
+    if (!isRecord(expected) || !Number.isSafeInteger(expected.nowMs) || expected.nowMs < 1) throw reject();
+    const decoded = decodeHumanTaskAdmissionGrantClaims(token);
+    const allowExpired = expected.allowExpiredForLedgerClockCheck === true;
+    const expectedClaims = humanTaskAdmissionClaimsForSigning(expected, allowExpired);
+    const actual = decoded.claims;
+    for (const key of HUMAN_TASK_ADMISSION_CLAIM_KEYS) {
+      if (actual[key] !== expectedClaims[key]) throw reject();
+    }
+    const keyRing = parseKeyRing(publicKeySet, false);
+    const keyJwk = Object.prototype.hasOwnProperty.call(keyRing, decoded.keyId)
+      ? keyRing[decoded.keyId]
+      : null;
+    if (!keyJwk) throw reject();
+    const parts = token.split(".");
+    const signature = decodeBase64Url(parts[3], 64);
+    const key = await importPublicKey(keyJwk);
+    const valid = await crypto.subtle.verify(
+      { name: "Ed25519" }, key, signature,
+      new TextEncoder().encode(parts.slice(0, 3).join(".")),
+    );
+    if (!valid) throw reject();
+    const nowSeconds = Math.floor(expected.nowMs / 1000);
+    if ((!allowExpired && actual.exp <= nowSeconds) ||
+        actual.iat > nowSeconds + MAX_FUTURE_SKEW_SECONDS ||
+        actual.exp <= actual.iat ||
+        actual.exp - actual.iat > MAX_GRANT_LIFETIME_SECONDS) throw reject();
+    return Object.freeze({ ...actual });
   } catch {
     throw reject();
   }

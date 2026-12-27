@@ -8,7 +8,7 @@ import {
   taskAdmissionProofDigest,
   taskAdmissionRequestDigest,
 } from "../orchestrator-admission.js";
-import { createAgentWorkerAssertion, createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createRuntimeCallerAssertion, runtimeRequestDigest } from "../orchestrator-runtime/caller-identity.js";
 
 const MAX_JSON_BYTES = 16_384;
 const MAX_BATCH_SIZE = 10;
@@ -608,24 +608,80 @@ async function buildAdmissionExpected(intent, admissionId) {
   };
 }
 
-async function prepareRegistryClaimForAdmission(ledger, intent, env) {
-  const schedulerAssertion = await createAgentWorkerAssertion(
-    env?.LEDGER_WORKER_ASSERTION_KEYS,
-    env?.LEDGER_WORKER_ASSERTION_ACTIVE_KID,
-    {
-      subject: "orchestrator-scheduler",
-      operation: "prepareRegistryClaimForAdmission",
-      tenantId: intent.tenantId,
-      projectId: intent.projectId,
-      taskId: intent.taskId,
+export async function callOrchestratorRuntime(env, operation, input) {
+  const binding = env?.ORCHESTRATOR_RUNTIME;
+  if (!binding || typeof binding.fetch !== "function") {
+    throw Object.assign(new Error("Orchestrator Runtime binding is unavailable."), {
+      code: "ORCHESTRATOR_RUNTIME_UNAVAILABLE",
+      retryable: true,
+    });
+  }
+  const keySet = env.ORCHESTRATOR_CALLER_ASSERTION_KEYS;
+  const activeKid = env.ORCHESTRATOR_CALLER_ASSERTION_ACTIVE_KID;
+  if (typeof keySet !== "string" || keySet.length < 1 ||
+      typeof activeKid !== "string" || !KEY_ID.test(activeKid)) {
+    throw Object.assign(new Error("Runtime caller assertion signing is unavailable."), {
+      code: "ORCHESTRATOR_RUNTIME_AUTHENTICATION_UNAVAILABLE",
+      retryable: true,
+    });
+  }
+  const body = { operation, input };
+  let assertion;
+  try {
+    const requestSha256 = await runtimeRequestDigest(body);
+    assertion = await createRuntimeCallerAssertion(keySet, activeKid, {
+      principalId: "orchestrator-scheduler",
+      role: "scheduler",
+      operation,
+      requestSha256,
       nowMs: Date.now(),
-    },
-  );
-  return ledger.prepareRegistryClaimForAdmission({
+    });
+  } catch {
+    throw Object.assign(new Error("Runtime caller assertion could not be created."), {
+      code: "ORCHESTRATOR_RUNTIME_AUTHENTICATION_UNAVAILABLE",
+      retryable: true,
+    });
+  }
+
+  let response;
+  try {
+    response = await binding.fetch(new Request("https://orchestrator-runtime.internal/internal/v1/ledger", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-orchestrator-protocol": "1",
+        "x-orchestrator-caller-assertion": assertion,
+      },
+      body: JSON.stringify(body),
+    }));
+  } catch {
+    throw Object.assign(new Error("Orchestrator Runtime response is unknown."), {
+      code: "TASK_ADMISSION_RECONCILIATION_REQUIRED",
+    });
+  }
+
+  let payload;
+  try {
+    payload = await response.json();
+  } catch {
+    throw Object.assign(new Error("Orchestrator Runtime response is not valid JSON."), {
+      code: "TASK_ADMISSION_RECONCILIATION_REQUIRED",
+    });
+  }
+  if (!response.ok || !isRecord(payload) ||
+      !Object.prototype.hasOwnProperty.call(payload, "result")) {
+    throw Object.assign(new Error("Orchestrator Runtime did not return an authoritative result."), {
+      code: "TASK_ADMISSION_RECONCILIATION_REQUIRED",
+    });
+  }
+  return payload.result;
+}
+
+async function prepareRegistryClaimForAdmission(intent, env) {
+  return callOrchestratorRuntime(env, "prepareRegistryClaimForAdmission", {
     tenantId: intent.tenantId,
     projectId: intent.projectId,
     taskId: intent.taskId,
-    schedulerAssertion,
   });
 }
 
@@ -787,6 +843,10 @@ async function verifyStoredAdmissionProofs(intent, expected, schedulerAssertion,
     "expiresAt",
   ]);
   if (expected.registryLinkageDigest !== undefined) expectedKeys.add("registryLinkageDigest");
+  if (expected.admissionMode !== undefined) expectedKeys.add("admissionMode");
+  if (expected.admissionMode !== undefined && expected.admissionMode !== "scheduler_registry") {
+    return { valid: false, reason: "malformed" };
+  }
   const actualKeys = Object.keys(expected);
   if (actualKeys.length !== expectedKeys.size || actualKeys.some(key => !expectedKeys.has(key)) ||
       Object.entries(baseExpected).some(([key, value]) => expected[key] !== value) ||
@@ -872,16 +932,9 @@ async function processIntent(queue, intent, env) {
     return;
   }
 
-  const ledgerBinding = env?.ORCHESTRATOR_LEDGER;
-  if (!ledgerBinding || typeof ledgerBinding.idFromName !== "function" ||
-      typeof ledgerBinding.get !== "function") {
-    throw new Error("OrchestratorLedger binding is unavailable.");
-  }
-  const ledger = ledgerBinding.get(ledgerBinding.idFromName("platform-task-admission-global-v1"));
-
   let registryClaim;
   try {
-    const claimResult = await prepareRegistryClaimForAdmission(ledger, intent, env);
+    const claimResult = await prepareRegistryClaimForAdmission(intent, env);
     registryClaim = registryAdmissionFromClaim(claimResult, intent, env);
   } catch (error) {
     const reason = typeof error?.code === "string"
@@ -891,11 +944,13 @@ async function processIntent(queue, intent, env) {
       "REGISTRY_DISCOVERY_AUTHORITY_UNAVAILABLE",
       "REGISTRY_CLAIM_AUTHORITY_UNAVAILABLE",
       "REGISTRY_CLAIM_ASSERTION_UNAVAILABLE",
+      "ORCHESTRATOR_RUNTIME_UNAVAILABLE",
+      "ORCHESTRATOR_RUNTIME_AUTHENTICATION_UNAVAILABLE",
     ].includes(reason);
     await queue.release(intent.intentId, intent.leaseToken, {
       retryable,
       code: reason,
-      clearProofs: !storedProofsPresent,
+      clearProofs: !storedProofsPresent && reason !== "TASK_ADMISSION_RECONCILIATION_REQUIRED",
     });
     return;
   }
@@ -989,6 +1044,7 @@ async function processIntent(queue, intent, env) {
       const directoryExpected = {
         ...expected,
         registryLinkageDigest: prepared.registryLinkageDigest,
+        ...(!grant ? { admissionMode: "scheduler_registry" } : {}),
       };
       const reservation = await postDirectoryAdmissionRoute(
         directoryBinding,
@@ -1000,6 +1056,15 @@ async function processIntent(queue, intent, env) {
         },
       );
       validateRegistryReservation(reservation, directoryExpected, registryClaim, prepared);
+      if (!grant) {
+        expected = directoryExpected;
+        if (!await queue.storeDirectoryProof(intent.intentId, intent.leaseToken, {
+          admissionId,
+          expected,
+          schedulerAssertion,
+          directoryReceipt,
+        })) return;
+      }
     } catch (error) {
       const status = Number.isSafeInteger(error?.status) ? error.status : 503;
       await queue.release(intent.intentId, intent.leaseToken, {
@@ -1028,6 +1093,7 @@ async function processIntent(queue, intent, env) {
         );
         directoryExpected = {
           ...baseExpected,
+          admissionMode: "scheduler_registry",
           registryLinkageDigest: prepared.registryLinkageDigest,
         };
         schedulerAssertion = await createPlatformSchedulerAssertion(env, directoryExpected, Date.now());
@@ -1060,6 +1126,10 @@ async function processIntent(queue, intent, env) {
         return;
       }
     } else {
+      // The signed Scheduler mode is required for every new Platform Grant.
+      // Registry linkage remains absent only when this operation explicitly
+      // does not require a Registry claim.
+      directoryExpected = { ...baseExpected, admissionMode: "scheduler_registry" };
       schedulerAssertion = await createPlatformSchedulerAssertion(env, directoryExpected, Date.now());
       try {
         directoryResult = await postDirectoryAdmissionRoute(
@@ -1112,6 +1182,17 @@ async function processIntent(queue, intent, env) {
     })) return;
     }
 
+    if (expected?.admissionMode !== "scheduler_registry" ||
+        (registryClaim
+          ? !SHA256.test(expected?.registryLinkageDigest ?? "")
+          : expected?.registryLinkageDigest !== undefined)) {
+      await queue.release(intent.intentId, intent.leaseToken, {
+        retryable: false,
+        code: "TASK_ADMISSION_MODE_REQUIRED",
+      });
+      return;
+    }
+
     const signer = env?.PLATFORM_ADMISSION_SIGNER;
     if (!signer || typeof signer.fetch !== "function") {
       throw new Error("Platform Admission Signer binding is unavailable.");
@@ -1159,6 +1240,7 @@ async function processIntent(queue, intent, env) {
     const calculatedGrantDigest = await taskAdmissionGrantDigest(signerResult.grant);
     const grantClaims = parseGrantClaims(signerResult.grant);
     if (calculatedGrantDigest !== signerResult.grantDigest ||
+        grantClaims.admissionMode !== "scheduler_registry" ||
         grantClaims.requestDigest !== requestDigest ||
         grantClaims.schedulerAssertionDigest !== schedulerAssertionDigest ||
         grantClaims.directoryReceiptDigest !== directoryReceiptDigest ||
@@ -1188,7 +1270,8 @@ async function processIntent(queue, intent, env) {
   const requestDigest = await taskAdmissionRequestDigest(expected);
   const schedulerAssertionDigest = await taskAdmissionProofDigest(schedulerAssertion);
   const directoryReceiptDigest = await taskAdmissionProofDigest(directoryReceipt);
-  if (grantClaims.requestDigest !== requestDigest ||
+  if ((grantClaims.admissionMode ?? null) !== (expected.admissionMode ?? null) ||
+      grantClaims.requestDigest !== requestDigest ||
       grantClaims.schedulerAssertionDigest !== schedulerAssertionDigest ||
       grantClaims.directoryReceiptDigest !== directoryReceiptDigest ||
       grantClaims.registryLinkageDigest !== expected.registryLinkageDigest ||
@@ -1203,27 +1286,25 @@ async function processIntent(queue, intent, env) {
     return;
   }
 
-  const workerAssertion = await createScheduledWorkerAssertion(
-    env?.LEDGER_WORKER_ASSERTION_KEYS,
-    env?.LEDGER_WORKER_ASSERTION_ACTIVE_KID,
-    {
-      subject: "orchestrator-scheduler",
-      role: "system",
-      operation: "createTask",
-      nowMs: Date.now(),
-    },
-  );
-  const result = await ledger.createTask({
-    task: intent.task,
-    idempotencyKey: intent.idempotencyKey,
-    inputHash: intent.inputHash,
-    now: Date.now(),
-    workerId: "orchestrator-scheduler",
-    workerAssertion,
-    schedulerAssertion,
-    directoryReceipt,
-    admissionGrant: grant,
-  });
+  let result;
+  try {
+    result = await callOrchestratorRuntime(env, "createScheduledTask", {
+      task: intent.task,
+      idempotencyKey: intent.idempotencyKey,
+      inputHash: intent.inputHash,
+      admissionGrant: grant,
+      schedulerAssertion,
+      directoryReceipt,
+    });
+  } catch (error) {
+    await queue.release(intent.intentId, intent.leaseToken, {
+      retryable: error?.retryable === true,
+      code: typeof error?.code === "string"
+        ? error.code
+        : "TASK_ADMISSION_RECONCILIATION_REQUIRED",
+    });
+    return;
+  }
   if (result?.created === true || result?.replay === true) {
     let evidence;
     try {

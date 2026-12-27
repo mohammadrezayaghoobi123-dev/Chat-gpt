@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
-import { createAgentWorkerAssertion, createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
+import { createAgentWorkerAssertion, createOrchestratorWorkerAssertion, createScheduledWorkerAssertion } from "../orchestrator-worker-identity.js";
 import { createPlatformAdmissionProofFixture } from "./platform-admission-proof-fixture.js";
 import {
   admissionTextDigest,
@@ -17,7 +17,7 @@ const WORKER_KEYS = JSON.stringify({ test: "f".repeat(64) });
 
 async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tenantId, projectId,
   idempotencyKey, inputHash, admissionId, jti, action = "task.create", resourceDigest,
-  registryLinkageDigest, state = "SCHEDULED" } = {}) {
+  registryLinkageDigest, legacyPlatformAdmission = false, state = "SCHEDULED" } = {}) {
   const now = Date.now();
   const issuedAt = Math.floor(now / 1000);
   const privateKeyPair = await crypto.subtle.generateKey(
@@ -35,6 +35,14 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
   delete publicJwk.d;
   const privateKeys = JSON.stringify({ test: privateJwk });
   const publicKeys = JSON.stringify({ test: publicJwk });
+  const runtimePair = await crypto.subtle.generateKey(
+    { name: "Ed25519" }, true, ["sign", "verify"],
+  );
+  const runtimePrivateJwk = await crypto.subtle.exportKey("jwk", runtimePair.privateKey);
+  const runtimePublicJwk = await crypto.subtle.exportKey("jwk", runtimePair.publicKey);
+  delete runtimePublicJwk.d;
+  const runtimePrivateKeys = JSON.stringify({ runtime: runtimePrivateJwk });
+  const runtimePublicKeys = JSON.stringify({ runtime: runtimePublicJwk });
   const task = {
     taskId: taskId ?? "task-admission-" + suffix,
     tenantId: tenantId ?? "tenant-admission-" + suffix,
@@ -65,6 +73,7 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     policyRuleResourceDigest: "*",
     policyDecisionId: "policy-decision-" + suffix,
     ...(action ? { action, resourceDigest: resourceDigest ?? taskDigest } : {}),
+    ...(!legacyPlatformAdmission ? { admissionMode: "scheduler_registry" } : {}),
     ...(registryLinkageDigest !== undefined ? { registryLinkageDigest } : {}),
     admissionId: admissionId ?? "admission-" + suffix,
     signerKeysetVersion: 1,
@@ -81,6 +90,8 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
     inputHash: hash,
     publicKeys,
     privateKeys,
+    runtimePrivateKeys,
+    runtimePublicKeys,
     keyPolicy: { keysetVersion: 1, keyStatusSet: { test: { status: "active" } } },
     grant,
     claims,
@@ -91,7 +102,7 @@ async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tena
 
 async function workerAssertion(now) {
   return createScheduledWorkerAssertion(WORKER_KEYS, "test", {
-    subject: "orchestrator-scheduler",
+    subject: "orchestrator-runtime",
     role: "system",
     operation: "createTask",
     nowMs: now,
@@ -216,6 +227,8 @@ async function prepareRealDirectoryReservation({ tenantId, projectId, taskId, ad
   return { registryLinkageDigest, operationId, outboxId: accepted.outboxId, requestDigest };
 }
 
+
+
 function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
 }
@@ -227,13 +240,29 @@ async function createTask(instance, fixture, overrides = {}) {
       overrides.keyPolicy ?? fixture.keyPolicy,
     );
   }
+  instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = fixture.runtimePublicKeys;
+  const task = overrides.task ?? fixture.task;
+  const orchestratorAssertion = overrides.orchestratorAssertion ?? await createOrchestratorWorkerAssertion(
+    fixture.runtimePrivateKeys, "runtime", {
+      subject: "orchestrator-runtime",
+      operation: "createScheduledTask",
+      actorId: "orchestrator-scheduler",
+      actorRole: "scheduler",
+      jti: "scheduler-caller-jti-" + crypto.randomUUID(),
+      tenantId: task.tenantId,
+      projectId: task.projectId,
+      taskId: task.taskId,
+      nowMs: now,
+    },
+  );
   return instance.createTask({
-    task: overrides.task ?? fixture.task,
+    task,
     idempotencyKey: overrides.idempotencyKey ?? fixture.idempotencyKey,
     inputHash: overrides.inputHash ?? fixture.inputHash,
     now,
-    workerId: "orchestrator-scheduler",
+    workerId: "orchestrator-runtime",
     workerAssertion: overrides.workerAssertion ?? await workerAssertion(now),
+    orchestratorAssertion,
     schedulerAssertion: overrides.schedulerAssertion ?? fixture.proofs.schedulerAssertion,
     directoryReceipt: overrides.directoryReceipt ?? fixture.proofs.directoryReceipt,
     ...(overrides.withoutGrant ? {} : { admissionGrant: overrides.grant ?? fixture.grant }),
@@ -395,18 +424,293 @@ async function expectWeakAdmissionKeysetTriggerRejected(triggerName, replacement
   });
 }
 
+async function expectGenericOutboxReplayConflict(suffix, mutatePersistedOutbox) {
+  const fixture = await makeAdmissionFixture({ suffix });
+  const ledger = ledgerFor(suffix);
+  await runInDurableObject(ledger, async instance => {
+    await createTaskWithAdmission(instance, fixture);
+    const sql = instance.ctx.storage.sql;
+    const workerId = "outbox-worker-" + suffix;
+    const eventId = "outbox-event-" + suffix;
+    const idempotencyKey = "outbox-idempotency-" + suffix;
+    const payload = { source: "generic-outbox-replay-test", taskId: fixture.task.taskId };
+    const createAssertion = now => createAgentWorkerAssertion(WORKER_KEYS, "test", {
+      subject: workerId,
+      operation: "enqueueOutbox",
+      tenantId: fixture.task.tenantId,
+      projectId: fixture.task.projectId,
+      taskId: fixture.task.taskId,
+      nowMs: now,
+    });
+    const firstNow = Date.now();
+    const first = await instance.enqueueOutbox({
+      eventId, idempotencyKey, taskId: fixture.task.taskId,
+      tenantId: fixture.task.tenantId, projectId: fixture.task.projectId,
+      eventType: "task.admitted.test", payload, workerId,
+      workerAssertion: await createAssertion(firstNow), now: firstNow,
+    });
+    expect(first.enqueued).toBe(true);
+    await mutatePersistedOutbox(sql, { eventId, fixture, suffix });
+    const replayNow = Date.now();
+    const replay = await instance.enqueueOutbox({
+      eventId, idempotencyKey, taskId: fixture.task.taskId,
+      tenantId: fixture.task.tenantId, projectId: fixture.task.projectId,
+      eventType: "task.admitted.test", payload, workerId,
+      workerAssertion: await createAssertion(replayNow), now: replayNow,
+    });
+    expect(replay).toMatchObject({
+      enqueued: false,
+      conflict: true,
+      reason: "IDEMPOTENCY_CONFLICT",
+    });
+  });
+}
+function expectLegacyReceiptV34FieldsAbsent(receipt) {
+  expect(receipt).toMatchObject({
+    receipt_id: null,
+    issuer: null,
+    admission_jti: null,
+    grant_sha256: null,
+    rechecked_at: null,
+    recheck_decision_id: null,
+    consumed_at: null,
+    evidence_json: null,
+    evidence_sha256: null,
+    replay_fingerprint_sha256: null,
+  });
+}
+
+async function createAdmissionOutboxReplayContext(instance, fixture) {
+  await createTaskWithAdmission(instance, fixture);
+  const sql = instance.ctx.storage.sql;
+  const admittedOutbox = sql.exec(
+    "SELECT idempotency_key, payload_json FROM orchestrator_outbox_events WHERE tenant_id = ? AND project_id = ? AND task_id = ? AND event_type = ?",
+    fixture.task.tenantId,
+    fixture.task.projectId,
+    fixture.task.taskId,
+    "task.admitted",
+  ).toArray()[0];
+  expect(admittedOutbox?.idempotency_key).toBeTruthy();
+  return { sql, admittedOutbox };
+}
+
+async function reconstructLegacyOidcAdmissionReceipt(instance, fixture, { registryLinkageDigest } = {}) {
+  instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+  const created = await createTask(instance, fixture);
+  expect(created.created).toBe(true);
+  const sql = instance.ctx.storage.sql;
+  const taskReceipt = sql.exec(
+    "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+    fixture.task.taskId,
+  ).one();
+  const auditEventId = "migration-audit-" + crypto.randomUUID();
+  sql.exec(
+    "INSERT INTO orchestrator_audit_events (event_id, task_id, actor_id, actor_role, event_type, details_json, previous_hash, event_hash, created_at, tenant_id, project_id) VALUES (?, ?, ?, 'principal', 'TASK_ADMISSION_ACCEPTED', ?, NULL, ?, ?, ?, ?)",
+    auditEventId, taskReceipt.task_id, taskReceipt.principal_id,
+    JSON.stringify({ source: "historical-oidc-migration-fixture" }),
+    "e".repeat(64), Date.now(), taskReceipt.tenant_id, taskReceipt.project_id,
+  );
+  const original = {
+    receiptId: "oidc-receipt-" + crypto.randomUUID(),
+    issuer: "oidc:v1",
+    admissionJti: "oidc-jti-" + crypto.randomUUID(),
+    grantSha256: "b".repeat(64),
+    admissionId: taskReceipt.admission_id,
+    principalId: taskReceipt.principal_id,
+    tenantId: taskReceipt.tenant_id,
+    projectId: taskReceipt.project_id,
+    taskId: taskReceipt.task_id,
+    taskDigest: taskReceipt.task_digest,
+    idempotencyKeyDigest: taskReceipt.idempotency_key_digest,
+    inputHash: taskReceipt.input_hash,
+    membershipId: taskReceipt.membership_id,
+    membershipVersion: taskReceipt.membership_version,
+    policyScopeEpoch: taskReceipt.policy_scope_epoch,
+    policyRuleVersion: taskReceipt.policy_rule_version,
+    policyRuleResourceDigest: taskReceipt.policy_rule_resource_digest,
+    policyDecisionId: taskReceipt.policy_decision_id,
+    recheckedAt: 1766500000,
+    recheckDecisionId: "recheck-decision-" + crypto.randomUUID(),
+    issuedAt: taskReceipt.issued_at,
+    expiresAt: taskReceipt.expires_at,
+    consumedAt: 1766500001,
+    evidenceJson: JSON.stringify({ issuer: "oidc:v1", principalId: taskReceipt.principal_id }),
+    evidenceSha256: "c".repeat(64),
+    replayFingerprintSha256: "d".repeat(64),
+    auditEventId,
+    ...(registryLinkageDigest === undefined ? {} : { registryLinkageDigest }),
+  };
+  sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_update");
+  sql.exec("DROP TRIGGER orchestrator_task_admission_receipts_no_delete");
+  sql.exec("DROP INDEX orchestrator_task_admission_receipts_by_scope");
+  sql.exec("DROP TABLE orchestrator_task_admission_receipts");
+  // Reconstruct the PR #792 pre-v34 OIDC receipt shape and remove the v34 marker
+  // so ensureSchema must execute the migration against the historical table.
+  sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 34");
+  sql.exec(`
+    CREATE TABLE orchestrator_task_admission_receipts (
+      receipt_id TEXT PRIMARY KEY,
+      issuer TEXT NOT NULL,
+      key_id TEXT NOT NULL,
+      admission_jti TEXT NOT NULL,
+      grant_sha256 TEXT NOT NULL CHECK(length(grant_sha256) = 64),
+      admission_id TEXT NOT NULL,
+      principal_id TEXT NOT NULL,
+      tenant_id TEXT NOT NULL,
+      project_id TEXT NOT NULL,
+      task_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT,
+      task_digest TEXT NOT NULL CHECK(length(task_digest) = 64),
+      idempotency_key_digest TEXT NOT NULL CHECK(length(idempotency_key_digest) = 64),
+      input_hash TEXT NOT NULL CHECK(length(input_hash) = 64),
+      membership_id TEXT NOT NULL,
+      membership_version INTEGER NOT NULL CHECK(membership_version > 0),
+      policy_scope_epoch INTEGER NOT NULL CHECK(policy_scope_epoch >= 0),
+      policy_rule_version INTEGER NOT NULL CHECK(policy_rule_version > 0),
+      policy_rule_resource_digest TEXT NOT NULL,
+      policy_decision_id TEXT NOT NULL,
+      rechecked_at INTEGER NOT NULL CHECK(rechecked_at > 0),
+      recheck_decision_id TEXT NOT NULL,
+      issued_at INTEGER NOT NULL CHECK(issued_at > 0),
+      expires_at INTEGER NOT NULL CHECK(expires_at > issued_at),
+      consumed_at INTEGER NOT NULL CHECK(consumed_at > 0),
+      evidence_json TEXT NOT NULL CHECK(json_valid(evidence_json)),
+      evidence_sha256 TEXT NOT NULL CHECK(length(evidence_sha256) = 64),
+      replay_fingerprint_sha256 TEXT NOT NULL CHECK(length(replay_fingerprint_sha256) = 64),
+      audit_event_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_audit_events(event_id) ON DELETE RESTRICT,
+      action TEXT NOT NULL DEFAULT '',
+      resource_digest TEXT NOT NULL DEFAULT '',
+      registry_linkage_digest TEXT,
+      UNIQUE(issuer, admission_jti)
+    )
+  `);
+  sql.exec(
+    "CREATE INDEX orchestrator_task_admission_receipts_by_scope ON orchestrator_task_admission_receipts(tenant_id, project_id, task_id)",
+  );
+  sql.exec(`
+    CREATE TRIGGER orchestrator_task_admission_receipts_no_update
+    BEFORE UPDATE ON orchestrator_task_admission_receipts
+    BEGIN SELECT RAISE(ABORT, 'Task Admission receipts are immutable'); END
+  `);
+  sql.exec(`
+    CREATE TRIGGER orchestrator_task_admission_receipts_no_delete
+    BEFORE DELETE ON orchestrator_task_admission_receipts
+    BEGIN SELECT RAISE(ABORT, 'Task Admission receipts are immutable'); END
+  `);
+  sql.exec(
+    "INSERT INTO orchestrator_task_admission_receipts (receipt_id, issuer, key_id, admission_jti, grant_sha256, admission_id, principal_id, tenant_id, project_id, task_id, task_digest, idempotency_key_digest, input_hash, membership_id, membership_version, policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, rechecked_at, recheck_decision_id, issued_at, expires_at, consumed_at, evidence_json, evidence_sha256, replay_fingerprint_sha256, audit_event_id, registry_linkage_digest) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    original.receiptId, original.issuer, taskReceipt.key_id, original.admissionJti,
+    original.grantSha256, original.admissionId, original.principalId, original.tenantId,
+    original.projectId, original.taskId, original.taskDigest, original.idempotencyKeyDigest,
+    original.inputHash, original.membershipId, original.membershipVersion,
+    original.policyScopeEpoch, original.policyRuleVersion, original.policyRuleResourceDigest,
+    original.policyDecisionId, original.recheckedAt, original.recheckDecisionId,
+    original.issuedAt, original.expiresAt, original.consumedAt, original.evidenceJson,
+    original.evidenceSha256, original.replayFingerprintSha256, original.auditEventId,
+    original.registryLinkageDigest ?? null,
+  );
+  return original;
+}
+
+async function withAdmissionLedger(fixture, ledger, callback, { includeAdmissionPublicKeys = true } = {}) {
+  await runInDurableObject(ledger, async instance => {
+    instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+    if (includeAdmissionPublicKeys) {
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+    }
+    await callback(instance);
+  });
+}
+
+async function expectAdmissionOutboxReplayMismatch(instance, fixture) {
+  const replay = await createTask(instance, fixture, { now: Date.now() });
+  expect(replay).toMatchObject({
+    created: false,
+    conflict: true,
+    reason: "TASK_ADMISSION_OUTBOX_MISMATCH",
+  });
+  expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
+  expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+  expect(tableCount(instance, "orchestrator_outbox_events")).toBe(1);
+}
+
 describe("OrchestratorLedger atomic Task Admission boundary", () => {
   it("accepts a Grant at the trusted Ledger keyset version before testing a future version", async () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-keyset-version-current-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(fixture.keyPolicy);
-      const result = await createTask(instance, fixture);
-      expect(result.created).toBe(true);
+      const result = await createTaskWithAdmission(instance, fixture);
       expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
       expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+    });
+  });
+
+  it("commits one hash-chained task.admitted audit event in the same transaction as Task, Receipt, Outbox and assertion JTI", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "atomic-admission-audit" });
+    const ledger = ledgerFor("admission-audit-atomic-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const result = await createTask(instance, fixture);
+      expect(result.created).toBe(true);
+      const rows = instance.ctx.storage.sql.exec(
+        "SELECT event_id, task_id, actor_id, actor_role, event_type, details_json, previous_hash, event_hash, created_at, tenant_id, project_id " +
+          "FROM orchestrator_audit_events WHERE task_id = ? AND tenant_id = ? AND project_id = ?",
+        fixture.task.taskId, fixture.task.tenantId, fixture.task.projectId,
+      ).toArray();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        event_id: "task-admitted-" + fixture.digest.slice(0, 40),
+        task_id: fixture.task.taskId,
+        actor_id: "orchestrator-scheduler",
+        actor_role: "scheduler",
+        event_type: "task.admitted",
+        tenant_id: fixture.task.tenantId,
+        project_id: fixture.task.projectId,
+      });
+      expect(rows[0].event_hash).toMatch(/^[a-f0-9]{64}$/);
+      const receiptAuditLink = instance.ctx.storage.sql.exec(
+        "SELECT audit_event_id FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        fixture.task.taskId,
+      ).one().audit_event_id;
+      expect(receiptAuditLink).toBe(rows[0].event_id);
+      expect(result.admissionReceipt.auditEventId).toBe(rows[0].event_id);
+      expect(JSON.parse(rows[0].details_json)).toMatchObject({
+        admissionId: fixture.claims.admissionId,
+        taskId: fixture.task.taskId,
+        tenantId: fixture.task.tenantId,
+        projectId: fixture.task.projectId,
+        grantDigest: fixture.digest,
+      });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(1);
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(1);
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(2);
+    });
+  });
+
+  it("rolls back Task, Receipt, Claim Candidate, Outbox and assertion consumption when the audit insert fails", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "atomic-admission-audit-failure" });
+    const ledger = ledgerFor("admission-audit-rollback-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      instance.ctx.storage.sql.exec(
+        "CREATE TRIGGER reject_admission_audit_insert BEFORE INSERT ON orchestrator_audit_events " +
+          "BEGIN SELECT RAISE(ABORT, 'forced admission audit failure'); END",
+      );
+      await expect(createTask(instance, fixture)).rejects.toThrow();
+      for (const table of [
+        "orchestrator_tasks",
+        "orchestrator_task_admission_receipts",
+        "orchestrator_claim_candidates",
+        "orchestrator_outbox_events",
+        "orchestrator_audit_events",
+        "orchestrator_consumed_assertions",
+        "orchestrator_admission_keyset_high_water",
+      ]) expect(tableCount(instance, table)).toBe(0);
     });
   });
 
@@ -430,6 +734,10 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         fixture.task.taskId,
       ).one();
       expect(row.registry_linkage_digest).toBe(registryLinkageDigest);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT admission_mode FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        fixture.task.taskId,
+      ).one().admission_mode).toBe("scheduler_registry");
       const replay = await createTask(instance, fixture);
       expect(replay.replay).toBe(true);
       expect(replay.admissionReceipt.registryLinkageDigest).toBe(registryLinkageDigest);
@@ -488,6 +796,29 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         fixture.task.taskId,
       ).one();
       expect(row.registry_linkage_digest).toBe(registryLinkageDigest);
+    });
+  });
+
+  it("does not advance Admission keyset high-water before the Runtime worker assertion is accepted", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "unauthenticated-keyset-high-water" });
+    const claims = { ...fixture.claims, signerKeysetVersion: 2 };
+    const grant = await createTaskAdmissionGrant(fixture.privateKeys, "test", claims, fixture.proofs);
+    const ledger = ledgerFor("unauthenticated-keyset-high-water-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const result = await createTask(instance, fixture, {
+        grant,
+        keyPolicy: { keysetVersion: 2, keyStatusSet: { test: { status: "active" } } },
+        workerAssertion: "invalid-runtime-worker-assertion",
+      });
+      expect(result).toEqual({ created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT keyset_version FROM orchestrator_admission_keyset_high_water WHERE singleton_id = 1",
+      ).toArray()).toHaveLength(0);
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
     });
   });
 
@@ -561,16 +892,19 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
-  it("serializes concurrent identical admissions into one Task, Receipt, Claim Candidate, and Outbox event", async () => {
+  it("serializes concurrent identical admissions into one Task, Receipt, Claim Candidate, Audit event, and Outbox event", async () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-keyset-concurrent-identical-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
 
+      // The same signed Grant can be retried with a fresh Runtime assertion.
+      // Audit identity/time must remain stable even when those assertions have
+      // different NumericDate values.
       const results = await Promise.all([
-        createTask(instance, fixture),
-        createTask(instance, fixture),
+        createTask(instance, fixture, { now: fixture.now }),
+        createTask(instance, fixture, { now: fixture.now + 2000 }),
       ]);
 
       expect(results.filter(result => result.created === true)).toHaveLength(1);
@@ -578,6 +912,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
       expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
       expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(1);
+      expect(tableCount(instance, "orchestrator_audit_events")).toBe(1);
       expect(Number(instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_outbox_events WHERE event_type = 'task.admitted'",
       ).one().count)).toBe(1);
@@ -701,25 +1036,49 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
   });
 
 
+  it("rejects a historical mode-less Platform Grant for new Task creation without persistence", async () => {
+    const legacyRegistryLinkageDigest = "d".repeat(64);
+    const fixture = await makeAdmissionFixture({
+      legacyPlatformAdmission: true,
+      registryLinkageDigest: legacyRegistryLinkageDigest,
+    });
+    expect(decodeTaskAdmissionGrantClaims(fixture.grant).claims.admissionMode).toBeUndefined();
+    expect(decodeTaskAdmissionGrantClaims(fixture.grant).claims.registryLinkageDigest)
+      .toBe(legacyRegistryLinkageDigest);
+    const ledger = ledgerFor("admission-legacy-mode-new-task-denied-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const result = await createTask(instance, fixture);
+      expectAdmissionRejectedWithoutPersistence(
+        instance,
+        result,
+        "TASK_ADMISSION_MODE_REQUIRED",
+        ["orchestrator_outbox_events", "orchestrator_claim_candidates"],
+      );
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_ledger_clock WHERE clock_domain = ?",
+        "worker:orchestrator-runtime",
+      ).one().count).toBe(1);
+    });
+  });
+
   it("fails closed when the Admission public-key ring is absent without consuming the Scheduler assertion", async () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-public-key-missing-" + crypto.randomUUID());
-    await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+    await withAdmissionLedger(fixture, ledger, async instance => {
       const result = await createTask(instance, fixture);
       expectAdmissionRejectedWithoutPersistence(instance, result, "TASK_ADMISSION_INVALID");
       expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
       expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
       expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
-    });
+    }, { includeAdmissionPublicKeys: false });
   });
 
   it("verifies the exact signed Task, tenant, project, idempotency, and input hashes before admission", async () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-substitution-" + crypto.randomUUID());
-    await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+    await withAdmissionLedger(fixture, ledger, async instance => {
       const mutations = [
         { task: { ...fixture.task, tenantId: "tenant-foreign" } },
         { task: { ...fixture.task, projectId: "project-foreign" } },
@@ -772,12 +1131,13 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
       expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
       expect(tableCount(instance, "orchestrator_outbox_events")).toBe(1);
-      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(2);
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(4);
 
       const receipt = instance.ctx.storage.sql.exec(
         "SELECT * FROM orchestrator_task_admission_receipts WHERE admission_id = ?",
         fixture.claims.admissionId,
       ).toArray()[0];
+      expect(receipt.admission_mode).toBe("scheduler_registry");
       expect(receipt).toMatchObject({
         jti: fixture.claims.jti,
         tenant_id: fixture.task.tenantId,
@@ -796,6 +1156,170 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         "DELETE FROM orchestrator_task_admission_receipts WHERE admission_id = ?",
         fixture.claims.admissionId,
       )).toThrow();
+    });
+  });
+
+  it("rejects a Platform JTI already consumed by a historical OIDC admission_jti", async () => {
+    const suffix = crypto.randomUUID();
+    const sharedJti = "cross-mode-shared-jti-" + suffix;
+    const fixture = await makeAdmissionFixture({ suffix: "platform-cross-mode-" + suffix, jti: sharedJti });
+    const ledger = ledgerFor("admission-cross-mode-jti-collision-" + suffix);
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const sql = instance.ctx.storage.sql;
+      const priorTaskId = "human-oidc-prior-task-" + suffix;
+      const priorTenantId = "human-oidc-prior-tenant-" + suffix;
+      const priorProjectId = "human-oidc-prior-project-" + suffix;
+      const now = Date.now();
+      const priorTask = {
+        taskId: priorTaskId,
+        tenantId: priorTenantId,
+        projectId: priorProjectId,
+        state: "SCHEDULED",
+        version: 1,
+        createdAt: now - 1000,
+        updatedAt: now - 1000,
+        executorId: "human-oidc-prior-worker-" + suffix,
+        agentRound: 0,
+      };
+      sql.exec(
+        "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        priorTaskId, "prior-human-idempotency-" + suffix, "a".repeat(64),
+        priorTask.state, priorTask.version, JSON.stringify(priorTask),
+        priorTask.createdAt, priorTask.updatedAt, priorTenantId, priorProjectId,
+      );
+      // v34 OIDC Receipts preserve their one-time JTI in admission_jti,
+      // whereas Platform Receipts store it in jti. The cross-mode guard must
+      // detect the collision even when tenant/project/task identities differ.
+      sql.exec(
+        "INSERT INTO orchestrator_task_admission_receipts (" +
+          "receipt_id, admission_mode, issuer, admission_id, admission_jti, task_id, " +
+          "tenant_id, project_id, principal_id, task_digest, idempotency_key_digest, " +
+          "input_hash, membership_id, membership_version, policy_scope_epoch, " +
+          "policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
+          "rechecked_at, recheck_decision_id, issued_at, expires_at, consumed_at, " +
+          "key_id, grant_sha256, evidence_json, evidence_sha256, replay_fingerprint_sha256" +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "human-oidc-receipt-" + suffix,
+        "legacy_human_oidc",
+        "oidc:v1",
+        "human-oidc-admission-" + suffix,
+        sharedJti,
+        priorTaskId,
+        priorTenantId,
+        priorProjectId,
+        "oidc:v1:" + "b".repeat(64),
+        "c".repeat(64),
+        "d".repeat(64),
+        "e".repeat(64),
+        "human-oidc-membership-" + suffix,
+        2,
+        1,
+        1,
+        "*",
+        "human-oidc-policy-" + suffix,
+        Math.floor(now / 1000) - 30,
+        "human-oidc-recheck-" + suffix,
+        Math.floor(now / 1000) - 60,
+        Math.floor(now / 1000) + 60,
+        Math.floor(now / 1000) - 10,
+        "oidc-key-" + suffix,
+        "f".repeat(64),
+        JSON.stringify({ issuer: "oidc:v1", principalId: "oidc:v1:" + "b".repeat(64) }),
+        "1".repeat(64),
+        "2".repeat(64),
+      );
+
+      const rejected = await createTask(instance, fixture);
+      expect(rejected).toEqual({ created: false, reason: "TASK_ADMISSION_INVALID" });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+      expect(sql.exec(
+        "SELECT admission_jti, admission_mode FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        priorTaskId,
+      ).one()).toEqual({ admission_jti: sharedJti, admission_mode: "legacy_human_oidc" });
+
+      const secondPlatformTaskId = "platform-cross-mode-trigger-task-" + suffix;
+      const secondTenantId = "platform-cross-mode-trigger-tenant-" + suffix;
+      const secondProjectId = "platform-cross-mode-trigger-project-" + suffix;
+      const secondTask = {
+        taskId: secondPlatformTaskId, tenantId: secondTenantId, projectId: secondProjectId,
+        state: "SCHEDULED", version: 1, createdAt: now, updatedAt: now,
+        executorId: "platform-cross-mode-trigger-worker-" + suffix, agentRound: 0,
+      };
+      sql.exec(
+        "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        secondPlatformTaskId, "platform-trigger-idempotency-" + suffix, "9".repeat(64),
+        secondTask.state, secondTask.version, JSON.stringify(secondTask),
+        secondTask.createdAt, secondTask.updatedAt, secondTenantId, secondProjectId,
+      );
+      expect(() => sql.exec(
+        "INSERT INTO orchestrator_task_admission_receipts (" +
+          "admission_mode, admission_id, jti, task_id, tenant_id, project_id, principal_id, " +
+          "task_digest, idempotency_key_digest, input_hash, membership_id, membership_version, " +
+          "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
+          "issued_at, expires_at, key_id, created_at" +
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "legacy_platform_admission",
+        "platform-cross-mode-admission-" + suffix,
+        sharedJti,
+        secondPlatformTaskId,
+        secondTenantId,
+        secondProjectId,
+        "principal-platform-trigger-" + suffix,
+        "3".repeat(64),
+        "4".repeat(64),
+        "5".repeat(64),
+        "membership-platform-trigger-" + suffix,
+        1, 0, 1, "*", "policy-platform-trigger-" + suffix,
+        Math.floor(now / 1000), Math.floor(now / 1000) + 60,
+        "platform-key-" + suffix, now,
+      )).toThrow();
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+    });
+  });
+
+  it("rejects Task Admission replay when the matching Outbox row has a substituted event ID", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "admission-outbox-replay-event-id-substitution" });
+    const ledger = ledgerFor("admission-outbox-replay-event-id-substitution-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      const { sql, admittedOutbox } = await createAdmissionOutboxReplayContext(instance, fixture);
+      sql.exec(
+        "UPDATE orchestrator_outbox_events SET event_id = ? WHERE idempotency_key = ? AND tenant_id = ? AND project_id = ? AND task_id = ? AND event_type = ?",
+        "tampered-outbox-event-" + crypto.randomUUID(),
+        admittedOutbox.idempotency_key,
+        fixture.task.tenantId,
+        fixture.task.projectId,
+        fixture.task.taskId,
+        "task.admitted",
+      );
+
+      await expectAdmissionOutboxReplayMismatch(instance, fixture);
+    });
+  });
+
+  it("rejects Task Admission replay when the matching Outbox payload has been substituted", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "admission-outbox-replay-payload-substitution" });
+    const ledger = ledgerFor("admission-outbox-replay-payload-substitution-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      const { sql, admittedOutbox } = await createAdmissionOutboxReplayContext(instance, fixture);
+      const substitutedPayload = JSON.parse(admittedOutbox.payload_json);
+      substitutedPayload.taskDigest = "0".repeat(64);
+      sql.exec(
+        "UPDATE orchestrator_outbox_events SET payload_json = ? WHERE idempotency_key = ? AND tenant_id = ? AND project_id = ? AND task_id = ? AND event_type = ?",
+        JSON.stringify(substitutedPayload),
+        admittedOutbox.idempotency_key,
+        fixture.task.tenantId,
+        fixture.task.projectId,
+        fixture.task.taskId,
+        "task.admitted",
+      );
+
+      await expectAdmissionOutboxReplayMismatch(instance, fixture);
     });
   });
 
@@ -894,7 +1418,42 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
       expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
       expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+      expect(tableCount(instance, "orchestrator_audit_events")).toBe(0);
+      expect(tableCount(instance, "orchestrator_admission_keyset_high_water")).toBe(0);
       instance.ctx.storage.sql.exec("DROP TRIGGER reject_admission_receipt");
+    });
+  });
+
+  it("rolls back every Admission side effect when Outbox insertion fails after Receipt and Claim writes", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "admission-outbox-atomic-rollback" });
+    const ledger = ledgerFor("admission-outbox-atomic-rollback-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const sql = instance.ctx.storage.sql;
+      sql.exec(
+        "CREATE TRIGGER reject_admission_outbox BEFORE INSERT ON orchestrator_outbox_events " +
+        "BEGIN SELECT RAISE(ABORT, 'TEST_ADMISSION_OUTBOX_ABORT'); END",
+      );
+
+      const proof = await workerAssertion(fixture.now);
+      await expect(createTask(instance, fixture, {
+        now: fixture.now,
+        workerAssertion: proof,
+      })).rejects.toThrow(/TEST_ADMISSION_OUTBOX_ABORT/);
+
+      // The injected failure occurs after Task, Audit, immutable Receipt,
+      // Claim Candidate, one-time assertion consumption and keyset observation.
+      // All of those writes must share the Outbox transaction boundary.
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_audit_events")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
+      expect(tableCount(instance, "orchestrator_admission_keyset_high_water")).toBe(0);
+
+      sql.exec("DROP TRIGGER reject_admission_outbox");
     });
   });
 
@@ -1266,12 +1825,12 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
 
       sql.exec(
         "INSERT INTO orchestrator_task_admission_receipts (" +
-          "admission_id, jti, task_id, tenant_id, project_id, principal_id, task_digest, " +
+          "admission_id, jti, admission_mode, task_id, tenant_id, project_id, principal_id, task_digest, " +
           "idempotency_key_digest, input_hash, membership_id, membership_version, " +
           "policy_scope_epoch, policy_rule_version, policy_rule_resource_digest, policy_decision_id, " +
           "issued_at, expires_at, key_id, grant_digest, created_at" +
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        "admission-v15-" + suffix, "jti-v15-" + suffix, taskId, tenantId, projectId,
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "admission-v15-" + suffix, "jti-v15-" + suffix, "legacy_platform_admission", taskId, tenantId, projectId,
         "principal-v15-" + suffix, "b".repeat(64), "c".repeat(64), "a".repeat(64),
         "membership-v15-" + suffix, 1, 1, 1, "*", "decision-v15-" + suffix,
         Math.floor(now / 1000), Math.floor(now / 1000) + 60, "legacy-key",
@@ -1287,7 +1846,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         taskId,
       ).one();
       expect(migrated).toEqual({ action: "", resource_digest: "" });
-      expect(instance.ping().schemaVersion).toBe(33);
+      expect(instance.ping().schemaVersion).toBe(35);
       expect(sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 16",
       ).one().count).toBe(1);
@@ -1997,5 +2556,394 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       }));
     });
   });
+
+  it("accepts scheduled Task creation only through a verified Runtime assertion, not a Runtime-minted Scheduler identity", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "runtime-only-ledger-boundary" });
+    const ledger = ledgerFor("runtime-only-ledger-boundary-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const result = await createTask(instance, fixture);
+      expect(result.created).toBe(true);
+      expect(result.admissionReceipt).toBeDefined();
+    });
+  });
+
+
+  it("rejects direct Scheduler-to-Ledger Task creation even with a valid Platform Grant", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "direct-scheduler-ledger-denied" });
+    const ledger = ledgerFor("direct-scheduler-ledger-denied-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_KEYSET_POLICY = JSON.stringify(fixture.keyPolicy);
+      const directSchedulerAssertion = await createScheduledWorkerAssertion(WORKER_KEYS, "test", {
+        subject: "orchestrator-scheduler",
+        role: "system",
+        operation: "createTask",
+        nowMs: Date.now(),
+      });
+      const result = await instance.createTask({
+        task: fixture.task,
+        idempotencyKey: fixture.idempotencyKey,
+        inputHash: fixture.inputHash,
+        now: Date.now(),
+        workerId: "orchestrator-scheduler",
+        workerAssertion: directSchedulerAssertion,
+        schedulerAssertion: fixture.proofs.schedulerAssertion,
+        directoryReceipt: fixture.proofs.directoryReceipt,
+        admissionGrant: fixture.grant,
+      });
+      expect(result).toEqual({ created: false, reason: "AUTHENTICATED_WORKER_REQUIRED" });
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(0);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(0);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
+    });
+  });
+
+
+  it("preserves scheduler_registry Admission Receipts across Durable Object eviction without inventing OIDC evidence", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "v34-pr779-preservation" });
+    const ledger = ledgerFor("v34-pr779-preservation-" + crypto.randomUUID());
+    let original;
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const created = await createTask(instance, fixture);
+      expect(created.created).toBe(true);
+      original = instance.ctx.storage.sql.exec(
+        "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        fixture.task.taskId,
+      ).one();
+    });
+
+    await evictDurableObject(ledger);
+    await runInDurableObject(ledger, instance => {
+      const sql = instance.ctx.storage.sql;
+      const columns = new Set(sql.exec(
+        "PRAGMA table_info(orchestrator_task_admission_receipts)",
+      ).toArray().map(column => column.name));
+      expect(instance.ping().schemaVersion).toBe(35);
+      expect(instance.ping().ok).toBe(true);
+      const dependentReceiptTriggers = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' " +
+          "AND tbl_name != 'orchestrator_task_admission_receipts' " +
+          "AND instr(sql, 'orchestrator_task_admission_receipts') > 0",
+      ).toArray();
+      expect(dependentReceiptTriggers.length).toBeGreaterThan(0);
+      expect(dependentReceiptTriggers.every(trigger => !trigger.sql.includes("v33_backup"))).toBe(true);
+      expect(columns.has("admission_mode")).toBe(true);
+      expect(columns.has("receipt_id")).toBe(true);
+      expect(columns.has("evidence_json")).toBe(true);
+      const migrated = sql.exec(
+        "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        fixture.task.taskId,
+      ).one();
+      expect(migrated.admission_mode).toBe("scheduler_registry");
+      expect(migrated.admission_id).toBe(original.admission_id);
+      expect(migrated.jti).toBe(original.jti);
+      expect(migrated.grant_digest).toBe(original.grant_digest);
+      expect(migrated.registry_linkage_digest).toBe(original.registry_linkage_digest);
+      expectLegacyReceiptV34FieldsAbsent(migrated);
+      expect(migrated.audit_event_id).toBe(original.audit_event_id);
+      expect(sql.exec(
+        "SELECT event_id FROM orchestrator_audit_events WHERE event_id = ? AND task_id = ?",
+        original.audit_event_id, fixture.task.taskId,
+      ).toArray()).toHaveLength(1);
+      expect(migrated.created_at).toBe(original.created_at);
+    });
+  });
+
+  it("reconstructs the exact PR779 Schema v33 Platform receipt and migrates it losslessly to v34", async () => {
+    // Create a valid current Task, then reconstruct the exact pre-v34 table
+    // shape below. Schema v33 did not persist an admission_mode discriminator;
+    // migration must therefore classify its historical Platform row as legacy.
+    const fixture = await makeAdmissionFixture({
+      suffix: "v33-platform-receipt-migration",
+    });
+    const ledger = ledgerFor("v33-platform-receipt-migration-" + crypto.randomUUID());
+    let original;
+    await runInDurableObject(ledger, instance => {
+      const sql = instance.ctx.storage.sql;
+      const task = fixture.task;
+      sql.exec(
+        "INSERT INTO orchestrator_tasks (task_id, idempotency_key, input_hash, state, version, task_json, created_at, updated_at, tenant_id, project_id) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        task.taskId, "legacy-idempotency-" + task.taskId, fixture.inputHash,
+        task.state, task.version, JSON.stringify(task), task.createdAt, task.updatedAt,
+        task.tenantId, task.projectId,
+      );
+
+      // This is a historical v33 Platform receipt fixture, not a new Task
+      // admission: mode-less historical Grants cannot authorize new Tasks.
+      const claims = fixture.claims;
+      original = {
+        admission_id: claims.admissionId,
+        jti: claims.jti,
+        task_id: task.taskId,
+        tenant_id: task.tenantId,
+        project_id: task.projectId,
+        principal_id: claims.principalId,
+        action: claims.action,
+        resource_digest: claims.resourceDigest,
+        task_digest: claims.taskDigest,
+        idempotency_key_digest: claims.idempotencyKeyDigest,
+        input_hash: fixture.inputHash,
+        membership_id: claims.membershipId,
+        membership_version: claims.membershipVersion,
+        policy_scope_epoch: claims.policyScopeEpoch,
+        policy_rule_version: claims.policyRuleVersion,
+        policy_rule_resource_digest: claims.policyRuleResourceDigest,
+        policy_decision_id: claims.policyDecisionId,
+        issued_at: claims.issuedAt,
+        expires_at: claims.expiresAt,
+        key_id: "test",
+        grant_digest: fixture.digest,
+        created_at: fixture.now,
+        registry_linkage_digest: null,
+      };
+
+      // Reconstruct the pre-v34 PR #779 Platform table (v31 Registry linkage
+      // included), not a v34 table with its migration marker merely removed.
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_update");
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_delete");
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_replace");
+      sql.exec("DROP INDEX IF EXISTS orchestrator_task_admission_receipts_by_scope");
+      sql.exec("DROP TABLE orchestrator_task_admission_receipts");
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 34");
+      sql.exec(`
+        CREATE TABLE orchestrator_task_admission_receipts (
+          admission_id TEXT PRIMARY KEY,
+          jti TEXT NOT NULL UNIQUE,
+          task_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT,
+          tenant_id TEXT NOT NULL,
+          project_id TEXT NOT NULL,
+          principal_id TEXT NOT NULL,
+          action TEXT NOT NULL DEFAULT '' CHECK(action = '' OR length(action) BETWEEN 1 AND 128),
+          resource_digest TEXT NOT NULL DEFAULT '' CHECK(resource_digest = '' OR (length(resource_digest) = 64 AND resource_digest NOT GLOB '*[^0-9a-f]*')),
+          task_digest TEXT NOT NULL CHECK(length(task_digest) = 64 AND task_digest NOT GLOB '*[^0-9a-f]*'),
+          idempotency_key_digest TEXT NOT NULL CHECK(length(idempotency_key_digest) = 64 AND idempotency_key_digest NOT GLOB '*[^0-9a-f]*'),
+          input_hash TEXT NOT NULL CHECK(length(input_hash) = 64 AND input_hash NOT GLOB '*[^0-9a-f]*'),
+          membership_id TEXT NOT NULL,
+          membership_version INTEGER NOT NULL CHECK(membership_version > 0),
+          policy_scope_epoch INTEGER NOT NULL CHECK(policy_scope_epoch >= 0),
+          policy_rule_version INTEGER NOT NULL CHECK(policy_rule_version > 0),
+          policy_rule_resource_digest TEXT NOT NULL,
+          policy_decision_id TEXT NOT NULL,
+          issued_at INTEGER NOT NULL CHECK(issued_at > 0),
+          expires_at INTEGER NOT NULL CHECK(expires_at > issued_at),
+          key_id TEXT NOT NULL,
+          grant_digest TEXT NOT NULL CHECK(length(grant_digest) = 64 AND grant_digest NOT GLOB '*[^0-9a-f]*'),
+          created_at INTEGER NOT NULL,
+          registry_linkage_digest TEXT CHECK(registry_linkage_digest IS NULL OR (length(registry_linkage_digest) = 64 AND registry_linkage_digest NOT GLOB '*[^0-9a-f]*')),
+          UNIQUE(tenant_id, project_id, idempotency_key_digest)
+        )
+      `);
+      const columns = Object.keys(original);
+      sql.exec(
+        "INSERT INTO orchestrator_task_admission_receipts (" + columns.join(",") + ") VALUES (" +
+          columns.map(() => "?").join(",") + ")",
+        ...columns.map(name => original[name]),
+      );
+      sql.exec(
+        "CREATE INDEX orchestrator_task_admission_receipts_by_scope ON orchestrator_task_admission_receipts(tenant_id, project_id, task_id)",
+      );
+      sql.exec(`
+        CREATE TRIGGER orchestrator_task_admission_receipts_no_update
+        BEFORE UPDATE ON orchestrator_task_admission_receipts
+        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
+      `);
+      sql.exec(`
+        CREATE TRIGGER orchestrator_task_admission_receipts_no_delete
+        BEFORE DELETE ON orchestrator_task_admission_receipts
+        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
+      `);
+
+      const reconstructedColumns = new Set(sql.exec(
+        "PRAGMA table_info(orchestrator_task_admission_receipts)",
+      ).toArray().map(column => column.name));
+      expect(reconstructedColumns.has("admission_mode")).toBe(false);
+      expect(reconstructedColumns.has("receipt_id")).toBe(false);
+      expect(reconstructedColumns.has("registry_linkage_digest")).toBe(true);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 34",
+      ).one().count).toBe(0);
+    });
+
+    await evictDurableObject(ledger);
+    await runInDurableObject(ledger, instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(instance.ping().schemaVersion).toBe(35);
+      expect(instance.ping().ok).toBe(true);
+      const migrated = sql.exec(
+        "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        fixture.task.taskId,
+      ).one();
+      expect(migrated.admission_mode).toBe("legacy_platform_admission");
+      for (const [name, value] of Object.entries(original)) {
+        expect(migrated[name]).toEqual(value);
+      }
+      expectLegacyReceiptV34FieldsAbsent(migrated);
+      expect(migrated.audit_event_id).toBeNull();
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts",
+      ).one().count).toBe(1);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 34",
+      ).one().count).toBe(1);
+      const triggers = sql.exec(
+        "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_task_admission_receipts'",
+      ).toArray();
+      expect(triggers.map(trigger => trigger.name).sort()).toEqual([
+        "orchestrator_task_admission_receipts_no_delete",
+        "orchestrator_task_admission_receipts_no_replace",
+        "orchestrator_task_admission_receipts_no_update",
+      ]);
+      expect(() => sql.exec(
+        "UPDATE orchestrator_task_admission_receipts SET action = 'tampered' WHERE task_id = ?",
+        fixture.task.taskId,
+      )).toThrow();
+      expect(() => sql.exec(
+        "DELETE FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        fixture.task.taskId,
+      )).toThrow();
+    });
+  });
+
+  it("migrates PR792 OIDC-shaped receipts while preserving issuer and evidence without fabricating PR779 fields", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "v34-pr792-preservation" });
+    const ledger = ledgerFor("v34-pr792-preservation-" + crypto.randomUUID());
+    let original;
+    await runInDurableObject(ledger, async instance => {
+      original = await reconstructLegacyOidcAdmissionReceipt(instance, fixture);
+    });
+
+    await evictDurableObject(ledger);
+    await runInDurableObject(ledger, instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(instance.ping().schemaVersion).toBe(35);
+      expect(instance.ping().ok).toBe(true);
+      const migrated = sql.exec(
+        "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        fixture.task.taskId,
+      ).one();
+      expect(migrated.admission_mode).toBe("legacy_human_oidc");
+      expect(migrated.receipt_id).toBe(original.receiptId);
+      expect(migrated.issuer).toBe("oidc:v1");
+      expect(migrated.admission_jti).toBe(original.admissionJti);
+      expect(migrated.grant_sha256).toBe(original.grantSha256);
+      expect(migrated.rechecked_at).toBe(original.recheckedAt);
+      expect(migrated.recheck_decision_id).toBe(original.recheckDecisionId);
+      expect(migrated.consumed_at).toBe(original.consumedAt);
+      expect(migrated.evidence_json).toBe(original.evidenceJson);
+      expect(migrated.evidence_sha256).toBe(original.evidenceSha256);
+      expect(migrated.replay_fingerprint_sha256).toBe(original.replayFingerprintSha256);
+      expect(migrated.audit_event_id).toBe(original.auditEventId);
+      expect(migrated.jti).toBeNull();
+      expect(migrated.grant_digest).toBeNull();
+      expect(migrated.created_at).toBeNull();
+      expect(migrated.registry_linkage_digest).toBeNull();
+    });
+  });
+
+  it("rejects malformed historical Registry linkage before destructive v34 migration and preserves the v33 table", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "v34-rollback-invalid-registry-linkage" });
+    const ledger = ledgerFor("v34-rollback-invalid-registry-linkage-" + crypto.randomUUID());
+    let original;
+    await runInDurableObject(ledger, async instance => {
+      original = await reconstructLegacyOidcAdmissionReceipt(instance, fixture, {
+        registryLinkageDigest: "not-a-sha256-digest",
+      });
+    });
+
+    await runInDurableObject(ledger, instance => {
+      const sql = instance.ctx.storage.sql;
+      expect(() => instance.ensureSchema()).toThrow(
+        "Schema v34 refuses malformed historical Registry linkage evidence.",
+      );
+      const columns = new Set(sql.exec(
+        "PRAGMA table_info(orchestrator_task_admission_receipts)",
+      ).toArray().map(column => column.name));
+      expect(columns.has("admission_mode")).toBe(false);
+      expect(columns.has("registry_linkage_digest")).toBe(true);
+      const preserved = sql.exec(
+        "SELECT registry_linkage_digest FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        fixture.task.taskId,
+      ).one();
+      expect(preserved.registry_linkage_digest).toBe("not-a-sha256-digest");
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 34",
+      ).one().count).toBe(0);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts",
+      ).one().count).toBe(1);
+    });
+  });
+
+
+
+  it("rejects generic Outbox replay when the persisted event ID was substituted", async () => {
+    await expectGenericOutboxReplayConflict(
+      "outbox-event-id-replay-" + crypto.randomUUID(),
+      (sql, { eventId, fixture, suffix }) => sql.exec(
+        "UPDATE orchestrator_outbox_events SET event_id = ? WHERE event_id = ? AND tenant_id = ? AND project_id = ?",
+        "outbox-event-substituted-" + suffix, eventId, fixture.task.tenantId, fixture.task.projectId,
+      ),
+    );
+  });
+  it("rejects generic Outbox replay when the persisted canonical payload was substituted", async () => {
+    await expectGenericOutboxReplayConflict(
+      "outbox-payload-replay-" + crypto.randomUUID(),
+      (sql, { eventId, fixture }) => sql.exec(
+        "UPDATE orchestrator_outbox_events SET payload_json = ? WHERE event_id = ? AND tenant_id = ? AND project_id = ?",
+        JSON.stringify({ source: "tampered-outbox-replay-test", taskId: fixture.task.taskId }),
+        eventId, fixture.task.tenantId, fixture.task.projectId,
+      ),
+    );
+  });
+  it("rejects replay of a previously consumed Runtime caller JTI even with a fresh Ledger worker assertion", async () => {
+    const fixture = await makeAdmissionFixture();
+    const ledger = ledgerFor("admission-runtime-caller-jti-replay-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const callerJti = "scheduler-caller-jti-" + crypto.randomUUID();
+      const orchestratorAssertion = await createOrchestratorWorkerAssertion(
+        fixture.runtimePrivateKeys, "runtime", {
+          subject: "orchestrator-runtime",
+          operation: "createScheduledTask",
+          actorId: "orchestrator-scheduler",
+          actorRole: "scheduler",
+          jti: callerJti,
+          tenantId: fixture.task.tenantId,
+          projectId: fixture.task.projectId,
+          taskId: fixture.task.taskId,
+          nowMs: Date.now(),
+        },
+      );
+
+      const first = await createTask(instance, fixture, { orchestratorAssertion });
+      expect(first.created).toBe(true);
+      const consumedAfterFirst = tableCount(instance, "orchestrator_consumed_assertions");
+      expect(consumedAfterFirst).toBe(2);
+
+      // createTask mints a fresh HMAC Ledger assertion on this call. Reusing
+      // only the signed Runtime caller JTI must still be rejected atomically.
+      const replay = await createTask(instance, fixture, {
+        orchestratorAssertion,
+        now: Date.now(),
+      });
+      expect(replay).toEqual({
+        created: false,
+        reason: "AUTHENTICATED_WORKER_REQUIRED",
+      });
+      expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(consumedAfterFirst);
+      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
+      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(1);
+    });
+  });
+
+
 
 });

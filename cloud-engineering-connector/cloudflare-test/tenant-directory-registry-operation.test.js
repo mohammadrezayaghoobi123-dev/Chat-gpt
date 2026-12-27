@@ -132,6 +132,76 @@ function ensureLegacyScopeLockRow(sql, prepared) {
 }
 
 
+async function setRegistryOutboxDeliveryState(stub, prepared, accepted, deliveryState) {
+  const claimInput = await makeRegistryOutboxClaim(prepared, { outboxId: accepted.outboxId });
+  const claimed = await stub.claimRegistryOperationOutbox(claimInput);
+  expect(claimed).toMatchObject({ claimed: true, deliveryState: "LEASED" });
+  await runInDurableObject(stub, instance => {
+    instance.ctx.storage.sql.exec(
+      "UPDATE tenant_directory_registry_operation_outbox SET delivery_state=? WHERE outbox_id=?",
+      deliveryState,
+      accepted.outboxId,
+    );
+  });
+}
+
+async function prepareRegistryClaimIntentContext(kind) {
+  const suffix = crypto.randomUUID();
+  const tenantId = `tenant-registry-${kind}-` + suffix;
+  const projectId = `project-registry-${kind}-` + suffix;
+  const taskId = `task-registry-${kind}-` + suffix;
+  const workerKeySet = JSON.stringify({ workerA: "a".repeat(64) });
+  const { stub: directory, keyPair } = await prepareDirectory(tenantId);
+  const prepared = await makeRegistryPermit({
+    keyPair, tenantId, projectId, taskId,
+    schedulerNamespace: "scheduler-" + suffix,
+    scheduledWindow: "window-" + suffix,
+    permitId: "trp-permit-" + suffix,
+    permitJti: "trp-jti-" + suffix,
+  });
+  await directory.acceptRegistryOperation({
+    permit: prepared.permit,
+    operationPayload: prepared.operationPayload,
+  });
+  const ledger = env.ORCHESTRATOR_LEDGER.get(
+    env.ORCHESTRATOR_LEDGER.idFromName("ledger-" + tenantId),
+  );
+  const runtimePair = await crypto.subtle.generateKey(
+    { name: "Ed25519" }, true, ["sign", "verify"],
+  );
+  const runtimePrivateJwk = await crypto.subtle.exportKey("jwk", runtimePair.privateKey);
+  const runtimePublicJwk = await crypto.subtle.exportKey("jwk", runtimePair.publicKey);
+  delete runtimePublicJwk.d;
+  const runtimePrivateKeys = JSON.stringify({ runtime: runtimePrivateJwk });
+  const runtimePublicKeys = JSON.stringify({ runtime: runtimePublicJwk });
+  const orchestratorAssertion = await createOrchestratorWorkerAssertion(runtimePrivateKeys, "runtime", {
+    subject: "orchestrator-runtime",
+    operation: "prepareRegistryClaimForAdmission",
+    actorId: "orchestrator-scheduler",
+    actorRole: "scheduler",
+    jti: "scheduler-caller-jti-" + crypto.randomUUID(),
+    tenantId, projectId, taskId,
+    nowMs: Date.now(),
+  });
+  const makeRuntimeAssertion = () => createAgentWorkerAssertion(workerKeySet, "workerA", {
+    subject: "orchestrator-runtime",
+    operation: "prepareRegistryClaimForAdmission",
+    tenantId, projectId, taskId,
+    nowMs: Date.now(),
+  });
+  await runInDurableObject(ledger, instance => {
+    instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
+    instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeySet;
+    instance.env.LEDGER_WORKER_ASSERTION_ACTIVE_KID = "workerA";
+    instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = runtimePublicKeys;
+  });
+  const runtimeAssertion = await makeRuntimeAssertion();
+  return {
+    tenantId, projectId, taskId, ledger, prepared,
+    orchestratorAssertion, makeRuntimeAssertion, runtimeAssertion,
+  };
+}
+
 describe("TenantDirectory Registry operation acceptance", () => {
   it("atomically persists the operation root, permit attempt, ready outbox, and acceptance event", async () => {
     const tenantId = "tenant-registry-operation-accept";
@@ -920,16 +990,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
       permit: prepared.permit,
       operationPayload: prepared.operationPayload,
     });
-    const claimInput = await makeRegistryOutboxClaim(prepared, { outboxId: accepted.outboxId });
-    const claimed = await stub.claimRegistryOperationOutbox(claimInput);
-    expect(claimed).toMatchObject({ claimed: true, deliveryState: "LEASED" });
-
-    await runInDurableObject(stub, instance => {
-      instance.ctx.storage.sql.exec(
-        "UPDATE tenant_directory_registry_operation_outbox SET delivery_state='ACKNOWLEDGED' WHERE outbox_id=?",
-        accepted.outboxId,
-      );
-    });
+    await setRegistryOutboxDeliveryState(stub, prepared, accepted, "ACKNOWLEDGED");
     const context = await stub.getRegistryAdmissionReservationContext({
       tenantId,
       environment: "staging",
@@ -1329,17 +1390,7 @@ describe("TenantDirectory Registry Outbox service-owned claim contract", () => {
         permit: prepared.permit,
         operationPayload: prepared.operationPayload,
       });
-      const claimInput = await makeRegistryOutboxClaim(prepared, { outboxId: accepted.outboxId });
-      const claimed = await stub.claimRegistryOperationOutbox(claimInput);
-      expect(claimed).toMatchObject({ claimed: true, deliveryState: "LEASED" });
-
-      await runInDurableObject(stub, instance => {
-        instance.ctx.storage.sql.exec(
-          "UPDATE tenant_directory_registry_operation_outbox SET delivery_state=? WHERE outbox_id=?",
-          deliveryState,
-          accepted.outboxId,
-        );
-      });
+      await setRegistryOutboxDeliveryState(stub, prepared, accepted, deliveryState);
 
       const discovered = await stub.discoverActiveRegistryOperation(activeRegistryOperationRequest(prepared, tenantId));
       expect(discovered).toMatchObject({
@@ -1616,19 +1667,8 @@ describe("OrchestratorLedger pre-admission Registry claim intent", () => {
   });
 
   it("rejects replay of a consumed Runtime caller JTI on a completed Registry claim with a fresh worker assertion", async () => {
-    const suffix = crypto.randomUUID();
-    const tenantId = "tenant-registry-caller-replay-" + suffix;
-    const projectId = "project-registry-caller-replay-" + suffix;
-    const taskId = "task-registry-caller-replay-" + suffix;
-    const workerKeySet = JSON.stringify({ workerA: "a".repeat(64) });
-    const { stub: directory, keyPair } = await prepareDirectory(tenantId);
-    const prepared = await makeRegistryPermit({
-      keyPair, tenantId, projectId, taskId,
-      schedulerNamespace: "scheduler-" + suffix,
-      scheduledWindow: "window-" + suffix,
-      permitId: "trp-permit-" + suffix,
-      permitJti: "trp-jti-" + suffix,
-    });
+    const context = await prepareRegistryClaimIntentContext("caller-replay");
+    const { tenantId, projectId, taskId, ledger, orchestratorAssertion, makeRuntimeAssertion } = context;
     await directory.acceptRegistryOperation({
       permit: prepared.permit,
       operationPayload: prepared.operationPayload,
@@ -1698,19 +1738,8 @@ describe("OrchestratorLedger pre-admission Registry claim intent", () => {
   });
 
   it("rolls back both Runtime proof JTIs when Registry claim-intent insertion fails", async () => {
-    const suffix = crypto.randomUUID();
-    const tenantId = "tenant-registry-claim-rollback-" + suffix;
-    const projectId = "project-registry-claim-rollback-" + suffix;
-    const taskId = "task-registry-claim-rollback-" + suffix;
-    const workerKeySet = JSON.stringify({ workerA: "a".repeat(64) });
-    const { stub: directory, keyPair } = await prepareDirectory(tenantId);
-    const prepared = await makeRegistryPermit({
-      keyPair, tenantId, projectId, taskId,
-      schedulerNamespace: "scheduler-" + suffix,
-      scheduledWindow: "window-" + suffix,
-      permitId: "trp-permit-" + suffix,
-      permitJti: "trp-jti-" + suffix,
-    });
+    const context = await prepareRegistryClaimIntentContext("claim-rollback");
+    const { tenantId, projectId, taskId, ledger, orchestratorAssertion, runtimeAssertion } = context;
     await directory.acceptRegistryOperation({
       permit: prepared.permit,
       operationPayload: prepared.operationPayload,

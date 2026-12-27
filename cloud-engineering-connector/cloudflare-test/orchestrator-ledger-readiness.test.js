@@ -869,8 +869,7 @@ describe("OrchestratorLedger terminal task receipts", () => {
         .replace("jti TEXT UNIQUE,", "jti TEXT,")
         .replace("task_id TEXT NOT NULL UNIQUE REFERENCES", "task_id TEXT NOT NULL REFERENCES")
         .replace("audit_event_id TEXT UNIQUE REFERENCES", "audit_event_id TEXT REFERENCES")
-        .replace("UNIQUE(tenant_id, project_id, idempotency_key_digest),", "")
-        .replace(",\n          UNIQUE(issuer, admission_jti)", "");
+        .replace("          created_at INTEGER,\n          UNIQUE(tenant_id, project_id, idempotency_key_digest),\n          UNIQUE(issuer, admission_jti)", "          created_at INTEGER");
       expect(weakenedTableSql).not.toBe(tableSql);
       sql.exec(weakenedTableSql);
 

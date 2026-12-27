@@ -25,6 +25,14 @@ async function assertionFor(subject, role, operation, now, scope = {}) {
   });
 }
 
+function assertionJti(assertion) {
+  const payload = assertion.split(".")[2];
+  const base64 = payload.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(base64);
+  const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+  return JSON.parse(new TextDecoder().decode(bytes)).jti;
+}
+
 function receiptScope(event, leaseGeneration, envelopeSha256 = "c".repeat(64)) {
   return {
     eventId: event.eventId,
@@ -1215,6 +1223,8 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
       const assertions = await Promise.all(contenders.map(({ workerId }) =>
         assertionFor(workerId, "publisher", "claimOutbox", reclaimedAt),
       ));
+      const assertionJtis = assertions.map(assertionJti);
+      expect(new Set(assertionJtis).size).toBe(2);
       const outcomes = await Promise.all(contenders.map(({ workerId }, index) =>
         instance.claimOutbox({
           workerId,
@@ -1246,10 +1256,15 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
         lease_worker_id: winners[0].workerId,
         lease_until: reclaimedAt + 5_000,
       });
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE operation = 'claimOutbox' AND subject = ?",
+      const consumedReclaimJtis = instance.ctx.storage.sql.exec(
+        "SELECT jti FROM orchestrator_consumed_assertions WHERE operation = 'claimOutbox' AND subject = ?",
         PUBLISHER_ID,
-      ).one().count).toBe(2); // Initial generation-1 claim plus one winning reclaim assertion.
+      ).toArray().map(row => row.jti);
+      expect(consumedReclaimJtis).toHaveLength(2); // Initial generation-1 claim plus one winning reclaim assertion.
+      const winnerIndex = outcomes.findIndex(result => result.claimed === true);
+      const loserIndex = outcomes.findIndex(result => result.claimed !== true);
+      expect(consumedReclaimJtis).toContain(assertionJtis[winnerIndex]);
+      expect(consumedReclaimJtis).not.toContain(assertionJtis[loserIndex]);
     });
   });
 

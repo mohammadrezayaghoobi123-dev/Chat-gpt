@@ -756,6 +756,57 @@ describe("OrchestratorLedger atomic completion review submission", () => {
 
 
 
+  it.each([
+    { field: "task_id", suffix: "task" },
+    { field: "tenant_id", suffix: "tenant" },
+    { field: "project_id", suffix: "project" },
+  ])("rejects exact replay when persisted Outbox $field differs from its immutable review receipt", async ({ field, suffix }) => {
+    const ledger = env.ORCHESTRATOR_LEDGER.get(
+      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-submission-outbox-" + suffix + "-substitution"),
+    );
+    await runInDurableObject(ledger, async instance => {
+      const context = await createReviewContext(instance, "outbox-" + suffix + "-substitution");
+      const jti = "review-submit-outbox-" + suffix + "-substitution-0123456789";
+      const reviewerAssertion = await submissionAssertion(context, supportedReport, jti);
+      const input = {
+        reviewRequestId: context.reviewRequestId,
+        reviewerId: REVIEWER_ID,
+        reviewerAssertion,
+        membershipAssertion: context.membershipAssertion,
+        reviewReport: supportedReport,
+        now: Date.now(),
+      };
+      const first = await instance.submitCompletionReview(input);
+      expect(first.submitted).toBe(true);
+
+      const sql = instance.ctx.storage.sql;
+      const outboxTriggers = sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='orchestrator_outbox_events'",
+      ).toArray();
+      for (const trigger of outboxTriggers) {
+        sql.exec('DROP TRIGGER "' + trigger.name.replaceAll('"', '""') + '"');
+      }
+      const replacementValue = field === "task_id"
+        ? context.taskId + "-substituted"
+        : field === "tenant_id"
+          ? TENANT_ID + "-substituted"
+          : PROJECT_ID + "-substituted";
+      sql.exec(
+        "UPDATE orchestrator_outbox_events SET " + field + " = ? WHERE event_id = ?",
+        replacementValue,
+        first.reviewReceipt.receiptId,
+      );
+
+      await expect(instance.submitCompletionReview(input)).rejects.toMatchObject({
+        code: "LEDGER_SCHEMA_CORRUPT",
+      });
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_completion_review_receipts WHERE receipt_id = ?",
+        first.reviewReceipt.receiptId,
+      ).one().count).toBe(1);
+    });
+  });
+
   it("does not accept a claim-purpose assertion as a submission attestation", async () => {
     const ledger = env.ORCHESTRATOR_LEDGER.get(
       env.ORCHESTRATOR_LEDGER.idFromName("completion-review-submission-purpose-separation"),

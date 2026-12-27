@@ -5419,7 +5419,8 @@ export class OrchestratorLedger extends DurableObject {
         };
         if (!replayTask || replayTask.state !== existingReceipt.task_state_after ||
             replayTask.version !== existingReceipt.task_version_after ||
-            !existingOutbox || existingOutbox.event_type !== "TASK_REVIEW_SUBMITTED" ||
+            !existingOutbox || existingOutbox.task_id !== existingReceipt.task_id ||
+            existingOutbox.event_type !== "TASK_REVIEW_SUBMITTED" ||
             existingOutbox.payload_json !== canonicalJson(replayOutboxPayload)) {
           throw fail("Review receipt replay is missing or mismatching its Task or Outbox record.", "LEDGER_SCHEMA_CORRUPT");
         }

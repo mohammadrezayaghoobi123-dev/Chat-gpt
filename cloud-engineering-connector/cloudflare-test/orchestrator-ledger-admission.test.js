@@ -2771,11 +2771,9 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         BEFORE INSERT ON orchestrator_task_admission_receipts
         BEGIN SELECT RAISE(ABORT, 'UNEXPECTED_LEGACY_RECEIPT_GUARD'); END
       `);
-    });
-
-    await evictDurableObject(ledger);
-    await runInDurableObject(ledger, instance => {
-      const sql = instance.ctx.storage.sql;
+      // Re-run the schema validator against the deliberately malformed legacy
+      // table while this Durable Object instance is still available. Evicting it
+      // would make initialization throw before the assertion can observe the guard.
       expect(() => instance.ensureSchema()).toThrow(
         /unexpected triggers attached to historical Admission Receipt storage/i,
       );

@@ -1303,7 +1303,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
       expect(result).toMatchObject({
         recorded: false,
         blocked: true,
-        reason: "OUTBOX_RECEIPT_GENERATION_MISMATCH",
+        reason: "OUTBOX_LEASE_FENCE_MISMATCH",
       });
       expect(storedOutbox(instance, eventId)).toMatchObject({
         status: "IN_PROGRESS",

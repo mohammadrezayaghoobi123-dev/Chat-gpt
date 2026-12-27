@@ -1198,9 +1198,12 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
     const firstClaimAt = createdAt + 10;
     const firstLeaseMs = 1_000;
     const reclaimedAt = firstClaimAt + firstLeaseMs + 1;
+    // The signing policy deliberately permits only the fixed publisher
+    // principal. Exercise two independently minted JTIs for that principal;
+    // do not broaden the signer allowlist merely to create test identities.
     const contenders = [
-      { workerId: "outbox-reclaim-race-a" },
-      { workerId: "outbox-reclaim-race-b" },
+      { workerId: PUBLISHER_ID },
+      { workerId: PUBLISHER_ID },
     ];
 
     await runInDurableObject(ledger, async instance => {
@@ -1244,8 +1247,8 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
         lease_until: reclaimedAt + 5_000,
       });
       expect(instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE operation = 'claimOutbox' AND subject IN (?, ?)",
-        contenders[0].workerId, contenders[1].workerId,
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE operation = 'claimOutbox' AND subject = ?",
+        PUBLISHER_ID,
       ).one().count).toBe(1);
     });
   });

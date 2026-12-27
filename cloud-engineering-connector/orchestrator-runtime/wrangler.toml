@@ -1,0 +1,27 @@
+# Staging-only private Runtime. No public workers.dev, preview URL, route, or custom domain.
+name = "chat-gpt111-orchestrator-runtime-staging"
+main = "worker.js"
+compatibility_date = "2026-10-23"
+compatibility_flags = ["global_fetch_strictly_public"]
+workers_dev = false
+preview_urls = false
+
+[vars]
+ORCHESTRATOR_LEDGER_ID = "platform-task-admission-global-v1"
+ORCHESTRATOR_LEDGER_SIGNING_ACTIVE_KID = "active"
+LEDGER_WORKER_ASSERTION_ACTIVE_KID = "active"
+
+# Required secret: ORCHESTRATOR_CALLER_ASSERTION_KEYS. Runtime verifies distinct role-scoped keys.
+# Scheduler, MCP ingress, and tenant-control Workers must each receive only their own signing key,
+# never this full verification key ring. The tenant_control verifier entry uses KID "tenant-control"
+# and authorizes only applyMembershipRevocationFence. The control Worker receives only that one key.
+# Required secret: ORCHESTRATOR_LEDGER_SIGNING_PRIVATE_KEYS. Ed25519 private JWKs used only by this Runtime.
+# Required secret: LEDGER_WORKER_ASSERTION_KEYS. HMAC keyset used by Runtime for the existing Ledger worker-assertion contract.
+# Do not provision any of these secrets in this source-only PR.
+# TenantDirectory direct binding/RPC is intentionally absent: human Task admission remains fail-closed
+# until the separately gated PR #793 TenantDirectory isolation and named RPC boundary is approved.
+# The Ledger class remains owned by the Staging MCP Worker; this is the Runtime's only DO binding.
+[[durable_objects.bindings]]
+name = "ORCHESTRATOR_LEDGER"
+class_name = "OrchestratorLedger"
+script_name = "chat-gpt111-staging"

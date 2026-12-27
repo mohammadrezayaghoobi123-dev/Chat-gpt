@@ -3173,6 +3173,19 @@ export class OrchestratorLedger extends DurableObject {
           "LEDGER_SCHEMA_CORRUPT",
         );
       }
+      // SQLite can rewrite view references during table rename. Since the legacy
+      // table is rebuilt and its backup is removed, any dependent view would be
+      // left bound to discarded historical storage. Reject before any DDL mutation.
+      const dependentReceiptViews = sql.exec(
+        "SELECT name, sql FROM sqlite_master WHERE type='view' " +
+          "AND instr(lower(sql), 'orchestrator_task_admission_receipts') > 0",
+      ).toArray();
+      if (dependentReceiptViews.length) {
+        throw fail(
+          "Schema v34 refuses migration because dependent views reference historical Admission Receipt storage.",
+          "LEDGER_SCHEMA_CORRUPT",
+        );
+      }
       // SQLite rewrites references in dependent triggers when a table is renamed.
       // Preserve and temporarily remove every external trigger that references this
       // receipt table, then recreate the exact original SQL after the replacement

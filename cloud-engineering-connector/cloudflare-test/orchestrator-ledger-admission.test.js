@@ -2794,7 +2794,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
   });
 
 
-  it("refuses v34 migration when an dependent view references to the legacy Admission Receipt table", async () => {
+  it("refuses v34 migration when a dependent view references the legacy Admission Receipt table", async () => {
     const fixture = await makeAdmissionFixture({ suffix: "v34-rollback-dependent-receipt-view" });
     const ledger = ledgerFor("v34-rollback-dependent-receipt-view-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
@@ -2890,6 +2890,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(sql.exec(
         "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='view' AND name='dependent_legacy_receipt_view'",
       ).one().count).toBe(1);
+      expect(sql.exec("SELECT COUNT(*) AS count FROM dependent_legacy_receipt_view").one().count).toBe(1);
     });
   });
 

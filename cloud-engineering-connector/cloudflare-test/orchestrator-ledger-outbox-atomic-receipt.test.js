@@ -1189,4 +1189,61 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
     });
   });
 
+
+  it("serializes concurrent Outbox claim contenders to one lease-generation winner", async () => {
+    const ledger = ledgerFor("outbox-concurrent-claim-single-winner");
+    const taskId = "concurrent-claim-task";
+    const eventId = "concurrent-claim-event";
+    const createdAt = NOW + 1400;
+    const claimNow = createdAt + 10;
+    const contenders = [
+      { workerId: "outbox-publisher-race-a" },
+      { workerId: "outbox-publisher-race-b" },
+    ];
+
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      await insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+
+      const assertions = await Promise.all(contenders.map(({ workerId }) =>
+        assertionFor(workerId, "publisher", "claimOutbox", claimNow),
+      ));
+      const outcomes = await Promise.all(contenders.map(({ workerId }, index) =>
+        instance.claimOutbox({
+          workerId,
+          workerAssertion: assertions[index],
+          leaseMs: 5_000,
+          now: claimNow,
+        }),
+      ));
+
+      const winners = outcomes.filter(result => result.claimed === true);
+      const losers = outcomes.filter(result => result.claimed !== true);
+      expect(winners).toHaveLength(1);
+      expect(winners[0]).toMatchObject({
+        claimed: true,
+        leaseGeneration: 1,
+        reconciliationRequired: false,
+      });
+      expect(losers).toHaveLength(1);
+      expect(losers[0]).toMatchObject({
+        claimed: false,
+        reason: "NO_OUTBOX_AVAILABLE",
+      });
+
+      const stored = storedOutbox(instance, eventId);
+      expect(stored).toMatchObject({
+        status: "IN_PROGRESS",
+        attempts: 1,
+        lease_generation: 1,
+        lease_worker_id: winners[0].workerId,
+        lease_until: claimNow + 5_000,
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE operation = 'claimOutbox' AND subject IN (?, ?)",
+        contenders[0].workerId, contenders[1].workerId,
+      ).one().count).toBe(1);
+    });
+  });
+
 });

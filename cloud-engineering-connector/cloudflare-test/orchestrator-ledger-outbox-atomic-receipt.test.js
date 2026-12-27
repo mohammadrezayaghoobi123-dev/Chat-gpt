@@ -1190,30 +1190,34 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
   });
 
 
-  it("serializes concurrent Outbox claim contenders to one lease-generation winner", async () => {
-    const ledger = ledgerFor("outbox-concurrent-claim-single-winner");
-    const taskId = "concurrent-claim-task";
-    const eventId = "concurrent-claim-event";
+  it("serializes concurrent expired-lease reclaimers to one generation winner", async () => {
+    const ledger = ledgerFor("outbox-concurrent-expired-lease-reclaim");
+    const taskId = "concurrent-reclaim-task";
+    const eventId = "concurrent-reclaim-event";
     const createdAt = NOW + 1400;
-    const claimNow = createdAt + 10;
+    const firstClaimAt = createdAt + 10;
+    const firstLeaseMs = 1_000;
+    const reclaimedAt = firstClaimAt + firstLeaseMs + 1;
     const contenders = [
-      { workerId: "outbox-publisher-race-a" },
-      { workerId: "outbox-publisher-race-b" },
+      { workerId: "outbox-reclaim-race-a" },
+      { workerId: "outbox-reclaim-race-b" },
     ];
 
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
-      await insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+      const event = await insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+      const first = await claimEvent(instance, event, firstClaimAt, firstLeaseMs);
+      expect(first).toMatchObject({ claimed: true, leaseGeneration: 1 });
 
       const assertions = await Promise.all(contenders.map(({ workerId }) =>
-        assertionFor(workerId, "publisher", "claimOutbox", claimNow),
+        assertionFor(workerId, "publisher", "claimOutbox", reclaimedAt),
       ));
       const outcomes = await Promise.all(contenders.map(({ workerId }, index) =>
         instance.claimOutbox({
           workerId,
           workerAssertion: assertions[index],
           leaseMs: 5_000,
-          now: claimNow,
+          now: reclaimedAt,
         }),
       ));
 
@@ -1222,8 +1226,8 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
       expect(winners).toHaveLength(1);
       expect(winners[0]).toMatchObject({
         claimed: true,
-        leaseGeneration: 1,
-        reconciliationRequired: false,
+        leaseGeneration: 2,
+        reconciliationRequired: true,
       });
       expect(losers).toHaveLength(1);
       expect(losers[0]).toMatchObject({
@@ -1234,10 +1238,10 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
       const stored = storedOutbox(instance, eventId);
       expect(stored).toMatchObject({
         status: "IN_PROGRESS",
-        attempts: 1,
-        lease_generation: 1,
+        attempts: 2,
+        lease_generation: 2,
         lease_worker_id: winners[0].workerId,
-        lease_until: claimNow + 5_000,
+        lease_until: reclaimedAt + 5_000,
       });
       expect(instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE operation = 'claimOutbox' AND subject IN (?, ?)",

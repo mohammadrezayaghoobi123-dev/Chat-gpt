@@ -612,7 +612,7 @@ function hasExpectedAdmissionReceiptV34Table(sql) {
     const escapedName = index.name.replaceAll('"', '""');
     // index_info omits collation and sort direction. index_xinfo exposes the
     // actual key contract; auxiliary rowid entries are not part of the key.
-    const keyRows = sql.exec("PRAGMA index_xinfo(\\"" + escapedName + "\\")")
+    const keyRows = sql.exec('PRAGMA index_xinfo("' + escapedName + '")')
       .toArray()
       .filter(row => Number(row.key) === 1)
       .sort((left, right) => Number(left.seqno) - Number(right.seqno));

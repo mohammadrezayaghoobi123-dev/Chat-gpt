@@ -1249,7 +1249,7 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
       expect(instance.ctx.storage.sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE operation = 'claimOutbox' AND subject = ?",
         PUBLISHER_ID,
-      ).one().count).toBe(1);
+      ).one().count).toBe(2); // Initial generation-1 claim plus one winning reclaim assertion.
     });
   });
 

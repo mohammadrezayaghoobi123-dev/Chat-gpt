@@ -532,57 +532,48 @@ describe("OrchestratorLedger atomic completion review submission", () => {
     });
   });
 
-  it("keeps PROVISIONALLY_SUPPORTED provisional without an explicit matching policy authorization", async () => {
+  it.each([
+    {
+      title: "keeps PROVISIONALLY_SUPPORTED provisional without an explicit matching policy authorization",
+      suffix: "provisional-denied",
+      allowCompletion: false,
+      expectedTaskState: "REVIEW_PENDING",
+      expectedRequestStatus: "IN_PROGRESS",
+    },
+    {
+      title: "allows PROVISIONALLY_SUPPORTED completion only with explicit permission for the exact policy version",
+      suffix: "provisional-allowed",
+      allowCompletion: true,
+      expectedTaskState: "COMPLETED",
+      expectedRequestStatus: "ACCEPTED",
+    },
+  ])("$title", async ({ suffix, allowCompletion, expectedTaskState, expectedRequestStatus }) => {
     const ledger = env.ORCHESTRATOR_LEDGER.get(
-      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-submission-provisional-denied"),
+      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-submission-" + suffix),
     );
     await runInDurableObject(ledger, async instance => {
-      const context = await createReviewContext(instance, "provisional-denied");
+      if (allowCompletion) {
+        instance.env.COMPLETION_REVIEW_ALLOW_PROVISIONAL_COMPLETION = "true";
+        instance.env.COMPLETION_REVIEW_PROVISIONAL_POLICY_VERSION = "completion-policy-v1";
+      }
+      const context = await createReviewContext(instance, suffix);
       const report = { ...supportedReport, outcome: "PROVISIONALLY_SUPPORTED" };
       const result = await instance.submitCompletionReview({
         reviewRequestId: context.reviewRequestId,
         reviewerId: REVIEWER_ID,
         reviewerAssertion: await submissionAssertion(
-          context, report, "review-submit-provisional-denied-0123456789",
+          context, report, "review-submit-" + suffix + "-0123456789",
         ),
         membershipAssertion: context.membershipAssertion,
         reviewReport: report,
         now: Date.now(),
       });
       expect(result.submitted).toBe(true);
-      expect(result.task.state).toBe("REVIEW_PENDING");
+      expect(result.task.state).toBe(expectedTaskState);
       expect(instance.ctx.storage.sql.exec(
         "SELECT status FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
         context.reviewRequestId,
-      ).one().status).toBe("IN_PROGRESS");
-    });
-  });
-
-  it("allows PROVISIONALLY_SUPPORTED completion only with explicit permission for the exact policy version", async () => {
-    const ledger = env.ORCHESTRATOR_LEDGER.get(
-      env.ORCHESTRATOR_LEDGER.idFromName("completion-review-submission-provisional-allowed"),
-    );
-    await runInDurableObject(ledger, async instance => {
-      instance.env.COMPLETION_REVIEW_ALLOW_PROVISIONAL_COMPLETION = "true";
-      instance.env.COMPLETION_REVIEW_PROVISIONAL_POLICY_VERSION = "completion-policy-v1";
-      const context = await createReviewContext(instance, "provisional-allowed");
-      const report = { ...supportedReport, outcome: "PROVISIONALLY_SUPPORTED" };
-      const result = await instance.submitCompletionReview({
-        reviewRequestId: context.reviewRequestId,
-        reviewerId: REVIEWER_ID,
-        reviewerAssertion: await submissionAssertion(
-          context, report, "review-submit-provisional-allowed-0123456789",
-        ),
-        membershipAssertion: context.membershipAssertion,
-        reviewReport: report,
-        now: Date.now(),
-      });
-      expect(result.submitted).toBe(true);
-      expect(result.task.state).toBe("COMPLETED");
-      expect(instance.ctx.storage.sql.exec(
-        "SELECT status FROM orchestrator_completion_review_requests WHERE review_request_id = ?",
-        context.reviewRequestId,
-      ).one().status).toBe("ACCEPTED");
+      ).one().status).toBe(expectedRequestStatus);
     });
   });
 

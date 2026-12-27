@@ -597,26 +597,35 @@ function hasExpectedAdmissionReceiptV34Table(sql) {
   ).toArray().filter(row => Number(row.unique) === 1);
   if (uniqueIndexes.length !== 7) return false;
   const uniqueColumnSets = new Set();
+  const expectedUniqueColumnSets = [
+    ["receipt_id"],
+    ["admission_id"],
+    ["jti"],
+    ["task_id"],
+    ["audit_event_id"],
+    ["tenant_id", "project_id", "idempotency_key_digest"],
+    ["issuer", "admission_jti"],
+  ];
   for (const index of uniqueIndexes) {
     if (Number(index.partial) !== 0) return false;
     if (typeof index.name !== "string") return false;
     const escapedName = index.name.replaceAll('"', '""');
-    const names = sql.exec("PRAGMA index_info(\"" + escapedName + "\")")
-      .toArray().sort((left, right) => Number(left.seqno) - Number(right.seqno))
-      .map(row => row.name);
-    uniqueColumnSets.add(names.join("|"));
+    // index_info omits collation and sort direction. index_xinfo exposes the
+    // actual key contract; auxiliary rowid entries are not part of the key.
+    const keyRows = sql.exec('PRAGMA index_xinfo("' + escapedName + '")')
+      .toArray()
+      .filter(row => Number(row.key) === 1)
+      .sort((left, right) => Number(left.seqno) - Number(right.seqno));
+    if (keyRows.length === 0 || keyRows.some((row, position) =>
+      Number(row.seqno) !== position ||
+      typeof row.name !== "string" ||
+      String(row.coll).toUpperCase() !== "BINARY" ||
+      Number(row.desc) !== 0
+    )) return false;
+    uniqueColumnSets.add(keyRows.map(row => row.name).join("|"));
   }
-  const expectedUniqueColumnSets = [
-    "receipt_id",
-    "admission_id",
-    "jti",
-    "task_id",
-    "audit_event_id",
-    "tenant_id|project_id|idempotency_key_digest",
-    "issuer|admission_jti",
-  ];
   if (uniqueColumnSets.size !== expectedUniqueColumnSets.length ||
-      !expectedUniqueColumnSets.every(signature => uniqueColumnSets.has(signature))) return false;
+      !expectedUniqueColumnSets.every(signature => uniqueColumnSets.has(signature.join("|")))) return false;
 
   const scopeIndexSql = sql.exec(
     "SELECT sql FROM sqlite_master " +

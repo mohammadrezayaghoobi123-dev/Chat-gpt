@@ -2793,6 +2793,106 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
+  it("refuses v34 migration when an unexpected index is attached to the legacy Admission Receipt table", async () => {
+    const fixture = await makeAdmissionFixture({ suffix: "v34-rollback-unexpected-receipt-index" });
+    const ledger = ledgerFor("v34-rollback-unexpected-receipt-index-" + crypto.randomUUID());
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+      const created = await createTask(instance, fixture);
+      expect(created.created).toBe(true);
+      const sql = instance.ctx.storage.sql;
+      const original = sql.exec(
+        "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+        fixture.task.taskId,
+      ).one();
+
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_update");
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_delete");
+      sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_replace");
+      sql.exec("DROP INDEX IF EXISTS orchestrator_task_admission_receipts_by_scope");
+      sql.exec("DROP TABLE orchestrator_task_admission_receipts");
+      sql.exec("DELETE FROM orchestrator_schema_migrations WHERE version = 34");
+      sql.exec(`
+        CREATE TABLE orchestrator_task_admission_receipts (
+          admission_id TEXT PRIMARY KEY,
+          jti TEXT NOT NULL UNIQUE,
+          task_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT,
+          tenant_id TEXT NOT NULL,
+          project_id TEXT NOT NULL,
+          principal_id TEXT NOT NULL,
+          action TEXT NOT NULL DEFAULT '',
+          resource_digest TEXT NOT NULL DEFAULT '',
+          task_digest TEXT NOT NULL,
+          idempotency_key_digest TEXT NOT NULL,
+          input_hash TEXT NOT NULL,
+          membership_id TEXT NOT NULL,
+          membership_version INTEGER NOT NULL,
+          policy_scope_epoch INTEGER NOT NULL,
+          policy_rule_version INTEGER NOT NULL,
+          policy_rule_resource_digest TEXT NOT NULL,
+          policy_decision_id TEXT NOT NULL,
+          issued_at INTEGER NOT NULL,
+          expires_at INTEGER NOT NULL,
+          key_id TEXT NOT NULL,
+          grant_digest TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          registry_linkage_digest TEXT
+        )
+      `);
+      const columns = [
+        "admission_id", "jti", "task_id", "tenant_id", "project_id", "principal_id",
+        "action", "resource_digest", "task_digest", "idempotency_key_digest", "input_hash",
+        "membership_id", "membership_version", "policy_scope_epoch", "policy_rule_version",
+        "policy_rule_resource_digest", "policy_decision_id", "issued_at", "expires_at",
+        "key_id", "grant_digest", "created_at", "registry_linkage_digest",
+      ];
+      sql.exec(
+        "INSERT INTO orchestrator_task_admission_receipts (" + columns.join(",") + ") VALUES (" +
+          columns.map(() => "?").join(",") + ")",
+        ...columns.map(name => original[name]),
+      );
+      sql.exec(
+        "CREATE INDEX orchestrator_task_admission_receipts_by_scope ON orchestrator_task_admission_receipts(tenant_id, project_id, task_id)",
+      );
+      sql.exec(
+        "CREATE INDEX unexpected_legacy_receipt_lookup ON orchestrator_task_admission_receipts(tenant_id, principal_id)",
+      );
+      sql.exec(`
+        CREATE TRIGGER orchestrator_task_admission_receipts_no_update
+        BEFORE UPDATE ON orchestrator_task_admission_receipts
+        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
+      `);
+      sql.exec(`
+        CREATE TRIGGER orchestrator_task_admission_receipts_no_delete
+        BEFORE DELETE ON orchestrator_task_admission_receipts
+        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
+      `);
+      sql.exec(`
+        CREATE TRIGGER orchestrator_task_admission_receipts_no_replace
+        BEFORE INSERT ON orchestrator_task_admission_receipts
+        WHEN EXISTS (SELECT 1 FROM orchestrator_task_admission_receipts WHERE admission_id = NEW.admission_id)
+        BEGIN SELECT RAISE(ABORT, 'TASK_ADMISSION_RECEIPT_IMMUTABLE'); END
+      `);
+
+      expect(() => instance.ensureSchema()).toThrow(
+        /unexpected indexes attached to historical Admission Receipt storage/i,
+      );
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts",
+      ).one().count).toBe(1);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 34",
+      ).one().count).toBe(0);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='index' AND name='unexpected_legacy_receipt_lookup'",
+      ).one().count).toBe(1);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts_v33_backup'",
+      ).one().count).toBe(0);
+    });
+  });
+
   it("migrates PR792 OIDC-shaped receipts while preserving issuer and evidence without fabricating PR779 fields", async () => {
     const fixture = await makeAdmissionFixture({ suffix: "v34-pr792-preservation" });
     const ledger = ledgerFor("v34-pr792-preservation-" + crypto.randomUUID());

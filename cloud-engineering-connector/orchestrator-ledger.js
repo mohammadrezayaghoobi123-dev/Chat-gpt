@@ -3136,6 +3136,24 @@ export class OrchestratorLedger extends DurableObject {
         }
       }
 
+      // Rebuilding this table would silently drop triggers attached directly to
+      // the old table when the backup is removed. Only the known v33 receipt guards
+      // are part of the legacy contract; unknown extensions must fail closed.
+      const legacyReceiptTriggerNames = new Set([
+        "orchestrator_task_admission_receipts_no_update",
+        "orchestrator_task_admission_receipts_no_delete",
+        "orchestrator_task_admission_receipts_no_replace",
+      ]);
+      const unexpectedReceiptTriggers = sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='trigger' " +
+          "AND tbl_name='orchestrator_task_admission_receipts'",
+      ).toArray().filter(trigger => !legacyReceiptTriggerNames.has(trigger.name));
+      if (unexpectedReceiptTriggers.length) {
+        throw fail(
+          "Schema v34 refuses unexpected triggers attached to historical Admission Receipt storage.",
+          "LEDGER_SCHEMA_CORRUPT",
+        );
+      }
       // SQLite rewrites references in dependent triggers when a table is renamed.
       // Preserve and temporarily remove every external trigger that references this
       // receipt table, then recreate the exact original SQL after the replacement

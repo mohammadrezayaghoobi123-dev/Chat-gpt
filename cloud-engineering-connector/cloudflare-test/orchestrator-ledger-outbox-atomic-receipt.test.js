@@ -25,6 +25,14 @@ async function assertionFor(subject, role, operation, now, scope = {}) {
   });
 }
 
+function assertionJti(assertion) {
+  const payload = assertion.split(".")[2];
+  const base64 = payload.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(base64);
+  const bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+  return JSON.parse(new TextDecoder().decode(bytes)).jti;
+}
+
 function receiptScope(event, leaseGeneration, envelopeSha256 = "c".repeat(64)) {
   return {
     eventId: event.eventId,
@@ -1186,6 +1194,77 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
         "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ? AND operation = 'failOutbox'",
         PUBLISHER_ID,
       ).one().count).toBe(1);
+    });
+  });
+
+
+  it("serializes concurrent expired-lease reclaimers to one generation winner", async () => {
+    const ledger = ledgerFor("outbox-concurrent-expired-lease-reclaim");
+    const taskId = "concurrent-reclaim-task";
+    const eventId = "concurrent-reclaim-event";
+    const createdAt = NOW + 1400;
+    const firstClaimAt = createdAt + 10;
+    const firstLeaseMs = 1_000;
+    const reclaimedAt = firstClaimAt + firstLeaseMs + 1;
+    // The signing policy deliberately permits only the fixed publisher
+    // principal. Exercise two independently minted JTIs for that principal;
+    // do not broaden the signer allowlist merely to create test identities.
+    const contenders = [
+      { workerId: PUBLISHER_ID },
+      { workerId: PUBLISHER_ID },
+    ];
+
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      const event = await insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+      const first = await claimEvent(instance, event, firstClaimAt, firstLeaseMs);
+      expect(first).toMatchObject({ claimed: true, leaseGeneration: 1 });
+
+      const assertions = await Promise.all(contenders.map(({ workerId }) =>
+        assertionFor(workerId, "publisher", "claimOutbox", reclaimedAt),
+      ));
+      const assertionJtis = assertions.map(assertionJti);
+      expect(new Set(assertionJtis).size).toBe(2);
+      const outcomes = await Promise.all(contenders.map(({ workerId }, index) =>
+        instance.claimOutbox({
+          workerId,
+          workerAssertion: assertions[index],
+          leaseMs: 5_000,
+          now: reclaimedAt,
+        }),
+      ));
+
+      const winners = outcomes.filter(result => result.claimed === true);
+      const losers = outcomes.filter(result => result.claimed !== true);
+      expect(winners).toHaveLength(1);
+      expect(winners[0]).toMatchObject({
+        claimed: true,
+        leaseGeneration: 2,
+        reconciliationRequired: true,
+      });
+      expect(losers).toHaveLength(1);
+      expect(losers[0]).toMatchObject({
+        claimed: false,
+        reason: "NO_OUTBOX_AVAILABLE",
+      });
+
+      const stored = storedOutbox(instance, eventId);
+      expect(stored).toMatchObject({
+        status: "IN_PROGRESS",
+        attempts: 2,
+        lease_generation: 2,
+        lease_worker_id: winners[0].workerId,
+        lease_until: reclaimedAt + 5_000,
+      });
+      const consumedReclaimJtis = instance.ctx.storage.sql.exec(
+        "SELECT jti FROM orchestrator_consumed_assertions WHERE operation = 'claimOutbox' AND subject = ?",
+        PUBLISHER_ID,
+      ).toArray().map(row => row.jti);
+      expect(consumedReclaimJtis).toHaveLength(2); // Initial generation-1 claim plus one winning reclaim assertion.
+      const winnerIndex = outcomes.findIndex(result => result.claimed === true);
+      const loserIndex = outcomes.findIndex(result => result.claimed !== true);
+      expect(consumedReclaimJtis).toContain(assertionJtis[winnerIndex]);
+      expect(consumedReclaimJtis).not.toContain(assertionJtis[loserIndex]);
     });
   });
 

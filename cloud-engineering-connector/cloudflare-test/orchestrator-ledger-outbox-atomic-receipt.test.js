@@ -1048,4 +1048,145 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
     });
   });
 
+
+  it("rejects expired and stale Outbox publishers across lease reclaim without consuming their JTIs", async () => {
+    const ledger = ledgerFor("outbox-stale-publisher-fence");
+    const taskId = "stale-publisher-task";
+    const eventId = "stale-publisher-event";
+    const createdAt = NOW + 1300;
+    const firstClaimAt = createdAt + 10;
+    const firstLeaseMs = 1_000;
+    const expiredAt = firstClaimAt + firstLeaseMs;
+    const reclaimedAt = expiredAt + 2;
+
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      const event = await insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+      const first = await claimEvent(instance, event, firstClaimAt, firstLeaseMs);
+      expect(first).toMatchObject({ claimed: true, leaseGeneration: 1 });
+
+      const expiredFailure = await instance.failOutbox({
+        eventId,
+        workerId: PUBLISHER_ID,
+        workerAssertion: await assertionFor(PUBLISHER_ID, "publisher", "failOutbox", expiredAt),
+        leaseGeneration: 1,
+        retryable: true,
+        errorCode: "EXPIRED_WORKER_FAILURE",
+        now: expiredAt,
+      });
+      expect(expiredFailure).toMatchObject({
+        failed: false,
+        reason: "LEASE_FENCE_MISMATCH",
+      });
+
+      const expiredCompletion = await instance.completeOutbox({
+        eventId,
+        workerId: PUBLISHER_ID,
+        workerAssertion: await assertionFor(PUBLISHER_ID, "publisher", "completeOutbox", expiredAt + 1),
+        leaseGeneration: 1,
+        now: expiredAt + 1,
+      });
+      expect(expiredCompletion).toMatchObject({
+        completed: false,
+        reason: "LEASE_FENCE_MISMATCH",
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ? AND operation IN ('failOutbox','completeOutbox')",
+        PUBLISHER_ID,
+      ).one().count).toBe(0);
+    });
+
+    await evictDurableObject(ledger);
+
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      const event = {
+        eventId,
+        eventType: "task.created",
+        idempotencyKey: "outbox-idem-" + eventId,
+        taskId,
+        payload: { taskId, version: 1 },
+        createdAt,
+        tenantId: TENANT_ID,
+        projectId: PROJECT_ID,
+      };
+      const reclaimed = await claimEvent(instance, event, reclaimedAt, 5_000);
+      expect(reclaimed).toMatchObject({
+        claimed: true,
+        leaseGeneration: 2,
+        reconciliationRequired: true,
+      });
+      expect(storedOutbox(instance, eventId)).toMatchObject({
+        status: "IN_PROGRESS",
+        attempts: 2,
+        lease_worker_id: PUBLISHER_ID,
+        lease_generation: 2,
+      });
+
+      const staleFailure = await instance.failOutbox({
+        eventId,
+        workerId: PUBLISHER_ID,
+        workerAssertion: await assertionFor(PUBLISHER_ID, "publisher", "failOutbox", reclaimedAt + 1),
+        leaseGeneration: 1,
+        retryable: true,
+        errorCode: "STALE_WORKER_FAILURE",
+        now: reclaimedAt + 1,
+      });
+      expect(staleFailure).toMatchObject({
+        failed: false,
+        reason: "LEASE_FENCE_MISMATCH",
+      });
+
+      const staleCompletion = await instance.completeOutbox({
+        eventId,
+        workerId: PUBLISHER_ID,
+        workerAssertion: await assertionFor(PUBLISHER_ID, "publisher", "completeOutbox", reclaimedAt + 2),
+        leaseGeneration: 1,
+        now: reclaimedAt + 2,
+      });
+      expect(staleCompletion).toMatchObject({
+        completed: false,
+        reason: "LEASE_FENCE_MISMATCH",
+      });
+
+      expect(storedOutbox(instance, eventId)).toMatchObject({
+        status: "IN_PROGRESS",
+        attempts: 2,
+        lease_worker_id: PUBLISHER_ID,
+        lease_generation: 2,
+      });
+      expect(receiptCount(instance, eventId)).toBe(0);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ? AND operation IN ('failOutbox','completeOutbox')",
+        PUBLISHER_ID,
+      ).one().count).toBe(0);
+
+      const currentFailure = await instance.failOutbox({
+        eventId,
+        workerId: PUBLISHER_ID,
+        workerAssertion: await assertionFor(PUBLISHER_ID, "publisher", "failOutbox", reclaimedAt + 3),
+        leaseGeneration: 2,
+        retryable: true,
+        errorCode: "CURRENT_WORKER_FAILURE",
+        now: reclaimedAt + 3,
+      });
+      expect(currentFailure).toMatchObject({
+        failed: true,
+        retryScheduled: true,
+        deadLettered: false,
+        event: {
+          status: "PENDING",
+          attempts: 2,
+          retryState: "RETRY_WAIT",
+          leaseWorkerId: null,
+          leaseGeneration: 2,
+        },
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ? AND operation = 'failOutbox'",
+        PUBLISHER_ID,
+      ).one().count).toBe(1);
+    });
+  });
+
 });

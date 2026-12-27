@@ -838,4 +838,112 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
       ).one().count).toBe(1);
     });
   });
+})
+
+  it("rolls back failOutbox publisher JTI consumption when the Outbox failure transition aborts", async () => {
+    const ledger = ledgerFor("outbox-failure-transition-rollback");
+    const taskId = "failure-rollback-task";
+    const eventId = "failure-rollback-event";
+    const createdAt = NOW + 900;
+    const claimNow = createdAt + 10;
+    const failNow = claimNow + 1;
+    let publisherAssertion;
+
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      const event = await insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+      const claimed = await claimEvent(instance, event, claimNow);
+      expect(claimed).toMatchObject({ claimed: true, leaseGeneration: 1 });
+      publisherAssertion = await assertionFor(
+        PUBLISHER_ID, "publisher", "failOutbox", failNow,
+      );
+
+      instance.ctx.storage.sql.exec(
+        "CREATE TRIGGER fail_outbox_failure BEFORE UPDATE OF status ON orchestrator_outbox_events WHEN OLD.event_id = '" + eventId + "' AND OLD.status = 'IN_PROGRESS' AND NEW.status = 'PENDING' BEGIN SELECT RAISE(ABORT, 'forced_outbox_failure_transition'); END",
+      );
+      let failureError;
+      try {
+        await instance.failOutbox({
+          eventId,
+          workerId: PUBLISHER_ID,
+          workerAssertion: publisherAssertion,
+          leaseGeneration: 1,
+          retryable: true,
+          errorCode: "TEST_PROVIDER_FAILURE",
+          now: failNow,
+        });
+      } catch (error) {
+        failureError = error;
+      }
+      expect(String(failureError)).toContain("forced_outbox_failure_transition");
+      expect(storedOutbox(instance, eventId)).toMatchObject({
+        status: "IN_PROGRESS",
+        attempts: 1,
+        lease_worker_id: PUBLISHER_ID,
+        lease_generation: 1,
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ? AND operation = 'failOutbox'",
+        PUBLISHER_ID,
+      ).one().count).toBe(0);
+    });
+
+    await evictDurableObject(ledger);
+
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      expect(storedOutbox(instance, eventId)).toMatchObject({
+        status: "IN_PROGRESS",
+        attempts: 1,
+        lease_worker_id: PUBLISHER_ID,
+        lease_generation: 1,
+      });
+      expect(() => instance.ctx.storage.sql.exec("DROP TRIGGER fail_outbox_failure")).not.toThrow();
+
+      const failed = await instance.failOutbox({
+        eventId,
+        workerId: PUBLISHER_ID,
+        workerAssertion: publisherAssertion,
+        leaseGeneration: 1,
+        retryable: true,
+        errorCode: "TEST_PROVIDER_FAILURE",
+        now: failNow,
+      });
+      expect(failed).toMatchObject({
+        failed: true,
+        retryScheduled: true,
+        deadLettered: false,
+        event: {
+          eventId,
+          status: "PENDING",
+          attempts: 1,
+          retryState: "RETRY_WAIT",
+          leaseWorkerId: null,
+          leaseGeneration: 1,
+          leaseUntil: 0,
+          lastErrorCode: "TEST_PROVIDER_FAILURE",
+        },
+      });
+      expect(failed.nextAttemptAt).toBeGreaterThan(failNow);
+      expect(storedOutbox(instance, eventId)).toMatchObject({
+        status: "PENDING",
+        attempts: 1,
+        lease_worker_id: null,
+        lease_generation: 1,
+        lease_until: 0,
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT retry_state, next_attempt_at, last_error_code FROM orchestrator_outbox_events WHERE event_id = ?",
+        eventId,
+      ).one()).toMatchObject({
+        retry_state: "RETRY_WAIT",
+        last_error_code: "TEST_PROVIDER_FAILURE",
+      });
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ? AND operation = 'failOutbox'",
+        PUBLISHER_ID,
+      ).one().count).toBe(1);
+    });
+  });
+
 });

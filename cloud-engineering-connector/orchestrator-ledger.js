@@ -625,7 +625,7 @@ function hasExpectedAdmissionReceiptV34Table(sql) {
     uniqueColumnSets.add(keyRows.map(row => row.name).join("|"));
   }
   if (uniqueColumnSets.size !== expectedUniqueColumnSets.length ||
-      !expectedUniqueColumnSets.every(signature => uniqueColumnSets.has(signature))) return false;
+      !expectedUniqueColumnSets.every(signature => uniqueColumnSets.has(signature.join("|")))) return false;
 
   const scopeIndexSql = sql.exec(
     "SELECT sql FROM sqlite_master " +

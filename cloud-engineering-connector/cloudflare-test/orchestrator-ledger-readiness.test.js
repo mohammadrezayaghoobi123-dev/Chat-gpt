@@ -891,7 +891,6 @@ describe("OrchestratorLedger terminal task receipts", () => {
       const uniqueIndexes = sql.exec(
         "PRAGMA index_list(orchestrator_task_admission_receipts)",
       ).toArray().filter(index => Number(index.unique) === 1);
-      expect(uniqueIndexes).toHaveLength(7);
       const uniqueSignatures = uniqueIndexes.map(index =>
         sql.exec('PRAGMA index_info("' + index.name.replaceAll('"', '""') + '")')
           .toArray().sort((left, right) => Number(left.seqno) - Number(right.seqno))

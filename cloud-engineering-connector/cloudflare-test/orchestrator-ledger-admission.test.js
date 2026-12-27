@@ -612,6 +612,28 @@ async function reconstructLegacyOidcAdmissionReceipt(instance, fixture, { regist
   return original;
 }
 
+async function withAdmissionLedger(fixture, ledger, callback, { includeAdmissionPublicKeys = true } = {}) {
+  await runInDurableObject(ledger, async instance => {
+    instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+    if (includeAdmissionPublicKeys) {
+      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+    }
+    await callback(instance);
+  });
+}
+
+async function expectAdmissionOutboxReplayMismatch(instance, fixture) {
+  const replay = await createTask(instance, fixture, { now: Date.now() });
+  expect(replay).toMatchObject({
+    created: false,
+    conflict: true,
+    reason: "TASK_ADMISSION_OUTBOX_MISMATCH",
+  });
+  expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
+  expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
+  expect(tableCount(instance, "orchestrator_outbox_events")).toBe(1);
+}
+
 describe("OrchestratorLedger atomic Task Admission boundary", () => {
   it("accepts a Grant at the trusted Ledger keyset version before testing a future version", async () => {
     const fixture = await makeAdmissionFixture();
@@ -1044,22 +1066,19 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
   it("fails closed when the Admission public-key ring is absent without consuming the Scheduler assertion", async () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-public-key-missing-" + crypto.randomUUID());
-    await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+    await withAdmissionLedger(fixture, ledger, async instance => {
       const result = await createTask(instance, fixture);
       expectAdmissionRejectedWithoutPersistence(instance, result, "TASK_ADMISSION_INVALID");
       expect(tableCount(instance, "orchestrator_outbox_events")).toBe(0);
       expect(tableCount(instance, "orchestrator_claim_candidates")).toBe(0);
       expect(tableCount(instance, "orchestrator_consumed_assertions")).toBe(0);
-    });
+    }, { includeAdmissionPublicKeys: false });
   });
 
   it("verifies the exact signed Task, tenant, project, idempotency, and input hashes before admission", async () => {
     const fixture = await makeAdmissionFixture();
     const ledger = ledgerFor("admission-substitution-" + crypto.randomUUID());
-    await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+    await withAdmissionLedger(fixture, ledger, async instance => {
       const mutations = [
         { task: { ...fixture.task, tenantId: "tenant-foreign" } },
         { task: { ...fixture.task, projectId: "project-foreign" } },
@@ -1279,15 +1298,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         "task.admitted",
       );
 
-      const replay = await createTask(instance, fixture, { now: Date.now() });
-      expect(replay).toMatchObject({
-        created: false,
-        conflict: true,
-        reason: "TASK_ADMISSION_OUTBOX_MISMATCH",
-      });
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
-      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
-      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(1);
+      await expectAdmissionOutboxReplayMismatch(instance, fixture);
     });
   });
 
@@ -1308,15 +1319,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         "task.admitted",
       );
 
-      const replay = await createTask(instance, fixture, { now: Date.now() });
-      expect(replay).toMatchObject({
-        created: false,
-        conflict: true,
-        reason: "TASK_ADMISSION_OUTBOX_MISMATCH",
-      });
-      expect(tableCount(instance, "orchestrator_tasks")).toBe(1);
-      expect(tableCount(instance, "orchestrator_task_admission_receipts")).toBe(1);
-      expect(tableCount(instance, "orchestrator_outbox_events")).toBe(1);
+      await expectAdmissionOutboxReplayMismatch(instance, fixture);
     });
   });
 

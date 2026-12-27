@@ -682,5 +682,42 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
   });
 
 
+  it("allows only one concurrent Outbox Receipt settlement for a single consumer JTI", async () => {
+    const ledger = ledgerFor("outbox-receipt-concurrent-consumer-jti");
+    const taskId = "receipt-concurrent-jti-task";
+    const eventId = "receipt-concurrent-jti-event";
+    const createdAt = NOW + 600;
+    const claimNow = createdAt + 10;
+    const receiptNow = claimNow + 1;
+
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      const event = await insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+      expect(await claimEvent(instance, event, claimNow))
+        .toMatchObject({ claimed: true, leaseGeneration: 1 });
+
+      const sharedAssertion = await receiptAssertion(event, 1, receiptNow);
+      const results = await Promise.all([
+        recordReceipt(instance, event, 1, receiptNow, sharedAssertion),
+        recordReceipt(instance, event, 1, receiptNow, sharedAssertion),
+      ]);
+
+      expect(results.filter(result => result.recorded === true)).toHaveLength(1);
+      expect(results.filter(result =>
+        result.recorded === false && result.reason === "AUTHENTICATED_WORKER_REQUIRED",
+      )).toHaveLength(1);
+      expect(storedOutbox(instance, eventId)).toMatchObject({
+        status: "COMPLETED",
+        lease_worker_id: null,
+        lease_generation: 1,
+        lease_until: 0,
+      });
+      expect(receiptCount(instance, eventId)).toBe(1);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE subject = ? AND operation = 'recordOutboxReceipt'",
+        CONSUMER_ID,
+      ).one().count).toBe(1);
+    });
+  });
 
 });

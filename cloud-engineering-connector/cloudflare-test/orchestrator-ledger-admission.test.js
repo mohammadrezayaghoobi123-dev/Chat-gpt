@@ -2840,7 +2840,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
           registry_linkage_digest TEXT
         )
       `);
-      const columns = [
+      const receiptColumnNames = [
         "admission_id", "jti", "task_id", "tenant_id", "project_id", "principal_id",
         "action", "resource_digest", "task_digest", "idempotency_key_digest", "input_hash",
         "membership_id", "membership_version", "policy_scope_epoch", "policy_rule_version",
@@ -2848,9 +2848,9 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         "key_id", "grant_digest", "created_at", "registry_linkage_digest",
       ];
       sql.exec(
-        "INSERT INTO orchestrator_task_admission_receipts (" + columns.join(",") + ") VALUES (" +
-          columns.map(() => "?").join(",") + ")",
-        ...columns.map(name => original[name]),
+        "INSERT INTO orchestrator_task_admission_receipts (" + receiptColumnNames.join(",") + ") VALUES (" +
+          receiptColumnNames.map(() => "?").join(",") + ")",
+        ...receiptColumnNames.map(name => original[name]),
       );
       sql.exec(
         "CREATE INDEX orchestrator_task_admission_receipts_by_scope ON orchestrator_task_admission_receipts(tenant_id, project_id, task_id)",

@@ -1590,7 +1590,7 @@ it("serializes an expired generation-1 permanent failure racing generation-2 rec
       lease_worker_id: PUBLISHER_ID,
       lease_generation: 2,
       lease_until: raceAt + 5_000,
-      retry_state: "IN_PROGRESS",
+      retry_state: "READY",
       last_error_code: null,
       dead_lettered_at: null,
     });

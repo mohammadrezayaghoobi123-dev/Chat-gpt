@@ -598,6 +598,7 @@ function hasExpectedAdmissionReceiptV34Table(sql) {
   if (uniqueIndexes.length !== 7) return false;
   const uniqueColumnSets = new Set();
   for (const index of uniqueIndexes) {
+    if (Number(index.partial) !== 0) return false;
     if (typeof index.name !== "string") return false;
     const escapedName = index.name.replaceAll('"', '""');
     const names = sql.exec("PRAGMA index_info(\"" + escapedName + "\")")

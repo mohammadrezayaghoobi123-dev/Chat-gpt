@@ -3154,6 +3154,22 @@ export class OrchestratorLedger extends DurableObject {
           "LEDGER_SCHEMA_CORRUPT",
         );
       }
+      // Explicit indexes attached to the legacy receipt table would be lost when
+      // the v33 table is rebuilt. SQLite autoindexes have sql=NULL and are recreated
+      // from the canonical constraints; only the known scope index is expected.
+      const legacyReceiptIndexNames = new Set([
+        "orchestrator_task_admission_receipts_by_scope",
+      ]);
+      const unexpectedReceiptIndexes = sql.exec(
+        "SELECT name FROM sqlite_master WHERE type='index' " +
+          "AND tbl_name='orchestrator_task_admission_receipts' AND sql IS NOT NULL",
+      ).toArray().filter(index => !legacyReceiptIndexNames.has(index.name));
+      if (unexpectedReceiptIndexes.length) {
+        throw fail(
+          "Schema v34 refuses unexpected indexes attached to historical Admission Receipt storage.",
+          "LEDGER_SCHEMA_CORRUPT",
+        );
+      }
       // SQLite rewrites references in dependent triggers when a table is renamed.
       // Preserve and temporarily remove every external trigger that references this
       // receipt table, then recreate the exact original SQL after the replacement

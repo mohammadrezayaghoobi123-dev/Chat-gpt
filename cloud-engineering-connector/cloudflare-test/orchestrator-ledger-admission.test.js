@@ -2675,6 +2675,11 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         "DELETE FROM orchestrator_task_admission_receipts WHERE task_id = ?",
         fixture.task.taskId,
       )).toThrow();
+      const preservedTrigger = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'preserve_uppercase_receipt_reference'",
+      ).one();
+      expect(preservedTrigger.sql).toContain("ORCHESTRATOR_TASK_ADMISSION_RECEIPTS");
+      expect(preservedTrigger.sql).not.toContain("orchestrator_task_admission_receipts_v33_backup");
       expect(() => sql.exec(
         "UPDATE orchestrator_tasks SET updated_at = updated_at + 1 WHERE task_id = ?",
         fixture.task.taskId,

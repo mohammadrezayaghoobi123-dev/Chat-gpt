@@ -1269,3 +1269,53 @@ describe("OrchestratorLedger Outbox receipt-gated completion and ambiguous deliv
   });
 
 });
+
+
+  it("does not consume an expired generation-1 consumer JTI when receipt settlement is fenced after generation-2 reclaim", async () => {
+    const ledger = ledgerFor("outbox-expired-receipt-generation-fence");
+    const taskId = "expired-receipt-fence-task";
+    const eventId = "expired-receipt-fence-event";
+    const createdAt = NOW + 1500;
+    const firstClaimAt = createdAt + 10;
+    const firstLeaseMs = 1_000;
+    const expiredAt = firstClaimAt + firstLeaseMs;
+    const reclaimedAt = expiredAt + 2;
+
+    await runInDurableObject(ledger, async instance => {
+      instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+      const event = await insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+      const first = await claimEvent(instance, event, firstClaimAt, firstLeaseMs);
+      expect(first).toMatchObject({ claimed: true, leaseGeneration: 1 });
+
+      const reclaimed = await claimEvent(instance, event, reclaimedAt, 5_000);
+      expect(reclaimed).toMatchObject({
+        claimed: true,
+        leaseGeneration: 2,
+        reconciliationRequired: true,
+      });
+
+      const staleReceiptAssertion = await receiptAssertion(event, 1, reclaimedAt + 1);
+      const staleJti = assertionJti(staleReceiptAssertion);
+      const result = await recordReceipt(
+        instance, event, 1, reclaimedAt + 1, staleReceiptAssertion,
+      );
+
+      expect(result).toMatchObject({
+        recorded: false,
+        blocked: true,
+        reason: "OUTBOX_LEASE_FENCE_MISMATCH",
+      });
+      expect(storedOutbox(instance, eventId)).toMatchObject({
+        status: "IN_PROGRESS",
+        attempts: 2,
+        lease_worker_id: PUBLISHER_ID,
+        lease_generation: 2,
+        lease_until: reclaimedAt + 5_000,
+      });
+      expect(receiptCount(instance, eventId)).toBe(0);
+      expect(instance.ctx.storage.sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ? AND operation = 'recordOutboxReceipt'",
+        staleJti,
+      ).one().count).toBe(0);
+    });
+  });

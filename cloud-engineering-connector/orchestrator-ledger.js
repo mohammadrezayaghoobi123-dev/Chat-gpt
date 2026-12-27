@@ -8431,12 +8431,6 @@ export class OrchestratorLedger extends DurableObject {
       if (!hasTaskAdmissionReceipt(sql, { taskId, tenantId, projectId })) {
         return { recorded: false, reason: "TASK_ADMISSION_REQUIRED" };
       }
-      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
-      if (consumedNowMs === null) {
-        return { recorded: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
-      }
-      now = consumedNowMs;
-
       const existing = sql.exec(
         "SELECT * FROM orchestrator_outbox_receipts WHERE event_id = ?",
         eventId,
@@ -8458,6 +8452,13 @@ export class OrchestratorLedger extends DurableObject {
             source.lease_generation === existing.lease_generation &&
             existing.lease_generation === leaseGeneration &&
             source.lease_worker_id === null && source.lease_until === 0) {
+          // A same-generation replay still authenticates and consumes its own
+          // assertion. This preserves one-time JTI semantics while allowing
+          // stale-generation receipts to be fenced before any JTI side effect.
+          const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+          if (consumedNowMs === null) {
+            return { recorded: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+          }
           return { recorded: false, replay: true, eventId, leaseGeneration };
         }
         return {
@@ -8474,6 +8475,14 @@ export class OrchestratorLedger extends DurableObject {
           source.lease_generation !== leaseGeneration || source.lease_until <= now) {
         return { recorded: false, blocked: true, reason: "OUTBOX_LEASE_FENCE_MISMATCH" };
       }
+
+      // Reject stale lease generations before consuming the consumer's one-time
+      // assertion. A fenced request must leave no durable JTI side effect.
+      const consumedNowMs = consumeWorkerAssertion(sql, verifiedAssertion, now);
+      if (consumedNowMs === null) {
+        return { recorded: false, reason: "AUTHENTICATED_WORKER_REQUIRED" };
+      }
+      now = consumedNowMs;
 
       if (eventType === "task.created" || eventType === "task.transitioned") {
         const receiptPayload = parseJson(source.payload_json, "outbox receipt payload");

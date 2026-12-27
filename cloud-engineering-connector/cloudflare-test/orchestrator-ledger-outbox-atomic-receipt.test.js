@@ -1442,3 +1442,104 @@ it("serializes an expired generation-1 failOutbox racing generation-2 reclaim wi
     });
   });
 });
+
+
+it("serializes an expired generation-1 completeOutbox racing generation-2 reclaim without consuming the stale publisher JTI", async () => {
+  const ledger = ledgerFor("outbox-complete-vs-reclaim-race");
+  const taskId = "complete-reclaim-race-task";
+  const eventId = "complete-reclaim-race-event";
+  const createdAt = NOW + 1800;
+  const firstClaimAt = createdAt + 10;
+  const firstLeaseMs = 1_000;
+  const raceAt = firstClaimAt + firstLeaseMs + 1;
+
+  await runInDurableObject(ledger, async instance => {
+    instance.env.LEDGER_WORKER_ASSERTION_KEYS = KEY_SET;
+    const event = await insertTaskAndOutbox(instance, { taskId, eventId, createdAt });
+    const first = await claimEvent(instance, event, firstClaimAt, firstLeaseMs);
+    expect(first).toMatchObject({ claimed: true, leaseGeneration: 1 });
+
+    const staleAssertion = await assertionFor(PUBLISHER_ID, "publisher", "completeOutbox", raceAt);
+    const staleJti = assertionJti(staleAssertion);
+    const [reclaimed, staleCompletion] = await Promise.all([
+      claimEvent(instance, event, raceAt, 5_000),
+      instance.completeOutbox({
+        eventId,
+        workerId: PUBLISHER_ID,
+        workerAssertion: staleAssertion,
+        leaseGeneration: 1,
+        now: raceAt,
+      }),
+    ]);
+
+    expect(reclaimed).toMatchObject({
+      claimed: true,
+      leaseGeneration: 2,
+      reconciliationRequired: true,
+    });
+    expect(staleCompletion).toMatchObject({
+      completed: false,
+      reason: "LEASE_FENCE_MISMATCH",
+    });
+    expect(storedOutbox(instance, eventId)).toMatchObject({
+      status: "IN_PROGRESS",
+      attempts: 2,
+      lease_worker_id: PUBLISHER_ID,
+      lease_generation: 2,
+      lease_until: raceAt + 5_000,
+    });
+    expect(receiptCount(instance, eventId)).toBe(0);
+    expect(instance.ctx.storage.sql.exec(
+      "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ? AND operation = 'completeOutbox'",
+      staleJti,
+    ).one().count).toBe(0);
+
+    const receipt = await recordReceipt(
+      instance,
+      event,
+      2,
+      raceAt + 1,
+      await receiptAssertion(event, 2, raceAt + 1),
+    );
+    expect(receipt).toMatchObject({
+      recorded: true,
+      completed: true,
+      eventId,
+      leaseGeneration: 2,
+    });
+    expect(storedOutbox(instance, eventId)).toMatchObject({
+      status: "COMPLETED",
+      attempts: 2,
+      lease_worker_id: null,
+      lease_generation: 2,
+      lease_until: 0,
+    });
+    expect(receiptCount(instance, eventId)).toBe(1);
+
+    const currentAssertion = await assertionFor(
+      PUBLISHER_ID, "publisher", "completeOutbox", raceAt + 2,
+    );
+    const currentJti = assertionJti(currentAssertion);
+    const replay = await instance.completeOutbox({
+      eventId,
+      workerId: PUBLISHER_ID,
+      workerAssertion: currentAssertion,
+      leaseGeneration: 2,
+      now: raceAt + 2,
+    });
+    expect(replay).toMatchObject({
+      completed: true,
+      replay: true,
+      eventId,
+      leaseGeneration: 2,
+    });
+    expect(instance.ctx.storage.sql.exec(
+      "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ? AND operation = 'completeOutbox'",
+      currentJti,
+    ).one().count).toBe(1);
+    expect(instance.ctx.storage.sql.exec(
+      "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions WHERE jti = ? AND operation = 'completeOutbox'",
+      staleJti,
+    ).one().count).toBe(0);
+  });
+});

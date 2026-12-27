@@ -3162,7 +3162,7 @@ export class OrchestratorLedger extends DurableObject {
           "AND name NOT LIKE 'sqlite_autoindex_%'",
       ).toArray();
       const legacyReceiptIndexSql = typeof legacyReceiptIndexes[0]?.sql === "string"
-        ? legacyReceiptIndexes[0].sql.toLowerCase().replace(/\\s+/g, " ").trim().replace(/;$/, "")
+        ? legacyReceiptIndexes[0].sql.toLowerCase().replace(/\s+/g, " ").trim().replace(/;$/, "")
         : "";
       if (legacyReceiptIndexes.length !== 1 ||
           legacyReceiptIndexes[0].name !== "orchestrator_task_admission_receipts_by_scope" ||

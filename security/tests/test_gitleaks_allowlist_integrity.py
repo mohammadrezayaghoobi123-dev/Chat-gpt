@@ -268,9 +268,22 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             ("Synthetic Scheduler fetch idempotency test value line 160 (da274eb8).", "da274eb8ed" "472c543465" "205384df05" "72f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 160),
             ("Synthetic Scheduler forged-intake idempotency test value line 181 (da274eb8).", "da274eb8ed" "472c543465" "205384df05" "72f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
             ("Non-secret claim-key selector code line 222 (95910c4e).", "95910c4e8f" "ce4906359e" "da25935734" "64c79f88ea", "cloud-engineering-connector/identity/tenant-directory-signer-assertion.js", 222),
+            ("Static Gitleaks generic-api-key rule fingerprint line 458 (6cb32e78).", "6cb32e784ead2c2e7604093a8490e4d2cede46c0", "security/validate_gitleaks_allowlists.py", 458),
+            ("Historical prose false positive line 237 (51929104).", "51929104bb42e5846b068948353577b9882527ad", "docs/architecture/2026-12-12-tenant-directory-terminal-ack-contract.md", 237),
+            ("Test-only Ed25519 private-key fixture line 9 (64492ed3).", "64492ed392a3473f00f141329e4288a197d24ac3", "cloud-engineering-connector/cloudflare-test/orchestrator-executor-assertion.test.js", 9),
+            ("Synthetic DLQ idempotency test value line 1546 (38be957a).", "38be957ab963eed3f11eaf83c562f6b4556a4cb7", "cloud-engineering-connector/cloudflare-test/orchestrator-ledger.test.js", 1546),
+            ("Synthetic DLQ idempotency test value line 1546 (51ef42e0).", "51ef42e0ae56963e41486fc99f975b24b2d53f9b", "cloud-engineering-connector/cloudflare-test/orchestrator-ledger.test.js", 1546),
+            ("Synthetic DLQ idempotency test value line 1546 (d2517ce1).", "d2517ce11998eb94e58049ae6d648179dca263a3", "cloud-engineering-connector/cloudflare-test/orchestrator-ledger.test.js", 1546),
+            ("Synthetic DLQ idempotency test value line 1546 (572b1af8).", "572b1af880888651c8c8b74d70b8e0c74dbc4b16", "cloud-engineering-connector/cloudflare-test/orchestrator-ledger.test.js", 1546),
+            ("Pinned Gitleaks generic-api-key rule digest constant (a72a50f7).", "a72a50f79699b2cfc2a0597e1e987cb544a7d1f4", "security/run_gitleaks_line_necessity.py", 28),
+            ("Synthetic admission idempotency test key (5cffd43f).", "5cffd43fab795a1e4462d5a57afb3237374fedeb", "cloud-engineering-connector/cloudflare-test/orchestrator-ledger-admission-receipt.test.js", 94),
+            ("Public Git commit identifiers in OIDC execution ledger (1614dc26).", "1614dc26851bcf39385309d4883f990a44d75fcd", "docs/security/2026-12-18-worker-access-oidc-integration-execution-ledger.md", 155),
+            ("Historical test assertion containing pinned rule digest (a0eacc02).", "a0eacc025682d4f5dc174a8f1344e3bb67974d23", "security/tests/test_full_history_scan_orchestration.py", 315),
+            ("Historical exact-regex test assertion containing pinned rule digest (8d00c96d).", "8d00c96d0817be5aa6437be9cf10cc05c7314575", "security/tests/test_full_history_scan_orchestration.py", 315),
+            ("Historical test assertion containing pinned rule digest (fb79e2eb).", "fb79e2eb4ca471356b41a4e605149bc906b7d47f", "security/tests/test_full_history_scan_orchestration.py", 315),
         ]
         entries = {entry.get("description"): entry for entry in self.config.get("allowlists", [])}
-        self.assertEqual(len(self.config.get("allowlists", [])), 44)
+        self.assertEqual(len(self.config.get("allowlists", [])), 57)
         self.assertEqual(len(specs), len({description for description, *_ in specs}))
         for description, commit, path, line_number in specs:
             with self.subTest(description=description):

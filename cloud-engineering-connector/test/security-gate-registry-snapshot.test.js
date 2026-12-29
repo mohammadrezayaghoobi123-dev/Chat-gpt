@@ -3,8 +3,20 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { createAuthenticatedRegistryVerifier } from "../security-gate-registry-snapshot.js";
+import { createIndependentR4RegistryVerifier } from "../security-gate-witness-runtime.js";
 import { validateTrustBundle } from "../security-gate-trust-bundle.js";
-import { reconstructVerifiedActivationSchedule } from "../security-gate-root-rotation-transaction.js";
+import { reconstructVerifiedActivationScheduleTestOnly } from "../security-gate-root-rotation-transaction.js";
+
+async function legacyBooleanSchedule(...args) {
+  const previous = process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER;
+  process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER = "1";
+  try { return await reconstructVerifiedActivationScheduleTestOnly(...args); }
+  finally {
+    if (previous === undefined) delete process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER;
+    else process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER = previous;
+  }
+}
+
 
 const vector = JSON.parse(readFileSync(
   new URL("../test-vectors/mbreg1-v1-authenticated-registry-test-vector.json", import.meta.url),
@@ -120,7 +132,7 @@ async function r4Context({ activated = false, noRotation = false } = {}) {
          (rotationRaw !== null && Buffer.from(targetBytes).equals(Buffer.from(rotationRaw))));
     },
   };
-  const scheduleProvider = async () => reconstructVerifiedActivationSchedule(validatedBundle, provider);
+  const scheduleProvider = async () => legacyBooleanSchedule(validatedBundle, provider);
   return { validatedBundle, scheduleProvider, oldRoot, newRoot, currentRevision };
 }
 function signV2Snapshot(revision, rootKeyId, rootPrivateKey) {
@@ -616,4 +628,81 @@ test("R4 invalid v2 signature is rejected before Witness schedule provider reads
     /signature verification failed/i,
   );
   assert.equal(providerReads, 0);
+});
+
+
+function independentRuntimeArgs(ctx, anchorStore = {
+  async readAnchor() { return null; },
+  async compareAndSwap() { return false; },
+}) {
+  return {
+    validatedTrustBundle: ctx.validatedBundle,
+    witnessTrustPolicy: {
+      protocol: "MBREG1", registryId: "registry-a", trustDomain: "security-gate",
+      witnessId: "witness-prod-a", logId: "mbreg1-log-a",
+      endpointUrl: "https://witness.example.test/v1/proof",
+      signingKeys: {}, maxCheckpointAgeSeconds: 120, maxFutureSkewSeconds: 10,
+    },
+    witnessAnchorStore: anchorStore,
+    revisionStore: createMemoryRevisionStore(),
+    registryId: "registry-a",
+    trustDomain: "security-gate",
+    witnessTransaction: {
+      rootKeyId: "root-old",
+      policyId: "policy-test",
+      createCandidate: async candidate => candidate,
+      witness: { compareAndAdvance: async () => ({ outcome: "ADVANCED" }) },
+      journal: { begin: async () => ({ state: "NEW" }) },
+      verifyCheckpoint: async () => true,
+    },
+  };
+}
+
+test("R4 production composition requires an external CAS anchor, not a local fallback", async () => {
+  const ctx = await r4Context();
+  const args = independentRuntimeArgs(ctx, { async readAnchor() { return null; } });
+  assert.throws(
+    () => createIndependentR4RegistryVerifier(args),
+    /external Witness CAS anchor/i,
+  );
+});
+
+test("R4 production composition returns a verifier only with the full injected trust boundary", async () => {
+  const ctx = await r4Context();
+  const verifier = createIndependentR4RegistryVerifier(independentRuntimeArgs(ctx));
+  assert.equal(typeof verifier.verifySnapshot, "function");
+});
+
+
+test("R4 production composition rejects missing revision and transaction adapters", async () => {
+  const ctx = await r4Context();
+  const missingRevisionStore = independentRuntimeArgs(ctx);
+  delete missingRevisionStore.revisionStore;
+  assert.throws(
+    () => createIndependentR4RegistryVerifier(missingRevisionStore),
+    /monotonic registry revision store/i,
+  );
+  const missingTransaction = independentRuntimeArgs(ctx);
+  delete missingTransaction.witnessTransaction;
+  assert.throws(
+    () => createIndependentR4RegistryVerifier(missingTransaction),
+    /root-rotation transaction adapters/i,
+  );
+});
+
+test("R4 production composition rejects malformed or wrong-protocol Witness policy", async () => {
+  const ctx = await r4Context();
+  const args = independentRuntimeArgs(ctx);
+  assert.throws(
+    () => createIndependentR4RegistryVerifier({
+      ...args, witnessTrustPolicy: { ...args.witnessTrustPolicy, protocol: "MBREG2" },
+    }),
+    /MBREG1/i,
+  );
+  const missingField = { ...args.witnessTrustPolicy };
+  delete missingField.witnessId;
+  assert.throws(
+    () => createIndependentR4RegistryVerifier({ ...args, witnessTrustPolicy: missingField }),
+    /witnessId/i,
+  );
 });

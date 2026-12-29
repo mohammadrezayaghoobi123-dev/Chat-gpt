@@ -1,0 +1,174 @@
+{
+  "protocol": "MBREG1-WITNESS-CHECKPOINT-V1",
+  "domainSeparatorHex": "4d42524547312d5749544e4553532d434845434b504f494e542d563100",
+  "trustPolicy": {
+    "protocol": "MBREG1",
+    "protocolVersion": 1,
+    "registryId": "registry-vector",
+    "trustDomain": "security-gate",
+    "witnessId": "witness-vector",
+    "logId": "log-vector",
+    "endpointUrl": "https://witness.example.test/v1/proof",
+    "maxCheckpointAgeSeconds": 120,
+    "maxFutureSkewSeconds": 10,
+    "signingKey": {
+      "keyId": "witness-key-vector",
+      "publicKey": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "status": "ACTIVE",
+      "notBefore": 0,
+      "notAfter": 2000000000
+    }
+  },
+  "transportObservedEndpoint": {
+    "witnessId": "witness-vector",
+    "logId": "log-vector",
+    "registryId": "registry-vector",
+    "trustDomain": "security-gate",
+    "endpointOrigin": "https://witness.example.test"
+  },
+  "anchor": {
+    "protocol": "MBREG1",
+    "registryId": "registry-vector",
+    "trustDomain": "security-gate",
+    "witnessId": "witness-vector",
+    "logId": "log-vector",
+    "treeSize": 0,
+    "treeRootHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "sequence": 0,
+    "revision": 0,
+    "checkpointDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "issuedAt": "2026-12-15T11:58:00Z",
+    "token": "anchor-vector-v1"
+  },
+  "envelope": {
+    "checkpoint": {
+      "protocol": "MBREG1",
+      "protocolVersion": 1,
+      "registryId": "registry-vector",
+      "trustDomain": "security-gate",
+      "witnessId": "witness-vector",
+      "logId": "log-vector",
+      "treeSize": 1,
+      "treeRootHash": "859602c98c3126a34eda30a1edd586df180cb0fabf12380fcced00ffa06ca88a",
+      "sequence": 1,
+      "revision": 7,
+      "issuedAt": "2026-12-15T11:59:30Z",
+      "previousCheckpointDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "payloadDigest": "896422920f3d77e07f2de5fe7613cedcfc9ffab74d851e8223fa9025e632caeb",
+      "signingKeyId": "witness-key-vector",
+      "signature": "4BP8ZvgXZYDA1DuhYA2kgyl76hadaq-vcu3yHVb69GHZPami3TRXGxNL3QKHYJ2Zwrm1ntqy8BJyrl1fbnlnAQ"
+    },
+    "inclusionProof": {
+      "leafIndex": 0,
+      "auditPath": []
+    },
+    "consistencyProof": {
+      "fromTreeSize": 0,
+      "proof": []
+    },
+    "eventPayload": {
+      "events": [
+        {
+          "sequence": 1,
+          "revision": 7,
+          "eventType": "ROOT_KEY_ROTATED",
+          "payload": {
+            "protocol": "MBREG1",
+            "registryId": "registry-vector",
+            "trustDomain": "security-gate",
+            "revision": 7,
+            "payloadDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "requestId": "1111111111111111111111111111111111111111111111111111111111111111",
+            "predecessorCheckpointDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "predecessorWitnessSequence": 0,
+            "rootKeyId": "root-old",
+            "nextRootKeyId": "root-new",
+            "activationRevision": 12,
+            "rotationProofDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "adminAuthorizationDigest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            "policyId": "admin-policy-v1"
+          }
+        }
+      ]
+    },
+    "serviceIdentity": {
+      "witnessId": "witness-vector",
+      "logId": "log-vector",
+      "registryId": "registry-vector",
+      "trustDomain": "security-gate"
+    },
+    "correlationId": "vector-correlation-1"
+  },
+  "expected": {
+    "payloadDigest": "896422920f3d77e07f2de5fe7613cedcfc9ffab74d851e8223fa9025e632caeb",
+    "treeRootHash": "859602c98c3126a34eda30a1edd586df180cb0fabf12380fcced00ffa06ca88a",
+    "checkpointDigest": "3304c053ed26499b9af7ab17c47a153c02e9e95d131e96afce32890c2c9c155f",
+    "sequence": 1,
+    "revision": 7
+  },
+  "merkleVectors": {
+    "appendOneLeaf": {
+      "oldSize": 1,
+      "newSize": 2,
+      "oldRoot": "0a1dd2477ec5e729d1992a871cd683121a391c3324f987b5e4231e5b8e353d4e",
+      "newRoot": "c268fb6f3fd9fb7702f496431bb8e1d7eb3ddfb5c3a4e95865f039dd248ac807",
+      "proof": [
+        "9d7b49f536943b105ff183bad39304180a6f77c88dc8f10ac577c99b9402211e"
+      ],
+      "expected": true
+    },
+    "appendOneLeafWrongProof": {
+      "oldSize": 1,
+      "newSize": 2,
+      "oldRoot": "0a1dd2477ec5e729d1992a871cd683121a391c3324f987b5e4231e5b8e353d4e",
+      "newRoot": "c268fb6f3fd9fb7702f496431bb8e1d7eb3ddfb5c3a4e95865f039dd248ac807",
+      "proof": [
+        "0000000000000000000000000000000000000000000000000000000000000000"
+      ],
+      "expected": false
+    },
+    "includeSecondLeaf": {
+      "leafHash": "9d7b49f536943b105ff183bad39304180a6f77c88dc8f10ac577c99b9402211e",
+      "leafIndex": 1,
+      "treeSize": 2,
+      "auditPath": [
+        "0a1dd2477ec5e729d1992a871cd683121a391c3324f987b5e4231e5b8e353d4e"
+      ],
+      "expectedRoot": "c268fb6f3fd9fb7702f496431bb8e1d7eb3ddfb5c3a4e95865f039dd248ac807",
+      "expected": true
+    },
+    "consistencyThreeToFour": {
+      "oldSize": 3,
+      "newSize": 4,
+      "oldRoot": "2f024d9e86a15df170c880a7f1291be6811331daba112c75484eea258d1ec2b5",
+      "newRoot": "f7582b2666041b696d95fc2fdbc316f28e5fcc65babe9b14d4c9075941756e01",
+      "proof": [
+        "5bd69b3a39de5c3a2bad820a98cd64ffbf7627bde6f70d884fe6bb788e48fc20",
+        "74ade689d4386c69d2348d8ccddbebbf6e7305c985f71bd49bd1dc597f11e988",
+        "d1ec6bdcada2e93fd5a07ccefbc8e143021acb5781f52f164b3f7c734e076826"
+      ],
+      "expected": true
+    },
+    "includeThirdLeafOfThree": {
+      "leafHash": "5bd69b3a39de5c3a2bad820a98cd64ffbf7627bde6f70d884fe6bb788e48fc20",
+      "leafIndex": 2,
+      "treeSize": 3,
+      "auditPath": [
+        "d1ec6bdcada2e93fd5a07ccefbc8e143021acb5781f52f164b3f7c734e076826"
+      ],
+      "expectedRoot": "2f024d9e86a15df170c880a7f1291be6811331daba112c75484eea258d1ec2b5",
+      "expected": true
+    },
+    "includeSecondLeafOfFour": {
+      "leafHash": "17d7721f59a5c1abe1cfda92ca1a6bf330af072e83fa112ef3e604645c02af0f",
+      "leafIndex": 1,
+      "treeSize": 4,
+      "auditPath": [
+        "a12b91a3389d94b9577c8c2d1d0a4c5ae44f68364d830569bf8ec68ecc752833",
+        "5647b8251b36139ea39f28a989e31045c1414bf5cbf0b62507b8c1cf637fb32b"
+      ],
+      "expectedRoot": "f7582b2666041b696d95fc2fdbc316f28e5fcc65babe9b14d4c9075941756e01",
+      "expected": true
+    }
+  }
+}

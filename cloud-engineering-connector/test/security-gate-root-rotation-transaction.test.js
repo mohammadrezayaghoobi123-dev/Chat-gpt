@@ -14,13 +14,53 @@ import {
   commitRootRotationWithWitness,
   rootRotationEventDigest,
   reconstructVerifiedActivationSchedule,
+  reconstructVerifiedActivationScheduleTestOnly,
   isVerifiedActivationSchedule,
 } from "../security-gate-root-rotation-transaction.js";
+import {
+  fetchWitnessProof,
+  WITNESS_CHECKPOINT_DOMAIN,
+} from "../security-gate-witness-protocol.js";
 import { createDurableObjectWitnessTransactionJournal } from "../security-gate-witness-transaction-journal.js";
 
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/mbreg1-r3-root-rotation-event-v1-vectors.json", import.meta.url), "utf8"));
 const r2Fixture = JSON.parse(readFileSync(new URL("./fixtures/mbreg1-rotation-statement-v1-vectors.json", import.meta.url), "utf8"));
 const encode = value => Buffer.from(value).toString("base64url");
+
+async function legacyBooleanSchedule(...args) {
+  const previous = process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER;
+  process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER = "1";
+  try { return await reconstructVerifiedActivationScheduleTestOnly(...args); }
+  finally {
+    if (previous === undefined) delete process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER;
+    else process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER = previous;
+  }
+}
+
+
+function witnessResponse(url, raw) {
+  const bytes = new TextEncoder().encode(raw);
+  return {
+    ok: true, url,
+    headers: { get(name) {
+      if (name === "content-type") return "application/json";
+      if (name === "content-length") return String(bytes.byteLength);
+      return null;
+    } },
+    body: { getReader() {
+      let sent = false;
+      return {
+        async read() {
+          if (sent) return { done: true };
+          sent = true;
+          return { done: false, value: bytes };
+        },
+        async cancel() {},
+      };
+    } },
+  };
+}
+
 const canonical = value => {
   if (value === null || typeof value === "boolean") return JSON.stringify(value);
   if (typeof value === "string" || typeof value === "number") return JSON.stringify(value);
@@ -214,6 +254,127 @@ class Harness {
   }
 }
 
+
+
+test("legacy Boolean R4 adapter is disabled without explicit test flag", async () => {
+  const previous = process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER;
+  delete process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER;
+  try {
+    await assert.rejects(
+      reconstructVerifiedActivationScheduleTestOnly(null, null),
+      /disabled outside explicit test mode/,
+    );
+  } finally {
+    if (previous === undefined) delete process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER;
+    else process.env.MBREG1_ALLOW_LEGACY_BOOLEAN_TEST_ADAPTER = previous;
+  }
+});
+
+test("R4 schedule reconstruction requires a cryptographically verified full Witness history", async () => {
+  const { validated, candidate } = await context();
+  const witness = pair();
+  const issuedAt = new Date().toISOString().replace(/\\.\\d{3}Z$/, "Z");
+  const rotationPayload = {
+    protocol: candidate.protocol,
+    registryId: candidate.registryId,
+    trustDomain: candidate.trustDomain,
+    revision: candidate.revision,
+    payloadDigest: candidate.payloadDigest,
+    requestId: candidate.requestId,
+    predecessorCheckpointDigest: candidate.predecessorCheckpointDigest,
+    predecessorWitnessSequence: candidate.predecessorWitnessSequence,
+    rootKeyId: candidate.rootKeyId,
+    nextRootKeyId: candidate.nextRootKeyId,
+    activationRevision: candidate.activationRevision,
+    rotationProofDigest: candidate.rotationProofDigest,
+    adminAuthorizationDigest: candidate.adminAuthorizationDigest,
+    policyId: candidate.policyId,
+  };
+  const events = Array.from({ length: 10 }, (_, index) => ({
+    sequence: index + 1, revision: index + 1, eventType: "REGISTRY_EVENT",
+    payload: {
+      protocol: validated.protocol, registryId: validated.registryId,
+      trustDomain: validated.trustDomain, revision: index + 1, payloadDigest: "0".repeat(64),
+    },
+  }));
+  events.push({
+    sequence: 11, revision: 10, eventType: "ROOT_KEY_ROTATED", payload: rotationPayload,
+  });
+  const eventPayload = { events };
+  const payloadBytes = Buffer.from(canonical(eventPayload));
+  const payloadDigest = createHash("sha256").update(payloadBytes).digest("hex");
+  const treeRootHash = createHash("sha256").update(Buffer.concat([Buffer.from([0]), payloadBytes])).digest("hex");
+  const checkpoint = {
+    protocol: validated.protocol, protocolVersion: 1,
+    registryId: validated.registryId, trustDomain: validated.trustDomain,
+    witnessId: "witness-prod-a", logId: "mbreg1-log-a",
+    treeSize: 1, treeRootHash, sequence: 11, revision: 10,
+    issuedAt, previousCheckpointDigest: "a".repeat(64),
+    payloadDigest, signingKeyId: "witness-signing-1",
+  };
+  const signature = sign(null, Buffer.concat([
+    Buffer.from(WITNESS_CHECKPOINT_DOMAIN), Buffer.from(canonical(checkpoint)),
+  ]), witness.privateKey);
+  const envelope = {
+    checkpoint: { ...checkpoint, signature: encode(signature) },
+    inclusionProof: { leafIndex: 0, auditPath: [] },
+    consistencyProof: { fromTreeSize: 0, proof: [] },
+    eventPayload,
+    serviceIdentity: {
+      witnessId: "witness-prod-a", logId: "mbreg1-log-a",
+      registryId: validated.registryId, trustDomain: validated.trustDomain,
+    },
+    correlationId: "r4-proof-correlation",
+  };
+  const trustPolicy = {
+    protocol: validated.protocol, protocolVersion: 1,
+    registryId: validated.registryId, trustDomain: validated.trustDomain,
+    witnessId: "witness-prod-a", logId: "mbreg1-log-a",
+    endpointUrl: "https://witness.example.test/v1/proof",
+    signingKeys: {
+      "witness-signing-1": {
+        keyId: "witness-signing-1", publicKey: witness.publicRaw,
+        status: "ACTIVE", notBefore: 0, notAfter: 2_000_000_000,
+      },
+    },
+    maxCheckpointAgeSeconds: 300, maxFutureSkewSeconds: 60,
+  };
+
+  const anchorRecord = {
+    protocol: validated.protocol, registryId: validated.registryId,
+    trustDomain: validated.trustDomain, witnessId: trustPolicy.witnessId,
+    logId: trustPolicy.logId, treeSize: 0,
+    treeRootHash: createHash("sha256").update(Buffer.alloc(0)).digest("hex"),
+    sequence: 0, revision: 0, checkpointDigest: "a".repeat(64),
+    issuedAt, token: "anchor-r4-v1",
+  };
+  const anchor = {
+    record: anchorRecord, writes: 0,
+    async readAnchor() { return this.record; },
+    async compareAndSwap(_scope, token, replacement) {
+      this.writes += 1;
+      if (this.record.token !== token) return false;
+      this.record = replacement;
+      return true;
+    },
+  };
+  const provider = {
+    async readCurrentProof() {
+      const previousFetch = globalThis.fetch;
+      globalThis.fetch = async url => witnessResponse(url, canonical(envelope));
+      try { return await fetchWitnessProof(trustPolicy.endpointUrl, trustPolicy); }
+      finally { globalThis.fetch = previousFetch; }
+    },
+  };
+  const schedule = await reconstructVerifiedActivationSchedule(validated, provider, trustPolicy, anchor);
+  assert.equal(isVerifiedActivationSchedule(schedule), true);
+  assert.equal(schedule.oldRootKeyId, "root-old");
+  assert.equal(schedule.nextRootKeyId, "root-new");
+  assert.equal(schedule.currentRevision, 10);
+  assert.equal(schedule.eventSequence, 11);
+  assert.equal(anchor.writes, 1);
+});
+
 test("event fixture canonicalization and digest are stable", async () => {
   assert.equal(canonical(fixture.eventCandidate), fixture.expected.canonicalEventCandidate);
   assert.equal(await rootRotationEventDigest(fixture.eventCandidate), fixture.expected.eventDigest);
@@ -343,7 +504,7 @@ test("R4 reconstructs the active schedule from freshly read Witness history", as
         event.sequence <= current.sequence;
     },
   };
-  const schedule = await reconstructVerifiedActivationSchedule(ctx.validated, provider);
+  const schedule = await legacyBooleanSchedule(ctx.validated, provider);
   assert.equal(schedule.oldRootKeyId, "root-old");
   assert.equal(schedule.nextRootKeyId, "root-new");
   assert.equal(schedule.activationRevision, 12);
@@ -372,7 +533,7 @@ test("R4 reports no schedule only when provider proves no rotation exists in cur
         JSON.parse(new TextDecoder().decode(currentRaw)).testSignatureValid === true;
     },
   };
-  const state = await reconstructVerifiedActivationSchedule(ctx.validated, provider);
+  const state = await legacyBooleanSchedule(ctx.validated, provider);
   assert.equal(isVerifiedActivationSchedule(state), true);
   assert.equal(state.oldRootKeyId, null);
   assert.equal(state.nextRootKeyId, null);
@@ -395,7 +556,7 @@ test("R4 rejects a current head whose active root conflicts with the activation 
       return Buffer.from(targetRaw).equals(Buffer.from(currentRaw)) || Buffer.from(targetRaw).equals(Buffer.from(rotationRaw));
     },
   };
-  await assert.rejects(reconstructVerifiedActivationSchedule(ctx.validated, provider), /active root|root key/i);
+  await assert.rejects(legacyBooleanSchedule(ctx.validated, provider), /active root|root key/i);
 });
 
 
@@ -410,7 +571,7 @@ test("R4 rejects a provider claim of no rotation when the current head is itself
       return Buffer.from(targetRaw).equals(Buffer.from(currentRaw)) && rotationRaw === null;
     },
   };
-  await assert.rejects(reconstructVerifiedActivationSchedule(ctx.validated, provider), /reported no active rotation/i);
+  await assert.rejects(legacyBooleanSchedule(ctx.validated, provider), /reported no active rotation/i);
 });
 
 test("R4 rejects same-sequence rotation checkpoint digest equivocation", async () => {
@@ -425,7 +586,7 @@ test("R4 rejects same-sequence rotation checkpoint digest equivocation", async (
       return Buffer.from(targetRaw).equals(Buffer.from(currentRaw)) || Buffer.from(targetRaw).equals(Buffer.from(rotationRaw));
     },
   };
-  await assert.rejects(reconstructVerifiedActivationSchedule(ctx.validated, provider), /stale or incomplete/i);
+  await assert.rejects(legacyBooleanSchedule(ctx.validated, provider), /stale or incomplete/i);
 });
 
 
@@ -445,7 +606,7 @@ test("R4 requires PREAUTHORIZED next key before activation", async () => {
         Buffer.from(targetRaw).equals(Buffer.from(rotationRaw));
     },
   };
-  assert.equal((await reconstructVerifiedActivationSchedule(ctx.validated, provider)).nextRootKeyId, "root-new");
+  assert.equal((await legacyBooleanSchedule(ctx.validated, provider)).nextRootKeyId, "root-new");
 });
 
 test("R4 requires ACTIVE next key at and after activation using a refreshed Trust Bundle", async () => {
@@ -481,7 +642,7 @@ test("R4 requires ACTIVE next key at and after activation using a refreshed Trus
         Buffer.from(targetRaw).equals(Buffer.from(rotationRaw));
     },
   };
-  const schedule = await reconstructVerifiedActivationSchedule(validatedBundle, provider);
+  const schedule = await legacyBooleanSchedule(validatedBundle, provider);
   assert.equal(schedule.currentRootKeyId, "root-new");
   assert.equal(schedule.currentRevision, 12);
 });
@@ -497,5 +658,5 @@ test("R4 rejects a current rotation head that differs from latest rotation ident
         Buffer.from(targetRaw).equals(Buffer.from(rotationRaw));
     },
   };
-  await assert.rejects(reconstructVerifiedActivationSchedule(ctx.validated, provider), /current Witness rotation head does not match/i);
+  await assert.rejects(legacyBooleanSchedule(ctx.validated, provider), /current Witness rotation head does not match/i);
 });

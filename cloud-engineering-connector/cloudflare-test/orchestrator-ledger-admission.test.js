@@ -14,6 +14,31 @@ import { canonicalJson, sha256Canonical } from "../orchestrator-protocol.js";
 import { createRegistryAdmissionReservationAssertion } from "../identity/registry-admission-reservation-assertion.js";
 
 const WORKER_KEYS = JSON.stringify({ test: "f".repeat(64) });
+const LEGACY_RECEIPT_NULL_FIELDS = [
+  "receipt_id", "issuer", "admission_jti", "grant_sha256", "rechecked_at",
+  "recheck_decision_id", "consumed_at", "evidence_json", "evidence_sha256",
+  "replay_fingerprint_sha256",
+];
+
+function expectLegacyReceiptNullFields(receipt, { auditEventId = false } = {}) {
+  for (const field of LEGACY_RECEIPT_NULL_FIELDS) {
+    expect(receipt[field]).toBeNull();
+  }
+  if (auditEventId) expect(receipt.audit_event_id).toBeNull();
+}
+
+async function prepareLegacyAdmissionReceipt(instance, fixture) {
+  instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+  instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+  const created = await createTask(instance, fixture);
+  expect(created.created).toBe(true);
+  const sql = instance.ctx.storage.sql;
+  const original = sql.exec(
+    "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+    fixture.task.taskId,
+  ).one();
+  return { sql, original };
+}
 
 async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tenantId, projectId,
   idempotencyKey, inputHash, admissionId, jti, action = "task.create", resourceDigest,
@@ -2482,16 +2507,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(migrated.jti).toBe(original.jti);
       expect(migrated.grant_digest).toBe(original.grant_digest);
       expect(migrated.registry_linkage_digest).toBe(original.registry_linkage_digest);
-      expect(migrated.receipt_id).toBeNull();
-      expect(migrated.issuer).toBeNull();
-      expect(migrated.admission_jti).toBeNull();
-      expect(migrated.grant_sha256).toBeNull();
-      expect(migrated.rechecked_at).toBeNull();
-      expect(migrated.recheck_decision_id).toBeNull();
-      expect(migrated.consumed_at).toBeNull();
-      expect(migrated.evidence_json).toBeNull();
-      expect(migrated.evidence_sha256).toBeNull();
-      expect(migrated.replay_fingerprint_sha256).toBeNull();
+      expectLegacyReceiptNullFields(migrated);
       expect(migrated.audit_event_id).toBe(original.audit_event_id);
       expect(sql.exec(
         "SELECT event_id FROM orchestrator_audit_events WHERE event_id = ? AND task_id = ?",
@@ -2714,17 +2730,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       for (const [name, value] of Object.entries(original)) {
         expect(migrated[name]).toEqual(value);
       }
-      expect(migrated.receipt_id).toBeNull();
-      expect(migrated.issuer).toBeNull();
-      expect(migrated.admission_jti).toBeNull();
-      expect(migrated.grant_sha256).toBeNull();
-      expect(migrated.rechecked_at).toBeNull();
-      expect(migrated.recheck_decision_id).toBeNull();
-      expect(migrated.consumed_at).toBeNull();
-      expect(migrated.evidence_json).toBeNull();
-      expect(migrated.evidence_sha256).toBeNull();
-      expect(migrated.replay_fingerprint_sha256).toBeNull();
-      expect(migrated.audit_event_id).toBeNull();
+      expectLegacyReceiptNullFields(migrated, { auditEventId: true });
       const preservedViewReceipt = sql.exec(
         "SELECT task_id, admission_id FROM preserved_receipt_view WHERE task_id = ?",
         original.task_id,
@@ -2787,16 +2793,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     const fixture = await makeAdmissionFixture({ suffix: "v34-rollback-unexpected-receipt-trigger" });
     const ledger = ledgerFor("v34-rollback-unexpected-receipt-trigger-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      const created = await createTask(instance, fixture);
-      expect(created.created).toBe(true);
-      const sql = instance.ctx.storage.sql;
-      const original = sql.exec(
-        "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?",
-        fixture.task.taskId,
-      ).one();
-
+      const { sql, original } = await prepareLegacyAdmissionReceipt(instance, fixture);
       sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_update");
       sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_delete");
       sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_replace");
@@ -2896,16 +2893,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     const fixture = await makeAdmissionFixture({ suffix: fixtureSuffix });
     const ledger = ledgerFor(fixtureSuffix + "-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      const created = await createTask(instance, fixture);
-      expect(created.created).toBe(true);
-      const sql = instance.ctx.storage.sql;
-      const original = sql.exec(
-        "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?",
-        fixture.task.taskId,
-      ).one();
-
+      const { sql, original } = await prepareLegacyAdmissionReceipt(instance, fixture);
       sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_update");
       sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_delete");
       sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_replace");

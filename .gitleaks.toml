@@ -430,4 +430,59 @@ condition = "AND"
 commits = ["6cb32e784ead2c2e7604093a8490e4d2cede46c0"]
 paths = ['''^security/validate_gitleaks_allowlists\.py$''']
 regexTarget = "line"
-regexes = ['PINNED_RULE_DIGEST_SHA256 = "7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa"']
+regexes = ['''^\s*PINNED_RULE_DIGEST_SHA256 = "7495022a38032a23021a467d3489c2092ffc4d38de187712c81413ef3cdbf7fa"$''']
+
+
+[[allowlists]]
+description = "Historical prose false positive line 237 (51929104)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["51929104bb42e5846b068948353577b9882527ad"]
+paths = ['''^docs/architecture/2026-12-12-tenant-directory-terminal-ack-contract\.md$''']
+regexTarget = "line"
+regexes = ['''^\s*The existing `orchestrator-reconciliation-evidence\.js` contract is specifically scoped to `reconcileExpiredLease` and its prior-owner/prior-generation claims\. It is evidence that the project has an Ed25519 reconciliation-evidence \*\*verifier\*\* pattern, not an operational independent Authority and not authorization to reuse that token unchanged for Registry ACK\. The existing architecture specification records that the independent TRA signer/private-key custody and Coordinator are not implemented; the private key is test-generated only\. The Platform Admission Signer is a separate authority for Task Admission Grants and must not be repurposed as the TRA\. A Registry ACK operation needs its own exact claim schema, independently governed issuer and key lifecycle, audience/subject/operation binding, persistence, replay-consumption semantics, and tests\.$''']
+
+[[allowlists]]
+description = "Test-only Ed25519 private-key fixture line 9 (64492ed3)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["64492ed392a3473f00f141329e4288a197d24ac3"]
+paths = ['''^cloud-engineering-connector/cloudflare-test/orchestrator-executor-assertion\.test\.js$''']
+regexTarget = "line"
+regexes = ['''^\s*const EXECUTOR_PRIVATE_KEY_PKCS8 = "MC4CAQAwBQYDK2VwBCIEIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g";$''']
+
+[[allowlists]]
+description = "Synthetic DLQ idempotency test value line 1546 (38be957a)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["38be957ab963eed3f11eaf83c562f6b4556a4cb7"]
+paths = ['''^cloud-engineering-connector/cloudflare-test/orchestrator-ledger\.test\.js$''']
+regexTarget = "line"
+regexes = ['''^\s*idempotencyKey: "dlq-test-idempotency-1",$''']
+
+[[allowlists]]
+description = "Synthetic DLQ idempotency test value line 1546 (51ef42e0)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["51ef42e0ae56963e41486fc99f975b24b2d53f9b"]
+paths = ['''^cloud-engineering-connector/cloudflare-test/orchestrator-ledger\.test\.js$''']
+regexTarget = "line"
+regexes = ['''^\s*idempotencyKey: "idem-dlq-sensitive-jti-0001",$''']
+
+[[allowlists]]
+description = "Synthetic DLQ idempotency test value line 1546 (d2517ce1)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["d2517ce11998eb94e58049ae6d648179dca263a3"]
+paths = ['''^cloud-engineering-connector/cloudflare-test/orchestrator-ledger\.test\.js$''']
+regexTarget = "line"
+regexes = ['''^\s*idempotencyKey: "dlq-test-idempotency-1",$''']
+
+[[allowlists]]
+description = "Synthetic DLQ idempotency test value line 1546 (572b1af8)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["572b1af880888651c8c8b74d70b8e0c74dbc4b16"]
+paths = ['''^cloud-engineering-connector/cloudflare-test/orchestrator-ledger\.test\.js$''']
+regexTarget = "line"
+regexes = ['''^\s*idempotencyKey: "dlq-test-idempotency-1",$''']

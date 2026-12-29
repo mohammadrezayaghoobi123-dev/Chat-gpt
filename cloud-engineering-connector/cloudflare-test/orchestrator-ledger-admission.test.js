@@ -2627,6 +2627,78 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         )
         BEGIN SELECT RAISE(ABORT, 'PRESERVED_RECEIPT_REFERENCE'); END
       `);
+      sql.exec(
+        "CREATE VIEW preserved_receipt_view AS SELECT task_id, admission_id FROM ORCHESTRATOR_TASK_ADMISSION_RECEIPTS",
+      );
+      sql.exec(
+        "CREATE TABLE preserved_receipt_side_effects (task_id TEXT NOT NULL, admission_id TEXT NOT NULL)",
+      );
+      sql.exec(`
+        CREATE TRIGGER preserved_receipt_view_insert_side_effect
+        INSTEAD OF INSERT ON PRESERVED_RECEIPT_VIEW
+        BEGIN
+          INSERT INTO preserved_receipt_side_effects (task_id, admission_id)
+          VALUES (NEW.task_id, NEW.admission_id);
+        END
+      `);
+
+      // Force a deterministic failure after v34 has dropped the dependent
+      // view and its trigger, but before the legacy receipt table is renamed.
+      const originalReceiptTableSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts'",
+      ).one().sql;
+      const originalReceiptViewSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='view' AND name='preserved_receipt_view'",
+      ).one().sql;
+      const originalViewTriggerSql = sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='preserved_receipt_view_insert_side_effect'",
+      ).one().sql;
+      sql.exec("CREATE TABLE orchestrator_task_admission_receipts_v33_backup (sentinel TEXT NOT NULL)");
+
+      expect(() => instance.ensureSchema()).toThrow(/already exists|already another table or index/i);
+      expect(sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts'",
+      ).one().sql).toBe(originalReceiptTableSql);
+      expect(sql.exec(
+        "SELECT task_id, admission_id FROM orchestrator_task_admission_receipts",
+      ).toArray()).toEqual([{
+        task_id: original.task_id,
+        admission_id: original.admission_id,
+      }]);
+      expect(sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='view' AND name='preserved_receipt_view'",
+      ).one().sql).toBe(originalReceiptViewSql);
+      expect(sql.exec(
+        "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='preserved_receipt_view_insert_side_effect'",
+      ).one().sql).toBe(originalViewTriggerSql);
+      expect(sql.exec(
+        "SELECT task_id, admission_id FROM preserved_receipt_view",
+      ).toArray()).toEqual([{
+        task_id: original.task_id,
+        admission_id: original.admission_id,
+      }]);
+      const rollbackSideEffectTaskId = "rollback-side-effect-task-" + original.task_id;
+      const rollbackSideEffectAdmissionId = "rollback-side-effect-admission-" + original.task_id;
+      sql.exec(
+        "INSERT INTO preserved_receipt_view (task_id, admission_id) VALUES (?, ?)",
+        rollbackSideEffectTaskId,
+        rollbackSideEffectAdmissionId,
+      );
+      expect(sql.exec(
+        "SELECT task_id, admission_id FROM preserved_receipt_side_effects",
+      ).toArray()).toEqual([{
+        task_id: rollbackSideEffectTaskId,
+        admission_id: rollbackSideEffectAdmissionId,
+      }]);
+      sql.exec("DELETE FROM preserved_receipt_side_effects");
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 34",
+      ).one().count).toBe(0);
+      expect(sql.exec(
+        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts_v33_backup'",
+      ).one().count).toBe(1);
+
+      sql.exec("DROP TABLE orchestrator_task_admission_receipts_v33_backup");
     });
 
     await evictDurableObject(ledger);
@@ -2653,6 +2725,12 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       expect(migrated.evidence_sha256).toBeNull();
       expect(migrated.replay_fingerprint_sha256).toBeNull();
       expect(migrated.audit_event_id).toBeNull();
+      const preservedViewReceipt = sql.exec(
+        "SELECT task_id, admission_id FROM preserved_receipt_view WHERE task_id = ?",
+        original.task_id,
+      ).one();
+      expect(preservedViewReceipt.task_id).toBe(original.task_id);
+      expect(preservedViewReceipt.admission_id).toBe(original.admission_id);
       expect(sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts",
       ).one().count).toBe(1);
@@ -2684,6 +2762,23 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         "UPDATE orchestrator_tasks SET updated_at = updated_at + 1 WHERE task_id = ?",
         fixture.task.taskId,
       )).toThrow(/PRESERVED_RECEIPT_REFERENCE/);
+      const preservedViewTrigger = sql.exec(
+        "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'preserved_receipt_view_insert_side_effect'",
+      ).toArray();
+      expect(preservedViewTrigger).toHaveLength(1);
+      const sideEffectTaskId = "side-effect-task-" + fixture.task.taskId;
+      const sideEffectAdmissionId = "side-effect-admission-" + fixture.task.taskId;
+      sql.exec(
+        "INSERT INTO preserved_receipt_view (task_id, admission_id) VALUES (?, ?)",
+        sideEffectTaskId,
+        sideEffectAdmissionId,
+      );
+      expect(sql.exec(
+        "SELECT task_id, admission_id FROM preserved_receipt_side_effects",
+      ).toArray()).toEqual([{
+        task_id: sideEffectTaskId,
+        admission_id: sideEffectAdmissionId,
+      }]);
     });
   });
 
@@ -2768,7 +2863,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       `);
       sql.exec(`
         CREATE TRIGGER unexpected_legacy_receipt_guard
-        BEFORE INSERT ON orchestrator_task_admission_receipts
+        BEFORE INSERT ON ORCHESTRATOR_TASK_ADMISSION_RECEIPTS
         BEGIN SELECT RAISE(ABORT, 'UNEXPECTED_LEGACY_RECEIPT_GUARD'); END
       `);
       // Re-run the schema validator against the deliberately malformed legacy
@@ -2793,9 +2888,13 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
-  it("refuses v34 migration when an unexpected index is attached to the legacy Admission Receipt table", async () => {
-    const fixture = await makeAdmissionFixture({ suffix: "v34-rollback-unexpected-receipt-index" });
-    const ledger = ledgerFor("v34-rollback-unexpected-receipt-index-" + crypto.randomUUID());
+  it.each([
+    ["explicit index", false, true],
+    ["UNIQUE autoindex", true, false],
+  ])("refuses v34 migration when an unexpected %s is attached to the legacy Admission Receipt table", async (kind, uniquePrincipalId, unexpectedExplicitIndex) => {
+    const fixtureSuffix = "v34-rollback-unexpected-receipt-" + kind.replaceAll(/[^a-z0-9]+/gi, "-").toLowerCase();
+    const fixture = await makeAdmissionFixture({ suffix: fixtureSuffix });
+    const ledger = ledgerFor(fixtureSuffix + "-" + crypto.randomUUID());
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
@@ -2820,7 +2919,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
           task_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT,
           tenant_id TEXT NOT NULL,
           project_id TEXT NOT NULL,
-          principal_id TEXT NOT NULL,
+          principal_id TEXT NOT NULL${uniquePrincipalId ? " UNIQUE" : ""},
           action TEXT NOT NULL DEFAULT '',
           resource_digest TEXT NOT NULL DEFAULT '',
           task_digest TEXT NOT NULL,
@@ -2855,9 +2954,28 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       sql.exec(
         "CREATE INDEX orchestrator_task_admission_receipts_by_scope ON orchestrator_task_admission_receipts(tenant_id, project_id, task_id)",
       );
-      sql.exec(
-        "CREATE INDEX unexpected_legacy_receipt_lookup ON orchestrator_task_admission_receipts(tenant_id, principal_id)",
-      );
+      if (unexpectedExplicitIndex) {
+        sql.exec(
+          "CREATE INDEX unexpected_legacy_receipt_lookup ON ORCHESTRATOR_TASK_ADMISSION_RECEIPTS(tenant_id, principal_id)",
+        );
+      }
+      const legacyIndexes = sql.exec(
+        "PRAGMA index_list(orchestrator_task_admission_receipts)",
+      ).toArray();
+      const findPrincipalIdAutoindex = indexes => indexes.find(index => {
+        if (index.origin !== "u" || typeof index.name !== "string") return false;
+        const quotedName = index.name.replaceAll('"', '""');
+        const columns = sql.exec("PRAGMA index_info(\"" + quotedName + "\")")
+          .toArray().map(column => column.name);
+        return columns.length === 1 && columns[0] === "principal_id";
+      });
+      if (uniquePrincipalId) {
+        expect(findPrincipalIdAutoindex(legacyIndexes)).toBeDefined();
+      } else {
+        expect(legacyIndexes.some(index =>
+          index.name === "unexpected_legacy_receipt_lookup" && index.origin === "c",
+        )).toBe(true);
+      }
       sql.exec(`
         CREATE TRIGGER orchestrator_task_admission_receipts_no_update
         BEFORE UPDATE ON orchestrator_task_admission_receipts
@@ -2876,17 +2994,30 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       `);
 
       expect(() => instance.ensureSchema()).toThrow(
-        /unexpected indexes attached to historical Admission Receipt storage/i,
+        uniquePrincipalId
+          ? /unexpected legacy autoindexes/i
+          : /unexpected indexes attached to historical Admission Receipt storage/i,
       );
+      const postMigrationColumnNames = new Set(sql.exec(
+        "PRAGMA table_info(orchestrator_task_admission_receipts)",
+      ).toArray().map(column => column.name));
+      expect(postMigrationColumnNames.has("admission_mode")).toBe(false);
       expect(sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts",
       ).one().count).toBe(1);
       expect(sql.exec(
         "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 34",
       ).one().count).toBe(0);
-      expect(sql.exec(
-        "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='index' AND name='unexpected_legacy_receipt_lookup'",
-      ).one().count).toBe(1);
+      if (unexpectedExplicitIndex) {
+        expect(sql.exec(
+          "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='index' AND name='unexpected_legacy_receipt_lookup'",
+        ).one().count).toBe(1);
+      } else {
+        const indexesAfterRollback = sql.exec(
+          "PRAGMA index_list(orchestrator_task_admission_receipts)",
+        ).toArray();
+        expect(findPrincipalIdAutoindex(indexesAfterRollback)).toBeDefined();
+      }
       expect(sql.exec(
         "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts_v33_backup'",
       ).one().count).toBe(0);

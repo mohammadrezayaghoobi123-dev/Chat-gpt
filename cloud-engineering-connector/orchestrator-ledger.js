@@ -3146,7 +3146,7 @@ export class OrchestratorLedger extends DurableObject {
       ]);
       const unexpectedReceiptTriggers = sql.exec(
         "SELECT name FROM sqlite_master WHERE type='trigger' " +
-          "AND tbl_name='orchestrator_task_admission_receipts'",
+          "AND lower(tbl_name)='orchestrator_task_admission_receipts'",
       ).toArray().filter(trigger => !legacyReceiptTriggerNames.has(trigger.name));
       if (unexpectedReceiptTriggers.length) {
         throw fail(
@@ -3160,30 +3160,78 @@ export class OrchestratorLedger extends DurableObject {
       const legacyReceiptIndexNames = new Set([
         "orchestrator_task_admission_receipts_by_scope",
       ]);
-      const unexpectedReceiptIndexes = sql.exec(
-        "SELECT name FROM sqlite_master WHERE type='index' " +
-          "AND tbl_name='orchestrator_task_admission_receipts' AND sql IS NOT NULL",
-      ).toArray().filter(index => !legacyReceiptIndexNames.has(index.name));
+      const allowedLegacyAutoindexes = new Set(humanShape
+        ? ["pk:receipt_id", "u:task_id", "u:audit_event_id", "u:issuer,admission_jti"]
+        : ["pk:admission_id", "u:jti", "u:task_id", "u:tenant_id,project_id,idempotency_key_digest"]);
+      const receiptIndexes = sql.exec(
+        "PRAGMA index_list(orchestrator_task_admission_receipts)",
+      ).toArray();
+      const unexpectedReceiptIndexes = receiptIndexes.filter(index =>
+        index.origin === "c" && !legacyReceiptIndexNames.has(index.name),
+      );
       if (unexpectedReceiptIndexes.length) {
         throw fail(
           "Schema v34 refuses unexpected indexes attached to historical Admission Receipt storage.",
           "LEDGER_SCHEMA_CORRUPT",
         );
       }
-      // SQLite rewrites references in dependent triggers when a table is renamed.
-      // Preserve and temporarily remove every external trigger that references this
+      const unexpectedLegacyAutoindexes = receiptIndexes.filter(index => {
+        if (index.origin === "c") return false;
+        if (Number(index.unique) !== 1 || Number(index.partial) !== 0) return true;
+        if (index.origin !== "pk" && index.origin !== "u") return true;
+        const columns = sql.exec(
+          "PRAGMA index_info(\"" + String(index.name).replaceAll("\"", "\"\"") + "\")",
+        ).toArray().sort((left, right) => left.seqno - right.seqno).map(row => row.name);
+        return !allowedLegacyAutoindexes.has(index.origin + ":" + columns.join(","));
+      });
+      if (unexpectedLegacyAutoindexes.length) {
+        throw fail(
+          "Schema v34 refuses unexpected legacy autoindexes attached to historical Admission Receipt storage.",
+          "LEDGER_SCHEMA_CORRUPT",
+        );
+      }
+      // SQLite rewrites references in dependent views and triggers when a table
+      // is renamed. Preserve every view that references this receipt table, and
+      // capture all triggers attached to those views before dropping the views,
+      // even when a view-attached trigger's SQL never names the receipt table.
+      // Also preserve every external trigger whose SQL directly references this
       // receipt table, then recreate the exact original SQL after the replacement
-      // table exists. This prevents stale references to the migration backup name.
-      const dependentReceiptTriggers = sql.exec(
-        "SELECT name, sql FROM sqlite_master WHERE type='trigger' " +
-          "AND tbl_name != 'orchestrator_task_admission_receipts' " +
+      // table exists so no dependent object is left pointing at the backup name.
+      const dependentReceiptViews = sql.exec(
+        "SELECT name, sql FROM sqlite_master WHERE type='view' " +
           "AND instr(lower(sql), 'orchestrator_task_admission_receipts') > 0",
       ).toArray();
-      for (const trigger of dependentReceiptTriggers) {
+      for (const view of dependentReceiptViews) {
+        if (typeof view.name !== "string" || typeof view.sql !== "string" || !view.sql.trim()) {
+          throw fail("Schema v34 cannot preserve a dependent Admission Receipt view.", "LEDGER_SCHEMA_CORRUPT");
+        }
+      }
+      const dependentReceiptTriggerRows = sql.exec(
+        "SELECT name, sql FROM sqlite_master WHERE type='trigger' " +
+          "AND lower(tbl_name) != 'orchestrator_task_admission_receipts' " +
+          "AND instr(lower(sql), 'orchestrator_task_admission_receipts') > 0",
+      ).toArray();
+      for (const view of dependentReceiptViews) {
+        dependentReceiptTriggerRows.push(...sql.exec(
+          "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND lower(tbl_name) = lower(?)",
+          view.name,
+        ).toArray());
+      }
+      const dependentReceiptTriggersByName = new Map();
+      for (const trigger of dependentReceiptTriggerRows) {
         if (typeof trigger.name !== "string" || typeof trigger.sql !== "string" || !trigger.sql.trim()) {
           throw fail("Schema v34 cannot preserve a dependent Admission Receipt trigger.", "LEDGER_SCHEMA_CORRUPT");
         }
+        if (!dependentReceiptTriggersByName.has(trigger.name)) {
+          dependentReceiptTriggersByName.set(trigger.name, trigger);
+        }
+      }
+      const dependentReceiptTriggers = [...dependentReceiptTriggersByName.values()];
+      for (const trigger of dependentReceiptTriggers) {
         sql.exec("DROP TRIGGER \"" + trigger.name.replaceAll("\"", "\"\"") + "\"");
+      }
+      for (const view of dependentReceiptViews) {
+        sql.exec("DROP VIEW \"" + view.name.replaceAll("\"", "\"\"") + "\"");
       }
       sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_update");
       sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_delete");
@@ -3260,6 +3308,9 @@ export class OrchestratorLedger extends DurableObject {
       const migratedCount = sql.exec("SELECT COUNT(*) AS count FROM orchestrator_task_admission_receipts").one().count;
       if (migratedCount !== rows.length) throw fail("Schema v34 migration did not preserve the exact receipt row count.", "LEDGER_SCHEMA_CORRUPT");
       sql.exec("DROP TABLE orchestrator_task_admission_receipts_v33_backup");
+      for (const view of dependentReceiptViews) {
+        sql.exec(view.sql);
+      }
       for (const trigger of dependentReceiptTriggers) {
         sql.exec(trigger.sql);
       }

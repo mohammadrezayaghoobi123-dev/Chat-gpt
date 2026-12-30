@@ -6,6 +6,7 @@ import {
   FINALIZE_STATUS,
   OPERATION_STATUS,
   REPLAY_REGISTRY_GENESIS_HASH,
+  replayRegistryShardId,
   WITNESS_APPEND_STATUS
 } from "../../src/replay-registry-protocol.js";
 
@@ -175,6 +176,11 @@ export class InMemoryReplayWitness extends FaultInjectable {
       };
     }
 
+    const expectedShardId = await replayRegistryShardId(request.identity);
+    if (request.shard_id !== expectedShardId) {
+      return { status: WITNESS_APPEND_STATUS.SHARD_MISMATCH };
+    }
+
     const key = shardKey(request);
     const observedHead = clone(this.heads.get(key) || emptyHead(request.epoch));
     if (request.expected_sequence !== observedHead.sequence ||
@@ -307,7 +313,8 @@ export class InMemoryReplayAnchor extends FaultInjectable {
       if (calculatedHash !== envelope.event_hash ||
           envelope.signature !== "test-only:" + calculatedHash ||
           envelope.event.signer_id !== this.signer_id ||
-          envelope.event.key_id !== this.key_id) {
+          envelope.event.key_id !== this.key_id ||
+          await replayRegistryShardId(envelope.event.identity) !== envelope.event.shard_id) {
         return { status: ANCHOR_APPEND_STATUS.INVALID_EVENT };
       }
     } catch {

@@ -355,3 +355,29 @@ test("expected-head epoch is part of the Witness compare-and-swap tuple", async 
   assert.equal((await witness.getHead(SHARD)).epoch, 1);
   assert.equal((await witness.getHead(SHARD)).sequence, 1);
 });
+
+
+test("Witness retains the complete ordered event range for recovery reads", async () => {
+  const witness = createMemoryWitness({
+    signer_id: "test-witness",
+    key_id: "test-key-01",
+    signEvent: async () => new Uint8Array(64).fill(0x5a)
+  });
+  const first = await witness.append(request());
+  const second = await witness.append(request({
+    operation_id: "op_abcdef0123456789",
+    request_hash: "d".repeat(64),
+    identity: { ...IDENTITY, run_id: IDENTITY.run_id + 1 },
+    expected_head: {
+      epoch: first.event.epoch,
+      sequence: first.event.sequence,
+      event_hash: first.event_hash
+    }
+  }));
+
+  const archive = await witness.readEvents({ ...SHARD, from_sequence: 1, limit: 10 });
+  assert.deepEqual(archive.map(receipt => receipt.event.sequence), [1, 2]);
+  assert.equal(archive[0].event_hash, first.event_hash);
+  assert.equal(archive[1].event.previous_event_hash, first.event_hash);
+  assert.equal(archive[1].event_hash, second.event_hash);
+});

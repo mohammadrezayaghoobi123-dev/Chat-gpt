@@ -134,6 +134,7 @@ The prepared snapshot core has exactly `schema_version`, `snapshot_id`, `namespa
 | `new_map_version`, `new_map_hash` | Exact successor map identity; version and full map hash both differ, and the hash is recomputed. |
 | `identity_canonicalization_version` | Must match both map manifests. |
 | `old_shard_heads` | Complete canonical set of every old-map shard with final sequence, event hash, Anchor checkpoint hash and range snapshot reference. |
+| `new_map_genesis_snapshot_hash` | Signed complete genesis snapshot for every shard in the successor map; proves the new map is empty before its first consume. |
 | `event_range_snapshot_hash` | Complete old-epoch range snapshot manifest digest. |
 | `identity_index_manifest_hash` | Complete namespace-wide identity index manifest digest. |
 | `prepared_disposition_manifest_hash` | Complete PREPARED disposition manifest digest. |
@@ -180,6 +181,8 @@ This resolves the D-SM1 open sequence-boundary question without altering Event v
 
 ## 8. Destination import and routing proof
 
+Before destination import, the successor map must have a complete genesis snapshot. Its core has exactly `schema_version`, `namespace`, `new_map_hash`, `new_authority_epoch`, `shards`, `complete`, and `created_at_ms`. `shards` contains exactly one item for every shard in the new map, sorted by canonical shard order; each item has exactly `shard_id`, `initial_sequence`, `initial_event_hash`, and `initial_checkpoint_hash`. Every item MUST have `initial_sequence=0` and both hashes equal to 64 zeroes. Compute `new_map_genesis_snapshot_hash = SHA-256(UTF8("MASTER-BRAIN-SHARD-MAP-GENESIS-SNAPSHOT-V1\0") || JCS_NFC(new_map_genesis_snapshot_core))`. `complete` MUST be true. Witness and Anchor sign the raw hash under separate `MASTER-BRAIN-SHARD-MAP-GENESIS-WITNESS-SIGNATURE-V1\0` and `MASTER-BRAIN-SHARD-MAP-GENESIS-ANCHOR-SIGNATURE-V1\0` domains. The transition core binds this snapshot hash. Any pre-existing event/checkpoint under the new map version, missing shard, non-zero initial sequence/hash, or incomplete genesis snapshot rejects activation. The first appended event on a successor shard is sequence 1 and links both previous hashes to zero.
+
 The successor MUST prove one of two uniqueness modes:
 
 1. A separately administered namespace-wide atomic uniqueness authority proves the old index root/count is registered as its baseline; or
@@ -223,7 +226,8 @@ Only `ACTIVATION_AUTHORIZED` permits publishing the successor ACTIVE. UNKNOWN is
 18. New map shard genesis starts at sequence 1; old map final sequence remains bound and old-map writes are rejected after freeze.
 19. Change only authority/key epoch without changing map: existing shard sequence cannot reset.
 20. Restart each authority between freeze, snapshot, certificate, archive, third-domain checkpoint and activation: monotonic state preserved; no implicit activation.
-21. Any UNKNOWN operation or inaccessible source shard after FROZEN: successor remains inactive.
+21. Pre-populate a successor-map shard or omit/change one genesis shard head: reject activation.
+22. Any UNKNOWN operation or inaccessible source shard after FROZEN: successor remains inactive.
 
 ## 11. Interfaces and implementation gates (not implemented)
 

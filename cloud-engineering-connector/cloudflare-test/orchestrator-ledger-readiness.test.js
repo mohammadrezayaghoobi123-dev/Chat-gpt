@@ -6,6 +6,59 @@ function ledgerFor(name) {
   return env.ORCHESTRATOR_LEDGER.get(env.ORCHESTRATOR_LEDGER.idFromName(name));
 }
 
+async function expectReceiptGuardFailure({
+  ledgerName,
+  tableName,
+  mutation,
+  integrityField,
+  schemaIntegrityField,
+  triggerIntegrityField,
+  triggerIntegrityValue,
+  expectedSchemaVersion,
+  expectedError,
+}) {
+  await runInDurableObject(ledgerFor(ledgerName), async instance => {
+    const sql = instance.ctx.storage.sql;
+    mutation(sql, tableName);
+    const status = instance.ping();
+    expect(status.ok).toBe(false);
+    expect(status.storage[integrityField]).toBe(false);
+    if (schemaIntegrityField) expect(status.storage[schemaIntegrityField]).toBe(false);
+    if (triggerIntegrityField) expect(status.storage[triggerIntegrityField]).toBe(triggerIntegrityValue);
+    if (expectedSchemaVersion) expect(status.schemaVersion).toBe(expectedSchemaVersion);
+    expect(() => instance.ensureSchema()).toThrow(expectedError);
+  });
+}
+
+function attachUnexpectedReceiptTrigger(sql, tableName) {
+  sql.exec(
+    "CREATE TRIGGER unexpected_receipt_side_effect AFTER INSERT ON " +
+      tableName + " BEGIN SELECT 1; END",
+  );
+}
+
+function addUnexpectedReceiptColumn(sql, tableName) {
+  sql.exec("ALTER TABLE " + tableName + " ADD COLUMN unexpected_metadata TEXT");
+}
+
+function replaceReceiptScopeIndex(sql, tableName) {
+  const indexName = tableName === "orchestrator_outbox_receipts"
+    ? "orchestrator_outbox_receipts_by_tenant_project"
+    : "orchestrator_task_admission_receipts_by_scope";
+  const columns = tableName === "orchestrator_outbox_receipts"
+    ? "tenant_id"
+    : "tenant_id, project_id";
+  sql.exec("DROP INDEX " + indexName);
+  sql.exec("CREATE INDEX " + indexName + " ON " + tableName + "(" + columns + ")");
+}
+
+function attachUnexpectedReceiptUniqueIndex(sql, tableName) {
+  sql.exec(
+    "CREATE UNIQUE INDEX unexpected_receipt_unique_tenant ON " +
+      tableName + "(tenant_id)",
+  );
+}
+
 describe("OrchestratorLedger readiness and integrity diagnostics", () => {
   it("keeps deep SQLite integrity scans off the readiness path", async () => {
     const ledger = ledgerFor("readiness-bounded-check");
@@ -17,6 +70,7 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       expect(result.schemaVersion).toBe(35);
       expect(result.storage.requiredTables).toBe(true);
       expect(result.storage.outboxReceiptIntegrity).toBe(true);
+      expect(result.storage.outboxReceiptSchemaIntegrity).toBe(true);
       expect(result.storage.outboxReceiptTriggers).toBe(true);
       expect(result.storage.completionReviewChallengeNonce).toBe(true);
       expect(result.storage.completionReviewReceipts).toBe(true);
@@ -48,7 +102,61 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       expect(status.schemaVersion).toBe(35);
       expect(status.storage.outboxReceiptIntegrity).toBe(false);
       expect(status.storage.outboxReceiptTriggers).toBe(false);
-      expect(() => instance.ensureSchema()).toThrow(/canonical immutable Outbox Receipt guards/i);
+      expect(() => instance.ensureSchema()).toThrow(/canonical Outbox Receipt schema and immutable guards/i);
+    });
+  });
+
+  it("fails readiness closed when an unexpected trigger is attached to the Outbox Receipt table", async () => {
+    await expectReceiptGuardFailure({
+      ledgerName: "readiness-v35-unexpected-outbox-receipt-trigger",
+      tableName: "orchestrator_outbox_receipts",
+      mutation: attachUnexpectedReceiptTrigger,
+      integrityField: "outboxReceiptIntegrity",
+      triggerIntegrityField: "outboxReceiptTriggers",
+      triggerIntegrityValue: false,
+      expectedError: /canonical Outbox Receipt schema and immutable guards/i,
+    });
+  });
+
+  it("fails readiness closed when the Outbox Receipt table contains non-canonical extra columns", async () => {
+    await expectReceiptGuardFailure({
+      ledgerName: "readiness-v35-noncanonical-outbox-receipt-extra-column",
+      tableName: "orchestrator_outbox_receipts",
+      mutation: addUnexpectedReceiptColumn,
+      integrityField: "outboxReceiptIntegrity",
+      schemaIntegrityField: "outboxReceiptSchemaIntegrity",
+      triggerIntegrityField: "outboxReceiptTriggers",
+      triggerIntegrityValue: true,
+      expectedSchemaVersion: 35,
+      expectedError: /canonical Outbox Receipt schema and immutable guards/i,
+    });
+  });
+
+  it("fails readiness closed when the Outbox Receipt scope index has an incorrect definition", async () => {
+    await expectReceiptGuardFailure({
+      ledgerName: "readiness-v35-wrong-outbox-receipt-scope-index",
+      tableName: "orchestrator_outbox_receipts",
+      mutation: replaceReceiptScopeIndex,
+      integrityField: "outboxReceiptIntegrity",
+      schemaIntegrityField: "outboxReceiptSchemaIntegrity",
+      triggerIntegrityField: "outboxReceiptTriggers",
+      triggerIntegrityValue: true,
+      expectedSchemaVersion: 35,
+      expectedError: /canonical Outbox Receipt schema and immutable guards/i,
+    });
+  });
+
+  it("fails readiness closed when an unexpected unique index is attached to the Outbox Receipt table", async () => {
+    await expectReceiptGuardFailure({
+      ledgerName: "readiness-v35-unexpected-outbox-receipt-unique-index",
+      tableName: "orchestrator_outbox_receipts",
+      mutation: attachUnexpectedReceiptUniqueIndex,
+      integrityField: "outboxReceiptIntegrity",
+      schemaIntegrityField: "outboxReceiptSchemaIntegrity",
+      triggerIntegrityField: "outboxReceiptTriggers",
+      triggerIntegrityValue: true,
+      expectedSchemaVersion: 35,
+      expectedError: /canonical Outbox Receipt schema and immutable guards/i,
     });
   });
 
@@ -82,6 +190,49 @@ describe("OrchestratorLedger readiness and integrity diagnostics", () => {
       const result = instance.ping();
       expect(result.ok).toBe(false);
       expect(result.storage.reconciliationIndex).toBe(false);
+    });
+  });
+
+  it("fails readiness closed when an unexpected trigger is attached to the Admission Receipt table", async () => {
+    await expectReceiptGuardFailure({
+      ledgerName: "readiness-v34-unexpected-admission-receipt-trigger",
+      tableName: "orchestrator_task_admission_receipts",
+      mutation: attachUnexpectedReceiptTrigger,
+      integrityField: "admissionReceiptV34Integrity",
+      expectedError: /canonical Admission Receipt storage is damaged/i,
+    });
+  });
+
+  it("fails readiness closed when the Admission Receipt table contains non-canonical extra columns", async () => {
+    await expectReceiptGuardFailure({
+      ledgerName: "readiness-v34-non-canonical-admission-receipt-schema",
+      tableName: "orchestrator_task_admission_receipts",
+      mutation: addUnexpectedReceiptColumn,
+      integrityField: "admissionReceiptV34Integrity",
+      expectedSchemaVersion: 35,
+      expectedError: /canonical Admission Receipt storage is damaged/i,
+    });
+  });
+
+  it("fails readiness closed when the Admission Receipt scope index has a non-canonical definition", async () => {
+    await expectReceiptGuardFailure({
+      ledgerName: "readiness-v34-non-canonical-admission-receipt-index",
+      tableName: "orchestrator_task_admission_receipts",
+      mutation: replaceReceiptScopeIndex,
+      integrityField: "admissionReceiptV34Integrity",
+      expectedSchemaVersion: 35,
+      expectedError: /canonical Admission Receipt storage is damaged/i,
+    });
+  });
+
+  it("fails readiness closed when an unexpected unique index is attached to the Admission Receipt table", async () => {
+    await expectReceiptGuardFailure({
+      ledgerName: "readiness-v34-unexpected-admission-receipt-unique-index",
+      tableName: "orchestrator_task_admission_receipts",
+      mutation: attachUnexpectedReceiptUniqueIndex,
+      integrityField: "admissionReceiptV34Integrity",
+      expectedSchemaVersion: 35,
+      expectedError: /canonical Admission Receipt storage is damaged/i,
     });
   });
 

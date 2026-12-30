@@ -115,3 +115,18 @@ A digest-only subject is insufficient: the complete event must be recoverable fr
 - **Witness account isolation:** still requires a decision before any Cloudflare resource creation.
 
 No token, secret, public attestation, Worker, Durable Object namespace, repository, or cloud resource is created by this evaluation.
+
+
+## Post-evaluation update — 2026-12-30
+
+Following explicit user approval, a dedicated public signer repository has been created: https://github.com/mohammadrezayaghoobi123-dev/master-brain-replay-signer.
+
+- Repository visibility: PUBLIC.
+- D1 validation-only implementation: Draft PR #1 at https://github.com/mohammadrezayaghoobi123-dev/master-brain-replay-signer/pull/1.
+- Current D1 exact HEAD: 5edb3a83f6f71a8cd19fa0ea312ceea7c55adeda.
+- Exact-head GitHub Actions run 52772581908: SUCCESS; all workflow steps completed.
+- Exact-head Windows run: 14/14 Node tests passed; synthetic validation PASS; fixture content hash 8d5766f50cefecf382d708ede692e2b20f7bf14823ec3ec4fa96ff9062a48fdd.
+- D1 has contents:read only, no OIDC or attestation-write permission, no signing, no external Witness client, and no public log write.
+- Only fabricated non-production fixture metadata is public. No real event, key, token, or secret was published.
+
+This supersedes the earlier repository-creation approval item. D2 remains a separate reviewed workflow change; only the one approved synthetic event may be published. No merge or deployment has occurred, and anti_replay_status remains NOT_IMPLEMENTED.

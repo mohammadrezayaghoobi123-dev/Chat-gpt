@@ -61,9 +61,13 @@ function decode(value, length) {
 }
 function compareText(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
 function compareKey(a, b) {
-  return compareText(a.authority_role, b.authority_role) ||
-    compareText(a.signer_id.normalize("NFC"), b.signer_id.normalize("NFC")) ||
-    compareText(a.key_id.normalize("NFC"), b.key_id.normalize("NFC"));
+  const left = [a.authority_role, a.signer_id, a.key_id].map(value => value.normalize("NFC"));
+  const right = [b.authority_role, b.signer_id, b.key_id].map(value => value.normalize("NFC"));
+  for (let i = 0; i < left.length; i++) {
+    const order = compareText(left[i], right[i]);
+    if (order !== 0) return order;
+  }
+  return 0;
 }
 async function digest(domain, core) {
   const prefix = encoder.encode(domain + "\0");
@@ -108,6 +112,8 @@ function validateKeysetCore(core) {
     nonnegative(key.revoked_at_ms, "key revoked_at_ms");
     if (key.revoked_at_ms !== 0 && key.revoked_at_ms <= key.activated_at_ms) throw new TypeError("key revocation must follow activation");
     const identity = [key.authority_role, key.signer_id.normalize("NFC"), key.key_id.normalize("NFC")].join("\0");
+    // Role + key ID + epoch is globally unique within a role, so POLICY lookup
+    // by the authorization's key ID/epoch cannot become signer-ambiguous.
     const epoch = [key.authority_role, key.key_id.normalize("NFC"), key.key_epoch].join("\0");
     if (seenIdentity.has(identity) || seenEpoch.has(epoch)) throw new TypeError("duplicate key identity or key epoch");
     seenIdentity.add(identity); seenEpoch.add(epoch); roles.add(key.authority_role);

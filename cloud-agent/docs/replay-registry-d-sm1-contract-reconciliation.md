@@ -163,3 +163,9 @@ The ordering is a dependency, not a readiness declaration. Provider qualificatio
 - How are the recovery design’s map-scoped I-01 wording and Phase D’s namespace-wide invariant reconciled in the authoritative written contract? This artifact recommends the Phase D/transition namespace-wide rule for D-SM1, but does not edit the conflicting source.
 - Will PR #900’s legacy string/JCS Phase B receipt draft be formally marked superseded/deprecated, and how will its stored receipts be isolated from canonical v1 tuple receipts?
 - When will the verified PR #882 and Security Engine PR #45 Event v1 candidate commits be added to Master_Brain PR #52 as explicit Candidate source profiles with exact blob and conformance checks?
+
+## D-SM2 proof-format design child
+
+- Proposed proof profile: `replay-registry-d-sm2-transition-proof-format.md`.
+- Scope: full-map hash, Merkle identity-index and PREPARED disposition completeness, destination set-equality proof, Witness freeze attestation, Anchor transition archive, independent third-domain checkpoint, and signed routing activation.
+- This is a separate Draft design candidate, not an implementation. It does not alter Event v1/v2, authorize schema changes, or establish cross-epoch uniqueness.

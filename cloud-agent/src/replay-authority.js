@@ -107,6 +107,11 @@ export function createReplayAuthorityProtocol({
       if (result.status !== "COMMITTED" || !result.envelope) {
         throw protocolError("INVALID_WITNESS_RESPONSE", "Witness did not return a committed event.");
       }
+      if (!result.envelope.event ||
+          result.envelope.event.operation_id !== event.operation_id ||
+          logicalRequest(result.envelope.event) !== logicalRequest(event)) {
+        throw protocolError("WITNESS_REQUEST_MISMATCH", "Witness returned an event for a different logical request.");
+      }
       return finalize(result.envelope, anchor, verifyEventEnvelope, verifyAnchorAttestation);
     },
 
@@ -118,8 +123,10 @@ export function createReplayAuthorityProtocol({
       if (found.status === "NOT_FOUND") {
         throw protocolError("OPERATION_NOT_FOUND", "No committed Witness operation exists.");
       }
-      if (found.status !== "FOUND" || !found.envelope) {
-        throw protocolError("INVALID_WITNESS_RESPONSE", "Witness operation lookup is malformed.");
+      if (found.status !== "FOUND" || !found.envelope || !found.request_hash ||
+          !found.envelope.event || found.envelope.event.operation_id !== operationId ||
+          logicalRequest(found.envelope.event) !== found.request_hash) {
+        throw protocolError("INVALID_WITNESS_RESPONSE", "Witness operation lookup is malformed or inconsistent.");
       }
       const existing = await anchor.getByEventHash(found.envelope.event_hash);
       if (existing?.status === "ANCHORED" && existing.attestation &&
@@ -141,6 +148,7 @@ async function hashLogicalRequest(event) {
   if (!event || typeof event !== "object" || Array.isArray(event)) {
     throw new TypeError("Replay operation event is required.");
   }
+  await hashReplayEvent(event);
   const bytes = new TextEncoder().encode(logicalRequest(event));
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   return Array.from(digest, byte => byte.toString(16).padStart(2, "0")).join("");

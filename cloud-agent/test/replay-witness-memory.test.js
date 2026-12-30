@@ -381,3 +381,16 @@ test("Witness retains the complete ordered event range for recovery reads", asyn
   assert.equal(archive[1].event.previous_event_hash, first.event_hash);
   assert.equal(archive[1].event_hash, second.event_hash);
 });
+
+test("missing Witness expected head fails closed without mutation", async () => {
+  const witness = createMemoryWitness({
+    signer_id: "test-witness",
+    key_id: "test-key-01",
+    signEvent: async () => new Uint8Array(64).fill(0x5a)
+  });
+  const result = await witness.append(request({ expected_head: undefined }));
+  assert.equal(result.outcome, WITNESS_OUTCOME.CAS_MISMATCH);
+  assert.deepEqual(await witness.getHead(SHARD), {
+    epoch: 0, sequence: 0, event_hash: "0".repeat(64)
+  });
+});

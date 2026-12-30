@@ -186,6 +186,15 @@ test("Anchor high-water rejects rollback, sequence gaps, event forks and checkpo
   assert.equal(await verifyAnchorCheckpointV2(first.raw, keyset.raw, f.root, accepted.keyset_state, secondAccepted.state), false);
 });
 
+test("Anchor idempotent retry rejects a corrupted persisted high-water snapshot", async () => {
+  const f = await fixture();
+  const keyset = await f.makeKeyset();
+  const first = await f.makeAnchor(1, ZERO, ZERO);
+  const accepted = await verifyAnchorCheckpointV2(first.raw, keyset.raw, f.root);
+  const corrupted = { ...accepted.state, event_hash: "f".repeat(64) };
+  assert.equal(await verifyAnchorCheckpointV2(first.raw, keyset.raw, f.root, accepted.keyset_state, corrupted), false);
+});
+
 test("Anchor rejects a revoked or not-yet-active key and an untrusted keyset", async () => {
   const f = await fixture();
   const revoked = f.keys.map(k => ({ ...k }));

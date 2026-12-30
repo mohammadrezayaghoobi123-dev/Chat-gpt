@@ -11,7 +11,7 @@
 
 This document defines an atomic engineering plan for recovery, reconciliation, and anti-rollback of the Replay Registry. It is a design contract, not evidence that any proposed control exists.
 
-**Decision proposed:** keep the existing Replay Registry Durable Object as a local transactional projection, and introduce an independently administered Trusted Reconciliation Authority (TRA/Witness) as the authoritative per-shard event ledger and identity-uniqueness authority. Add an independent immutable Anchor that retains the signed event stream and monotonic per-shard checkpoints. The Anchor is required because a Witness that stores only its own latest head could itself be rolled back; a head-only checkpoint can detect that loss but cannot reconstruct missing events.
+**Decision proposed:** keep the existing Replay Registry Durable Object as a local transactional projection, and introduce an independently administered Trusted Reconciliation Authority (TRA/Witness) as the authoritative per-shard event ledger and identity-uniqueness authority. Add an independently administered, retention-locked Anchor that stores the complete signed event stream and monotonic per-shard checkpoints. TRA signs the canonical event envelope; Anchor verifies and immutably retains it, advances its per-shard head, and returns an attestation; the final composite receipt binds both the TRA event signature and Anchor attestation. The Anchor is required because a Witness that stores only its own latest head could itself be rolled back; a head-only checkpoint can detect that loss but cannot reconstruct missing events. Assurance is bounded by the independence and retention guarantees of both authorities; simultaneous compromise or deletion across both trust domains is outside this threat model.
 
 The Registry may acknowledge a consume decision only after:
 1. a durable local intent exists;
@@ -147,8 +147,8 @@ Ed25519 is a candidate signature algorithm, not a final selection. Runtime suppo
 3. In a local synchronous transaction, insert or load a durable PREPARED intent containing the operation ID, identity, digest, request hash and shard-map version. No consume success is returned at this point.
 4. Ask TRA/Witness to append idempotently. Its atomic transaction must enforce both operation-ID uniqueness and identity uniqueness, and compare-and-swap the expected per-shard head.
 5. TRA/Witness assigns the next sequence, computes the event hash and commits the identity decision and event record atomically.
-6. TRA/Witness sends the complete event envelope to Anchor. Anchor verifies the expected previous head, stores the immutable event, and advances its own per-shard checkpoint. A head-only receipt without retained event data is insufficient for full recovery.
-7. Only after Anchor acknowledges durable retention does the signer issue the final signed receipt. If Anchor is unavailable, the Witness event remains pending/unacknowledged and the caller receives no successful consume result.
+6. TRA/Witness signs the canonical event envelope after its transaction commits. Anchor verifies the TRA signature and expected previous head, stores the signed event in retention-locked append-only history, advances its own per-shard checkpoint/state-root manifest, and returns an Anchor attestation bound to namespace, shard-map version, epoch, sequence, previous hash and event hash.
+7. TRA returns a composite receipt containing the signed event and Anchor attestation. Registry verifies both authorities. If Anchor is unavailable, the Witness event remains pending/unanchored and the caller receives no successful consume result. The Anchor must retain the full event stream or equivalent complete authenticated archive; a head-only checkpoint can detect rollback but cannot reconstruct missing state.
 8. Registry verifies the signature, key status, namespace, shard-map version, epoch, sequence, previous hash and event hash. It stores the receipt in a durable inbox and applies it to the local projection only when the prior sequence is present.
 9. Registry marks the intent LOCAL_APPLIED and returns the authoritative outcome only after the local projection and local high-water are consistent. If local application fails after the Witness/Anchor commit, return 503 RECOVERY_REQUIRED; the next retry must recover the same operation rather than create a new decision.
 
@@ -170,7 +170,18 @@ The current mapping derives one of 32 shard names from SHA-256 of the versioned 
 - Before a shard becomes READY after startup/recovery, Registry compares its local high-water and state root with the authenticated Witness/Anchor values. Periodic full reconciliation detects selective local row deletion that a matching sequence number alone would miss.
 - A change to shard count, identity serialization, hash algorithm or shard naming creates a new shard-map version. Re-sharding requires a separate dual-read/cutover protocol and an explicit Witness/Anchor cutover record. No cross-shard atomicity is implied.
 
-If Anchor retains only the latest sequence/hash and not the full authenticated event stream (or an equivalent complete archive), it can detect rollback but cannot rebuild missing state. That design is insufficient for the recovery objective.
+Anchor must retain the complete authenticated event archive. A head-only checkpoint can detect rollback but cannot rebuild missing state and is therefore insufficient.
+
+### Legacy baseline bootstrap and cutover
+
+The current Registry has already accepted identities. Before Witness-backed consumption can be enabled, a one-time baseline must import every existing replay_consumptions identity-to-digest binding; otherwise an identity already consumed before cutover could appear unused to Witness.
+
+- Gate writes across all 32 shards for the baseline window, or define and prove an equivalent per-shard freeze/cutover protocol. Cloudflare multi-object exports are not cross-object consistent and must not be treated as the authoritative snapshot.
+- For each shard, validate consumption/summary consistency, capture the complete sorted identity/digest/consumed_at rows and current aggregate summary, compute a canonical state root, and record namespace, shard-map version, shard ID and snapshot metadata.
+- Create and sign a LEGACY_BASELINE manifest for each shard and retain it in Anchor. Seed the Witness identity-uniqueness index atomically from the exact rows before enabling new writes. Preserve the existing replay-registry-v1 identity mapping.
+- A partial seed leaves the affected shard gated. Verify row counts, roots, duplicate identities, per-shard totals and all 32 manifests before cutover. Use a signed global manifest listing the 32 shard roots; do not claim a cross-object atomic snapshot.
+- The current replay_audit_summary is aggregated and the legacy replay_audit_events table is dropped after migration. Individual pre-cutover replay/conflict attempts cannot be reconstructed. Preserve historical counters/timestamps as LEGACY_BASELINE metadata; do not fabricate event records or claim event-level proof for pre-cutover history.
+- Treat baseline import/cutover as a separate implementation phase with interruption, retry, duplicate-seed and partial-shard tests. No consume route may switch to Witness until all baseline checks pass.
 
 ## 9. Recovery and anti-rollback algorithm
 
@@ -258,24 +269,28 @@ Every case must be written RED first, then implemented without weakening asserti
 | RR-024 | Corrupt, omit, reorder or duplicate an archived event | Hash/sequence verification fails; no partial READY; I-04/I-06. |
 | RR-025 | Replay the same recovery range twice | Projection and summaries remain identical; recovery is idempotent; I-07. |
 | RR-026 | Witness and Anchor report different heads or roots | QUARANTINED; no authority is guessed; I-05/I-08. |
+| RR-027 | Baseline snapshot omits or duplicates a pre-existing identity | Seed rejected; shard remains gated; no legacy identity can be consumed again. |
+| RR-028 | Baseline seed is interrupted after some shards/rows | Resume idempotently from signed per-shard manifests; no partial global cutover. |
+| RR-029 | Legacy summary has replay/conflict counters but no event rows | Preserve aggregate baseline metadata; never synthesize per-attempt historical events. |
 
 The local test suite must additionally prove deterministic canonicalization vectors across the Worker and Security Engine runtimes, including Unicode, escaping, integer boundaries and unknown fields.
 
 ## 13. Atomic implementation plan
 
-Each phase is a separate isolated branch/Draft PR. A phase may not absorb unrelated fixes. No phase merges or deploys automatically.
+Each phase is a separate isolated branch/Draft PR. A phase may not absorb unrelated fixes. No phase merges or deploys automatically. The legacy baseline cutover is separate because existing consumed identities must be seeded before the Witness can safely become authoritative.
 
 | Phase | Scope boundary | Entry criteria | Exit criteria / tests | Disable or rollback |
 |---|---|---|---|---|
-| **A — Contract and threat model** (this PR) | Documentation and fixtures only. | Current source and platform constraints inspected. | Design reviewed; current-state inventory, invariants, protocol, crash matrix, test IDs and acceptance gates are explicit. | Revert documentation-only PR; no runtime effect. |
+| **A — Contract and threat model** (this PR) | Documentation and fixtures only. | Current source and platform constraints inspected. | Design reviewed; current-state inventory, invariants, protocol, crash matrix, test IDs, legacy baseline and acceptance gates are explicit. | Revert documentation-only PR; no runtime effect. |
 | **B — Canonical receipt primitives** | Pure functions for canonicalization, event hash and signature verification; no network or storage. | Phase A accepted; schema and test vectors fixed. | Cross-runtime golden vectors; malformed/unknown schema/key rejection; focused and full CI. | Keep primitives unused; revert isolated PR. |
 | **C — Witness protocol abstraction** | Interface, typed outcomes and deterministic in-memory Witness/Anchor fakes only. | Phase B green. | All protocol and fault-injection tests pass; no provider dependency. | No runtime binding; revert isolated PR. |
-| **D — Independent Witness and Anchor service** | Separate repository/service, schema, uniqueness constraints, CAS, append-only retrieval, signer integration and Anchor retention. | Phases A-C green; trust-domain and key-custody design approved. | Independent integration tests prove atomic identity uniqueness, per-shard CAS, append/readback, signed receipts, immutable archive and rollback detection. | Service remains unreferenced by Registry; disable its endpoint without affecting current Registry. |
-| **E — Registry intent/outbox state machine** | Add operation ID, durable PREPARED intent, receipt inbox and ordered local projection. No recovery UI or Security Engine change. | D contract and isolated service evidence green. | Crash/timeout/concurrency matrix; local transaction tests; no success before anchored receipt and local apply. | Feature remains disabled; no consume path switches without explicit staging authorization. |
-| **F — Recovery and reconciliation** | Compare heads/roots; authenticated event replay; projection rebuild; quarantine and readiness gates. | E green with deterministic fixtures. | PITR-stale simulation, deleted-row/root mismatch, local-ahead/fork, Witness-behind-Anchor recovery and idempotent replay tests. | Keep affected shards fail-closed; restore from verified archive only. |
-| **G — Security Engine consumer** | Update master-brain-security-engine/tools/consume_replay_registry.py and workflow contract for operation ID, receipt and recovery responses. | E/F contracts frozen; consumer PR #38 baseline reviewed. | Consumer tests prove stable operation ID, no blind retry, 201 + verified CONSUMED only, and fail-closed recovery. | Keep consumer Draft/unmerged; no live secret required for local CI. |
-| **H — Isolated Staging qualification** | Separate Witness/Anchor and Registry Staging only. No Production. | A-G green; independent credentials and key custody ready. | Authenticated live fault matrix, restore/replay, timeout ambiguity, concurrency, key rotation/revocation, evidence tied to exact SHAs. | Disable candidate route; keep existing Production untouched. |
-| **I — Adversarial review and evidence refresh** | Independent hostile review, source-pin refresh, full-history secret scan and evidence reconciliation. | H evidence complete. | No unresolved critical/high findings; exact HEAD checks pass; explicit GO/NO-GO record. | Retain Draft/NOT_IMPLEMENTED on any gap. |
+| **D — Independent Witness and Anchor service** | Separate repository/service, schema, uniqueness constraints, CAS, append-only retrieval, signer integration and retention-locked Anchor. | Phases A-C green; trust-domain and key-custody design approved. | Independent integration tests prove atomic identity uniqueness, per-shard CAS, append/readback, signed event envelopes, Anchor attestations, immutable archive and rollback detection. | Service remains unreferenced by Registry; disable its endpoint without affecting current Registry. |
+| **E — Legacy baseline bootstrap** | One-time snapshot, signed per-shard LEGACY_BASELINE manifests, Witness identity-index seed and cutover fence. No new consume route. | D green; all 32 shard mapping and current local row/summary consistency validated. | All existing identity/digest rows seeded exactly once; per-shard/global roots and counts reconcile; interrupted/partial seed is resumable; historical aggregate audit data is preserved without fabricated events. | Keep current Registry as active authority; do not switch traffic; discard only an uncommitted candidate seed, never delete anchored evidence. |
+| **F — Registry intent/outbox state machine** | Add operation ID, durable PREPARED intent, receipt inbox and ordered local projection. No recovery UI or Security Engine change. | D and E green. | Crash/timeout/concurrency matrix; local transaction tests; no success before anchored receipt and local apply. | Feature remains disabled; no consume path switches without explicit Staging authorization. |
+| **G — Recovery and reconciliation** | Compare heads/roots; authenticated event replay; projection rebuild; quarantine and readiness gates. | F green with deterministic fixtures. | PITR-stale simulation, deleted-row/root mismatch, local-ahead/fork, Witness-behind-Anchor recovery, baseline consistency and idempotent replay tests. | Keep affected shards fail-closed; restore from verified archive only. |
+| **H — Security Engine consumer** | Update master-brain-security-engine/tools/consume_replay_registry.py and workflow contract for operation ID, composite receipt and recovery responses. | F/G contracts frozen; consumer PR #38 baseline reviewed. | Consumer tests prove stable operation ID, no blind retry, 201 + verified CONSUMED only, and fail-closed recovery. | Keep consumer Draft/unmerged; no live secret required for local CI. |
+| **I — Isolated Staging qualification** | Separate Witness/Anchor and Registry Staging only. No Production. | A-H green; independent credentials and key custody ready. | Authenticated live fault matrix, restore/replay, timeout ambiguity, concurrency, baseline cutover, key rotation/revocation, evidence tied to exact SHAs. | Disable candidate route; keep existing Production untouched. |
+| **J — Adversarial review and evidence refresh** | Independent hostile review, source-pin refresh, full-history secret scan and evidence reconciliation. | I evidence complete. | No unresolved critical/high findings; exact HEAD checks pass; explicit GO/NO-GO record. | Retain Draft/NOT_IMPLEMENTED on any gap. |
 
 ## 14. Acceptance gates and status rules
 
@@ -288,7 +303,7 @@ Required evidence before any status change:
 4. Independent Witness and Anchor administrative/control-plane evidence.
 5. Signer key custody, public-key pinning, rotation and revocation evidence.
 6. Authenticated live Staging consume, replay, conflict, concurrency and ambiguous-timeout matrix.
-7. Real stale-PITR restore, deleted-row detection, Witness/Anchor disagreement, archive replay and projection-root reconciliation evidence.
+7. Real stale-PITR restore, deleted-row detection, Witness/Anchor disagreement, archive replay, legacy baseline seed/cutover, and projection-root reconciliation evidence.
 8. Independent adversarial review and source-pin/conformance refresh.
 9. Confirmation that no Production resources, secrets, data, deployments or migrations were changed during qualification.
 

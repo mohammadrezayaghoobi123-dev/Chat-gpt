@@ -8,12 +8,12 @@ function shardKey({ namespace, shard_map_version, shard_id }) {
   return canonicalizeJcs({ namespace, shard_map_version, shard_id });
 }
 
-function operationKey({ namespace, shard_map_version, operation_id }) {
-  return canonicalizeJcs({ namespace, shard_map_version, operation_id });
+function operationKey({ namespace, operation_id }) {
+  return canonicalizeJcs({ namespace, operation_id });
 }
 
-function identityKey({ namespace, shard_map_version, identity }) {
-  return canonicalizeJcs({ namespace, shard_map_version, identity });
+function identityKey({ namespace, identity }) {
+  return canonicalizeJcs({ namespace, identity });
 }
 
 function sameHead(left, right) {
@@ -21,13 +21,40 @@ function sameHead(left, right) {
   return left.epoch === right.epoch && left.sequence === right.sequence && left.event_hash === right.event_hash;
 }
 
-function copyReceipt(receipt) {
-  return {
+function copyReceipt(receipt, idempotentReplay) {
+  const copy = {
     outcome: receipt.outcome,
     event: { ...receipt.event, identity: { ...receipt.event.identity } },
     event_hash: receipt.event_hash,
     signature: new Uint8Array(receipt.signature)
   };
+  if (idempotentReplay !== undefined) copy.idempotent_replay = idempotentReplay;
+  return copy;
+}
+
+function copyIdentityBinding(binding) {
+  return {
+    record_sha256: binding.record_sha256,
+    first_operation_id: binding.first_operation_id,
+    first_shard_map_version: binding.first_shard_map_version,
+    first_shard_id: binding.first_shard_id,
+    receipt: copyReceipt(binding.receipt)
+  };
+}
+
+async function withKeyLock(locks, key, task) {
+  const previous = locks.get(key) ?? Promise.resolve();
+  let release;
+  const current = new Promise(resolve => { release = resolve; });
+  const tail = previous.then(() => current);
+  locks.set(key, tail);
+  await previous;
+  try {
+    return await task();
+  } finally {
+    release();
+    if (locks.get(key) === tail) locks.delete(key);
+  }
 }
 
 /**
@@ -46,20 +73,33 @@ export function createMemoryWitness({ signer_id, key_id, signEvent, faults = {} 
   const shards = new Map();
   const operations = new Map();
   const identities = new Map();
+  const operationLocks = new Map();
+  const identityLocks = new Map();
 
   async function append(request) {
     if (faults.witnessUnavailable === true) {
       return { outcome: WITNESS_OUTCOME.UNAVAILABLE };
     }
-
     const opKey = operationKey(request);
     const identityIndexKey = identityKey(request);
+    return withKeyLock(operationLocks, opKey, () =>
+      withKeyLock(identityLocks, identityIndexKey, () =>
+        appendLocked(request, opKey, identityIndexKey)
+      )
+    );
+  }
+
+  async function appendLocked(request, opKey, identityIndexKey) {
     const priorOperation = operations.get(opKey);
     if (priorOperation) {
-      if (priorOperation.request_hash !== request.request_hash) {
+      if (
+        priorOperation.request_hash !== request.request_hash
+        || priorOperation.identity_key !== identityIndexKey
+        || priorOperation.record_sha256 !== request.record_sha256
+      ) {
         return { outcome: WITNESS_OUTCOME.OPERATION_CONFLICT };
       }
-      return copyReceipt(priorOperation.receipt);
+      return copyReceipt(priorOperation.receipt, true);
     }
 
     const key = shardKey(request);
@@ -69,8 +109,12 @@ export function createMemoryWitness({ signer_id, key_id, signEvent, faults = {} 
       sequence: 0,
       event_hash: REPLAY_WITNESS_GENESIS_HASH
     };
-    const expectedEpoch = currentShard ? currentHead.epoch : currentHead.epoch + 1;
-    if (!sameHead(currentHead, request.expected_head) || request.epoch !== expectedEpoch) {
+    if (
+      !sameHead(currentHead, request.expected_head)
+      || !Number.isSafeInteger(request.epoch)
+      || request.epoch < 1
+      || (currentShard && request.epoch !== currentHead.epoch)
+    ) {
       return { outcome: WITNESS_OUTCOME.CAS_MISMATCH };
     }
 
@@ -111,8 +155,12 @@ export function createMemoryWitness({ signer_id, key_id, signEvent, faults = {} 
       sequence: 0,
       event_hash: REPLAY_WITNESS_GENESIS_HASH
     };
-    const latestExpectedEpoch = latestShard ? latestHead.epoch : latestHead.epoch + 1;
-    if (!sameHead(latestHead, request.expected_head) || request.epoch !== latestExpectedEpoch) {
+    if (
+      !sameHead(latestHead, request.expected_head)
+      || !Number.isSafeInteger(request.epoch)
+      || request.epoch < 1
+      || (latestShard && request.epoch !== latestHead.epoch)
+    ) {
       return { outcome: WITNESS_OUTCOME.CAS_MISMATCH };
     }
 
@@ -130,11 +178,19 @@ export function createMemoryWitness({ signer_id, key_id, signEvent, faults = {} 
     const receipt = { outcome, event, event_hash: eventHash, signature: new Uint8Array(signature) };
     shard.events.push(copyReceipt(receipt));
     shard.head = { epoch: request.epoch, sequence: event.sequence, event_hash: eventHash };
-    operations.set(opKey, { request_hash: request.request_hash, receipt: copyReceipt(receipt) });
+    operations.set(opKey, {
+      request_hash: request.request_hash,
+      identity_key: identityIndexKey,
+      record_sha256: request.record_sha256,
+      receipt: copyReceipt(receipt)
+    });
     if (!priorIdentity) {
       identities.set(identityIndexKey, {
         record_sha256: request.record_sha256,
-        first_operation_id: request.operation_id
+        first_operation_id: request.operation_id,
+        first_shard_map_version: request.shard_map_version,
+        first_shard_id: request.shard_id,
+        receipt: copyReceipt(receipt)
       });
     }
     if (faults.dropWitnessResponseAfterCommit === true) {
@@ -143,7 +199,7 @@ export function createMemoryWitness({ signer_id, key_id, signEvent, faults = {} 
       error.code = "WITNESS_RESPONSE_LOST";
       throw error;
     }
-    return copyReceipt(receipt);
+    return copyReceipt(receipt, false);
   }
 
   async function getHead(locator) {
@@ -154,14 +210,23 @@ export function createMemoryWitness({ signer_id, key_id, signEvent, faults = {} 
     return { ...shard.head };
   }
 
-  async function lookup({ namespace, shard_map_version, operation_id, identity }) {
-    const operation = operations.get(operationKey({ namespace, shard_map_version, operation_id }));
-    const identityBinding = identities.get(identityKey({ namespace, shard_map_version, identity }));
+  async function lookup({ namespace, operation_id, identity }) {
+    const operation = operations.get(operationKey({ namespace, operation_id }));
+    const identityBinding = identities.get(identityKey({ namespace, identity }));
     return {
       operation_status: operation ? "FOUND" : "ABSENT",
       identity_status: identityBinding ? "BOUND" : "ABSENT",
       receipt: operation ? copyReceipt(operation.receipt) : null,
-      identity_binding: identityBinding ? { ...identityBinding } : null
+      identity_binding: identityBinding ? copyIdentityBinding(identityBinding) : null
+    };
+  }
+
+  async function lookupIdentity({ namespace, identity }) {
+    const identityBinding = identities.get(identityKey({ namespace, identity }));
+    if (!identityBinding) return { status: "ABSENT" };
+    return {
+      status: "BOUND",
+      ...copyIdentityBinding(identityBinding)
     };
   }
 
@@ -174,5 +239,5 @@ export function createMemoryWitness({ signer_id, key_id, signEvent, faults = {} 
       .map(copyReceipt);
   }
 
-  return Object.freeze({ append, lookup, getHead, readEvents });
+  return Object.freeze({ append, lookup, lookupIdentity, getHead, readEvents });
 }

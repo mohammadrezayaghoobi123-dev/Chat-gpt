@@ -176,6 +176,13 @@ test("verifies policy authorization binding and witness signature from raw JSON 
   assert.equal(await verifyReplayV2Envelope(envelope, trustedKeys), false);
 });
 
+test("raw v2 JSON parser rejects malformed Unicode in values and member names", () => {
+  assert.throws(() => parseReplayV2Json('"\\ud800"'), /Unicode/i);
+  assert.throws(() => parseReplayV2Json('{"value":"\\udfff"}'), /Unicode/i);
+  const malformedName = String.fromCharCode(0xd800);
+  assert.throws(() => parseReplayV2Json('{"' + malformedName + '":1}'), /Unicode/i);
+});
+
 test("raw v2 JSON rejects duplicate fields before object materialization", async () => {
   const { envelope, trustedKeys } = await signedFixture();
   const raw = JSON.stringify(envelope);

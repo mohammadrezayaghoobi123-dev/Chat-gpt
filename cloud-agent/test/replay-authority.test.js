@@ -171,3 +171,32 @@ test("authority fakes are deterministic and have no network or storage dependenc
   const b = await second.protocol.append(BASE_EVENT);
   assert.deepEqual(a, b);
 });
+
+test("rejects a validly signed Witness event for a different logical operation", async () => {
+  const { protocol: sourceProtocol, witness, anchor } = createHarness();
+  const original = await sourceProtocol.append(BASE_EVENT);
+  const substitutedWitness = {
+    append: async () => ({ status: "COMMITTED", envelope: original.envelope }),
+    getByOperationId: operationId => witness.getByOperationId(operationId),
+    getHead: event => witness.getHead(event)
+  };
+  const guarded = createReplayAuthorityProtocol({
+    witness: substitutedWitness,
+    anchor,
+    verifyEventEnvelope: async envelope => envelope.signature === "test-signature",
+    verifyAnchorAttestation: async attestation => attestation.valid === true
+  });
+  await assert.rejects(
+    guarded.append({ ...BASE_EVENT, operation_id: "operation-substituted" }),
+    error => error.code === "WITNESS_REQUEST_MISMATCH"
+  );
+});
+
+test("Witness unavailability fails closed without an Anchor write", async () => {
+  const { protocol, anchor } = createHarness({ witnessAvailable: false });
+  await assert.rejects(
+    protocol.append(BASE_EVENT),
+    error => error.code === "WITNESS_UNAVAILABLE"
+  );
+  assert.equal(anchor.inspect().length, 0);
+});

@@ -9,7 +9,7 @@ The event is a JSON object with exactly these fields:
 - `schema_version`: integer exactly `1`.
 - `namespace`: non-empty, well-formed Unicode string, at most 128 UTF-8 bytes.
 - `shard_map_version`: exact string `replay-registry-v1`.
-- `shard_id`: exact v1 shard identifier `replay-registry-v1-shard-00` through `replay-registry-v1-shard-31`; no unknown or future shard IDs are accepted by this v1 verifier.
+- `shard_id`: exact v1 shard identifier derived from the workflow identity using SHA-256 over the JSON tuple `[\"replay-registry-v1\", issuer, workflow_identity, repository_id, run_id, run_attempt]`; the first four digest bytes are interpreted as unsigned big-endian and reduced modulo 32, producing `replay-registry-v1-shard-00` through `-31`. Witness and Anchor must independently recompute this mapping; a syntactically valid but mismatched shard ID is rejected.
 - `epoch`, `sequence`: positive safe integers no greater than `9007199254740991`.
 - `previous_event_hash`, `record_sha256`: exactly 64 lowercase hexadecimal characters.
 - `operation_id`: ASCII identifier, 16–128 characters; callers persist and reuse the same ID across retries.

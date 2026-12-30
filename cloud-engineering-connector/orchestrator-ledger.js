@@ -3173,6 +3173,36 @@ export class OrchestratorLedger extends DurableObject {
           "LEDGER_SCHEMA_CORRUPT",
         );
       }
+      // Explicit-index inventory does not include SQLite's implicit indexes
+      // created by PRIMARY KEY and UNIQUE constraints. Those constraints are
+      // part of the historical schema contract and must be checked separately
+      // before the legacy table is rebuilt and discarded.
+      const allowedLegacyAutoindexes = new Set(humanShape
+        ? ["pk:receipt_id", "u:task_id", "u:audit_event_id", "u:issuer,admission_jti"]
+        : ["pk:admission_id", "u:jti", "u:task_id", "u:tenant_id,project_id,idempotency_key_digest"]);
+      const legacyReceiptIndexList = sql.exec(
+        "PRAGMA index_list(orchestrator_task_admission_receipts)",
+      ).toArray();
+      const unexpectedLegacyAutoindexes = legacyReceiptIndexList.filter(index => {
+        if (index.origin === "c") return false;
+        if (Number(index.unique) !== 1 || Number(index.partial) !== 0) return true;
+        if (index.origin !== "pk" && index.origin !== "u") return true;
+        const keyColumns = sql.exec(
+          "PRAGMA index_xinfo(\"" + String(index.name).replaceAll("\"", "\"\"") + "\")",
+        ).toArray().filter(row => Number(row.key) === 1)
+          .sort((left, right) => left.seqno - right.seqno);
+        if (!keyColumns.length || keyColumns.some(row =>
+          typeof row.name !== "string" || row.coll !== "BINARY" || Number(row.desc) !== 0
+        )) return true;
+        const columns = keyColumns.map(row => row.name);
+        return !allowedLegacyAutoindexes.has(index.origin + ":" + columns.join(","));
+      });
+      if (unexpectedLegacyAutoindexes.length) {
+        throw fail(
+          "Schema v34 refuses unexpected legacy autoindexes attached to historical Admission Receipt storage.",
+          "LEDGER_SCHEMA_CORRUPT",
+        );
+      }
       // SQLite can rewrite view references during table rename. Since the legacy
       // table is rebuilt and its backup is removed, any dependent view would be
       // left bound to discarded historical storage. Reject before any DDL mutation.

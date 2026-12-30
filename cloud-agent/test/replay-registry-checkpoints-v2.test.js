@@ -177,13 +177,19 @@ test("Anchor high-water rejects rollback, sequence gaps, event forks and checkpo
   assert.equal(await verifyAnchorCheckpointV2(gap.raw, keyset.raw, f.root, accepted.keyset_state, accepted.state), false);
   assert.equal(await verifyAnchorCheckpointV2(eventFork.raw, keyset.raw, f.root, accepted.keyset_state, accepted.state), false);
   assert.equal(await verifyAnchorCheckpointV2(checkpointFork.raw, keyset.raw, f.root, accepted.keyset_state, accepted.state), false);
-  assert.equal(await verifyAnchorCheckpointV2(first.raw, keyset.raw, f.root, accepted.keyset_state, accepted.state), false);
+  const idempotent = await verifyAnchorCheckpointV2(first.raw, keyset.raw, f.root, accepted.keyset_state, accepted.state);
+  assert.ok(idempotent);
+  assert.equal(idempotent.idempotent, true);
+  const second = await f.makeAnchor(2, first.core.event_hash, first.checkpoint_hash, 2100);
+  const secondAccepted = await verifyAnchorCheckpointV2(second.raw, keyset.raw, f.root, accepted.keyset_state, accepted.state);
+  assert.ok(secondAccepted);
+  assert.equal(await verifyAnchorCheckpointV2(first.raw, keyset.raw, f.root, accepted.keyset_state, secondAccepted.state), false);
 });
 
 test("Anchor rejects a revoked or not-yet-active key and an untrusted keyset", async () => {
   const f = await fixture();
   const revoked = f.keys.map(k => ({ ...k }));
-  revoked[2].revoked_at_ms = 1500;
+  revoked.find(k => k.authority_role === "ANCHOR").revoked_at_ms = 1500;
   const revokedKeyset = await f.makeKeyset(1, ZERO, 1000, revoked);
   const anchor = await f.makeAnchor(1, ZERO, ZERO, 2000);
   assert.equal(await verifyAnchorCheckpointV2(anchor.raw, revokedKeyset.raw, f.root), false);

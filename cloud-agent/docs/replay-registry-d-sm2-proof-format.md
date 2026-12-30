@@ -1,0 +1,215 @@
+# Replay Registry D-SM2 — Shard-Map Transition Proof Format
+
+**Status:** DESIGN CANDIDATE / NOT IMPLEMENTED / NO-GO FOR CUTOVER
+**Parent:** PR #903, exact base `29bf93905ff5f8a0054d2dfe4b59528be49a8638`
+**Normative contracts:** `replay-registry-shard-map-epoch-transition-contract.md`; `replay-registry-independent-authorities-phase-d.md`
+**Related candidates:** Event v2 PR #899; Node checkpoint verifier PR #904; Python parity PR #47.
+
+## 1. Purpose and boundaries
+
+D-SM2 defines deterministic proof objects for a shard-map transition. It binds the old and new full-map hashes, complete old-epoch event ranges, the namespace-wide identity commitment index, every PREPARED-operation disposition, destination uniqueness import, Policy approval, Witness freeze, Anchor archive, and a third-administrative-domain checkpoint into one transition certificate.
+
+This is a design-only contract. It does not add fields to Event v1 or v2, change their signature preimages, implement routing or an identity index, or authorize data movement, schema changes, staging, or Production cutover. A map version label, shard list, database row, successful deployment, partial page, or sampled proof is not evidence of completeness.
+
+## 2. Normative invariants
+
+1. A canonical identity has at most one consuming terminal decision per namespace across all map epochs.
+2. `shard_map_version` is descriptive; every transition binds both old and new full-map hashes.
+3. A map hash covers every route-affecting input: algorithm/profile and version, parameters, seed commitment, shard membership, weights/ranges/virtual nodes, fallback behavior, and identity canonicalization profile.
+4. Every old-map shard, event range, and PREPARED operation is accounted for exactly once. Missing, inaccessible, expired, partial, contradictory, or UNKNOWN evidence blocks activation.
+5. The successor proves it enforces the complete prior namespace-wide set of consuming identity commitments before accepting writes.
+6. Policy, Witness, Anchor, and third-domain evidence must bind the same transition hash. A signature alone does not activate a map.
+7. After FROZEN, recovery is forward-only; no fallback to the old map, local store, or unverified provider.
+
+These preserve the existing [transition state machine and completeness contract](replay-registry-shard-map-epoch-transition-contract.md#L36-L63), [namespace-wide uniqueness rules](replay-registry-shard-map-epoch-transition-contract.md#L67-L79), and [independent authority boundaries](replay-registry-independent-authorities-phase-d.md#L30-L44).
+
+## 3. Canonical map manifest and hash
+
+### 3.1 Exact manifest envelope
+
+`map_core` is strict UTF-8 JSON parsed under the v2 strict parser rules and canonicalized with JCS_NFC. Its exact top-level fields are:
+
+| Field | Type | Rule |
+|---|---|---|
+| `schema_version` | integer | Exactly 1. |
+| `namespace` | string | NFC-normalized namespace. |
+| `shard_map_version` | string | Immutable and never reused within a namespace. |
+| `identity_canonicalization_version` | string | Exact canonicalization profile; independent of map version. |
+| `routing_profile` | string | Registered deterministic algorithm ID and version. |
+| `routing_parameters` | object | All profile-defined route inputs, including hash function, public seed/seed commitment, keyspace, weights, fallback and virtual-node behavior. |
+| `shards` | array | Complete shard set, unique IDs, canonical normalized-ID order, and profile-required routing descriptors. |
+| `created_at_ms` | positive safe integer | Informational, but hash-bound. |
+
+A versioned routing-profile registry defines exact parameter/descriptor schemas and executable routing semantics. Unknown profiles, unknown fields, missing route inputs, duplicate shard IDs, non-canonical ordering, or ambiguous fallback rules are rejected. A verifier cannot accept an unknown profile as opaque-but-valid. Secret route material is never embedded; if essential, a stable commitment and independent custody/use proof are required. A commitment alone does not prove custody.
+
+### 3.2 Full-map hash
+
+`map_hash = SHA-256(UTF8("MASTER-BRAIN-SHARD-MAP-V1\0") || JCS_NFC(map_core))`
+
+The map envelope is exactly `{ "map_core": ..., "map_hash": ... }`; the hash is 64 lowercase hexadecimal characters. Recompute from the full manifest. Do not hash only the version, shard IDs, a subset, or a mutable database representation. Retain exact canonical bytes and immutable content-addressed references for both maps. A missing manifest, hash mismatch, or reused version with another hash is rejected.
+
+## 4. Namespace-wide identity commitment index
+
+### 4.1 Leaf definition
+
+The index contains only authoritative `CONSUMED` identities. `REPLAY` and `IDENTITY_CONFLICT` remain in event-range evidence but do not create another consuming leaf.
+
+`identity_commitment = SHA-256(UTF8("MASTER-BRAIN-REPLAY-IDENTITY-V1\0") || JCS_NFC({"namespace": namespace, "identity_canonicalization_version": profile, "canonical_identity": canonical_identity}))`
+
+`canonical_identity` is produced only by the exact profile named in both maps. Raw identity is not exposed in the public index. Each leaf has exactly:
+
+- `identity_commitment` (lowercase SHA-256 hex);
+- `source_shard_map_version`, `source_shard_id`, `source_sequence`, `source_event_hash`;
+- `operation_id_commitment = SHA-256(UTF8("MASTER-BRAIN-REPLAY-OPERATION-ID-V1\0") || JCS_NFC({"namespace": namespace, "operation_id": operation_id}))`;
+- `outcome`, exactly `CONSUMED`.
+
+Leaves are sorted lexicographically by the 32 raw commitment bytes; duplicate commitments across any old shard invalidate the index.
+
+### 4.2 Deterministic Merkle tree
+
+- `leaf_hash = SHA-256(0x00 || UTF8("MASTER-BRAIN-REPLAY-IDENTITY-LEAF-V1\0") || JCS_NFC(leaf))`.
+- `node_hash = SHA-256(0x01 || UTF8("MASTER-BRAIN-REPLAY-IDENTITY-NODE-V1\0") || left_hash_raw_32 || right_hash_raw_32)`.
+- `empty_root = SHA-256(0x02 || UTF8("MASTER-BRAIN-REPLAY-IDENTITY-EMPTY-V1\0"))`.
+
+For `n > 1`, split at the largest power of two strictly less than `n`, recursively hash each side, then hash the pair. Never duplicate the final node or use implementation-defined padding. Inclusion proofs carry index, total count and sibling path; orientation and path length are derived from index/count and must be validated. Reject impossible indices, paths, or encodings.
+
+The index manifest binds namespace, canonicalization profile, source map hash, leaf count, Merkle root and snapshot ID. Empty index means count zero and the exact `empty_root` above.
+
+### 4.3 Completeness proof (not just inclusion)
+
+A Merkle inclusion proof does not prove completeness. The signed snapshot manifest MUST bind:
+
+- snapshot ID, namespace, old map hash and canonicalization profile;
+- exactly one contiguous event-range descriptor for every old-map shard, including empty shards;
+- each range's first/final sequence, event count, first previous hash, final event hash, Anchor checkpoint hash and range root;
+- total event count, total `CONSUMED` count, index leaf count and index root;
+- ordered page descriptors: start/end cursor, item count, page digest and next-cursor binding;
+- terminal cursor and `complete=true`;
+- Witness and Anchor attestations over the same snapshot hash.
+
+The verifier independently enumerates all pages under one immutable snapshot, proves cursor continuity with no gaps/overlaps/cycles, checks contiguous event hash chains and byte-for-byte Anchor archive equality, derives the consuming leaves, and recomputes exact counts/root. Expired snapshots, missing shards/pages, partial reads, duplicate events, count/root mismatch, or absent terminal cursor are UNKNOWN and block activation. A service's `complete=true` claim alone is insufficient.
+
+## 5. PREPARED operation disposition index
+
+Every operation durably PREPARED before freeze appears exactly once. Each entry binds operation-ID commitment, request hash, original map hash/version, original shard and one disposition:
+
+- `WITNESS_COMMITTED_ANCHORED` — exact event and Anchor checkpoint references;
+- `AUTHORITATIVELY_REJECTED` — exact signed rejection receipt;
+- `NOT_COMMITTED_PROVEN` — independent strong lookup plus complete operation-range evidence proving absence;
+- `UNKNOWN` — blocks transition; quarantine alone does not resolve it.
+
+The disposition index uses the same tree shape with distinct leaf/node domains. Its manifest binds prepared count, counts per disposition, unknown count, root, snapshot ID and old-map hash. Counts must sum exactly; `unknown_count` must be zero for verification. A caller-supplied list without a complete PREPARED-store snapshot and Witness lookup evidence is insufficient.
+
+## 6. Transition certificate
+
+### 6.1 Exact transition core
+
+`transition_core` has exactly these fields:
+
+| Field | Meaning |
+|---|---|
+| `schema_version` | Exactly 1. |
+| `transition_id` | Immutable globally unique ID. |
+| `namespace` | One namespace only. |
+| `old_authority_epoch`, `new_authority_epoch` | Positive; new is exactly old + 1. |
+| `old_map_version`, `old_map_hash` | Exact old map identity. |
+| `new_map_version`, `new_map_hash` | Exact successor map identity; version differs and hash is recomputed. |
+| `identity_canonicalization_version` | Must match both map manifests. |
+| `old_shard_heads` | Complete canonical set of every old-map shard with final sequence, event hash, Anchor checkpoint hash and range snapshot reference. |
+| `event_range_snapshot_hash` | Complete old-epoch range snapshot manifest digest. |
+| `identity_index_manifest_hash` | Complete namespace-wide identity index manifest digest. |
+| `prepared_disposition_manifest_hash` | Complete PREPARED disposition manifest digest. |
+| `new_import_manifest_hash` | Destination import proof digest, including count/root equality and uniqueness mode. |
+| `freeze_attestation_hash` | Signed old-epoch freeze fence/final-head attestation digest. |
+| `policy_approval_hash` | Signed Policy/key-authority approval digest. |
+| `evidence_package_hash` | Canonical content-addressed evidence package manifest digest. |
+| `created_at_ms` | Positive safe integer; informational only. |
+
+Every old-map shard appears exactly once in `old_shard_heads`, including zero-event shards; no foreign shard is allowed. Proof references are content-addressed and immutable. Retrieval failure is UNKNOWN.
+
+### 6.2 Hash, signatures and independent checkpoints
+
+`transition_hash = SHA-256(UTF8("MASTER-BRAIN-SHARD-MAP-TRANSITION-V1\0") || JCS_NFC(transition_core))`.
+
+The signed envelope is exactly `{ "transition_core": ..., "transition_hash": ..., "policy_signature": {"signer_id": ..., "key_id": ..., "key_epoch": ..., "signature": ...}, "witness_freeze_signature": {"signer_id": ..., "key_id": ..., "key_epoch": ..., "signature": ...} }`. Each signature object has exactly those four fields. Policy and Witness signatures cover the raw 32-byte transition hash under separate domains `MASTER-BRAIN-SHARD-MAP-TRANSITION-POLICY-V1\0` and `MASTER-BRAIN-SHARD-MAP-TRANSITION-WITNESS-V1\0`. Keys resolve only from the independently verified keyset and correct role. Unknown, duplicate, expired, or revoked key epochs are rejected; one role cannot substitute for another.
+
+Anchor archives the exact envelope and evidence-package manifest and issues a signed checkpoint over transition hash, archive identity, retention policy and immutable locator. A third administrative domain issues a monotonic checkpoint whose exact core fields are `schema_version`, `domain_id`, `namespace`, `transition_id`, `transition_hash`, `anchor_checkpoint_hash`, `sequence`, `previous_checkpoint_hash`, and `checkpoint_time_ms`. Its hash and signature use separate domain separators and the independently provisioned third-domain key. The envelope binds signer/key ID/epoch.
+
+The routing activation record has exactly `schema_version`, `namespace`, `authority_epoch`, `shard_map_version`, `shard_map_hash`, `transition_id`, `transition_hash`, `third_domain_checkpoint_hash`, `sequence`, `previous_activation_hash`, and `activated_at_ms`. It is signed by a separately provisioned routing-authority role/key and monotonically advances the namespace activation sequence. Activation requires the certificate, Anchor checkpoint, third-domain checkpoint and activation record to verify against independent trust roots and be retrievable by content hash.
+
+## 7. Destination import and routing proof
+
+The successor MUST prove one of two uniqueness modes:
+
+1. A separately administered namespace-wide atomic uniqueness authority proves the old index root/count is registered as its baseline; or
+2. A complete identity import commits exact old root/count parity and collision rejection before a write fence is lifted.
+
+For every identity commitment, the routing proof recomputes its destination shard from the exact new map manifest and registered routing profile. It binds source commitment, destination shard and new map hash. Every commitment maps to exactly one shard present in the new map; no omission, duplication or sample-only proof is accepted. Destination uniqueness state must be committed before activation.
+
+## 8. Verifier result and state machine
+
+Return only:
+
+- `VERIFIED_INACTIVE`: all cryptographic/completeness/import/signature checks pass, but third-domain activation is not committed;
+- `ACTIVATION_AUTHORIZED`: all checks pass and third-domain checkpoint plus monotonic routing activation record bind the same transition hash;
+- `UNKNOWN`: missing, inaccessible, stale, expired, partial, contradictory or unverifiable evidence;
+- `REJECTED`: deterministic schema/hash/signature/continuity/uniqueness violation.
+
+Only `ACTIVATION_AUTHORIZED` permits publishing the successor ACTIVE. UNKNOWN is never coerced to success. After FROZEN, failed transition remains frozen/quarantined and may proceed only through separately evidenced forward recovery; it cannot roll back to old ACTIVE.
+
+## 9. Adversarial conformance matrix
+
+1. Change any route-affecting map field while retaining version/hash: recomputed hash differs; reject.
+2. Reuse map version with another hash in the same namespace: reject.
+3. Omit a zero-event old shard from heads: reject completeness.
+4. Duplicate/reorder shard IDs or use unknown profile/missing route input: reject.
+5. Alter identity leaf, source event hash, count, tree shape, sibling direction or index: root/proof mismatch.
+6. Duplicate one identity commitment across old shards: reject.
+7. Omit/repeat/overlap a page, skip sequence, cycle cursor, expire snapshot or falsify terminal cursor: UNKNOWN; no activation.
+8. Mismatch index count against independently derived CONSUMED count: reject.
+9. Omit/duplicate PREPARED disposition or leave UNKNOWN: no activation.
+10. Claim NOT_COMMITTED_PROVEN without complete strong lookup/range evidence: reject.
+11. Alter map hash, authority epoch, old head, index root/count or import root after signing: hash/signature failure.
+12. Substitute Policy for Witness signature or vice versa: reject role mismatch.
+13. Omit Anchor or third-domain checkpoint, or bind another transition hash: no activation.
+14. Replay/fork third-domain checkpoint or stale activation record: reject rollback/fork.
+15. Route an imported identity to a shard absent from new map or prove only a sample: reject.
+16. Cross-namespace map/index/event/certificate substitution: reject before disclosing identity existence.
+17. Lose activation acknowledgement: resolve exact transition ID/hash; never create another successor epoch.
+18. Restart each authority between freeze, snapshot, certificate, archive, third-domain checkpoint and activation: monotonic state preserved; no implicit activation.
+19. Any UNKNOWN operation or inaccessible source shard after FROZEN: successor remains inactive.
+
+## 10. Interfaces and implementation gates (not implemented)
+
+Provider-neutral read-only verifier interfaces:
+
+- `canonicalizeShardMapV1(rawManifest) -> canonicalBytes | REJECTED`;
+- `hashShardMapV1(canonicalBytes) -> mapHash`;
+- `verifyEventRangeSnapshotV1(snapshot, oldMap, witnessVerifier, anchorVerifier) -> VERIFIED | UNKNOWN | REJECTED`;
+- `verifyIdentityIndexV1(manifest, pages, verifiedEventRanges) -> root/count | UNKNOWN | REJECTED`;
+- `verifyPreparedDispositionIndexV1(manifest, entries, preparedSnapshot, witnessLookups) -> root/count | UNKNOWN | REJECTED`;
+- `verifyDestinationImportV1(importManifest, identityIndex, newMap) -> VERIFIED | UNKNOWN | REJECTED`;
+- `verifyTransitionCertificateV1(envelope, evidencePackage, keyset, previousThirdDomainState) -> state`.
+
+No verifier writes to Witness, Anchor, routing authority or database. Persistence and activation are separate atomic authority operations; callers persist high-water state with compare-and-swap and report activation only after the independent checkpoint and routing activation record are durable.
+
+D-SM2 exit requires: exact map/profile schemas; independent recomputation of both map hashes; complete event/PREPARED snapshots; cross-runtime golden vectors for map hash, identity leaves/tree/count/proofs and certificate hash/signatures; exact destination root/count parity and full routing proof; Anchor/third-domain binding; all adversarial tests in JS and Python; and independent hostile review. D-SM3 implementation is blocked until the routing-profile registry, manifest contract and provider-independent evidence APIs are grounded in repository code.
+
+## 11. Explicit unresolved engineering decisions
+
+The currently inspected contracts do not identify the deployed routing implementation or proof providers. Therefore these remain unresolved rather than assumed:
+
+1. Exact supported routing profiles and parameter schemas (rendezvous, consistent hash, range partitioning, etc.); each needs a versioned validator and executable route function.
+2. Which uniqueness mode is actually implemented: independent namespace-wide authority or complete successor import.
+3. Which genuinely separate administrative domain and signing custody boundary issues third-domain checkpoints; another service in the same account/control plane is insufficient.
+4. Which immutable snapshot/content-addressed storage API proves full-range enumeration and retention.
+
+Until repository evidence and independent provider qualification settle these, status remains DESIGN CANDIDATE / UNKNOWN. No schema/runtime/cutover work is authorized.
+
+## 12. Source references
+
+- [Transition states and evidence requirements](replay-registry-shard-map-epoch-transition-contract.md#L36-L63).
+- [Namespace-wide uniqueness and no dual-write](replay-registry-shard-map-epoch-transition-contract.md#L67-L79).
+- [Failure and adversarial acceptance requirements](replay-registry-shard-map-epoch-transition-contract.md#L85-L115).
+- [Independent authority roles](replay-registry-independent-authorities-phase-d.md#L30-L44), [event and Anchor binding](replay-registry-independent-authorities-phase-d.md#L65-L85), [Witness atomicity](replay-registry-independent-authorities-phase-d.md#L91-L101), [Anchor range completeness](replay-registry-independent-authorities-phase-d.md#L103-L115).
+- Existing v2 checkpoint candidates are Chat-gpt PR #904 and Security Engine PR #47; neither implements this transition proof format.

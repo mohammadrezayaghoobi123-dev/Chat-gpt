@@ -72,7 +72,7 @@ export function createInMemoryAuthorities() {
           );
         }
         return {
-          status: "COMMITTED",
+          status: priorOperation.receipt.outcome,
           receipt: clone(priorOperation.receipt),
           idempotent_replay: true
         };
@@ -130,7 +130,7 @@ export function createInMemoryAuthorities() {
           { retryable: true }
         );
       }
-      return { status: "COMMITTED", receipt: clone(receipt), idempotent_replay: false };
+      return { status: outcome, receipt: clone(receipt), idempotent_replay: false };
     },
 
     async lookupByOperation({ operation_id, identity_key, request_hash, namespace = "staging", shard_map_version = "v1" }) {

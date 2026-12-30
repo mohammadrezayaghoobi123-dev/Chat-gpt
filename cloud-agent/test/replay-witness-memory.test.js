@@ -258,3 +258,23 @@ test("concurrent same-head appends allocate one sequence and fail the losing CAS
   assert.equal((await witness.getHead(SHARD)).sequence, 1);
   assert.equal((await witness.readEvents({ ...SHARD })).length, 1);
 });
+
+test("signEvent callback cannot mutate the canonical event after its hash is computed", async () => {
+  const witness = createMemoryWitness({
+    signer_id: "test-witness",
+    key_id: "test-key-01",
+    signEvent: async event => {
+      event.record_sha256 = "c".repeat(64);
+      return new Uint8Array(64).fill(0x5a);
+    }
+  });
+
+  await assert.rejects(witness.append(request()), TypeError);
+  assert.deepEqual(await witness.getHead(SHARD), {
+    epoch: 0,
+    sequence: 0,
+    event_hash: "0".repeat(64)
+  });
+  assert.deepEqual(await witness.readEvents({ ...SHARD }), []);
+});
+

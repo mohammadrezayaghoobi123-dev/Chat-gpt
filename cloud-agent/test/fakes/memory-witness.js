@@ -73,6 +73,7 @@ export function createMemoryWitness({ signer_id, key_id, signEvent, faults = {} 
   const shards = new Map();
   const operations = new Map();
   const identities = new Map();
+  const activeEpochs = new Map();
   const operationLocks = new Map();
   const identityLocks = new Map();
 
@@ -102,6 +103,12 @@ export function createMemoryWitness({ signer_id, key_id, signEvent, faults = {} 
       return copyReceipt(priorOperation.receipt, true);
     }
 
+    const activeEpoch = activeEpochs.get(request.namespace);
+    if ((activeEpoch !== undefined && request.epoch !== activeEpoch)
+      || !Number.isSafeInteger(request.epoch) || request.epoch < 1) {
+      return { outcome: WITNESS_OUTCOME.CAS_MISMATCH };
+    }
+
     const key = shardKey(request);
     const currentShard = shards.get(key);
     const currentHead = currentShard?.head ?? {
@@ -113,6 +120,7 @@ export function createMemoryWitness({ signer_id, key_id, signEvent, faults = {} 
       !sameHead(currentHead, request.expected_head)
       || !Number.isSafeInteger(request.epoch)
       || request.epoch < 1
+      || (activeEpochs.get(request.namespace) !== undefined && request.epoch !== activeEpochs.get(request.namespace))
       || (currentShard && request.epoch !== currentHead.epoch)
     ) {
       return { outcome: WITNESS_OUTCOME.CAS_MISMATCH };
@@ -159,6 +167,7 @@ export function createMemoryWitness({ signer_id, key_id, signEvent, faults = {} 
       !sameHead(latestHead, request.expected_head)
       || !Number.isSafeInteger(request.epoch)
       || request.epoch < 1
+      || (activeEpochs.get(request.namespace) !== undefined && request.epoch !== activeEpochs.get(request.namespace))
       || (latestShard && request.epoch !== latestHead.epoch)
     ) {
       return { outcome: WITNESS_OUTCOME.CAS_MISMATCH };
@@ -174,6 +183,7 @@ export function createMemoryWitness({ signer_id, key_id, signEvent, faults = {} 
       events: []
     };
     if (!latestShard) shards.set(key, shard);
+    if (!activeEpochs.has(request.namespace)) activeEpochs.set(request.namespace, request.epoch);
 
     const receipt = { outcome, event, event_hash: eventHash, signature: new Uint8Array(signature) };
     shard.events.push(copyReceipt(receipt));
@@ -239,5 +249,14 @@ export function createMemoryWitness({ signer_id, key_id, signEvent, faults = {} 
       .map(copyReceipt);
   }
 
-  return Object.freeze({ append, lookup, lookupIdentity, getHead, readEvents });
+  function transitionShardMapEpoch({ namespace, expected_epoch, next_epoch }) {
+    const current = activeEpochs.get(namespace);
+    if (!Number.isSafeInteger(expected_epoch) || !Number.isSafeInteger(next_epoch)
+      || !Number.isSafeInteger(expected_epoch + 1) || next_epoch !== expected_epoch + 1
+      || current !== expected_epoch) return false;
+    activeEpochs.set(namespace, next_epoch);
+    return true;
+  }
+
+  return Object.freeze({ append, lookup, lookupIdentity, getHead, readEvents, transitionShardMapEpoch });
 }

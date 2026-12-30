@@ -237,3 +237,74 @@ test("missing Anchor expected head fails closed without mutation", async () => {
   assert.deepEqual(await anchor.getHead(SHARD), GENESIS);
   assert.deepEqual(await anchor.readEvents(SHARD), []);
 });
+
+async function makeEpochTwoEnvelope() {
+  const base = await makeEnvelope();
+  const event = { ...base.event, shard_id: "replay-registry-v1-shard-08", epoch: 2 };
+  const event_hash = await computeReplayEventHash(event);
+  return { ...base, shard_id: event.shard_id, epoch: 2, event, event_hash, signature: new Uint8Array(SIGNATURE) };
+}
+
+test("Anchor rejects old epoch after transition and accepts epoch 2 on a new shard with fixed map version", async () => {
+  const anchor = createAnchor();
+  const first = await makeEnvelope();
+  assert.equal((await anchor.append({ ...first, expected_head: GENESIS })).outcome, ANCHOR_OUTCOME.ANCHORED);
+  assert.equal(anchor.transitionShardMapEpoch({ namespace: SHARD.namespace, expected_epoch: 0, next_epoch: 1 }), false);
+  assert.equal(anchor.transitionShardMapEpoch({ namespace: SHARD.namespace, expected_epoch: 1, next_epoch: 3 }), false);
+  assert.deepEqual(await anchor.getHead(SHARD), { epoch: 1, sequence: 1, event_hash: first.event_hash });
+  assert.equal(anchor.transitionShardMapEpoch({ namespace: SHARD.namespace, expected_epoch: 1, next_epoch: 2 }), true);
+  const stale = await makeEnvelope({ operation_id: "op_abcdef0123456789" });
+  assert.equal((await anchor.append({ ...stale, expected_head: GENESIS })).outcome, ANCHOR_OUTCOME.CAS_MISMATCH);
+  const next = await makeEpochTwoEnvelope();
+  const accepted = await anchor.append({ ...next, expected_head: GENESIS });
+  assert.equal(accepted.outcome, ANCHOR_OUTCOME.ANCHORED);
+  assert.equal(accepted.event.shard_map_version, "replay-registry-v1");
+});
+
+test("Anchor signing verification released after an epoch transition cannot mutate archive or head", async () => {
+  let releaseVerify;
+  let started;
+  const verifying = new Promise(resolve => { releaseVerify = resolve; });
+  const entered = new Promise(resolve => { started = resolve; });
+  let verifyCalls = 0;
+  const anchor = createAnchor({ verifyEvent: async () => {
+    verifyCalls += 1;
+    if (verifyCalls === 2) { started(); await verifying; }
+    return true;
+  } });
+  const envelope = await makeEnvelope();
+  const seedEnvelope = await makeEnvelope();
+  const seedResult = await anchor.append({ ...seedEnvelope, expected_head: GENESIS });
+  assert.equal(seedResult.outcome, ANCHOR_OUTCOME.ANCHORED);
+  const held = await makeEnvelope({ operation_id: "op_abcdef0123456789" });
+  const heldEvent = { ...held.event, shard_id: "replay-registry-v1-shard-08" };
+  const heldHash = await computeReplayEventHash(heldEvent);
+  const pending = anchor.append({ ...held, shard_id: heldEvent.shard_id, event: heldEvent, event_hash: heldHash, expected_head: GENESIS });
+  await entered;
+  assert.equal(anchor.transitionShardMapEpoch({ namespace: SHARD.namespace, expected_epoch: 1, next_epoch: 2 }), true);
+  releaseVerify();
+  assert.equal((await pending).outcome, ANCHOR_OUTCOME.CAS_MISMATCH);
+  const heldShard = { ...SHARD, shard_id: "replay-registry-v1-shard-08" };
+  assert.deepEqual(await anchor.getHead(heldShard), GENESIS);
+  assert.deepEqual(await anchor.readEvents(heldShard), []);
+});
+
+test("Anchor returns the exact anchored record for an idempotent retry after epoch transition", async () => {
+  const envelope = await makeEnvelope();
+  const anchor = createAnchor();
+  const first = await anchor.append({ ...envelope, expected_head: GENESIS });
+  assert.equal(first.outcome, ANCHOR_OUTCOME.ANCHORED);
+
+  assert.equal(anchor.transitionShardMapEpoch({
+    namespace: SHARD.namespace,
+    expected_epoch: 1,
+    next_epoch: 2
+  }), true);
+
+  const retry = await anchor.append({ ...envelope, expected_head: GENESIS });
+  assert.equal(retry.outcome, ANCHOR_OUTCOME.ANCHORED);
+  assert.equal(retry.event_hash, first.event_hash);
+  assert.equal(retry.attestation_ref, first.attestation_ref);
+  assert.deepEqual(await anchor.readEvents(SHARD), [first]);
+  assert.deepEqual(await anchor.getHead(SHARD), first.head);
+});

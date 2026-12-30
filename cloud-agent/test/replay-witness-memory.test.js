@@ -400,6 +400,7 @@ test("operation idempotency is namespace-wide across shard-map epochs", async ()
     signEvent: async () => new Uint8Array(64).fill(0x5a)
   });
   const first = await witness.append(request());
+  assert.equal(witness.transitionShardMapEpoch({ namespace: SHARD.namespace, expected_epoch: 1, next_epoch: 2 }), true);
   const retry = await witness.append(request({
     ...NEXT_EPOCH_SHARD,
     epoch: 2,
@@ -435,6 +436,7 @@ test("consuming identity uniqueness spans shard-map epochs within a namespace", 
     signEvent: async () => new Uint8Array(64).fill(0x5a)
   });
   const first = await witness.append(request());
+  assert.equal(witness.transitionShardMapEpoch({ namespace: SHARD.namespace, expected_epoch: 1, next_epoch: 2 }), true);
   const replay = await witness.append(request({
     ...NEXT_EPOCH_SHARD,
     epoch: 2,
@@ -445,7 +447,7 @@ test("consuming identity uniqueness spans shard-map epochs within a namespace", 
   const conflict = await witness.append(request({
     ...NEXT_EPOCH_SHARD,
     shard_id: "replay-registry-v1-shard-09",
-    epoch: 3,
+    epoch: 2,
     operation_id: "op_fedcba9876543210",
     request_hash: "e".repeat(64),
     record_sha256: "f".repeat(64),
@@ -489,6 +491,7 @@ test("Witness exposes namespace-wide identity lookup across shard-map epochs", a
     signEvent: async () => new Uint8Array(64).fill(0x5a)
   });
   const first = await witness.append(request());
+  assert.equal(witness.transitionShardMapEpoch({ namespace: SHARD.namespace, expected_epoch: 1, next_epoch: 2 }), true);
   const replay = await witness.append(request({
     ...NEXT_EPOCH_SHARD,
     epoch: 2,
@@ -508,7 +511,7 @@ test("Witness exposes namespace-wide identity lookup across shard-map epochs", a
 });
 
 
-test("concurrent same identity submissions across shard-map epochs create only one CONSUMED binding", async () => {
+test("concurrent same identity submissions remain unique after shard-map epoch transition", async () => {
   const witness = createMemoryWitness({
     signer_id: "test-witness",
     key_id: "test-key-01",
@@ -521,7 +524,7 @@ test("concurrent same identity submissions across shard-map epochs create only o
     witness.append(request()),
     witness.append(request({
       ...NEXT_EPOCH_SHARD,
-      epoch: 2,
+      epoch: 1,
       operation_id: "op_abcdef0123456789",
       request_hash: "d".repeat(64),
       expected_head: { epoch: 0, sequence: 0, event_hash: "0".repeat(64) }
@@ -534,7 +537,67 @@ test("concurrent same identity submissions across shard-map epochs create only o
   ]);
   assert.equal((await witness.readEvents({ ...SHARD })).length, 1);
   assert.equal((await witness.readEvents({ ...NEXT_EPOCH_SHARD })).length, 1);
+
+  assert.equal(witness.transitionShardMapEpoch({ namespace: SHARD.namespace, expected_epoch: 1, next_epoch: 2 }), true);
+  const afterTransition = await witness.append(request({
+    ...NEXT_EPOCH_SHARD,
+    shard_id: "replay-registry-v1-shard-09",
+    epoch: 2,
+    operation_id: "op_0123456789fedcba",
+    request_hash: "f".repeat(64),
+    expected_head: { epoch: 0, sequence: 0, event_hash: "0".repeat(64) }
+  }));
+  assert.equal(afterTransition.outcome, WITNESS_OUTCOME.REPLAY);
+  assert.equal((await witness.readEvents({ ...NEXT_EPOCH_SHARD, shard_id: "replay-registry-v1-shard-09" })).length, 1);
+
   const binding = await witness.lookupIdentity({ namespace: SHARD.namespace, identity: IDENTITY });
   assert.equal(binding.first_operation_id, "op_0123456789abcdef");
   assert.equal(binding.receipt.event.shard_map_version, SHARD.shard_map_version);
+});
+
+test("Witness fences old epochs and accepts epoch 2 on a new shard with the fixed map version", async () => {
+  const witness = createMemoryWitness({ signer_id: "test-witness", key_id: "test-key-01", signEvent: async () => new Uint8Array(64).fill(0x5a) });
+  const first = await witness.append(request());
+  assert.equal(witness.transitionShardMapEpoch({ namespace: SHARD.namespace, expected_epoch: 1, next_epoch: 2 }), true);
+  const stale = await witness.append(request({ operation_id: "op_abcdef0123456789", request_hash: "d".repeat(64), identity: { ...IDENTITY, run_id: IDENTITY.run_id + 1 }, expected_head: { epoch: 1, sequence: 1, event_hash: first.event_hash } }));
+  assert.equal(stale.outcome, WITNESS_OUTCOME.CAS_MISMATCH);
+  const accepted = await witness.append(request({ ...NEXT_EPOCH_SHARD, epoch: 2, operation_id: "op_fedcba9876543210", request_hash: "e".repeat(64), identity: { ...IDENTITY, run_id: IDENTITY.run_id + 2 }, expected_head: { epoch: 0, sequence: 0, event_hash: "0".repeat(64) } }));
+  assert.equal(accepted.outcome, WITNESS_OUTCOME.CONSUMED);
+  assert.equal(accepted.event.shard_map_version, "replay-registry-v1");
+});
+
+test("Witness epoch transition is compare-and-swap and rejects stale or unsafe transitions", async () => {
+  const witness = createMemoryWitness({ signer_id: "test-witness", key_id: "test-key-01", signEvent: async () => new Uint8Array(64).fill(0x5a) });
+  await witness.append(request());
+  assert.equal(witness.transitionShardMapEpoch({ namespace: SHARD.namespace, expected_epoch: 0, next_epoch: 1 }), false);
+  assert.equal(witness.transitionShardMapEpoch({ namespace: SHARD.namespace, expected_epoch: 1, next_epoch: 3 }), false);
+  assert.equal(witness.transitionShardMapEpoch({ namespace: SHARD.namespace, expected_epoch: Number.MAX_SAFE_INTEGER, next_epoch: Number.MAX_SAFE_INTEGER + 1 }), false);
+  assert.equal(witness.transitionShardMapEpoch({ namespace: SHARD.namespace, expected_epoch: 1, next_epoch: 2 }), true);
+  assert.equal(witness.transitionShardMapEpoch({ namespace: SHARD.namespace, expected_epoch: 1, next_epoch: 2 }), false);
+});
+
+test("Witness signing released after an epoch transition cannot commit", async () => {
+  let releaseSigner;
+  let started;
+  const signing = new Promise(resolve => { releaseSigner = resolve; });
+  const entered = new Promise(resolve => { started = resolve; });
+  let signCalls = 0;
+  const witness = createMemoryWitness({ signer_id: "test-witness", key_id: "test-key-01", signEvent: async () => { signCalls += 1; if (signCalls === 2) { started(); await signing; } return new Uint8Array(64).fill(0x5a); } });
+  const first = await witness.append(request());
+  const pending = witness.append(request({ operation_id: "op_abcdef0123456789", request_hash: "d".repeat(64), identity: { ...IDENTITY, run_id: IDENTITY.run_id + 1 }, expected_head: { epoch: 1, sequence: 1, event_hash: first.event_hash } }));
+  await entered;
+  assert.equal(witness.transitionShardMapEpoch({ namespace: SHARD.namespace, expected_epoch: 1, next_epoch: 2 }), true);
+  releaseSigner();
+  assert.equal((await pending).outcome, WITNESS_OUTCOME.CAS_MISMATCH);
+  assert.deepEqual(await witness.getHead(SHARD), { epoch: 1, sequence: 1, event_hash: first.event_hash });
+  assert.equal((await witness.readEvents({ ...SHARD })).length, 1);
+  assert.equal((await witness.lookup({ ...SHARD, operation_id: "op_abcdef0123456789", identity: { ...IDENTITY, run_id: IDENTITY.run_id + 1 } })).operation_status, "ABSENT");
+});
+
+test("Witness returns the exact original receipt for an idempotent retry after transition", async () => {
+  const witness = createMemoryWitness({ signer_id: "test-witness", key_id: "test-key-01", signEvent: async () => new Uint8Array(64).fill(0x5a) });
+  const first = await witness.append(request());
+  assert.equal(witness.transitionShardMapEpoch({ namespace: SHARD.namespace, expected_epoch: 1, next_epoch: 2 }), true);
+  const retry = await witness.append(request({ ...NEXT_EPOCH_SHARD, epoch: 2, expected_head: { epoch: 0, sequence: 0, event_hash: "0".repeat(64) } }));
+  assert.deepEqual({ ...retry, idempotent_replay: undefined }, { ...first, idempotent_replay: undefined });
 });

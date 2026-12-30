@@ -58,8 +58,9 @@ EXPECTED_LINE_EXCEPTIONS = {
     "Synthetic platform scheduler idempotency test line 181 (da274eb8)": ("da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
     "Historical Gitleaks rule fingerprint constant line 28 (a72a50f7).": ("a72a50f79699b2cfc2a0597e1e987cb544a7d1f4", "security/run_gitleaks_line_necessity.py", 28),
     "Synthetic Orchestrator Ledger test idempotency key line 94 (5cffd43f).": ("5cffd43fab795a1e4462d5a57afb3237374fedeb", "cloud-engineering-connector/cloudflare-test/orchestrator-ledger-admission-receipt.test.js", 94),
+    "Published Ed25519 public conformance key line 77 (31687870).": ("316878707dd7e178dcb8b3325990b850436e12cd", "cloud-agent/docs/replay-receipt-contract-v1.md", 77),
 }
-EXPECTED_ALLOWLIST_COUNT = 51
+EXPECTED_ALLOWLIST_COUNT = 52
 TRUSTED_BASELINE_COMMIT = "919b19ca3d3887352cdef06b03c668ead04fbce7"
 
 

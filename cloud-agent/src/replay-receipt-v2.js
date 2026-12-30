@@ -99,7 +99,7 @@ export function parseReplayV2Json(source) {
     if (source[i++] !== '"') fail();
     while (i < source.length) {
       const c = source[i++];
-      if (c === '"') return JSON.parse(source.slice(start, i));
+      if (c === '"') { const parsed = JSON.parse(source.slice(start, i)); assertWellFormedUnicode(parsed); return parsed; }
       if (c === "\\") { if (i >= source.length) fail(); i++; }
       else if (c.charCodeAt(0) < 32) fail();
     }
@@ -113,7 +113,7 @@ export function parseReplayV2Json(source) {
       i++; ws(); const out = Object.create(null); const names = new Set();
       if (source[i] === "}") { i++; return out; }
       while (true) {
-        ws(); const key = string(); const normalized = key.normalize("NFC");
+        ws(); const key = string(); assertWellFormedUnicode(key); const normalized = key.normalize("NFC");
         if (names.has(normalized)) fail();
         names.add(normalized); ws(); if (source[i++] !== ":") fail();
         out[key] = value(depth + 1); ws();

@@ -200,3 +200,28 @@ test("Witness unavailability fails closed without an Anchor write", async () => 
   );
   assert.equal(anchor.inspect().length, 0);
 });
+
+test("per-shard compare-and-swap serializes concurrent appends and preserves contiguous sequence", async () => {
+  const { witness } = createHarness();
+  const head = await witness.getHead(BASE_EVENT);
+  const firstEvent = { ...BASE_EVENT, operation_id: "operation-race-0001" };
+  const secondEvent = { ...BASE_EVENT, operation_id: "operation-race-0002" };
+  const [first, second] = await Promise.all([
+    witness.append({ event: firstEvent, request_hash: "1".repeat(64), expected_head: head }),
+    witness.append({ event: secondEvent, request_hash: "2".repeat(64), expected_head: head })
+  ]);
+  const winner = first.status === "COMMITTED" ? first : second;
+  const loserEvent = first.status === "HEAD_CONFLICT" ? firstEvent : secondEvent;
+  const loserHash = first.status === "HEAD_CONFLICT" ? "1".repeat(64) : "2".repeat(64);
+  expect(winner.status).toBe("COMMITTED");
+  const refreshed = await witness.getHead(BASE_EVENT);
+  const retried = await witness.append({
+    event: loserEvent,
+    request_hash: loserHash,
+    expected_head: refreshed
+  });
+  expect(retried.status).toBe("COMMITTED");
+  const sequences = witness.inspect().map(item => item.event.sequence).sort((a, b) => a - b);
+  expect(sequences).toEqual([1, 2]);
+  expect(witness.inspect().map(item => item.event.outcome).sort()).toEqual(["CONSUMED", "REPLAY"]);
+});

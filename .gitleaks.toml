@@ -484,3 +484,12 @@ commits = ["5cffd43fab795a1e4462d5a57afb3237374fedeb"]
 paths = ['''^cloud-engineering-connector/cloudflare-test/orchestrator-ledger-admission-receipt\.test\.js$''']
 regexTarget = "line"
 regexes = ['''^\s*idempotencyKey = "admission-idempotency-001",$''']
+
+[[allowlists]]
+description = "Published Ed25519 public conformance key line 77 (31687870)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["316878707dd7e178dcb8b3325990b850436e12cd"]
+paths = ['''^cloud-agent/docs/replay-receipt-contract-v1\\.md$''']
+regexTarget = "line"
+regexes = ['''^\\s*- Raw Ed25519 public key: d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a$''']

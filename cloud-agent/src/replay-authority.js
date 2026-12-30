@@ -125,7 +125,7 @@ export function createReplayAuthorityProtocol({
       }
       if (found.status !== "FOUND" || !found.envelope || !found.request_hash ||
           !found.envelope.event || found.envelope.event.operation_id !== operationId ||
-          logicalRequest(found.envelope.event) !== found.request_hash) {
+          await hashLogicalRequest(found.envelope.event) !== found.request_hash) {
         throw protocolError("INVALID_WITNESS_RESPONSE", "Witness operation lookup is malformed or inconsistent.");
       }
       const existing = await anchor.getByEventHash(found.envelope.event_hash);

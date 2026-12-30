@@ -289,7 +289,6 @@ export async function verifyAnchoredReplayV2Envelope(
     const eventEnvelope = parseAndValidateReplayV2Envelope(rawEventEnvelope);
     const anchorEnvelope = parseReplayV2Json(rawAnchorCheckpoint);
     exact(anchorEnvelope, CHECKPOINT_ENVELOPE, "Anchor checkpoint envelope");
-    exact(anchorEnvelope, CHECKPOINT_ENVELOPE, "Anchor checkpoint envelope");
     const event = eventEnvelope.event_core;
     const anchor = anchorEnvelope.checkpoint_core;
     if (anchor.namespace.normalize("NFC") !== event.namespace.normalize("NFC") ||

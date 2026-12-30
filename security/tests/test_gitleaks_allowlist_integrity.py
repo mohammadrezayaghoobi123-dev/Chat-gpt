@@ -275,9 +275,10 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             ("Synthetic platform scheduler idempotency test line 181 (da274eb8)", "da274eb8ed472c543465205384df0572f37f6c0f", "cloud-engineering-connector/test/platform-admission-scheduler.test.js", 181),
             ("Historical Gitleaks rule fingerprint constant line 28 (a72a50f7).", "a72a50f79699b2cfc2a0597e1e987cb544a7d1f4", "security/run_gitleaks_line_necessity.py", 28),
             ("Synthetic Orchestrator Ledger test idempotency key line 94 (5cffd43f).", "5cffd43fab795a1e4462d5a57afb3237374fedeb", "cloud-engineering-connector/cloudflare-test/orchestrator-ledger-admission-receipt.test.js", 94),
+            ("Public Ed25519 conformance key line 77 (31687870).", "316878707dd7e178dcb8b3325990b850436e12cd", "cloud-agent/docs/replay-receipt-contract-v1.md", 77),
         ]
         entries = {entry.get("description"): entry for entry in self.config.get("allowlists", [])}
-        self.assertEqual(len(self.config.get("allowlists", [])), 51)
+        self.assertEqual(len(self.config.get("allowlists", [])), 52)
         self.assertEqual(len(specs), len({description for description, *_ in specs}))
         for description, commit, path, line_number in specs:
             with self.subTest(description=description):

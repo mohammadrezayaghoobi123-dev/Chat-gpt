@@ -38,6 +38,11 @@ async function registryStub(value) {
   return env.REPLAY_REGISTRY.get(env.REPLAY_REGISTRY.idFromName(name));
 }
 
+async function isolatedRegistryStub(value, label) {
+  const name = "replay-registry-test-isolated-" + label + "-" + value.run_id;
+  return env.REPLAY_REGISTRY.get(env.REPLAY_REGISTRY.idFromName(name));
+}
+
 describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
   it("atomically consumes a trusted workflow identity once", async () => {
     const value = payload();
@@ -266,7 +271,7 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
 
   it("fails closed and preserves legacy data when migration finds an orphan audit event", async () => {
     const value = payload();
-    const stub = await registryStub(value);
+    const stub = await isolatedRegistryStub(value, "orphan-event-migration");
     await runInDurableObject(stub, async (_instance, state) => {
       const sql = state.storage.sql;
       sql.exec("DROP TABLE IF EXISTS replay_audit_summary");
@@ -302,7 +307,7 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
 
   it("fails closed when consumption data exists but its summary is missing", async () => {
     const value = payload();
-    const stub = await registryStub(value);
+    const stub = await isolatedRegistryStub(value, "missing-summary-migration");
     await runInDurableObject(stub, async (_instance, state) => {
       const sql = state.storage.sql;
       sql.exec("DROP TABLE IF EXISTS replay_audit_summary");

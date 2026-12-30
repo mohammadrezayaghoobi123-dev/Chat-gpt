@@ -161,18 +161,26 @@ test("Anchor rejects tampering, gaps and same-sequence forks", async () => {
 });
 
 
-test("pins identity-to-shard mapping and rejects cross-shard bypasses", async () => {
-  const validIdentity = makeRequest().identity;
-  assert.equal(await replayRegistryShardId(validIdentity), SHARD_ID);
+test("recomputes identity-to-shard mapping from the fixed v1 tuple", async () => {
+  assert.equal(await replayRegistryShardId(makeRequest().identity), SHARD_ID);
   assert.equal(
     await replayRegistryShardId(makeRequest({ runId: 654321 }).identity),
     "replay-registry-v1-shard-00"
   );
+});
 
+test("Witness rejects a caller-supplied shard that differs from identity mapping", async () => {
   const witness = new InMemoryReplayWitness();
-  const wrongRequest = makeRequest({ shardId: "replay-registry-v1-shard-07" });
+  const wrongRequest = makeRequest({
+    shardId: "replay-registry-v1-shard-07",
+    operationId: "operation-wrong-shard-01"
+  });
   assert.equal((await witness.append(wrongRequest)).status, WITNESS_APPEND_STATUS.SHARD_MISMATCH);
+  assert.equal((await witness.getHead(wrongRequest)).sequence, 0);
+});
 
+test("Anchor independently rejects a validly hashed event in the wrong shard", async () => {
+  const witness = new InMemoryReplayWitness();
   const anchor = new InMemoryReplayAnchor();
   const valid = await witness.append(makeRequest());
   const wrongShardEvent = { ...valid.envelope.event, shard_id: "replay-registry-v1-shard-07" };
@@ -183,6 +191,12 @@ test("pins identity-to-shard mapping and rejects cross-shard bypasses", async ()
     signature: "test-only:" + wrongHash
   };
   assert.equal((await anchor.append(wrongEnvelope)).status, ANCHOR_APPEND_STATUS.INVALID_EVENT);
+  assert.equal((await anchor.getCheckpoint({
+    namespace: NAMESPACE,
+    shard_map_version: SHARD_MAP_VERSION,
+    shard_id: "replay-registry-v1-shard-07",
+    epoch: 1
+  })).sequence, 0);
 });
 
 test("Witness and Anchor expose the same complete ordered event archive", async () => {

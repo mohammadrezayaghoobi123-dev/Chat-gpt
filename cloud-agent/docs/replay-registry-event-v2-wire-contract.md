@@ -60,20 +60,20 @@ policy_authorization has exactly authorization_core, authorization_hash, and pol
 - authorization_id;
 - namespace, identity, operation_id, and request_hash;
 - authority_epoch, shard_map_version, shard_id, expected_sequence, and expected_previous_event_hash;
-- policy_epoch, policy_key_id, not_before_ms, and expires_at_ms.
+- policy_epoch, policy_key_id, max_clock_quality_ms, not_before_ms, and expires_at_ms.
 
 The independent Policy / Key Authority signs the canonical authorization core:
 
 1. authorization_hash = SHA-256(UTF8("MASTER-BRAIN-REPLAY-AUTHORIZATION-V2\0") || JCS_NFC(authorization_core)).
 2. policy_signature = Ed25519.Sign(policy_private_key, UTF8("MASTER-BRAIN-REPLAY-POLICY-SIGNATURE-V2\0") || raw_32_bytes(authorization_hash)).
 
-The Witness atomically consumes authorization_id with the append and binds it to the exact namespace, identity, operation ID, request hash, authority epoch, shard-map version, shard, expected sequence, and previous hash. One authorization ID can authorize at most one operation and one expected head. not_before_ms and expires_at_ms are positive safe integers with not_before_ms < expires_at_ms; event_core.created_at_ms must fall within that interval.
+The Witness atomically consumes authorization_id with the append and binds it to the exact namespace, identity, operation ID, request hash, authority epoch, shard-map version, shard, expected sequence, and previous hash. One authorization ID can authorize at most one operation and one expected head. max_clock_quality_ms is a non-negative safe integer and event_core.clock_quality_ms MUST NOT exceed it. not_before_ms and expires_at_ms are positive safe integers with not_before_ms < expires_at_ms; event_core.created_at_ms must fall within that interval.
 
 The event/authorization equality checks are exact: event_core.policy_authorization_id = authorization_core.authorization_id; event_core.policy_authorization_hash = authorization_hash; event_core.policy_epoch = authorization_core.policy_epoch; and namespace, identity, operation_id, request_hash, authority_epoch, shard_map_version, and shard_id must match byte-for-byte after JCS_NFC normalization. event_core.sequence = authorization_core.expected_sequence + 1 and event_core.previous_event_hash = authorization_core.expected_previous_event_hash. Anchor independently verifies the policy signature and every field binding. Anchor also enforces a unique (namespace, authorization_id) index across all archived events, independent of shard-map epoch; a second event using the same authorization ID is rejected even if its event hash and shard locator differ. A retry of an already committed operation with the same operation ID and request hash returns the original event without consuming another authorization; it must not mint a new operation ID or authorization to resolve an ambiguous acknowledgement.
 
 ## 4. Canonicalization, hash, and signature preimages
 
-Use UTF-8 JCS after recursively normalizing every string value to Unicode NFC (JCS_NFC). This is a versioned Master Brain profile layered on RFC 8785; it is not the v1 tuple encoding. Reject duplicate object member names before parsing into an object, invalid Unicode, non-I-JSON values, non-finite numbers, unknown fields, and unsafe integers. All required fields are present; null is not used; omission is not an alternate representation. Arrays retain order. Object member names are sorted by JCS ordering after normalization; reject two distinct original member names that collide after NFC normalization.
+The v2 JSON envelope input is limited to 65,536 UTF-8 bytes and 16 nested container levels; reject oversized or deeper input before materialization. Use UTF-8 JCS after recursively normalizing every string value and member name to Unicode NFC (JCS_NFC). This is a versioned Master Brain profile layered on RFC 8785; it is not the v1 tuple encoding. Reject duplicate object member names before parsing into an object, invalid Unicode, non-I-JSON values, non-finite numbers, unknown fields, and unsafe integers. All required fields are present; null is not used; omission is not an alternate representation. Arrays retain order. Object member names are sorted by JCS ordering after normalization; reject two distinct original member names that collide after NFC normalization.
 
 The preimages are non-recursive and fixed:
 

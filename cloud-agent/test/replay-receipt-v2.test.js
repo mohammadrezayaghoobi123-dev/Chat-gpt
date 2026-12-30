@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import {
   canonicalizeReplayV2,
   parseReplayV2Json,
@@ -237,4 +238,38 @@ test("canonicalization rejects arrays with non-standard prototypes", () => {
   const values = [];
   Object.setPrototypeOf(values, { toJSON() { return "attacker-controlled"; } });
   assert.throws(() => canonicalizeReplayV2(values), /ordinary arrays/i);
+});
+
+test("matches the published cross-runtime v2 golden vector byte-for-byte", async () => {
+  const vector = JSON.parse(readFileSync(new URL("./fixtures/replay-registry-v2-golden-001.json", import.meta.url), "utf8"));
+  assert.equal(canonicalizeReplayV2(vector.request_core), vector.request_canonical_utf8);
+  assert.equal(await hashReplayRequestV2(vector.request_core), vector.request_hash);
+  assert.equal(canonicalizeReplayV2(vector.authorization_core), vector.authorization_canonical_utf8);
+  assert.equal(await hashReplayAuthorizationV2(vector.authorization_core), vector.authorization_hash);
+  assert.equal(canonicalizeReplayV2(vector.event_core), vector.event_canonical_utf8);
+  assert.equal(await hashReplayEventV2(vector.event_core), vector.event_hash);
+  const envelope = {
+    event_core: vector.event_core,
+    event_hash: vector.event_hash,
+    witness_signature: vector.witness_signature,
+    policy_authorization: {
+      authorization_core: vector.authorization_core,
+      authorization_hash: vector.authorization_hash,
+      policy_signature: vector.policy_signature
+    }
+  };
+  const trustedKeys = {
+    witness: {
+      signer_id: vector.event_core.signer_id,
+      key_id: vector.event_core.key_id,
+      key_epoch: vector.event_core.key_epoch,
+      public_key: vector.witness_public_key
+    },
+    policy: {
+      policy_key_id: vector.authorization_core.policy_key_id,
+      policy_epoch: vector.authorization_core.policy_epoch,
+      public_key: vector.policy_public_key
+    }
+  };
+  assert.equal(await verifyReplayV2Envelope(JSON.stringify(envelope), trustedKeys), true);
 });

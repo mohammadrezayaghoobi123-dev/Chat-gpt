@@ -228,3 +228,12 @@ test("Anchor retains the complete ordered event archive for recovery reads", asy
     event_hash: second.event_hash
   });
 });
+
+test("missing Anchor expected head fails closed without mutation", async () => {
+  const envelope = await makeEnvelope();
+  const anchor = createAnchor();
+  const result = await anchor.append({ ...envelope, expected_head: undefined });
+  assert.equal(result.outcome, ANCHOR_OUTCOME.CAS_MISMATCH);
+  assert.deepEqual(await anchor.getHead(SHARD), GENESIS);
+  assert.deepEqual(await anchor.readEvents(SHARD), []);
+});

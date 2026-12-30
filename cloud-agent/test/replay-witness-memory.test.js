@@ -394,3 +394,118 @@ test("missing Witness expected head fails closed without mutation", async () => 
     epoch: 0, sequence: 0, event_hash: "0".repeat(64)
   });
 });
+
+
+const NEXT_EPOCH_SHARD = {
+  ...SHARD,
+  shard_map_version: "replay-registry-v2",
+  shard_id: "replay-registry-v2-shard-07"
+};
+
+test("operation idempotency is namespace-wide across shard-map epochs", async () => {
+  const witness = createMemoryWitness({
+    signer_id: "test-witness",
+    key_id: "test-key-01",
+    signEvent: async () => new Uint8Array(64).fill(0x5a)
+  });
+  const first = await witness.append(request());
+  const retry = await witness.append(request({
+    ...NEXT_EPOCH_SHARD,
+    epoch: 2,
+    expected_head: { epoch: 0, sequence: 0, event_hash: "0".repeat(64) }
+  }));
+
+  assert.equal(first.outcome, WITNESS_OUTCOME.CONSUMED);
+  assert.deepEqual(retry.event, first.event);
+  assert.equal(retry.event.shard_map_version, SHARD.shard_map_version);
+  assert.deepEqual(await witness.readEvents({ ...NEXT_EPOCH_SHARD }), []);
+  const lookup = await witness.lookup({
+    ...NEXT_EPOCH_SHARD,
+    operation_id: "op_0123456789abcdef",
+    identity: IDENTITY
+  });
+  assert.equal(lookup.operation_status, "FOUND");
+  assert.equal(lookup.identity_status, "BOUND");
+  assert.deepEqual(lookup.receipt.event, first.event);
+});
+
+test("consuming identity uniqueness spans shard-map epochs within a namespace", async () => {
+  const witness = createMemoryWitness({
+    signer_id: "test-witness",
+    key_id: "test-key-01",
+    signEvent: async () => new Uint8Array(64).fill(0x5a)
+  });
+  const first = await witness.append(request());
+  const replay = await witness.append(request({
+    ...NEXT_EPOCH_SHARD,
+    epoch: 2,
+    operation_id: "op_abcdef0123456789",
+    request_hash: "d".repeat(64),
+    expected_head: { epoch: 0, sequence: 0, event_hash: "0".repeat(64) }
+  }));
+  const conflict = await witness.append(request({
+    ...NEXT_EPOCH_SHARD,
+    shard_map_version: "replay-registry-v3",
+    shard_id: "replay-registry-v3-shard-07",
+    epoch: 3,
+    operation_id: "op_fedcba9876543210",
+    request_hash: "e".repeat(64),
+    record_sha256: "f".repeat(64),
+    expected_head: { epoch: 0, sequence: 0, event_hash: "0".repeat(64) }
+  }));
+
+  assert.equal(first.outcome, WITNESS_OUTCOME.CONSUMED);
+  assert.equal(replay.outcome, WITNESS_OUTCOME.REPLAY);
+  assert.equal(replay.event.outcome, WITNESS_OUTCOME.REPLAY);
+  assert.equal(conflict.outcome, WITNESS_OUTCOME.IDENTITY_CONFLICT);
+  assert.equal(conflict.event.outcome, WITNESS_OUTCOME.IDENTITY_CONFLICT);
+  assert.equal((await witness.readEvents({ ...SHARD })).length, 1);
+  assert.equal((await witness.readEvents({ ...NEXT_EPOCH_SHARD })).length, 1);
+  assert.equal((await witness.readEvents({
+    ...NEXT_EPOCH_SHARD,
+    shard_map_version: "replay-registry-v3",
+    shard_id: "replay-registry-v3-shard-07"
+  })).length, 1);
+});
+
+test("namespace isolation remains intact across identical operation and identity keys", async () => {
+  const witness = createMemoryWitness({
+    signer_id: "test-witness",
+    key_id: "test-key-01",
+    signEvent: async () => new Uint8Array(64).fill(0x5a)
+  });
+  const first = await witness.append(request());
+  const otherNamespace = await witness.append(request({
+    namespace: "another-tenant",
+    shard_id: SHARD.shard_id
+  }));
+
+  assert.equal(first.outcome, WITNESS_OUTCOME.CONSUMED);
+  assert.equal(otherNamespace.outcome, WITNESS_OUTCOME.CONSUMED);
+  assert.notDeepEqual(otherNamespace.event, first.event);
+});
+
+test("Witness exposes namespace-wide identity lookup across shard-map epochs", async () => {
+  const witness = createMemoryWitness({
+    signer_id: "test-witness",
+    key_id: "test-key-01",
+    signEvent: async () => new Uint8Array(64).fill(0x5a)
+  });
+  const first = await witness.append(request());
+  const replay = await witness.append(request({
+    ...NEXT_EPOCH_SHARD,
+    epoch: 2,
+    operation_id: "op_abcdef0123456789",
+    request_hash: "d".repeat(64),
+    expected_head: { epoch: 0, sequence: 0, event_hash: "0".repeat(64) }
+  }));
+
+  assert.equal(replay.outcome, WITNESS_OUTCOME.REPLAY);
+  const binding = await witness.lookupIdentity({ namespace: SHARD.namespace, identity: IDENTITY });
+  const otherNamespace = await witness.lookupIdentity({ namespace: "another-tenant", identity: IDENTITY });
+  assert.equal(binding.status, "BOUND");
+  assert.equal(binding.record_sha256, "b".repeat(64));
+  assert.equal(binding.first_operation_id, "op_0123456789abcdef");
+  assert.deepEqual(binding.receipt.event, first.event);
+  assert.equal(otherNamespace.status, "ABSENT");
+});

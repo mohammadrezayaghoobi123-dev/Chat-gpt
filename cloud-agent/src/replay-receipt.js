@@ -5,6 +5,7 @@ export const REPLAY_EVENT_HASH_DOMAIN = "MASTER_BRAIN_REPLAY_EVENT_V1\0";
 export const REPLAY_EVENT_SIGNATURE_DOMAIN = "MASTER_BRAIN_REPLAY_EVENT_SIGNATURE_V1\0";
 
 const SHARD_MAP_VERSION = "replay-registry-v1";
+const GENESIS_EVENT_HASH = "0".repeat(64);
 const EVENT_KEYS = Object.freeze([
   "schema_version",
   "namespace",
@@ -180,6 +181,9 @@ function validateReplayEvent(event) {
   assertPositiveSafeInteger(event.sequence, "Replay event sequence");
   if (typeof event.previous_event_hash !== "string" || !LOWER_HEX_256.test(event.previous_event_hash)) {
     throw new TypeError("Replay event previous hash is invalid.");
+  }
+  if (event.sequence === 1 && event.previous_event_hash !== GENESIS_EVENT_HASH) {
+    throw new TypeError("The first event in a shard must reference the fixed genesis hash.");
   }
   if (typeof event.operation_id !== "string" || !OPERATION_ID_PATTERN.test(event.operation_id)) {
     throw new TypeError("Replay event operation ID is invalid.");

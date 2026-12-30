@@ -390,8 +390,7 @@ test("missing Witness expected head fails closed without mutation", async () => 
 
 const NEXT_EPOCH_SHARD = {
   ...SHARD,
-  shard_map_version: "replay-registry-v2",
-  shard_id: "replay-registry-v2-shard-07"
+  shard_id: "replay-registry-v1-shard-08"
 };
 
 test("operation idempotency is namespace-wide across shard-map epochs", async () => {
@@ -445,8 +444,7 @@ test("consuming identity uniqueness spans shard-map epochs within a namespace", 
   }));
   const conflict = await witness.append(request({
     ...NEXT_EPOCH_SHARD,
-    shard_map_version: "replay-registry-v3",
-    shard_id: "replay-registry-v3-shard-07",
+    shard_id: "replay-registry-v1-shard-09",
     epoch: 3,
     operation_id: "op_fedcba9876543210",
     request_hash: "e".repeat(64),
@@ -463,8 +461,7 @@ test("consuming identity uniqueness spans shard-map epochs within a namespace", 
   assert.equal((await witness.readEvents({ ...NEXT_EPOCH_SHARD })).length, 1);
   assert.equal((await witness.readEvents({
     ...NEXT_EPOCH_SHARD,
-    shard_map_version: "replay-registry-v3",
-    shard_id: "replay-registry-v3-shard-07"
+    shard_id: "replay-registry-v1-shard-09"
   })).length, 1);
 });
 

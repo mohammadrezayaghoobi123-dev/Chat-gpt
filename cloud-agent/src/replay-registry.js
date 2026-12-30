@@ -442,6 +442,11 @@ export async function handleReplayRegistryConsume(request, env, json) {
     return json({ error: "Unauthorized." }, 401, { "www-authenticate": "Bearer" });
   }
 
+  const mediaType = (request.headers.get("content-type") || "").split(";", 1)[0].trim().toLowerCase();
+  if (mediaType !== "application/json") {
+    return json({ error: "Content-Type must be application/json." }, 415);
+  }
+
   let payload;
   try {
     const bodyText = await readTextBounded(

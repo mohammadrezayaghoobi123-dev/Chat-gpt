@@ -89,6 +89,20 @@ A Merkle inclusion proof does not prove completeness. The signed snapshot manife
 
 The verifier independently enumerates all pages under one immutable snapshot, proves cursor continuity with no gaps/overlaps/cycles, checks contiguous event hash chains and byte-for-byte Anchor archive equality, derives the consuming leaves, and recomputes exact counts/root. Expired snapshots, missing shards/pages, partial reads, duplicate events, count/root mismatch, or absent terminal cursor are UNKNOWN and block activation. A service's `complete=true` claim alone is insufficient.
 
+### 4.4 Exact event-range snapshot core
+
+`event_range_snapshot_core` has exactly `schema_version`, `snapshot_id`, `namespace`, `source_map_hash`, `identity_canonicalization_version`, `shards`, `total_event_count`, `total_consumed_count`, `page_descriptors`, `terminal_cursor`, `complete`, and `created_at_ms`. `schema_version` is 1. `shards` is sorted by the exact old-map shard order and contains one descriptor per old-map shard. Each descriptor has exactly `shard_id`, `first_sequence`, `last_sequence`, `event_count`, `first_previous_event_hash`, `final_event_hash`, `anchor_checkpoint_hash`, and `range_root`.
+
+For a non-empty shard, `first_sequence` is 1, `last_sequence` is the frozen head sequence, `event_count = last_sequence`, and the first/last hashes and Anchor checkpoint are independently checked against the full contiguous range. `range_root` is a domain-separated Merkle root over event hashes in sequence order. For an empty shard, the descriptor uses `first_sequence=0`, `last_sequence=0`, `event_count=0`, all three head/checkpoint hash sentinels equal to 64 zeroes, and the domain-separated empty range root. These zero sentinels are not claimed to be signed per-event checkpoints; the Witness and Anchor snapshot attestations bind the explicit empty-shard statement.
+
+`page_descriptors` is ordered by contiguous `page_index` starting at zero. Each page descriptor has exactly `page_index`, `cursor_before`, `cursor_after`, `item_count`, and `page_hash`. The first `cursor_before` is null; all subsequent `cursor_before` values equal the preceding `cursor_after`; non-empty pages have positive `item_count` and unique non-empty `cursor_after`. Empty snapshots have no pages and `terminal_cursor=null`. Otherwise `terminal_cursor` equals the final page's `cursor_after`. The sum of page item counts equals `total_event_count`.
+
+Compute `event_range_snapshot_hash = SHA-256(UTF8("MASTER-BRAIN-REPLAY-EVENT-RANGE-SNAPSHOT-V1\0") || JCS_NFC(event_range_snapshot_core))`. The signed snapshot envelope binds this hash and exact Witness and Anchor signature objects, each `{signer_id,key_id,key_epoch,signature}`; each role signs the raw 32-byte hash under its own domain. The signature roles cannot substitute for each other.
+
+The identity index core has exactly `schema_version`, `namespace`, `identity_canonicalization_version`, `source_map_hash`, `event_range_snapshot_hash`, `leaf_count`, and `merkle_root`. Compute `identity_index_hash = SHA-256(UTF8("MASTER-BRAIN-REPLAY-IDENTITY-INDEX-MANIFEST-V1\0") || JCS_NFC(identity_index_core))`. The leaf count MUST equal the independently derived `total_consumed_count`.
+
+Each page hash is `SHA-256(UTF8("MASTER-BRAIN-REPLAY-EVENT-RANGE-PAGE-V1\0") || JCS_NFC({"page_index": page_index, "cursor_before": cursor_before, "cursor_after": cursor_after, "events": events}))`; `item_count` equals the event-array length. The per-shard range root uses sequence-ordered leaves `SHA-256(0x00 || UTF8("MASTER-BRAIN-REPLAY-EVENT-RANGE-LEAF-V1\0") || U64BE(sequence) || raw_event_hash)` and internal nodes `SHA-256(0x01 || UTF8("MASTER-BRAIN-REPLAY-EVENT-RANGE-NODE-V1\0") || left_raw_32 || right_raw_32)`, with the same largest-power-of-two split rule and a distinct domain-separated empty root.
+
 ## 5. PREPARED operation disposition index
 
 Every operation durably PREPARED before freeze appears exactly once. Each entry binds operation-ID commitment, request hash, original map hash/version, original shard and one disposition:
@@ -99,6 +113,8 @@ Every operation durably PREPARED before freeze appears exactly once. Each entry 
 - `UNKNOWN` — blocks transition; quarantine alone does not resolve it.
 
 The disposition index uses the same tree shape with distinct leaf/node domains. Its manifest binds prepared count, counts per disposition, unknown count, root, snapshot ID and old-map hash. Counts must sum exactly; `unknown_count` must be zero for verification. A caller-supplied list without a complete PREPARED-store snapshot and Witness lookup evidence is insufficient.
+
+The disposition manifest core has exactly `schema_version`, `namespace`, `old_map_hash`, `prepared_snapshot_hash`, `prepared_count`, `witness_committed_anchored_count`, `authoritatively_rejected_count`, `not_committed_proven_count`, `unknown_count`, and `merkle_root`. Compute `prepared_disposition_manifest_hash = SHA-256(UTF8("MASTER-BRAIN-REPLAY-PREPARED-DISPOSITION-MANIFEST-V1\0") || JCS_NFC(disposition_manifest_core))`. The prepared snapshot digest binds a complete immutable enumeration of the consumer PREPARED store and matching strong Witness operation lookups at one freeze boundary. All four disposition counts sum to `prepared_count`; `unknown_count` MUST be zero.
 
 ## 6. Transition certificate
 
@@ -113,7 +129,7 @@ The disposition index uses the same tree shape with distinct leaf/node domains. 
 | `namespace` | One namespace only. |
 | `old_authority_epoch`, `new_authority_epoch` | Positive; new is exactly old + 1. |
 | `old_map_version`, `old_map_hash` | Exact old map identity. |
-| `new_map_version`, `new_map_hash` | Exact successor map identity; version differs and hash is recomputed. |
+| `new_map_version`, `new_map_hash` | Exact successor map identity; version and full map hash both differ, and the hash is recomputed. |
 | `identity_canonicalization_version` | Must match both map manifests. |
 | `old_shard_heads` | Complete canonical set of every old-map shard with final sequence, event hash, Anchor checkpoint hash and range snapshot reference. |
 | `event_range_snapshot_hash` | Complete old-epoch range snapshot manifest digest. |
@@ -126,6 +142,14 @@ The disposition index uses the same tree shape with distinct leaf/node domains. 
 | `created_at_ms` | Positive safe integer; informational only. |
 
 Every old-map shard appears exactly once in `old_shard_heads`, including zero-event shards; no foreign shard is allowed. Proof references are content-addressed and immutable. Retrieval failure is UNKNOWN.
+
+The evidence-package manifest has exactly `schema_version`, `transition_id`, `artifacts`, and `created_at_ms`. `artifacts` is sorted by `(artifact_type, artifact_id)` and each item has exactly `artifact_type`, `artifact_id`, `content_hash`, and `immutable_locator`; duplicate artifact identities are rejected. Compute `evidence_package_hash = SHA-256(UTF8("MASTER-BRAIN-SHARD-MAP-EVIDENCE-PACKAGE-V1\0") || JCS_NFC(evidence_package_manifest))`. Each content hash is recomputed from the fetched bytes before verification.
+
+The `old_shard_heads` array item has exactly `shard_id`, `final_sequence`, `final_event_hash`, `anchor_checkpoint_hash`, and `range_descriptor_hash`. It is sorted by the old map canonical shard order. The values MUST equal the corresponding event-range snapshot shard descriptor. For an empty shard, final sequence is zero and the final event/checkpoint hash sentinels are 64 zeroes; the range descriptor hash still binds the signed empty-range statement. The transition certificate MUST reject a missing, extra, duplicate, or reordered shard head.
+
+The freeze attestation core has exactly `schema_version`, `namespace`, `transition_id`, `old_authority_epoch`, `old_map_hash`, `frozen_at_ms`, `old_shard_heads_hash`, `prepared_disposition_manifest_hash`, and `unresolved_count`. Compute `freeze_attestation_hash = SHA-256(UTF8("MASTER-BRAIN-SHARD-MAP-FREEZE-ATTESTATION-V1\0") || JCS_NFC(freeze_attestation_core))`. `unresolved_count` MUST be zero. Witness signs the raw 32-byte hash under `MASTER-BRAIN-SHARD-MAP-FREEZE-SIGNATURE-V1\0`; the signature envelope binds signer/key ID/epoch and resolves to the WITNESS role.
+
+The Policy approval core has exactly `schema_version`, `namespace`, `transition_id`, `old_authority_epoch`, `new_authority_epoch`, `old_map_hash`, `new_map_hash`, `identity_canonicalization_version`, `identity_index_manifest_hash`, `prepared_disposition_manifest_hash`, `new_import_manifest_hash`, and `approved_at_ms`. Compute `policy_approval_hash = SHA-256(UTF8("MASTER-BRAIN-SHARD-MAP-POLICY-APPROVAL-V1\0") || JCS_NFC(policy_approval_core))`. Policy signs the raw 32-byte hash under `MASTER-BRAIN-SHARD-MAP-POLICY-APPROVAL-SIGNATURE-V1\0`; the signature envelope binds signer/key ID/epoch and resolves to the POLICY role. Both attestations MUST be independently verified before verifying the transition certificate.
 
 ### 6.2 Hash, signatures and independent checkpoints
 
@@ -159,6 +183,8 @@ The successor MUST prove one of two uniqueness modes:
 2. A complete identity import commits exact old root/count parity and collision rejection before a write fence is lifted.
 
 For every identity commitment, the routing proof recomputes its destination shard from the exact new map manifest and registered routing profile. It binds source commitment, destination shard and new map hash. Every commitment maps to exactly one shard present in the new map; no omission, duplication or sample-only proof is accepted. Destination uniqueness state must be committed before activation.
+
+The destination import core has exactly `schema_version`, `namespace`, `new_map_hash`, `source_identity_index_hash`, `imported_leaf_count`, `imported_merkle_root`, `uniqueness_mode`, `routing_proof_hash`, `destination_index_checkpoint_hash`, and `committed_at_ms`. `uniqueness_mode` is exactly `NAMESPACE_AUTHORITY` or `FULL_IMPORT`. Compute `new_import_manifest_hash = SHA-256(UTF8("MASTER-BRAIN-REPLAY-DESTINATION-IMPORT-V1\0") || JCS_NFC(destination_import_core))`. For `FULL_IMPORT`, imported count/root equal the source index count/root exactly and the destination checkpoint proves the atomic import commit. For `NAMESPACE_AUTHORITY`, the independent uniqueness authority checkpoint binds the source root/count as its baseline. The routing proof hash binds a complete deterministic destination assignment for every leaf.
 
 ## 9. Verifier result and state machine
 

@@ -31,7 +31,7 @@ function harness(options = {}) {
   const authorities = createInMemoryReplayAuthorities({
     signEvent: async ({ event: signedEvent, event_hash }) => ({
       event: signedEvent,
-      event_hash,
+      event_hash: options.wrongEventHash ? ZERO_HASH : event_hash,
       signature: options.invalidSignature ? "invalid" : "test-signature"
     }),
     ...options
@@ -56,6 +56,12 @@ describe("Cloudflare Workers runtime: deterministic Replay Authority protocol", 
     expect(result.outcome).toBe("CONSUMED");
     expect(result.anchor_attestation.event_hash).toBe(result.envelope.event_hash);
     expect(anchor.inspect()).toHaveLength(1);
+  });
+
+  it("rejects a signed Witness envelope with a noncanonical event hash", async () => {
+    const { protocol, anchor } = harness({ wrongEventHash: true });
+    await expect(protocol.append(event)).rejects.toMatchObject({ code: "INVALID_EVENT_HASH" });
+    expect(anchor.inspect()).toHaveLength(0);
   });
 
   it("preserves operation idempotency and first-digest identity uniqueness", async () => {

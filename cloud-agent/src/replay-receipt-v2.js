@@ -204,7 +204,8 @@ async function verify(publicText, signatureText, domain, hashValue) {
 function same(a, b) { return canonicalizeReplayV2(a) === canonicalizeReplayV2(b); }
 export async function verifyReplayV2Envelope(envelope, trustedKeys) {
   try {
-    if (typeof envelope === "string") envelope = parseReplayV2Json(envelope);
+    if (typeof envelope !== "string") return false;
+    envelope = parseReplayV2Json(envelope);
     exact(envelope, ENVELOPE, "v2 envelope"); exact(envelope.policy_authorization, AUTH_ENVELOPE, "policy_authorization");
     exact(trustedKeys, ["witness", "policy"], "trustedKeys");
     exact(trustedKeys.witness, ["signer_id", "key_id", "key_epoch", "public_key"], "witness key");

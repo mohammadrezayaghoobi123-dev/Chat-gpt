@@ -68,7 +68,7 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
     expect((await replay.json()).status).toBe("REPLAY");
   });
 
-  it("fails closed when consumption commits but its response is lost, without consuming twice on retry", async () => {
+  it("recovers the original receipt after a committed consume response is lost", async () => {
     const value = payload();
     const objectName = await replayRegistryObjectName(value);
     const objectId = env.REPLAY_REGISTRY.idFromName(objectName);
@@ -97,6 +97,12 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
     const retry = await consume(value);
     expect(retry.status).toBe(409);
     expect((await retry.json()).status).toBe("REPLAY");
+
+    const recovered = await receipt(value);
+    expect(recovered.status).toBe(200);
+    const recoveredResult = await recovered.json();
+    expect(recoveredResult.status).toBe("CONSUMED");
+    expect(recoveredResult.consumed_at).toEqual(expect.any(String));
 
     const stub = await registryStub(value);
     await runInDurableObject(stub, async (_instance, state) => {
@@ -491,9 +497,10 @@ describe("Cloudflare Workers runtime: isolated Replay Registry staging entrypoin
     }), runtimeEnv);
   }
 
-  it("does not expose routes other than the exact consume endpoint", async () => {
+  it("does not expose routes other than the exact consume and receipt endpoints", async () => {
     expect((await stagingRequest("/other")).status).toBe(404);
     expect((await stagingRequest("/internal/replay-registry/consume/", "POST")).status).toBe(404);
+    expect((await stagingRequest("/internal/replay-registry/receipt/", "POST")).status).toBe(404);
   });
 
   it("requires POST and fails closed when the staging credential is unavailable", async () => {

@@ -286,5 +286,23 @@
     "StartColumn": 45,
     "EndLine": 155,
     "EndColumn": 101
+  },
+  {
+    "Commit": "a72a50f79699b2cfc2a0597e1e987cb544a7d1f4",
+    "File": "security/run_gitleaks_line_necessity.py",
+    "RuleID": "generic-api-key",
+    "StartLine": 28,
+    "StartColumn": 2,
+    "EndLine": 28,
+    "EndColumn": 103
+  },
+  {
+    "Commit": "5cffd43fab795a1e4462d5a57afb3237374fedeb",
+    "File": "cloud-engineering-connector/cloudflare-test/orchestrator-ledger-admission-receipt.test.js",
+    "RuleID": "generic-api-key",
+    "StartLine": 94,
+    "StartColumn": 4,
+    "EndLine": 94,
+    "EndColumn": 47
   }
 ]

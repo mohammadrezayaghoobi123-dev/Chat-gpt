@@ -34,9 +34,24 @@ async function consume(value, token = AUTH, runtimeEnv = testEnv, contentType = 
   }), runtimeEnv);
 }
 
-async function registryStub(value) {
+function isolatedRegistryEnv(testId) {
+  const namespace = env.REPLAY_REGISTRY;
+  return {
+    ...testEnv,
+    REPLAY_REGISTRY: {
+      idFromName(name) {
+        return namespace.idFromName(name + ":test-isolation:" + testId);
+      },
+      get(id) {
+        return namespace.get(id);
+      }
+    }
+  };
+}
+
+async function registryStub(value, runtimeEnv = testEnv) {
   const name = await replayRegistryObjectName(value);
-  return env.REPLAY_REGISTRY.get(env.REPLAY_REGISTRY.idFromName(name));
+  return runtimeEnv.REPLAY_REGISTRY.get(runtimeEnv.REPLAY_REGISTRY.idFromName(name));
 }
 
 describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
@@ -267,7 +282,8 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
 
   it("fails closed and preserves legacy data when migration finds an orphan audit event", async () => {
     const value = payload();
-    const stub = await registryStub(value);
+    const runtimeEnv = isolatedRegistryEnv("orphan-audit-event");
+    const stub = await registryStub(value, runtimeEnv);
     await runInDurableObject(stub, async (_instance, state) => {
       const sql = state.storage.sql;
       sql.exec("DROP TABLE IF EXISTS replay_audit_summary");
@@ -294,7 +310,7 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
          VALUES (?, ?, ?, ?, ?, ?, 'CONSUMED', ?)`,
         ...identityArgs, value.record_sha256, "2026-12-19T10:00:00.000Z"
       );
-      expect(() => new ReplayRegistry(state, testEnv)).toThrow();
+      expect(() => new ReplayRegistry(state, runtimeEnv)).toThrow();
       expect(sql.exec("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'replay_audit_events'").one().count).toBe(1);
       expect(sql.exec("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'replay_audit_summary'").one().count).toBe(0);
       sql.exec("DROP TABLE replay_audit_events");
@@ -303,7 +319,8 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
 
   it("fails closed when consumption data exists but its summary is missing", async () => {
     const value = payload();
-    const stub = await registryStub(value);
+    const runtimeEnv = isolatedRegistryEnv("missing-consumption-summary");
+    const stub = await registryStub(value, runtimeEnv);
     await runInDurableObject(stub, async (_instance, state) => {
       const sql = state.storage.sql;
       sql.exec("DROP TABLE IF EXISTS replay_audit_summary");
@@ -315,7 +332,7 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
         value.issuer, value.workflow_identity, value.repository_id, value.run_id, value.run_attempt,
         value.record_sha256, "2026-12-19T10:00:00.000Z"
       );
-      expect(() => new ReplayRegistry(state, testEnv)).toThrow();
+      expect(() => new ReplayRegistry(state, runtimeEnv)).toThrow();
       expect(sql.exec(
         `SELECT COUNT(*) AS count FROM replay_consumptions
          WHERE issuer = ? AND workflow_identity = ? AND repository_id = ? AND run_id = ? AND run_attempt = ?`,
@@ -332,7 +349,8 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
 
   it("rolls back first consumption when the audit summary write fails", async () => {
     const value = payload();
-    const stub = await registryStub(value);
+    const runtimeEnv = isolatedRegistryEnv("rollback-first-consumption");
+    const stub = await registryStub(value, runtimeEnv);
     const initialized = await stub.fetch(new Request(BASE + "/consume", { method: "GET" }));
     expect(initialized.status).toBe(404);
     await runInDurableObject(stub, async (_instance, state) => {
@@ -344,7 +362,7 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
         END
       `);
     });
-    const response = await consume(value);
+    const response = await consume(value, AUTH, runtimeEnv);
     expect(response.status).toBe(503);
     await runInDurableObject(stub, async (_instance, state) => {
       state.storage.sql.exec("DROP TRIGGER reject_replay_audit_summary");

@@ -169,10 +169,10 @@ test("request, authorization and event hashes use separate fixed domains", async
   assert.equal(await hashReplayEventV2(envelope.event_core), envelope.event_hash);
 });
 
-test("verifies policy authorization binding and witness signature for object and raw JSON inputs", async () => {
+test("verifies policy authorization binding and witness signature from raw JSON only", async () => {
   const { envelope, trustedKeys } = await signedFixture();
-  assert.equal(await verifyReplayV2Envelope(envelope, trustedKeys), true);
   assert.equal(await verifyReplayV2Envelope(JSON.stringify(envelope), trustedKeys), true);
+  assert.equal(await verifyReplayV2Envelope(envelope, trustedKeys), false);
 });
 
 test("raw v2 JSON rejects duplicate fields before object materialization", async () => {
@@ -202,10 +202,10 @@ test("rejects v1 envelopes and tampered authorization or event without fallback"
   assert.equal(await verifyReplayV2Envelope({ event: {}, event_hash: zeroHash, signature: "AA" }, trustedKeys), false);
   const changedAuthorization = structuredClone(envelope);
   changedAuthorization.policy_authorization.authorization_core.operation_id = "op-2";
-  assert.equal(await verifyReplayV2Envelope(changedAuthorization, trustedKeys), false);
+  assert.equal(await verifyReplayV2Envelope(JSON.stringify(changedAuthorization), trustedKeys), false);
   const changedEvent = structuredClone(envelope);
   changedEvent.event_core.sequence = 2;
-  assert.equal(await verifyReplayV2Envelope(changedEvent, trustedKeys), false);
+  assert.equal(await verifyReplayV2Envelope(JSON.stringify(changedEvent), trustedKeys), false);
 });
 
 test("rejects missing, extra, unsafe and wrong-version event fields", async () => {

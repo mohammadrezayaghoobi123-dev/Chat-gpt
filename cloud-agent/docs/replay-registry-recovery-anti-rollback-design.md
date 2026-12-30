@@ -1,10 +1,10 @@
 # Replay Registry Recovery and Anti-Rollback Design
 
-**Status:** DESIGN ONLY — Phase A  
-**Date:** 2026-12-30  
-**Base:** PR #869 HEAD **ad526ceab7e42af1af40d08410f3d382c65207ad**  
-**Stack:** PR #755 → PR #868 → PR #869  
-**Implementation status:** NOT IMPLEMENTED  
+**Status:** DESIGN ONLY — Phase A
+**Date:** 2026-12-30
+**Base:** PR #869 HEAD **ad526ceab7e42af1af40d08410f3d382c65207ad**
+**Stack:** PR #755 → PR #868 → PR #869
+**Implementation status:** NOT IMPLEMENTED
 **Release status:** Draft-only; no merge, deployment, secret change, or Production activity is authorized by this design.
 
 ## 1. Purpose and decision summary

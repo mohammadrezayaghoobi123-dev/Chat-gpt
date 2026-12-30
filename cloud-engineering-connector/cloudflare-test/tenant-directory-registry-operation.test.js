@@ -1848,47 +1848,31 @@ describe("OrchestratorLedger pre-admission Registry claim intent", () => {
     expect(consumedAfterRetry).toBe(2);
   });
 
-  it("rejects cross-tenant substitution independently for Scheduler and worker proofs", async () => {
+  it.each([
+    ["tenant", "scheduler"],
+    ["tenant", "worker"],
+    ["project", "scheduler"],
+    ["project", "worker"],
+    ["task", "scheduler"],
+    ["task", "worker"],
+  ])("rejects cross-%s substitution on the %s proof", async (dimension, proofSide) => {
     const { tenantId, projectId, taskId, ledger, makeOrchestratorAssertion, makeRuntimeAssertion } =
-      await prepareRegistryClaimIntentContext("proof-tenant");
+      await prepareRegistryClaimIntentContext("proof-scope-" + dimension + "-" + proofSide);
     const target = { tenantId, projectId, taskId };
-    const source = {
-      tenantId: "tenant-source-" + crypto.randomUUID(),
-      projectId: "project-source-" + crypto.randomUUID(),
-      taskId: "task-source-" + crypto.randomUUID(),
-    };
-    const rejected = { registryRequired: true, claimed: false, reason: "AUTHENTICATED_RUNTIME_REQUIRED" };
-    for (const [workerScope, schedulerScope] of [[target, source], [source, target]]) {
-      const result = await ledger.prepareRegistryClaimForAdmission({
-        ...target,
-        runtimeAssertion: await makeRuntimeAssertion(workerScope),
-        orchestratorAssertion: await makeOrchestratorAssertion(schedulerScope),
-      });
-      expect(result).toEqual(rejected);
-    }
-    const finalState = await runInDurableObject(ledger, instance => ({
-      consumed: instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions").one().count,
-      intents: instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_registry_claim_attempts").one().count,
-    }));
-    expect(finalState).toEqual({ consumed: 0, intents: 0 });
-  });
-  it("rejects cross-project and cross-task substitution independently for Scheduler and worker proofs", async () => {
-    const { tenantId, projectId, taskId, ledger, makeOrchestratorAssertion, makeRuntimeAssertion } =
-      await prepareRegistryClaimIntentContext("proof-project-task");
-    const target = { tenantId, projectId, taskId };
-    const sourceProject = { tenantId, projectId: "project-source-" + crypto.randomUUID(), taskId };
-    const sourceTask = { tenantId, projectId, taskId: "task-source-" + crypto.randomUUID() };
-    const rejected = { registryRequired: true, claimed: false, reason: "AUTHENTICATED_RUNTIME_REQUIRED" };
-    for (const [workerScope, schedulerScope] of [
-      [target, sourceProject], [sourceProject, target], [target, sourceTask], [sourceTask, target],
-    ]) {
-      const result = await ledger.prepareRegistryClaimForAdmission({
-        ...target,
-        runtimeAssertion: await makeRuntimeAssertion(workerScope),
-        orchestratorAssertion: await makeOrchestratorAssertion(schedulerScope),
-      });
-      expect(result).toEqual(rejected);
-    }
+    const source = { ...target, [dimension === "tenant" ? "tenantId" : dimension === "project" ? "projectId" : "taskId"]:
+      dimension + "-source-" + crypto.randomUUID() };
+    const workerScope = proofSide === "worker" ? source : target;
+    const schedulerScope = proofSide === "scheduler" ? source : target;
+    const result = await ledger.prepareRegistryClaimForAdmission({
+      ...target,
+      runtimeAssertion: await makeRuntimeAssertion(workerScope),
+      orchestratorAssertion: await makeOrchestratorAssertion(schedulerScope),
+    });
+    expect(result).toEqual({
+      registryRequired: true,
+      claimed: false,
+      reason: "AUTHENTICATED_RUNTIME_REQUIRED",
+    });
     const finalState = await runInDurableObject(ledger, instance => ({
       consumed: instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions").one().count,
       intents: instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_registry_claim_attempts").one().count,

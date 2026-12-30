@@ -24,20 +24,7 @@ async function expectLegacyAdmissionMigrationRejection({
   uniquePrincipalId = false,
   taskIdNoCase = false,
 }) {
-  const fixture = await makeAdmissionFixture({ suffix });
-  const ledger = ledgerFor(suffix + "-" + crypto.randomUUID());
-  await runInDurableObject(ledger, async instance => {
-    instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-    instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-    const created = await createTask(instance, fixture);
-    expect(created.created).toBe(true);
-    const sql = instance.ctx.storage.sql;
-    const original = sql.exec(
-      "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?",
-      fixture.task.taskId,
-    ).one();
-
-    recreateLegacyV33AdmissionReceipt(sql, original, { uniquePrincipalId, taskIdNoCase });
+  await withLegacyV33AdmissionReceipt(suffix, ({ instance, sql }) => {
     mutateLegacyReceipt(sql);
     expect(() => instance.ensureSchema()).toThrow(expectedError);
     const columns = new Set(sql.exec(
@@ -51,9 +38,8 @@ async function expectLegacyAdmissionMigrationRejection({
       "SELECT COUNT(*) AS count FROM orchestrator_schema_migrations WHERE version = 34",
     ).one().count).toBe(0);
     verifyPreservedObject(sql);
-  });
+  }, { uniquePrincipalId, taskIdNoCase });
 }
-
 function recreateLegacyV33AdmissionReceipt(sql, original, { uniquePrincipalId = false, taskIdNoCase = false } = {}) {
   sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_update");
   sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_delete");
@@ -121,6 +107,26 @@ function recreateLegacyV33AdmissionReceipt(sql, original, { uniquePrincipalId = 
   `);
 }
 
+async function withLegacyV33AdmissionReceipt(suffix, callback, {
+  uniquePrincipalId = false,
+  taskIdNoCase = false,
+} = {}) {
+  const fixture = await makeAdmissionFixture({ suffix });
+  const ledger = ledgerFor(suffix + "-" + crypto.randomUUID());
+  await runInDurableObject(ledger, async instance => {
+    instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
+    instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
+    const created = await createTask(instance, fixture);
+    expect(created.created).toBe(true);
+    const sql = instance.ctx.storage.sql;
+    const original = sql.exec(
+      "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?",
+      fixture.task.taskId,
+    ).one();
+    recreateLegacyV33AdmissionReceipt(sql, original, { uniquePrincipalId, taskIdNoCase });
+    await callback({ fixture, ledger, instance, sql, original });
+  });
+}
 function countLegacyUniqueAutoindexes(sql) {
   return sql.exec(
     "PRAGMA index_list(orchestrator_task_admission_receipts)",
@@ -1493,30 +1499,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     await runInDurableObject(ledger, async instance => {
       instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
       instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      instance.ctx.storage.sql.exec(`
-        CREATE TABLE IF NOT EXISTS orchestrator_task_admission_receipts (
-          admission_id TEXT PRIMARY KEY,
-          jti TEXT NOT NULL UNIQUE,
-          task_id TEXT NOT NULL UNIQUE,
-          tenant_id TEXT NOT NULL,
-          project_id TEXT NOT NULL,
-          principal_id TEXT NOT NULL,
-          task_digest TEXT NOT NULL,
-          idempotency_key_digest TEXT NOT NULL,
-          input_hash TEXT NOT NULL,
-          membership_id TEXT NOT NULL,
-          membership_version INTEGER NOT NULL,
-          policy_scope_epoch INTEGER NOT NULL,
-          policy_rule_version INTEGER NOT NULL,
-          policy_rule_resource_digest TEXT NOT NULL,
-          policy_decision_id TEXT NOT NULL,
-          issued_at INTEGER NOT NULL,
-          expires_at INTEGER NOT NULL,
-          key_id TEXT NOT NULL,
-          grant_digest TEXT NOT NULL,
-          created_at INTEGER NOT NULL
-        )
-      `);
+      instance.ensureSchema();
       instance.ctx.storage.sql.exec(
         "CREATE TRIGGER reject_admission_receipt BEFORE INSERT ON orchestrator_task_admission_receipts " +
         "BEGIN SELECT RAISE(ABORT, 'TEST_ADMISSION_RECEIPT_ABORT'); END",
@@ -2965,29 +2948,12 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
   });
 
   it("preserves dependent views and their triggers across the v34 Admission Receipt rebuild", async () => {
-    const suffix = "v34-preserve-dependent-receipt-view";
-    const fixture = await makeAdmissionFixture({ suffix });
-    const ledger = ledgerFor(suffix + "-" + crypto.randomUUID());
-    await runInDurableObject(ledger, async instance => {
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = WORKER_KEYS;
-      instance.env.ORCHESTRATOR_LEDGER_ADMISSION_PUBLIC_KEYS = fixture.publicKeys;
-      const created = await createTask(instance, fixture);
-      expect(created.created).toBe(true);
-      const sql = instance.ctx.storage.sql;
-      const original = sql.exec(
-        "SELECT * FROM orchestrator_task_admission_receipts WHERE task_id = ?",
-        fixture.task.taskId,
-      ).one();
-      recreateLegacyV33AdmissionReceipt(sql, original);
+    await withLegacyV33AdmissionReceipt("v34-preserve-dependent-receipt-view", ({ instance, sql }) => {
       sql.exec("CREATE VIEW dependent_legacy_receipt_view AS SELECT task_id, tenant_id FROM orchestrator_task_admission_receipts");
       sql.exec("CREATE TRIGGER dependent_legacy_receipt_view_insert INSTEAD OF INSERT ON dependent_legacy_receipt_view BEGIN SELECT 1; END");
       sql.exec("CREATE TRIGGER dependent_legacy_receipt_task_update AFTER UPDATE ON orchestrator_tasks WHEN EXISTS (SELECT 1 FROM orchestrator_task_admission_receipts WHERE task_id = NEW.task_id) BEGIN SELECT 1; END");
-
       instance.ensureSchema();
-
-      expect(sql.exec(
-        "SELECT COUNT(*) AS count FROM dependent_legacy_receipt_view",
-      ).one().count).toBe(1);
+      expect(sql.exec("SELECT COUNT(*) AS count FROM dependent_legacy_receipt_view").one().count).toBe(1);
       expect(sql.exec(
         "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='trigger' AND name='dependent_legacy_receipt_view_insert'",
       ).one().count).toBe(1);

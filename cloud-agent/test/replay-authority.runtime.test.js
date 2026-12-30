@@ -39,7 +39,11 @@ function harness(options = {}) {
   const protocol = createReplayAuthorityProtocol({
     ...authorities,
     verifyEventEnvelope: async envelope => envelope.signature === "test-signature",
-    verifyAnchorAttestation: async attestation => attestation.valid === true
+    verifyAnchorAttestation: async (attestation, envelope) =>
+      attestation.valid === true &&
+      attestation.event_hash === envelope.event_hash &&
+      attestation.sequence === envelope.event.sequence &&
+      attestation.shard_id === envelope.event.shard_id
   });
   return { ...authorities, protocol };
 }

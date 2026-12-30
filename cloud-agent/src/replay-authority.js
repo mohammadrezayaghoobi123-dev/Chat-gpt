@@ -250,7 +250,7 @@ export function createInMemoryReplayAuthorities(options = {}) {
       const nextHead = {
         epoch: committedEvent.epoch,
         sequence: committedEvent.sequence,
-        event_hash: eventHash
+        event_hash: options.wrongAnchorEventHash ? ZERO_HASH : eventHash
       };
       const record = { envelope, request_hash };
       operations.set(event.operation_id, record);

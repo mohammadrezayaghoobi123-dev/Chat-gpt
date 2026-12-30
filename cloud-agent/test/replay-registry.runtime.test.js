@@ -22,6 +22,19 @@ function payload(overrides = {}) {
   };
 }
 
+function isolateRegistryNamespace(runtimeEnv, value) {
+  const namespace = runtimeEnv?.REPLAY_REGISTRY;
+  if (!namespace || typeof namespace.idFromName !== "function" ||
+      typeof namespace.get !== "function" || !value) return runtimeEnv;
+  return {
+    ...runtimeEnv,
+    REPLAY_REGISTRY: {
+      idFromName: name => namespace.idFromName(String(value.run_id) + ":" + name),
+      get: id => namespace.get(id)
+    }
+  };
+}
+
 async function consume(value, token = AUTH, runtimeEnv = testEnv, contentType = "application/json", rawBody = JSON.stringify(value)) {
   return worker.fetch(new Request(BASE + "/internal/replay-registry/consume", {
     method: "POST",
@@ -30,12 +43,12 @@ async function consume(value, token = AUTH, runtimeEnv = testEnv, contentType = 
       ...(token === null ? {} : { authorization: "Bearer " + token })
     },
     body: rawBody
-  }), runtimeEnv);
+  }), isolateRegistryNamespace(runtimeEnv, value));
 }
 
 async function registryStub(value) {
   const name = await replayRegistryObjectName(value);
-  return env.REPLAY_REGISTRY.get(env.REPLAY_REGISTRY.idFromName(name));
+  return env.REPLAY_REGISTRY.get(env.REPLAY_REGISTRY.idFromName(String(value.run_id) + ":" + name));
 }
 
 describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
@@ -200,6 +213,62 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
       expect(summaries[0].replay_last_at).toEqual(expect.any(String));
       expect(summaries[0].conflict_first_at).toEqual(expect.any(String));
       expect(summaries[0].conflict_last_at).toEqual(expect.any(String));
+    });
+  });
+
+  it("fails closed when the durable commit succeeds but the response is lost, then rejects retry without duplicate consumption", async () => {
+    const value = payload();
+    let responseLost = false;
+    const ambiguousEnv = {
+      ...testEnv,
+      REPLAY_REGISTRY: {
+        idFromName: name => env.REPLAY_REGISTRY.idFromName(name),
+        get: id => {
+          const durableStub = env.REPLAY_REGISTRY.get(id);
+          return {
+            fetch: async request => {
+              const response = await durableStub.fetch(request);
+              if (!responseLost && response.status === 201) {
+                responseLost = true;
+                throw new Error("simulated response loss after durable commit");
+              }
+              return response;
+            }
+          };
+        }
+      }
+    };
+
+    const ambiguous = await consume(value, AUTH, ambiguousEnv);
+    expect(responseLost).toBe(true);
+    expect(ambiguous.status).toBe(503);
+    expect((await ambiguous.json()).error).toMatch(/consumption was not confirmed/);
+
+    const retry = await consume(value);
+    expect(retry.status).toBe(409);
+    expect((await retry.json()).status).toBe("REPLAY");
+
+    const stub = await registryStub(value);
+    await runInDurableObject(stub, async (_instance, state) => {
+      const identityArgs = [
+        value.issuer,
+        value.workflow_identity,
+        value.repository_id,
+        value.run_id,
+        value.run_attempt
+      ];
+      const identityWhere = "WHERE issuer = ? AND workflow_identity = ? AND repository_id = ? AND run_id = ? AND run_attempt = ?";
+      const consumptionCount = state.storage.sql.exec(
+        `SELECT COUNT(*) AS count FROM replay_consumptions ${identityWhere}`,
+        ...identityArgs
+      ).one().count;
+      const summary = state.storage.sql.exec(
+        `SELECT replay_count, last_outcome FROM replay_audit_summary ${identityWhere}`,
+        ...identityArgs
+      ).one();
+      expect(consumptionCount).toBe(1);
+      expect(summary.replay_count).toBe(1);
+      expect(summary.last_outcome).toBe("REPLAY");
     });
   });
 
@@ -386,7 +455,7 @@ describe("Cloudflare Workers runtime: isolated Replay Registry staging entrypoin
         ...(token === null ? {} : { authorization: "Bearer " + token })
       },
       body: method === "GET" ? undefined : JSON.stringify(body)
-    }), runtimeEnv);
+    }), isolateRegistryNamespace(runtimeEnv, body));
   }
 
   it("does not expose routes other than the exact consume endpoint", async () => {

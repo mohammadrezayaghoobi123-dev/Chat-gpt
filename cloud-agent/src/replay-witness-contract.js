@@ -44,3 +44,32 @@ export const REPLAY_WITNESS_GENESIS_HASH = "0".repeat(64);
  * @property {(shard: Object) => Promise<ReplayWitnessHead>} getHead
  * @property {(range: Object) => Promise<Array<ReplayWitnessReceipt>>} readEvents
  */
+
+export const ANCHOR_OUTCOME = Object.freeze({
+  ANCHORED: "ANCHORED",
+  INVALID_SIGNATURE: "INVALID_SIGNATURE",
+  CAS_MISMATCH: "CAS_MISMATCH",
+  GAP: "GAP",
+  FORK: "FORK",
+  UNAVAILABLE: "UNAVAILABLE"
+});
+
+/**
+ * @typedef {Object} ReplayAnchorAppendRequest
+ * @property {string} namespace
+ * @property {string} shard_map_version
+ * @property {string} shard_id
+ * @property {number} epoch
+ * @property {Object} event
+ * @property {string} event_hash
+ * @property {Uint8Array} signature
+ * @property {ReplayWitnessHead} expected_head
+ */
+
+/**
+ * @typedef {Object} ReplayAnchorPort
+ * @property {(request: ReplayAnchorAppendRequest) => Promise<Object>} append
+ * @property {(query: Object) => Promise<Object>} lookup
+ * @property {(shard: Object) => Promise<ReplayWitnessHead>} getHead
+ * @property {(range: Object) => Promise<Array<Object>>} readEvents
+ */

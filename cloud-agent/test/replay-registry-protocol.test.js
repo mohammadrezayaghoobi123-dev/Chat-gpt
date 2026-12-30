@@ -95,7 +95,7 @@ test("operation ID retries are idempotent and changed requests conflict", async 
   assert.equal((await witness.getHead(request)).sequence, 2);
   const changed = makeRequest({ operationId: request.operation_id, digest: DIGEST_B });
   assert.equal((await witness.append(changed)).status, WITNESS_APPEND_STATUS.OPERATION_CONFLICT);
-  assert.equal((await witness.getHead(request)).sequence, 1);
+  assert.equal((await witness.getHead(request)).sequence, 2);
 });
 
 test("identity uniqueness distinguishes REPLAY from IDENTITY_CONFLICT without rebinding", async () => {

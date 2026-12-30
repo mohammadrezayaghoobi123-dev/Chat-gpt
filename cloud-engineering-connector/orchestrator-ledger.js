@@ -3157,31 +3157,40 @@ export class OrchestratorLedger extends DurableObject {
       // Explicit indexes attached to the legacy receipt table would be lost when
       // the v33 table is rebuilt. SQLite autoindexes have sql=NULL and are recreated
       // from the canonical constraints; only the known scope index is expected.
-      const legacyReceiptIndexNames = new Set([
-        "orchestrator_task_admission_receipts_by_scope",
-      ]);
-      const allowedLegacyAutoindexes = new Set(humanShape
-        ? ["pk:receipt_id", "u:task_id", "u:audit_event_id", "u:issuer,admission_jti"]
-        : ["pk:admission_id", "u:jti", "u:task_id", "u:tenant_id,project_id,idempotency_key_digest"]);
-      const receiptIndexes = sql.exec(
-        "PRAGMA index_list(orchestrator_task_admission_receipts)",
+      const legacyReceiptIndexes = sql.exec(
+        "SELECT name, sql FROM sqlite_master WHERE type='index' " +
+          "AND tbl_name='orchestrator_task_admission_receipts' " +
+          "AND name NOT LIKE 'sqlite_autoindex_%'",
       ).toArray();
-      const unexpectedReceiptIndexes = receiptIndexes.filter(index =>
-        index.origin === "c" && !legacyReceiptIndexNames.has(index.name),
-      );
-      if (unexpectedReceiptIndexes.length) {
+      const legacyReceiptIndexSql = typeof legacyReceiptIndexes[0]?.sql === "string"
+        ? legacyReceiptIndexes[0].sql.toLowerCase().replace(/\s+/g, " ").trim().replace(/;$/, "")
+        : "";
+      if (legacyReceiptIndexes.length !== 1 ||
+          legacyReceiptIndexes[0].name !== "orchestrator_task_admission_receipts_by_scope" ||
+          legacyReceiptIndexSql !==
+            "create index orchestrator_task_admission_receipts_by_scope on orchestrator_task_admission_receipts(tenant_id, project_id, task_id)") {
         throw fail(
           "Schema v34 refuses unexpected indexes attached to historical Admission Receipt storage.",
           "LEDGER_SCHEMA_CORRUPT",
         );
       }
-      const unexpectedLegacyAutoindexes = receiptIndexes.filter(index => {
+      const receiptIndexes = sql.exec(
+        "PRAGMA index_list(orchestrator_task_admission_receipts)",
+      ).toArray();
+      const allowedLegacyAutoindexes = new Set(humanShape
+        ? ["pk:receipt_id", "u:task_id", "u:audit_event_id", "u:issuer,admission_jti"]
+        : ["pk:admission_id", "u:jti", "u:task_id", "u:tenant_id,project_id,idempotency_key_digest"]);      const unexpectedLegacyAutoindexes = receiptIndexes.filter(index => {
         if (index.origin === "c") return false;
         if (Number(index.unique) !== 1 || Number(index.partial) !== 0) return true;
         if (index.origin !== "pk" && index.origin !== "u") return true;
-        const columns = sql.exec(
-          "PRAGMA index_info(\"" + String(index.name).replaceAll("\"", "\"\"") + "\")",
-        ).toArray().sort((left, right) => left.seqno - right.seqno).map(row => row.name);
+        const keyColumns = sql.exec(
+          "PRAGMA index_xinfo(\"" + String(index.name).replaceAll("\"", "\"\"") + "\")",
+        ).toArray().filter(row => Number(row.key) === 1)
+          .sort((left, right) => left.seqno - right.seqno);
+        if (!keyColumns.length || keyColumns.some(row =>
+          typeof row.name !== "string" || row.coll !== "BINARY" || Number(row.desc) !== 0
+        )) return true;
+        const columns = keyColumns.map(row => row.name);
         return !allowedLegacyAutoindexes.has(index.origin + ":" + columns.join(","));
       });
       if (unexpectedLegacyAutoindexes.length) {

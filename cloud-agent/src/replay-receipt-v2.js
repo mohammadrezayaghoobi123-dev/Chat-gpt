@@ -163,7 +163,7 @@ function authorization(v) {
   id(v.authorization_id, "authorization_id"); text(v.namespace, 128, "namespace"); identity(v.identity); id(v.operation_id, "operation_id"); hash(v.request_hash, "request_hash");
   pos(v.authority_epoch, "authority_epoch"); if (typeof v.shard_map_version !== "string" || !MAP.test(v.shard_map_version)) throw new TypeError("shard_map_version is invalid");
   id(v.shard_id, "shard_id"); nonneg(v.expected_sequence, "expected_sequence"); hash(v.expected_previous_event_hash, "expected_previous_event_hash");
-  pos(v.policy_epoch, "policy_epoch"); id(v.policy_key_id, "policy_key_id"); nonneg(v.max_clock_quality_ms, "max_clock_quality_ms"); pos(v.not_before_ms, "not_before_ms"); pos(v.expires_at_ms, "expires_at_ms");
+  pos(v.policy_epoch, "policy_epoch"); text(v.policy_key_id, 128, "policy_key_id"); nonneg(v.max_clock_quality_ms, "max_clock_quality_ms"); pos(v.not_before_ms, "not_before_ms"); pos(v.expires_at_ms, "expires_at_ms");
   if (v.not_before_ms >= v.expires_at_ms) throw new TypeError("authorization validity interval is invalid");
 }
 function event(v) {

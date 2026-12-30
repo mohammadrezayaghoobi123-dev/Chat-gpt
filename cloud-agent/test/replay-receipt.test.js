@@ -74,6 +74,19 @@ test("rejects values outside the JSON data model and ambiguous object shapes", (
   Object.defineProperty(accessor, "secret", { enumerable: true, get() { return "value"; } });
   assert.throws(() => canonicalizeJcs(accessor), TypeError);
 
+  const hiddenProperty = {};
+  Object.defineProperty(hiddenProperty, "hidden", { value: true });
+  assert.throws(() => canonicalizeJcs(hiddenProperty), TypeError);
+  assert.throws(() => canonicalizeJcs(Object.create({ inherited: true })), TypeError);
+
+  const extraArrayProperty = [];
+  extraArrayProperty.label = "not-json-array-data";
+  assert.throws(() => canonicalizeJcs(extraArrayProperty), TypeError);
+
+  const badKey = {};
+  badKey["\\uD800"] = true;
+  assert.throws(() => canonicalizeJcs(badKey), TypeError);
+
   const symbolKeyed = { visible: true };
   symbolKeyed[Symbol("hidden")] = false;
   assert.throws(() => canonicalizeJcs(symbolKeyed), TypeError);
@@ -111,6 +124,7 @@ test("rejects malformed event envelopes before hashing or signature verification
     identity: { ...EVENT.identity, repository_id: 0 }
   }), TypeError);
   await assert.rejects(computeReplayEventHash({ ...EVENT, sequence: Number.MAX_SAFE_INTEGER + 1 }), TypeError);
+  await assert.rejects(computeReplayEventHash({ ...EVENT, previous_event_hash: "1".repeat(64) }), TypeError);
   await assert.rejects(computeReplayEventHash({ ...EVENT, outcome: "UNKNOWN" }), TypeError);
   await assert.rejects(verifyReplayEventSignature({ ...EVENT, key_id: "" }, new Uint8Array(64), new Uint8Array(32)), TypeError);
 });

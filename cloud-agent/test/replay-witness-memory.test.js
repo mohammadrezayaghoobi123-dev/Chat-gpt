@@ -330,3 +330,26 @@ test("concurrent same-identity operations serialize to one CONSUMED binding", as
   assert.equal(lookup.identity_binding.record_sha256, "b".repeat(64));
   assert.notEqual(lookup.identity_binding.first_operation_id, loser.request.operation_id);
 });
+
+
+test("expected-head epoch is part of the Witness compare-and-swap tuple", async () => {
+  const witness = createMemoryWitness({
+    signer_id: "test-witness",
+    key_id: "test-key-01",
+    signEvent: async () => new Uint8Array(64).fill(0x5a)
+  });
+  const first = await witness.append(request());
+  const result = await witness.append(request({
+    operation_id: "op_abcdef0123456789",
+    request_hash: "d".repeat(64),
+    expected_head: {
+      epoch: 0,
+      sequence: first.event.sequence,
+      event_hash: first.event_hash
+    }
+  }));
+
+  assert.equal(result.outcome, WITNESS_OUTCOME.CAS_MISMATCH);
+  assert.equal((await witness.getHead(SHARD)).epoch, 1);
+  assert.equal((await witness.getHead(SHARD)).sequence, 1);
+});

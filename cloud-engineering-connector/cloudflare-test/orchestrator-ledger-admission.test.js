@@ -3050,9 +3050,10 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
   });
 
   it.each([
-    ["explicit index", false, true],
-    ["UNIQUE autoindex", true, false],
-  ])("refuses v34 migration when an unexpected %s is attached to the legacy Admission Receipt table", async (kind, uniquePrincipalId, unexpectedExplicitIndex) => {
+    ["explicit index", false, true, false],
+    ["UNIQUE autoindex", true, false, false],
+    ["noncanonical UNIQUE autoindex collation", false, false, true],
+  ])("refuses v34 migration when an unexpected %s is attached to the legacy Admission Receipt table", async (kind, uniquePrincipalId, unexpectedExplicitIndex, nonCanonicalAutoindex) => {
     const fixtureSuffix = "v34-rollback-unexpected-receipt-" + kind.replaceAll(/[^a-z0-9]+/gi, "-").toLowerCase();
     const fixture = await makeAdmissionFixture({ suffix: fixtureSuffix });
     const ledger = ledgerFor(fixtureSuffix + "-" + crypto.randomUUID());
@@ -3067,7 +3068,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       sql.exec(`
         CREATE TABLE orchestrator_task_admission_receipts (
           admission_id TEXT PRIMARY KEY,
-          jti TEXT NOT NULL UNIQUE,
+          jti TEXT${nonCanonicalAutoindex ? " COLLATE NOCASE" : ""} NOT NULL UNIQUE,
           task_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT,
           tenant_id TEXT NOT NULL,
           project_id TEXT NOT NULL,
@@ -3121,8 +3122,25 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
           .toArray().map(column => column.name);
         return columns.length === 1 && columns[0] === "principal_id";
       });
+      const findJtiAutoindex = indexes => indexes.find(index => {
+        if (index.origin !== "u" || typeof index.name !== "string") return false;
+        const quotedName = index.name.replaceAll('"', '""');
+        const columns = sql.exec("PRAGMA index_info(\"" + quotedName + "\")")
+          .toArray().map(column => column.name);
+        return columns.length === 1 && columns[0] === "jti";
+      });
+      const hasNonCanonicalJtiIndex = index => {
+        const quotedName = index.name.replaceAll('"', '""');
+        return sql.exec("PRAGMA index_xinfo(\"" + quotedName + "\")").toArray().some(row =>
+          row.name === "jti" && Number(row.desc) === 0 && row.coll === "NOCASE" && Number(row.key) === 1,
+        );
+      };
       if (uniquePrincipalId) {
         expect(findPrincipalIdAutoindex(legacyIndexes)).toBeDefined();
+      } else if (nonCanonicalAutoindex) {
+        const jtiIndex = findJtiAutoindex(legacyIndexes);
+        expect(jtiIndex).toBeDefined();
+        expect(hasNonCanonicalJtiIndex(jtiIndex)).toBe(true);
       } else {
         expect(legacyIndexes.some(index =>
           index.name === "unexpected_legacy_receipt_lookup" && index.origin === "c",
@@ -3146,7 +3164,7 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
       `);
 
       expect(() => instance.ensureSchema()).toThrow(
-        uniquePrincipalId
+        uniquePrincipalId || nonCanonicalAutoindex
           ? /unexpected legacy autoindexes/i
           : /unexpected indexes attached to historical Admission Receipt storage/i,
       );
@@ -3168,7 +3186,13 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         const indexesAfterRollback = sql.exec(
           "PRAGMA index_list(orchestrator_task_admission_receipts)",
         ).toArray();
-        expect(findPrincipalIdAutoindex(indexesAfterRollback)).toBeDefined();
+        if (uniquePrincipalId) {
+          expect(findPrincipalIdAutoindex(indexesAfterRollback)).toBeDefined();
+        } else if (nonCanonicalAutoindex) {
+          const jtiIndex = findJtiAutoindex(indexesAfterRollback);
+          expect(jtiIndex).toBeDefined();
+          expect(hasNonCanonicalJtiIndex(jtiIndex)).toBe(true);
+        }
       }
       expect(sql.exec(
         "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='table' AND name='orchestrator_task_admission_receipts_v33_backup'",

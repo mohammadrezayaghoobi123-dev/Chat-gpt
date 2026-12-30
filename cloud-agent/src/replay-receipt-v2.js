@@ -138,7 +138,7 @@ export function parseReplayV2Json(source) {
   const result = value(); ws(); if (i !== source.length) fail(); return result;
 }
 function text(value, max, field) {
-  if (typeof value !== "string" || !value.length || encoder.encode(value).length > max || value !== value.normalize("NFC")) throw new TypeError(field + " must be non-empty NFC Unicode within its byte limit");
+  if (typeof value !== "string" || !value.length || encoder.encode(value).length > max) throw new TypeError(field + " must be non-empty well-formed Unicode within its byte limit");
   for (let i = 0; i < value.length; i++) {
     const c = value.charCodeAt(i);
     if (c >= 0xd800 && c <= 0xdbff) { const n = value.charCodeAt(i + 1); if (i + 1 >= value.length || n < 0xdc00 || n > 0xdfff) throw new TypeError(field + " has malformed Unicode"); i++; }
@@ -172,7 +172,7 @@ function event(v) {
   id(v.shard_id, "shard_id"); pos(v.authority_epoch, "authority_epoch"); pos(v.sequence, "sequence"); hash(v.previous_event_hash, "previous_event_hash");
   id(v.operation_id, "operation_id"); identity(v.identity); hash(v.request_hash, "request_hash"); hash(v.record_sha256, "record_sha256");
   if (!["CONSUMED", "REPLAY", "IDENTITY_CONFLICT"].includes(v.outcome)) throw new TypeError("outcome is invalid");
-  pos(v.created_at_ms, "created_at_ms"); nonneg(v.clock_quality_ms, "clock_quality_ms"); text(v.signer_id, 128, "signer_id"); id(v.key_id, "key_id");
+  pos(v.created_at_ms, "created_at_ms"); nonneg(v.clock_quality_ms, "clock_quality_ms"); text(v.signer_id, 128, "signer_id"); text(v.key_id, 128, "key_id");
   if (v.signature_algorithm !== "Ed25519") throw new TypeError("signature_algorithm must be Ed25519");
   pos(v.key_epoch, "key_epoch"); id(v.policy_authorization_id, "policy_authorization_id"); pos(v.policy_epoch, "policy_epoch"); hash(v.policy_authorization_hash, "policy_authorization_hash");
 }
@@ -202,6 +202,7 @@ async function verify(publicText, signatureText, domain, hashValue) {
   return crypto.subtle.verify({ name: "Ed25519" }, key, signature, message);
 }
 function same(a, b) { return canonicalizeReplayV2(a) === canonicalizeReplayV2(b); }
+function sameText(a, b) { return typeof a === "string" && typeof b === "string" && a.normalize("NFC") === b.normalize("NFC"); }
 export async function verifyReplayV2Envelope(envelope, trustedKeys) {
   try {
     if (typeof envelope !== "string") return false;
@@ -212,10 +213,11 @@ export async function verifyReplayV2Envelope(envelope, trustedKeys) {
     exact(trustedKeys.policy, ["policy_key_id", "policy_epoch", "public_key"], "policy key");
     const e = envelope.event_core, a = envelope.policy_authorization.authorization_core;
     event(e); authorization(a); hash(envelope.event_hash, "event_hash"); hash(envelope.policy_authorization.authorization_hash, "authorization_hash");
-    if (trustedKeys.witness.signer_id !== e.signer_id || trustedKeys.witness.key_id !== e.key_id || trustedKeys.witness.key_epoch !== e.key_epoch) return false;
+    if (!sameText(trustedKeys.witness.signer_id, e.signer_id) || !sameText(trustedKeys.witness.key_id, e.key_id) || trustedKeys.witness.key_epoch !== e.key_epoch) return false;
     if (trustedKeys.policy.policy_key_id !== a.policy_key_id || trustedKeys.policy.policy_epoch !== a.policy_epoch) return false;
     if (e.policy_authorization_id !== a.authorization_id || e.policy_authorization_hash !== envelope.policy_authorization.authorization_hash || e.policy_epoch !== a.policy_epoch) return false;
-    for (const k of ["namespace", "operation_id", "request_hash", "authority_epoch", "shard_map_version", "shard_id"]) if (e[k] !== a[k]) return false;
+    for (const k of ["operation_id", "request_hash", "authority_epoch", "shard_map_version", "shard_id"]) if (e[k] !== a[k]) return false;
+    if (!sameText(e.namespace, a.namespace)) return false;
     if (!same(e.identity, a.identity) || a.expected_sequence >= Number.MAX_SAFE_INTEGER || e.sequence !== a.expected_sequence + 1 || e.previous_event_hash !== a.expected_previous_event_hash) return false;
     if (e.created_at_ms < a.not_before_ms || e.created_at_ms > a.expires_at_ms || e.clock_quality_ms > a.max_clock_quality_ms) return false;
     const requestCore = { schema_version: 2, namespace: e.namespace, identity: e.identity, record_sha256: e.record_sha256, protocol_version: "replay-registry-v2" };

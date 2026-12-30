@@ -50,6 +50,7 @@ function normalize(value, seen = new Set()) {
   seen.add(value);
   try {
     if (Array.isArray(value)) {
+      if (Object.getPrototypeOf(value) !== Array.prototype) throw new TypeError("Only ordinary arrays are permitted");
       if (Reflect.ownKeys(value).some(k => k !== "length" && (!/^(0|[1-9][0-9]*)$/.test(String(k)) || Number(k) >= value.length))) throw new TypeError("Array has non-index properties");
       const out = [];
       for (let i = 0; i < value.length; i++) {
@@ -60,6 +61,7 @@ function normalize(value, seen = new Set()) {
         }
         out.push(normalize(descriptor.value, seen));
       }
+      Object.setPrototypeOf(out, null);
       return out;
     }
     const proto = Object.getPrototypeOf(value);
@@ -88,8 +90,9 @@ export function canonicalizeReplayV2(value) {
 /* Parse before object materialization so duplicate and NFC-colliding member names fail closed. */
 export function parseReplayV2Json(source) {
   if (typeof source !== "string") throw new TypeError("JSON source must be a string");
+  if (source.length > 65536 || encoder.encode(source).byteLength > 65536) throw new TypeError("V2 JSON exceeds the 64 KiB input limit");
   let i = 0;
-  const fail = () => { throw new TypeError("Invalid JSON or duplicate object member name"); };
+  const fail = () => { throw new TypeError("Invalid JSON, duplicate object member name, or excessive nesting"); };
   const ws = () => { while (i < source.length && /[\t\n\r ]/.test(source[i])) i++; };
   const string = () => {
     const start = i;
@@ -102,7 +105,8 @@ export function parseReplayV2Json(source) {
     }
     return fail();
   };
-  const value = () => {
+  const value = (depth = 0) => {
+    if (depth > 16) fail();
     ws();
     if (source[i] === '"') return string();
     if (source[i] === "{") {
@@ -112,7 +116,7 @@ export function parseReplayV2Json(source) {
         ws(); const key = string(); const normalized = key.normalize("NFC");
         if (names.has(normalized)) fail();
         names.add(normalized); ws(); if (source[i++] !== ":") fail();
-        out[key] = value(); ws();
+        out[key] = value(depth + 1); ws();
         const d = source[i++]; if (d === "}") return out; if (d !== ",") fail();
       }
     }
@@ -120,7 +124,7 @@ export function parseReplayV2Json(source) {
       i++; ws(); const out = [];
       if (source[i] === "]") { i++; return out; }
       while (true) {
-        out.push(value()); ws();
+        out.push(value(depth + 1)); ws();
         const d = source[i++]; if (d === "]") return out; if (d !== ",") fail();
       }
     }

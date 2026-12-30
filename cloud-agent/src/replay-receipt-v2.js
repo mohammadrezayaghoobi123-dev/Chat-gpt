@@ -203,16 +203,25 @@ async function verify(publicText, signatureText, domain, hashValue) {
 }
 function same(a, b) { return canonicalizeReplayV2(a) === canonicalizeReplayV2(b); }
 function sameText(a, b) { return typeof a === "string" && typeof b === "string" && a.normalize("NFC") === b.normalize("NFC"); }
+export function parseAndValidateReplayV2Envelope(rawEnvelope) {
+  if (typeof rawEnvelope !== "string") throw new TypeError("v2 envelope source must be raw JSON");
+  const envelope = parseReplayV2Json(rawEnvelope);
+  exact(envelope, ENVELOPE, "v2 envelope");
+  exact(envelope.policy_authorization, AUTH_ENVELOPE, "policy_authorization");
+  const e = envelope.event_core, a = envelope.policy_authorization.authorization_core;
+  event(e);
+  authorization(a);
+  hash(envelope.event_hash, "event_hash");
+  hash(envelope.policy_authorization.authorization_hash, "authorization_hash");
+  return envelope;
+}
 export async function verifyReplayV2Envelope(envelope, trustedKeys) {
   try {
-    if (typeof envelope !== "string") return false;
-    envelope = parseReplayV2Json(envelope);
-    exact(envelope, ENVELOPE, "v2 envelope"); exact(envelope.policy_authorization, AUTH_ENVELOPE, "policy_authorization");
+    envelope = parseAndValidateReplayV2Envelope(envelope);
     exact(trustedKeys, ["witness", "policy"], "trustedKeys");
     exact(trustedKeys.witness, ["signer_id", "key_id", "key_epoch", "public_key"], "witness key");
     exact(trustedKeys.policy, ["policy_key_id", "policy_epoch", "public_key"], "policy key");
     const e = envelope.event_core, a = envelope.policy_authorization.authorization_core;
-    event(e); authorization(a); hash(envelope.event_hash, "event_hash"); hash(envelope.policy_authorization.authorization_hash, "authorization_hash");
     if (!sameText(trustedKeys.witness.signer_id, e.signer_id) || !sameText(trustedKeys.witness.key_id, e.key_id) || trustedKeys.witness.key_epoch !== e.key_epoch) return false;
     if (!sameText(trustedKeys.policy.policy_key_id, a.policy_key_id) || trustedKeys.policy.policy_epoch !== a.policy_epoch) return false;
     if (e.policy_authorization_id !== a.authorization_id || e.policy_authorization_hash !== envelope.policy_authorization.authorization_hash || e.policy_epoch !== a.policy_epoch) return false;

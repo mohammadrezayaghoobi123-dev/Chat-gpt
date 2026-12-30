@@ -38,7 +38,7 @@ async function fixture() {
   for (const role of ["POLICY", "WITNESS", "ANCHOR"]) {
     generated[role] = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   }
-  const keys = ["POLICY", "WITNESS", "ANCHOR"].map(role => ({
+  const keys = ["ANCHOR", "POLICY", "WITNESS"].map(role => ({
     authority_role: role,
     signer_id: role.toLowerCase() + "-authority",
     key_id: role.toLowerCase() + "-key-1",
@@ -133,11 +133,23 @@ test("keyset genesis rejects a non-zero previous hash and non-canonical key orde
 test("rejects duplicate key epochs and key material that is not Ed25519", async () => {
   const f = await fixture();
   const duplicates = f.keys.map(k => ({ ...k }));
-  duplicates[1].key_id = duplicates[0].key_id;
-  duplicates[1].key_epoch = duplicates[0].key_epoch;
-  duplicates.sort((a, b) => a.authority_role < b.authority_role ? -1 : a.authority_role > b.authority_role ? 1 : a.signer_id < b.signer_id ? -1 : 1);
+  duplicates.push({
+    ...f.keys[1],
+    signer_id: "policy-z-authority"
+  });
+  duplicates.sort((a, b) =>
+    a.authority_role < b.authority_role ? -1 :
+    a.authority_role > b.authority_role ? 1 :
+    a.signer_id < b.signer_id ? -1 :
+    a.signer_id > b.signer_id ? 1 :
+    a.key_id < b.key_id ? -1 : 1
+  );
   const cp = await f.makeKeyset(1, ZERO, 1000, duplicates);
   assert.equal(await verifyKeysetCheckpointV2(cp.raw, f.root), false);
+  const invalidKey = f.keys.map(k => ({ ...k }));
+  invalidKey[0].public_key = "not-a-key";
+  const bad = await f.makeKeyset(1, ZERO, 1000, invalidKey);
+  assert.equal(await verifyKeysetCheckpointV2(bad.raw, f.root), false);
 });
 
 test("accepts Anchor genesis and a contiguous checkpoint with both chains linked", async () => {

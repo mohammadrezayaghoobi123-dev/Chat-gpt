@@ -30,6 +30,11 @@ describe("Cloudflare Workers runtime: Replay Event v1 primitives", () => {
     expect(await verifyReplayEventEnvelope(envelope, trustedKey)).toBe(true);
   });
 
+  it("rejects a cryptographically altered signature with valid base64url encoding", async () => {
+    const changedSignature = fixture.signature.replace(/^./, fixture.signature[0] === "A" ? "B" : "A");
+    expect(await verifyReplayEventEnvelope({ ...envelope, signature: changedSignature }, trustedKey)).toBe(false);
+  });
+
   it("fails closed for a tampered event hash or mismatched key identity", async () => {
     expect(await verifyReplayEventEnvelope({ ...envelope, event_hash: "0".repeat(64) }, trustedKey)).toBe(false);
     expect(await verifyReplayEventEnvelope(envelope, { ...trustedKey, key_id: "untrusted-key" })).toBe(false);

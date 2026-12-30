@@ -100,7 +100,7 @@ if [ ! -s "$full_report" ]; then
 fi
 "$PYTHON_BIN" "$VALIDATOR_SCRIPT" --baseline-report "$full_report"
 
-# Necessity phase: remove only the 34 pinned line exceptions, then require
+# Necessity phase: remove only the 35 pinned line exceptions, then require
 # exact equality with the independently reviewed, repository-pinned manifest.
 "$PYTHON_BIN" "$VALIDATOR_SCRIPT" --necessity-config "$necessity_config"
 if [ ! -s "$necessity_config" ]; then

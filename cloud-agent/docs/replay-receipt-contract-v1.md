@@ -1,8 +1,8 @@
 # Replay Registry Receipt Contract v1
 
-**Status:** Phase B contract freeze  
-**Scope:** Pure canonicalization, event hashing, and TRA signature verification primitives  
-**Runtime integration:** NOT IMPLEMENTED  
+**Status:** Phase B contract freeze
+**Scope:** Pure canonicalization, event hashing, and TRA signature verification primitives
+**Runtime integration:** NOT IMPLEMENTED
 **Consumer integration:** NOT IMPLEMENTED
 
 ## 1. Canonical event envelope

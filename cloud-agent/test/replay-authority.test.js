@@ -31,10 +31,10 @@ const BASE_EVENT = {
 
 function createHarness(options = {}) {
   const authorities = createInMemoryReplayAuthorities({
-    signEvent: async event => ({
+    signEvent: async ({ event, event_hash }) => ({
       event,
-      event_hash: event.event_hash,
-      signature: "test-signature"
+      event_hash,
+      signature: options.invalidEventSignature ? "bad-signature" : "test-signature"
     }),
     ...options
   });
@@ -116,9 +116,8 @@ test("stale expected head returns a typed compare-and-swap conflict", async () =
   await protocol.append(BASE_EVENT);
   const result = await protocol.append({
     ...BASE_EVENT,
-    operation_id: "operation-0004",
-    expected_head: { epoch: 1, sequence: 0, event_hash: ZERO_HASH }
-  });
+    operation_id: "operation-0004"
+  }, { expectedHead: { epoch: 1, sequence: 0, event_hash: ZERO_HASH } });
   assert.equal(result.status, "HEAD_CONFLICT");
   assert.equal(witness.inspect().length, 1);
 });

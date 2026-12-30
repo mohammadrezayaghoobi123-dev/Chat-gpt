@@ -73,7 +73,7 @@ The event/authorization equality checks are exact: event_core.policy_authorizati
 
 ## 4. Canonicalization, hash, and signature preimages
 
-Use UTF-8 JCS after recursively normalizing every string value to Unicode NFC (JCS_NFC). This is a versioned Master Brain profile layered on RFC 8785; it is not the v1 tuple encoding. Reject duplicate object member names before parsing into an object, invalid Unicode, non-I-JSON values, non-finite numbers, unknown fields, and unsafe integers. All required fields are present; null is not used; omission is not an alternate representation. Arrays retain order. Object member names are sorted by JCS ordering after normalization; reject two distinct original member names that collide after NFC normalization.
+The v2 JSON envelope input is limited to 65,536 UTF-8 bytes and 16 nested container levels; reject oversized or deeper input before materialization. Use UTF-8 JCS after recursively normalizing every string value and member name to Unicode NFC (JCS_NFC). This is a versioned Master Brain profile layered on RFC 8785; it is not the v1 tuple encoding. Reject duplicate object member names before parsing into an object, invalid Unicode, non-I-JSON values, non-finite numbers, unknown fields, and unsafe integers. All required fields are present; null is not used; omission is not an alternate representation. Arrays retain order. Object member names are sorted by JCS ordering after normalization; reject two distinct original member names that collide after NFC normalization.
 
 The preimages are non-recursive and fixed:
 

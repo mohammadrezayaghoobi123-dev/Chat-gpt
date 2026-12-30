@@ -5,6 +5,7 @@ import {
   ANCHOR_PROTOCOL_VERSION,
   FINALIZE_STATUS,
   OPERATION_STATUS,
+  OPERATION_REQUEST_HASH_DOMAIN,
   REPLAY_REGISTRY_GENESIS_HASH,
   replayRegistryShardId,
   WITNESS_APPEND_STATUS
@@ -81,6 +82,7 @@ function validateRequest(request) {
     throw new TypeError("Workflow identity contains invalid fields.");
   }
   const expectedHash = createHash("sha256").update(JSON.stringify([
+    OPERATION_REQUEST_HASH_DOMAIN,
     request.namespace, request.shard_map_version, request.shard_id, request.epoch,
     request.operation_id, request.identity.issuer, request.identity.workflow_identity,
     request.identity.repository_id, request.identity.run_id, request.identity.run_attempt,

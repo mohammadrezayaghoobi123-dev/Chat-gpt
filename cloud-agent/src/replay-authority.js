@@ -126,6 +126,9 @@ export function createReplayAuthorityProtocol({
           logicalRequest(result.envelope.event) !== logicalRequest(event)) {
         throw protocolError("WITNESS_REQUEST_MISMATCH", "Witness returned an event for a different logical request.");
       }
+      if (result.envelope.event_hash !== await hashReplayEvent(result.envelope.event)) {
+        throw protocolError("INVALID_EVENT_HASH", "Witness event hash does not match the canonical event.");
+      }
       return finalize(result.envelope, anchor, verifyEventEnvelope, verifyAnchorAttestation);
     },
 
@@ -141,6 +144,9 @@ export function createReplayAuthorityProtocol({
           !found.envelope.event || found.envelope.event.operation_id !== operationId ||
           await hashLogicalRequest(found.envelope.event) !== found.request_hash) {
         throw protocolError("INVALID_WITNESS_RESPONSE", "Witness operation lookup is malformed or inconsistent.");
+      }
+      if (found.envelope.event_hash !== await hashReplayEvent(found.envelope.event)) {
+        throw protocolError("INVALID_EVENT_HASH", "Recovered Witness event hash does not match the canonical event.");
       }
       const existing = await anchor.getByEventHash(found.envelope.event_hash);
       if (existing?.status === "ANCHORED" && existing.attestation &&

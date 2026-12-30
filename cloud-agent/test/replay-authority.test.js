@@ -15,7 +15,7 @@ const BASE_EVENT = {
   epoch: 1,
   sequence: 1,
   previous_event_hash: ZERO_HASH,
-  operation_id: "operation-0001",
+  operation_id: "operation-id-0001",
   identity: {
     issuer: "https://issuer.example",
     workflow_identity: "https://github.com/acme/repo/.github/workflows/build.yml@refs/heads/main",
@@ -83,7 +83,7 @@ test("same identity and digest under a new operation is REPLAY, not a second con
   await protocol.append(BASE_EVENT);
   const replay = await protocol.append({
     ...BASE_EVENT,
-    operation_id: "operation-0002",
+    operation_id: "operation-id-0002",
     sequence: 1
   });
   assert.equal(replay.status, "COMMITTED");
@@ -97,7 +97,7 @@ test("same identity with a different digest is IDENTITY_CONFLICT", async () => {
   await protocol.append(BASE_EVENT);
   const conflict = await protocol.append({
     ...BASE_EVENT,
-    operation_id: "operation-0003",
+    operation_id: "operation-id-0003",
     record_sha256: "b".repeat(64)
   });
   assert.equal(conflict.status, "COMMITTED");
@@ -120,7 +120,7 @@ test("stale expected head returns a typed compare-and-swap conflict", async () =
   await protocol.append(BASE_EVENT);
   const result = await protocol.append({
     ...BASE_EVENT,
-    operation_id: "operation-0004"
+    operation_id: "operation-id-0004"
   }, { expectedHead: { epoch: 1, sequence: 0, event_hash: ZERO_HASH } });
   assert.equal(result.status, "HEAD_CONFLICT");
   assert.equal(witness.inspect().length, 1);

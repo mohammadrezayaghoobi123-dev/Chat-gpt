@@ -297,6 +297,7 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
       expect(sql.exec("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'replay_audit_events'").one().count).toBe(1);
       expect(sql.exec("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'replay_audit_summary'").one().count).toBe(0);
       sql.exec("DROP TABLE replay_audit_events");
+      expect(sql.exec("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'replay_audit_summary'").one().count).toBe(1);
     });
   });
 
@@ -326,6 +327,7 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
          WHERE issuer = ? AND workflow_identity = ? AND repository_id = ? AND run_id = ? AND run_attempt = ?`,
         value.issuer, value.workflow_identity, value.repository_id, value.run_id, value.run_attempt
       );
+      expect(sql.exec("SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'replay_audit_summary'").one().count).toBe(1);
     });
   });
 

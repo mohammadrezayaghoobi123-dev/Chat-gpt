@@ -11,6 +11,7 @@ import {
   verifyAnchorCheckpointV2,
   verifyAnchoredReplayV2Envelope
 } from "../src/replay-registry-checkpoints-v2.js";
+import { reconcileReplayRegistryHighWaterV2 } from "../src/replay-registry-high-water.js";
 
 const ZERO = "0".repeat(64);
 const encoder = new TextEncoder();
@@ -354,4 +355,48 @@ test("identical keyset checkpoint is idempotent but same-epoch conflicting state
   assert.ok(again);
   assert.equal(again.idempotent, true);
   assert.equal(await verifyKeysetCheckpointV2(cp.raw, f.root, { ...first.state, checkpoint_hash: "f".repeat(64) }), false);
+});
+
+
+test("high-water comparator accepts the exact state shapes returned by V2 verifiers", async () => {
+  const f = await fixture();
+  const keyset = await f.makeKeyset();
+  const verifiedKeyset = await verifyKeysetCheckpointV2(keyset.raw, f.root);
+  assert.ok(verifiedKeyset);
+
+  const anchor = await f.makeAnchor(1, ZERO, ZERO, 2000);
+  const verifiedAnchor = await verifyAnchorCheckpointV2(
+    anchor.raw, keyset.raw, f.root, verifiedKeyset.state, null
+  );
+  assert.ok(verifiedAnchor);
+
+  const result = reconcileReplayRegistryHighWaterV2({
+    witness_head: {
+      namespace: anchor.core.namespace,
+      shard_map_version: anchor.core.shard_map_version,
+      shard_id: anchor.core.shard_id,
+      sequence: anchor.core.sequence,
+      event_hash: anchor.core.event_hash
+    },
+    anchor_state: verifiedAnchor.state,
+    keyset_state: verifiedAnchor.keyset_state,
+    observed_anchor: {
+      namespace: verifiedAnchor.state.namespace,
+      shard_map_version: verifiedAnchor.state.shard_map_version,
+      shard_id: verifiedAnchor.state.shard_id,
+      sequence: verifiedAnchor.state.sequence,
+      event_hash: verifiedAnchor.state.event_hash,
+      checkpoint_hash: verifiedAnchor.state.checkpoint_hash
+    },
+    observed_keyset: {
+      authority_id: verifiedKeyset.state.authority_id,
+      keyset_epoch: verifiedKeyset.state.keyset_epoch,
+      checkpoint_hash: verifiedKeyset.state.checkpoint_hash
+    }
+  });
+
+  assert.deepEqual(result, {
+    status: "CONSISTENT",
+    reason: "ALL_HIGH_WATER_HEADS_MATCH"
+  });
 });

@@ -271,3 +271,42 @@ export async function verifyAnchorCheckpointV2(rawAnchor, rawKeyset, bootstrapRo
     return { verified: true, checkpoint_hash: envelope.checkpoint_hash, state, keyset_state: keyset.state, idempotent: false };
   } catch { return false; }
 }
+
+export async function verifyAnchoredReplayV2Envelope(
+  rawEventEnvelope,
+  rawAnchorCheckpoint,
+  rawKeysetCheckpoint,
+  bootstrapRoot,
+  previousKeysetState = null,
+  previousAnchorState = null
+) {
+  try {
+    const eventVerification = await verifyReplayV2EnvelopeWithKeyset(
+      rawEventEnvelope, rawKeysetCheckpoint, bootstrapRoot, previousKeysetState
+    );
+    if (!eventVerification) return false;
+    const eventEnvelope = parseReplayV2Json(rawEventEnvelope);
+    const anchorEnvelope = parseReplayV2Json(rawAnchorCheckpoint);
+    exact(eventEnvelope, ["event_core", "event_hash", "witness_signature", "policy_authorization"], "v2 event envelope");
+    exact(anchorEnvelope, CHECKPOINT_ENVELOPE, "Anchor checkpoint envelope");
+    const event = eventEnvelope.event_core;
+    const anchor = anchorEnvelope.checkpoint_core;
+    if (anchor.namespace.normalize("NFC") !== event.namespace.normalize("NFC") ||
+        anchor.shard_map_version !== event.shard_map_version ||
+        anchor.shard_id !== event.shard_id ||
+        anchor.sequence !== event.sequence ||
+        anchor.previous_event_hash !== event.previous_event_hash ||
+        anchor.event_hash !== eventEnvelope.event_hash) return false;
+    const anchorVerification = await verifyAnchorCheckpointV2(
+      rawAnchorCheckpoint, rawKeysetCheckpoint, bootstrapRoot, previousKeysetState, previousAnchorState
+    );
+    if (!anchorVerification || anchorVerification.keyset_state.checkpoint_hash !== eventVerification.keyset_state.checkpoint_hash) return false;
+    return {
+      verified: true,
+      event_hash: eventEnvelope.event_hash,
+      keyset_state: anchorVerification.keyset_state,
+      anchor_state: anchorVerification.state,
+      idempotent: anchorVerification.idempotent
+    };
+  } catch { return false; }
+}

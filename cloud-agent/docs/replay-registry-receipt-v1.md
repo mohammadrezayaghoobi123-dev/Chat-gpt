@@ -50,7 +50,7 @@ The canonical bytes are UTF-8 encoding of compact JSON serialization of that arr
 - Ed25519 signed message: `UTF8("master-brain-replay-event-signature-v1\\0") || raw_32_byte_event_hash`.
 - The envelope carries `event`, lowercase `event_hash`, and unpadded base64url `signature`.
 - Trusted key metadata carries `signer_id`, `key_id`, and unpadded base64url raw 32-byte Ed25519 `public_key`.
-- Verification requires exact signer/key ID match, exact 32-byte public key, exact 64-byte signature, recomputed hash equality, and Ed25519 verification. Any malformed/unknown key or crypto failure returns false.
+- Verification requires exact signer/key ID match, exact 32-byte public key, exact 64-byte signature, recomputed hash equality, and Ed25519 verification. Any malformed/unknown key or crypto failure returns false. The supplied `trustedKey` must already be obtained from an independently pinned and policy-authorized keyset. This primitive does not establish trust roots, discover keys, enforce key rotation or revocation, or authorize a signer; callers must enforce those controls before accepting a verified event.
 
 The private key is never part of this package, fixture, Worker, repository or test output. The fixed fixture signature is generated from a public test-only seed and must never be reused for a real authority.
 

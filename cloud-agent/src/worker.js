@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { AgentBudget, DAILY_NEURON_BUDGET } from "./budget.js";
-import { ReplayRegistry, handleReplayRegistryConsume as handleReplayRegistryRequest } from "./replay-registry.js";
+import { ReplayRegistry, handleReplayRegistryConsume as handleReplayRegistryRequest, handleReplayRegistryReceipt as handleReplayRegistryReceiptRequest } from "./replay-registry.js";
 
 export { AgentBudget, ReplayRegistry };
 import {
@@ -619,10 +619,17 @@ async function handleReplayRegistryConsume(request, env) {
   return handleReplayRegistryRequest(request, env, json);
 }
 
+async function handleReplayRegistryReceipt(request, env) {
+  return handleReplayRegistryReceiptRequest(request, env, json);
+}
+
 async function handleFetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/internal/replay-registry/consume") {
       return handleReplayRegistryConsume(request, env);
+    }
+    if (url.pathname === "/internal/replay-registry/receipt") {
+      return handleReplayRegistryReceipt(request, env);
     }
     if (url.pathname === "/healthz" && request.method === "GET") {
       return json({ ok: true, service: "master-brain-cloud-agent", version: VERSION, model: MODEL, mode: "read-only" });

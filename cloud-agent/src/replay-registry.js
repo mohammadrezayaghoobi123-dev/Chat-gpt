@@ -326,7 +326,7 @@ export class ReplayRegistry extends DurableObject {
 
   async fetch(request) {
     const url = new URL(request.url);
-    if (url.pathname !== "/consume" || request.method !== "POST") {
+    if (!["/consume", "/receipt"].includes(url.pathname) || request.method !== "POST") {
       return json({ error: "Not found." }, 404);
     }
 
@@ -342,6 +342,27 @@ export class ReplayRegistry extends DurableObject {
       return json({ error: "Invalid replay-registry request." }, 400);
     }
     if (!parsed) return json({ error: "Invalid replay-registry identity or digest." }, 400);
+
+    if (url.pathname === "/receipt") {
+      try {
+        const receipt = this.sql.exec(
+          `SELECT record_sha256, consumed_at
+           FROM replay_consumptions
+           WHERE issuer = ? AND workflow_identity = ? AND repository_id = ? AND run_id = ? AND run_attempt = ?`,
+          parsed.issuer,
+          parsed.workflow_identity,
+          parsed.repository_id,
+          parsed.run_id,
+          parsed.run_attempt
+        ).toArray()[0];
+        if (!receipt || receipt.record_sha256 !== parsed.record_sha256) {
+          return json({ status: "NOT_FOUND" }, 404);
+        }
+        return json({ status: "CONSUMED", consumed_at: receipt.consumed_at }, 200);
+      } catch {
+        return json({ error: "Replay registry receipt lookup failed closed." }, 503);
+      }
+    }
 
     try {
       const result = this.ctx.storage.transactionSync(() => {
@@ -487,3 +508,62 @@ export async function handleReplayRegistryConsume(request, env, json) {
   }
 }
 
+
+
+export async function handleReplayRegistryReceipt(request, env, json) {
+  if (request.method !== "POST") {
+    return json({ error: "Method not allowed." }, 405, { allow: "POST" });
+  }
+  const configuredSecret = env.REPLAY_REGISTRY_AUTH_TOKEN;
+  if (typeof configuredSecret !== "string" ||
+      configuredSecret.length < 32 || configuredSecret.length > 512) {
+    return json({ error: "Replay registry authentication is unavailable." }, 503);
+  }
+  const authorization = request.headers.get("authorization") || "";
+  if (!/^Bearer ([^ ]+)$/.test(authorization) ||
+      !isAuthorized(authorization, configuredSecret)) {
+    return json({ error: "Unauthorized." }, 401, { "www-authenticate": "Bearer" });
+  }
+  const mediaType = (request.headers.get("content-type") || "").split(";", 1)[0].trim().toLowerCase();
+  if (mediaType !== "application/json") {
+    return json({ error: "Content-Type must be application/json." }, 415);
+  }
+  let payload;
+  try {
+    const bodyText = await readTextBounded(
+      request.body,
+      request.headers.get("content-length"),
+      MAX_BODY_BYTES
+    );
+    payload = validateReplayPayload(JSON.parse(bodyText));
+  } catch {
+    return json({ error: "Invalid replay registry receipt request." }, 400);
+  }
+  if (!payload) return json({ error: "Invalid replay registry identity or digest." }, 400);
+  if (!env.REPLAY_REGISTRY ||
+      typeof env.REPLAY_REGISTRY.idFromName !== "function" ||
+      typeof env.REPLAY_REGISTRY.get !== "function") {
+    return json({ error: "Replay registry storage is unavailable." }, 503);
+  }
+  try {
+    const objectName = await replayRegistryObjectName(payload);
+    const stub = env.REPLAY_REGISTRY.get(env.REPLAY_REGISTRY.idFromName(objectName));
+    const response = await stub.fetch(new Request("https://replay-registry.internal/receipt", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload)
+    }));
+    if (response.status === 404) return json({ status: "NOT_FOUND" }, 404);
+    if (response.status !== 200) {
+      return json({ error: "Replay registry receipt lookup failed closed." }, 503);
+    }
+    const result = await response.json();
+    if (!result || result.status !== "CONSUMED" ||
+        typeof result.consumed_at !== "string" || !result.consumed_at) {
+      return json({ error: "Replay registry returned an invalid receipt." }, 503);
+    }
+    return json(result, 200);
+  } catch {
+    return json({ error: "Replay registry is unavailable; receipt was not confirmed." }, 503);
+  }
+}

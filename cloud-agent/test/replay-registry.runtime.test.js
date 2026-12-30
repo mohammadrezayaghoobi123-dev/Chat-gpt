@@ -33,6 +33,17 @@ async function consume(value, token = AUTH, runtimeEnv = testEnv, contentType = 
   }), runtimeEnv);
 }
 
+async function receipt(value, token = AUTH, runtimeEnv = testEnv, contentType = "application/json") {
+  return worker.fetch(new Request(BASE + "/internal/replay-registry/receipt", {
+    method: "POST",
+    headers: {
+      ...(contentType === null ? {} : { "content-type": contentType }),
+      ...(token === null ? {} : { authorization: "Bearer " + token })
+    },
+    body: JSON.stringify(value)
+  }), runtimeEnv);
+}
+
 async function registryStub(value) {
   const name = await replayRegistryObjectName(value);
   return env.REPLAY_REGISTRY.get(env.REPLAY_REGISTRY.idFromName(name));
@@ -57,7 +68,7 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
     expect((await replay.json()).status).toBe("REPLAY");
   });
 
-  it("fails closed when consumption commits but its response is lost, without consuming twice on retry", async () => {
+  it("recovers the original receipt after a committed consume response is lost", async () => {
     const value = payload();
     const objectName = await replayRegistryObjectName(value);
     const objectId = env.REPLAY_REGISTRY.idFromName(objectName);
@@ -87,6 +98,12 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
     expect(retry.status).toBe(409);
     expect((await retry.json()).status).toBe("REPLAY");
 
+    const recovered = await receipt(value);
+    expect(recovered.status).toBe(200);
+    const recoveredResult = await recovered.json();
+    expect(recoveredResult.status).toBe("CONSUMED");
+    expect(recoveredResult.consumed_at).toEqual(expect.any(String));
+
     const stub = await registryStub(value);
     await runInDurableObject(stub, async (_instance, state) => {
       const identityArgs = [
@@ -108,6 +125,36 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
       ).one();
       expect(consumptionCount).toBe(1);
       expect(summary.replay_count).toBe(1);
+    });
+  });
+
+  it("recovers an exact authenticated receipt without mutating replay audit counters", async () => {
+    const value = payload();
+    const first = await consume(value);
+    expect(first.status).toBe(201);
+    const firstResult = await first.json();
+
+    const found = await receipt(value);
+    expect(found.status).toBe(200);
+    const foundResult = await found.json();
+    expect(foundResult.status).toBe("CONSUMED");
+    expect(foundResult.consumed_at).toBe(firstResult.consumed_at);
+
+    expect((await receipt({ ...value, record_sha256: "b".repeat(64) })).status).toBe(404);
+    expect((await receipt({ ...value, run_id: value.run_id + 1 })).status).toBe(404);
+    expect((await receipt(value, null)).status).toBe(401);
+    expect((await receipt(value, "wrong-token")).status).toBe(401);
+    expect((await receipt(value, AUTH, testEnv, "text/plain")).status).toBe(415);
+
+    const stub = await registryStub(value);
+    await runInDurableObject(stub, async (_instance, state) => {
+      const summary = state.storage.sql.exec(
+        `SELECT replay_count, conflict_count FROM replay_audit_summary
+         WHERE issuer = ? AND workflow_identity = ? AND repository_id = ? AND run_id = ? AND run_attempt = ?`,
+        value.issuer, value.workflow_identity, value.repository_id, value.run_id, value.run_attempt
+      ).one();
+      expect(summary.replay_count).toBe(0);
+      expect(summary.conflict_count).toBe(0);
     });
   });
 
@@ -182,6 +229,13 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
     const withCharset = await consume(value, AUTH, testEnv, "application/json; charset=utf-8");
     expect(withCharset.status).toBe(201);
     expect((await withCharset.json()).status).toBe("CONSUMED");
+  });
+
+  it("keeps the receipt endpoint private and rejects unsupported methods", async () => {
+    const value = payload();
+    expect((await receipt(value, null)).status).toBe(401);
+    const getResponse = await worker.fetch(new Request(BASE + "/internal/replay-registry/receipt"), testEnv);
+    expect(getResponse.status).toBe(405);
   });
 
   it("rejects invalid run identifiers and non-POST methods", async () => {
@@ -443,9 +497,10 @@ describe("Cloudflare Workers runtime: isolated Replay Registry staging entrypoin
     }), runtimeEnv);
   }
 
-  it("does not expose routes other than the exact consume endpoint", async () => {
+  it("does not expose routes other than the exact consume and receipt endpoints", async () => {
     expect((await stagingRequest("/other")).status).toBe(404);
     expect((await stagingRequest("/internal/replay-registry/consume/", "POST")).status).toBe(404);
+    expect((await stagingRequest("/internal/replay-registry/receipt/", "POST")).status).toBe(404);
   });
 
   it("requires POST and fails closed when the staging credential is unavailable", async () => {
@@ -471,5 +526,11 @@ describe("Cloudflare Workers runtime: isolated Replay Registry staging entrypoin
     const replay = await stagingRequest("/internal/replay-registry/consume", "POST", AUTH, value);
     expect(replay.status).toBe(409);
     expect((await replay.json()).status).toBe("REPLAY");
+    const recovered = await stagingRequest("/internal/replay-registry/receipt", "POST", AUTH, value);
+    expect(recovered.status).toBe(200);
+    expect((await recovered.json()).status).toBe("CONSUMED");
+    expect((await stagingRequest("/internal/replay-registry/receipt", "POST", AUTH, {
+      ...value, record_sha256: "f".repeat(64)
+    })).status).toBe(404);
   });
 });

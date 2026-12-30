@@ -116,7 +116,7 @@ The summary is bounded per identity, not globally bounded: new unique identities
 | Unsupported media type | 415 | Request body is not declared as JSON; no consumption is attempted |
 | Unavailable / transaction failure | 503 | Fail closed; caller MUST NOT continue |
 
-A retry is not idempotent success. There is no receipt-recovery read endpoint in this change, and the returned timestamps are not a cryptographically signed receipt.
+A retry is not idempotent success. The authenticated `POST /internal/replay-registry/receipt` endpoint performs a read-only lookup using the same full identity tuple and exact digest. It returns `200 CONSUMED` with the original `consumed_at` only for an exact match; unknown identities and digest mismatches both return `404 NOT_FOUND` to avoid distinguishing those cases. The lookup does not increment replay/conflict counters or mutate consumption state. It is an authenticated database lookup, not a cryptographically signed receipt and not proof against privileged storage rollback.
 
 ## Configuration and integration still required
 
@@ -124,10 +124,17 @@ A retry is not idempotent success. There is no receipt-recovery read endpoint in
 - Provision the high-entropy `REPLAY_REGISTRY_AUTH_TOKEN` independently as a Cloudflare Worker secret and a GitHub Actions secret. Staging secret availability has not been verified. Do not place secret values in source, repository variables, logs, or command-line arguments.
 - Draft Security Engine PR #38 pins the isolated Staging endpoint in its post-verification consume step. A Production `REPLAY_REGISTRY_URL` variable must be configured separately, only after a Production endpoint is deployed and verified.
 - PR #38 contains the consumer workflow change, strictly after Sigstore and identity verification, with the secret scoped to that step. The PR remains Draft/unmerged and no authenticated live POST has been verified.
-- Add an independently authenticated receipt-recovery path if callers require recovery after ambiguous network timeouts; it must not convert a second consume into success.
+- Integrate the authenticated read-only receipt-recovery endpoint into the Security Engine consumer only after the Worker contract passes exact-head validation; it must not convert a second consume into success.
 - Define and test backup, retention, recovery, anti-rollback, key custody, and monitoring. Durable Object persistence and a transaction do not alone prove resistance to administrative rollback or deletion.
 - Run a live Staging concurrency/replay/conflict/failure matrix, then a separate Production matrix after authorized deployment, before changing any evidence status.
 
 ## Local verification
 
-The runtime test suite uses the Cloudflare Workers Vitest plugin and local SQLite-backed Durable Objects. It covers first consume, exact replay, digest conflict, distinct run attempts, concurrent consumers, 1,000 replay plus 1,000 conflict attempts compacted into one summary row, valid legacy migration, fail-closed migration on orphan data, forged identities, authentication failure, missing binding, and atomic consumption/summary updates. These tests are necessary but do not establish live Cloudflare durability, independent audit integrity, anti-rollback, or Production readiness.
+The runtime test suite uses the Cloudflare Workers Vitest plugin and local SQLite-backed Durable Objects. It covers first consume, exact replay, authenticated receipt recovery after a committed response loss, unknown-identity and digest-mismatch concealment, read-only audit-counter preservation, distinct run attempts, concurrent consumers, 1,000 replay plus 1,000 conflict attempts compacted into one summary row, valid legacy migration, fail-closed migration on orphan data, forged identities, authentication failure, missing binding, and atomic consumption/summary updates. These tests are necessary but do not establish live Cloudflare durability, independent audit integrity, anti-rollback, or Production readiness.
+
+
+## Authenticated receipt recovery
+
+`POST /internal/replay-registry/receipt` accepts the same bounded JSON identity-and-digest payload and the same bearer authentication and JSON media-type requirements as the consume endpoint. It performs a read-only lookup in the same Durable Object shard. An exact identity and digest match returns the immutable first-consumption timestamp; an absent identity or digest mismatch returns the same 404 response. Storage/binding failures return 503. The endpoint does not convert a replay attempt into a new consumption or modify audit counters.
+
+Callers may use this endpoint only after an ambiguous transport outcome. A receipt lookup result is actionable only when the authenticated response is HTTP 200, has status `CONSUMED`, and returns a non-empty original `consumed_at`. Any other result remains unconfirmed and must fail closed. This endpoint is not a signed receipt and does not solve privileged database rollback, deletion, or cross-account key compromise.

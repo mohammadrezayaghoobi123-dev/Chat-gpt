@@ -1,8 +1,11 @@
-import { ReplayRegistry, handleReplayRegistryConsume } from "./replay-registry.js";
+import { ReplayRegistry, handleReplayRegistryConsume, handleReplayRegistryReceipt } from "./replay-registry.js";
 
 export { ReplayRegistry };
 
-const ENDPOINT_PATH = "/internal/replay-registry/consume";
+const ENDPOINT_PATHS = new Set([
+  "/internal/replay-registry/consume",
+  "/internal/replay-registry/receipt"
+]);
 
 function json(data, status = 200, headers = {}) {
   return Response.json(data, {
@@ -20,7 +23,10 @@ function json(data, status = 200, headers = {}) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname !== ENDPOINT_PATH) return json({ error: "Not found." }, 404);
+    if (!ENDPOINT_PATHS.has(url.pathname)) return json({ error: "Not found." }, 404);
+    if (url.pathname === "/internal/replay-registry/receipt") {
+      return handleReplayRegistryReceipt(request, env, json);
+    }
     return handleReplayRegistryConsume(request, env, json);
   }
 };

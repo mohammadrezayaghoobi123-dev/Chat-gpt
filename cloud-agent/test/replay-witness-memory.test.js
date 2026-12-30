@@ -114,3 +114,147 @@ test("a lost response after Witness commit is resolved by operation ID and full 
   assert.equal((await witness.readEvents({ ...SHARD })).length, 1);
 });
 
+
+
+test("stale expected head is rejected without creating shard state or indexes", async () => {
+  const witness = createMemoryWitness({
+    signer_id: "test-witness",
+    key_id: "test-key-01",
+    signEvent: async () => new Uint8Array(64).fill(0x5a)
+  });
+
+  const result = await witness.append(request({
+    expected_head: { sequence: 9, event_hash: "c".repeat(64) }
+  }));
+
+  assert.equal(result.outcome, WITNESS_OUTCOME.CAS_MISMATCH);
+  assert.deepEqual(await witness.getHead(SHARD), {
+    epoch: 0,
+    sequence: 0,
+    event_hash: "0".repeat(64)
+  });
+  assert.deepEqual(await witness.readEvents({ ...SHARD }), []);
+  assert.deepEqual(await witness.lookup({
+    ...SHARD,
+    operation_id: "op_0123456789abcdef",
+    identity: IDENTITY
+  }), {
+    operation_status: "ABSENT",
+    identity_status: "ABSENT",
+    receipt: null,
+    identity_binding: null
+  });
+});
+
+test("same identity and digest under a new operation is REPLAY and preserves the first binding", async () => {
+  const witness = createMemoryWitness({
+    signer_id: "test-witness",
+    key_id: "test-key-01",
+    signEvent: async () => new Uint8Array(64).fill(0x5a)
+  });
+
+  const first = await witness.append(request());
+  const second = await witness.append(request({
+    operation_id: "op_abcdef0123456789",
+    request_hash: "d".repeat(64),
+    expected_head: {
+      sequence: first.event.sequence,
+      event_hash: first.event_hash
+    }
+  }));
+
+  assert.equal(first.outcome, WITNESS_OUTCOME.CONSUMED);
+  assert.equal(second.outcome, WITNESS_OUTCOME.REPLAY);
+  assert.equal(second.event.sequence, 2);
+  assert.equal(second.event.record_sha256, "b".repeat(64));
+  const lookup = await witness.lookup({
+    ...SHARD,
+    operation_id: "op_abcdef0123456789",
+    identity: IDENTITY
+  });
+  assert.equal(lookup.identity_binding.first_operation_id, "op_0123456789abcdef");
+  assert.equal(lookup.identity_binding.record_sha256, "b".repeat(64));
+});
+
+test("same identity with a changed digest is IDENTITY_CONFLICT and cannot replace first digest", async () => {
+  const witness = createMemoryWitness({
+    signer_id: "test-witness",
+    key_id: "test-key-01",
+    signEvent: async () => new Uint8Array(64).fill(0x5a)
+  });
+
+  const first = await witness.append(request());
+  const conflict = await witness.append(request({
+    operation_id: "op_abcdef0123456789",
+    request_hash: "d".repeat(64),
+    record_sha256: "e".repeat(64),
+    expected_head: {
+      sequence: first.event.sequence,
+      event_hash: first.event_hash
+    }
+  }));
+
+  assert.equal(conflict.outcome, WITNESS_OUTCOME.IDENTITY_CONFLICT);
+  assert.equal(conflict.event.sequence, 2);
+  const lookup = await witness.lookup({
+    ...SHARD,
+    operation_id: "op_abcdef0123456789",
+    identity: IDENTITY
+  });
+  assert.equal(lookup.identity_binding.first_operation_id, "op_0123456789abcdef");
+  assert.equal(lookup.identity_binding.record_sha256, "b".repeat(64));
+});
+
+test("operation ID reuse with a changed request hash does not mutate the original receipt", async () => {
+  const witness = createMemoryWitness({
+    signer_id: "test-witness",
+    key_id: "test-key-01",
+    signEvent: async () => new Uint8Array(64).fill(0x5a)
+  });
+
+  const first = await witness.append(request());
+  const conflict = await witness.append(request({
+    request_hash: "f".repeat(64),
+    record_sha256: "e".repeat(64)
+  }));
+
+  assert.equal(conflict.outcome, WITNESS_OUTCOME.OPERATION_CONFLICT);
+  assert.equal((await witness.getHead(SHARD)).sequence, 1);
+  const lookup = await witness.lookup({
+    ...SHARD,
+    operation_id: "op_0123456789abcdef",
+    identity: IDENTITY
+  });
+  assert.equal(lookup.receipt.event_hash, first.event_hash);
+  assert.equal(lookup.receipt.event.record_sha256, "b".repeat(64));
+});
+
+test("concurrent same-head appends allocate one sequence and fail the losing CAS", async () => {
+  let releaseSigner;
+  const signerGate = new Promise(resolve => { releaseSigner = resolve; });
+  let signerCalls = 0;
+  const witness = createMemoryWitness({
+    signer_id: "test-witness",
+    key_id: "test-key-01",
+    signEvent: async () => {
+      signerCalls += 1;
+      if (signerCalls === 2) releaseSigner();
+      await signerGate;
+      return new Uint8Array(64).fill(signerCalls);
+    }
+  });
+
+  const [left, right] = await Promise.all([
+    witness.append(request()),
+    witness.append(request({
+      operation_id: "op_abcdef0123456789",
+      request_hash: "d".repeat(64),
+      identity: { ...IDENTITY, run_id: IDENTITY.run_id + 1 }
+    }))
+  ]);
+
+  const outcomes = [left.outcome, right.outcome].sort();
+  assert.deepEqual(outcomes, [WITNESS_OUTCOME.CAS_MISMATCH, WITNESS_OUTCOME.CONSUMED].sort());
+  assert.equal((await witness.getHead(SHARD)).sequence, 1);
+  assert.equal((await witness.readEvents({ ...SHARD })).length, 1);
+});

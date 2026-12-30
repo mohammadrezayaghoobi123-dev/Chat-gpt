@@ -9,6 +9,7 @@ function shardKey({ namespace, shard_map_version, shard_id }) {
 }
 
 function sameHead(left, right) {
+  if (!left || !right || typeof left !== "object" || typeof right !== "object") return false;
   return left.epoch === right.epoch
     && left.sequence === right.sequence
     && left.event_hash === right.event_hash;

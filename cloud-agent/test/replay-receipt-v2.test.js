@@ -230,7 +230,7 @@ test("rejects malformed Unicode in object member names", () => {
 });
 
 test("strict parser rejects oversized and excessively nested JSON", () => {
-  assert.throws(() => parseReplayV2Json('" + "x".repeat(65536) + "'), /64 KiB/i);
+  assert.throws(() => parseReplayV2Json('" + "x".repeat(65536) + '"'), /64 KiB/i);
   assert.throws(() => parseReplayV2Json("[".repeat(18) + "0" + "]".repeat(18)), /nesting/i);
 });
 test("canonicalization rejects arrays with non-standard prototypes", () => {

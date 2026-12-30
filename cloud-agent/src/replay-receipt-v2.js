@@ -214,7 +214,7 @@ export async function verifyReplayV2Envelope(envelope, trustedKeys) {
     const e = envelope.event_core, a = envelope.policy_authorization.authorization_core;
     event(e); authorization(a); hash(envelope.event_hash, "event_hash"); hash(envelope.policy_authorization.authorization_hash, "authorization_hash");
     if (!sameText(trustedKeys.witness.signer_id, e.signer_id) || !sameText(trustedKeys.witness.key_id, e.key_id) || trustedKeys.witness.key_epoch !== e.key_epoch) return false;
-    if (trustedKeys.policy.policy_key_id !== a.policy_key_id || trustedKeys.policy.policy_epoch !== a.policy_epoch) return false;
+    if (!sameText(trustedKeys.policy.policy_key_id, a.policy_key_id) || trustedKeys.policy.policy_epoch !== a.policy_epoch) return false;
     if (e.policy_authorization_id !== a.authorization_id || e.policy_authorization_hash !== envelope.policy_authorization.authorization_hash || e.policy_epoch !== a.policy_epoch) return false;
     for (const k of ["operation_id", "request_hash", "authority_epoch", "shard_map_version", "shard_id"]) if (e[k] !== a[k]) return false;
     if (!sameText(e.namespace, a.namespace)) return false;

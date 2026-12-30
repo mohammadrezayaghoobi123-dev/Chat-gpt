@@ -139,7 +139,19 @@ A third administrative domain issues a monotonic checkpoint whose exact core fie
 
 The routing activation record has exactly `schema_version`, `namespace`, `authority_epoch`, `shard_map_version`, `shard_map_hash`, `transition_id`, `transition_hash`, `third_domain_checkpoint_hash`, `sequence`, `previous_activation_hash`, and `activated_at_ms`. Compute `activation_hash = SHA-256(UTF8("MASTER-BRAIN-SHARD-MAP-ACTIVATION-V1\0") || JCS_NFC(activation_core))`; its signature preimage uses `MASTER-BRAIN-SHARD-MAP-ACTIVATION-SIGNATURE-V1\0` plus the raw 32-byte activation hash. The signed envelope binds signer ID, key ID and key epoch and resolves against the independent routing-authority role. It monotonically advances the namespace activation sequence. Activation requires the certificate, Anchor checkpoint, third-domain checkpoint and activation record to verify against independent trust roots and be retrievable by content hash.
 
-## 7. Destination import and routing proof
+## 7. Map-cutover locator and sequence semantics
+
+Event v2 defines `sequence` as monotonic within `(namespace, shard_map_version, shard_id)` and forbids reset when only `authority_epoch` or key epochs change (Chat-gpt PR #899, `replay-registry-event-v2-wire-contract.md`, lines 24–28). Anchor event locators also include the immutable map version. D-SM2 therefore fixes the map-transition boundary as follows:
+
+- The successor MUST use a new, never-reused `shard_map_version` and a different full `map_hash`.
+- Each shard stream under the new map is a new immutable locator namespace and begins at sequence `1`, with zero `previous_event_hash` and zero `previous_checkpoint_hash`. The transition certificate binds every old-map final head and every new-map genesis head.
+- The old map becomes read-only at the signed freeze fence. No event may be appended to an old-map locator after FROZEN; stale old-map writers are rejected even if their old per-shard sequence is otherwise valid.
+- `authority_epoch` advances exactly once for the namespace at cutover (`new_authority_epoch = old_authority_epoch + 1`). Changing only authority/key epochs within one unchanged map MUST NOT reset a shard sequence.
+- Event-v2 per-event Anchor checkpoints remain governed by their existing v2 wire contract. The D-SM2 transition-level Anchor checkpoint is a separate proof object with a different domain separator; neither can be substituted for the other.
+
+This resolves the D-SM1 open sequence-boundary question without altering Event v1/v2 fields or preimages.
+
+## 8. Destination import and routing proof
 
 The successor MUST prove one of two uniqueness modes:
 
@@ -148,7 +160,7 @@ The successor MUST prove one of two uniqueness modes:
 
 For every identity commitment, the routing proof recomputes its destination shard from the exact new map manifest and registered routing profile. It binds source commitment, destination shard and new map hash. Every commitment maps to exactly one shard present in the new map; no omission, duplication or sample-only proof is accepted. Destination uniqueness state must be committed before activation.
 
-## 8. Verifier result and state machine
+## 9. Verifier result and state machine
 
 Return only:
 
@@ -159,7 +171,7 @@ Return only:
 
 Only `ACTIVATION_AUTHORIZED` permits publishing the successor ACTIVE. UNKNOWN is never coerced to success. After FROZEN, failed transition remains frozen/quarantined and may proceed only through separately evidenced forward recovery; it cannot roll back to old ACTIVE.
 
-## 9. Adversarial conformance matrix
+## 10. Adversarial conformance matrix
 
 1. Change any route-affecting map field while retaining version/hash: recomputed hash differs; reject.
 2. Reuse map version with another hash in the same namespace: reject.
@@ -178,10 +190,12 @@ Only `ACTIVATION_AUTHORIZED` permits publishing the successor ACTIVE. UNKNOWN is
 15. Route an imported identity to a shard absent from new map or prove only a sample: reject.
 16. Cross-namespace map/index/event/certificate substitution: reject before disclosing identity existence.
 17. Lose activation acknowledgement: resolve exact transition ID/hash; never create another successor epoch.
-18. Restart each authority between freeze, snapshot, certificate, archive, third-domain checkpoint and activation: monotonic state preserved; no implicit activation.
-19. Any UNKNOWN operation or inaccessible source shard after FROZEN: successor remains inactive.
+18. New map shard genesis starts at sequence 1; old map final sequence remains bound and old-map writes are rejected after freeze.
+19. Change only authority/key epoch without changing map: existing shard sequence cannot reset.
+20. Restart each authority between freeze, snapshot, certificate, archive, third-domain checkpoint and activation: monotonic state preserved; no implicit activation.
+21. Any UNKNOWN operation or inaccessible source shard after FROZEN: successor remains inactive.
 
-## 10. Interfaces and implementation gates (not implemented)
+## 11. Interfaces and implementation gates (not implemented)
 
 Provider-neutral read-only verifier interfaces:
 
@@ -197,7 +211,7 @@ No verifier writes to Witness, Anchor, routing authority or database. Persistenc
 
 D-SM2 exit requires: exact map/profile schemas; independent recomputation of both map hashes; complete event/PREPARED snapshots; cross-runtime golden vectors for map hash, identity leaves/tree/count/proofs and certificate hash/signatures; exact destination root/count parity and full routing proof; Anchor/third-domain binding; all adversarial tests in JS and Python; and independent hostile review. D-SM3 implementation is blocked until the routing-profile registry, manifest contract and provider-independent evidence APIs are grounded in repository code.
 
-## 11. Explicit unresolved engineering decisions
+## 12. Explicit unresolved engineering decisions
 
 The currently inspected contracts do not identify the deployed routing implementation or proof providers. Therefore these remain unresolved rather than assumed:
 
@@ -208,8 +222,9 @@ The currently inspected contracts do not identify the deployed routing implement
 
 Until repository evidence and independent provider qualification settle these, status remains DESIGN CANDIDATE / UNKNOWN. No schema/runtime/cutover work is authorized.
 
-## 12. Source references
+## 13. Source references
 
+- Event-v2 authority-epoch and per-map sequence semantics: Chat-gpt PR #899, `replay-registry-event-v2-wire-contract.md`, lines 24–28.
 - [Transition states and evidence requirements](replay-registry-shard-map-epoch-transition-contract.md#L36-L63).
 - [Namespace-wide uniqueness and no dual-write](replay-registry-shard-map-epoch-transition-contract.md#L67-L79).
 - [Failure and adversarial acceptance requirements](replay-registry-shard-map-epoch-transition-contract.md#L85-L115).

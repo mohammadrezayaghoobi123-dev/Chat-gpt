@@ -211,7 +211,7 @@ export function createInMemoryReplayAuthorities(options = {}) {
       };
       const eventHash = await hashReplayEvent(committedEvent);
       const signed = options.signEvent
-        ? await options.signEvent({ ...committedEvent, event_hash: eventHash })
+        ? await options.signEvent({ event: committedEvent, event_hash: eventHash })
         : { event: committedEvent, event_hash: eventHash, signature: "test-only" };
       if (!signed || signed.event_hash !== eventHash || !signed.event) {
         throw protocolError("INVALID_TEST_SIGNER", "Test signer returned an invalid envelope.");

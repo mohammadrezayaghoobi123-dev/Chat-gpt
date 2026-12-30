@@ -21,6 +21,7 @@ async function expectLegacyAdmissionMigrationRejection({
   expectedError,
   mutateLegacyReceipt,
   verifyPreservedObject,
+  uniquePrincipalId = false,
 }) {
   const fixture = await makeAdmissionFixture({ suffix });
   const ledger = ledgerFor(suffix + "-" + crypto.randomUUID());
@@ -35,7 +36,7 @@ async function expectLegacyAdmissionMigrationRejection({
       fixture.task.taskId,
     ).one();
 
-    recreateLegacyV33AdmissionReceipt(sql, original);
+    recreateLegacyV33AdmissionReceipt(sql, original, { uniquePrincipalId });
     mutateLegacyReceipt(sql);
     expect(() => instance.ensureSchema()).toThrow(expectedError);
     const columns = new Set(sql.exec(
@@ -52,7 +53,7 @@ async function expectLegacyAdmissionMigrationRejection({
   });
 }
 
-function recreateLegacyV33AdmissionReceipt(sql, original) {
+function recreateLegacyV33AdmissionReceipt(sql, original, { uniquePrincipalId = false } = {}) {
   sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_update");
   sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_delete");
   sql.exec("DROP TRIGGER IF EXISTS orchestrator_task_admission_receipts_no_replace");
@@ -66,7 +67,7 @@ function recreateLegacyV33AdmissionReceipt(sql, original) {
       task_id TEXT NOT NULL UNIQUE REFERENCES orchestrator_tasks(task_id) ON DELETE RESTRICT,
       tenant_id TEXT NOT NULL,
       project_id TEXT NOT NULL,
-      principal_id TEXT NOT NULL,
+      principal_id TEXT NOT NULL${uniquePrincipalId ? " UNIQUE" : ""},
       action TEXT NOT NULL DEFAULT '',
       resource_digest TEXT NOT NULL DEFAULT '',
       task_digest TEXT NOT NULL,
@@ -2841,6 +2842,40 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
         expect(sql.exec(
           "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='index' AND name='unexpected_legacy_receipt_lookup'",
         ).one().count).toBe(1);
+      },
+    });
+  });
+
+  it("refuses v34 migration when an unexpected UNIQUE autoindex is attached to the legacy Admission Receipt table", async () => {
+    await expectLegacyAdmissionMigrationRejection({
+      suffix: "v34-rollback-unexpected-receipt-autoindex",
+      expectedError: /unexpected legacy autoindexes/i,
+      uniquePrincipalId: true,
+      mutateLegacyReceipt(sql) {
+        const indexes = sql.exec(
+          "PRAGMA index_list(orchestrator_task_admission_receipts)",
+        ).toArray();
+        const autoindex = indexes.find(index =>
+          index.origin === "u" && Number(index.unique) === 1,
+        );
+        expect(autoindex).toBeDefined();
+        const columns = sql.exec(
+          "PRAGMA index_info(\"" + String(autoindex.name).replaceAll("\"", "\"\"") + "\")",
+        ).toArray().sort((left, right) => left.seqno - right.seqno).map(row => row.name);
+        expect(columns).toEqual(["principal_id"]);
+      },
+      verifyPreservedObject(sql) {
+        const indexes = sql.exec(
+          "PRAGMA index_list(orchestrator_task_admission_receipts)",
+        ).toArray();
+        const autoindex = indexes.find(index =>
+          index.origin === "u" && Number(index.unique) === 1,
+        );
+        expect(autoindex).toBeDefined();
+        const columns = sql.exec(
+          "PRAGMA index_info(\"" + String(autoindex.name).replaceAll("\"", "\"\"") + "\")",
+        ).toArray().sort((left, right) => left.seqno - right.seqno).map(row => row.name);
+        expect(columns).toEqual(["principal_id"]);
       },
     });
   });

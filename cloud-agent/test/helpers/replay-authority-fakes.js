@@ -30,8 +30,12 @@ function requireRequest(input) {
   }
 }
 
-function headFor(events, shardId) {
-  const shardEvents = events.get(shardId) || [];
+function scopedKey(...parts) {
+  return JSON.stringify(parts);
+}
+
+function headFor(events, namespace, shardMapVersion, shardId) {
+  const shardEvents = events.get(scopedKey(namespace, shardMapVersion, shardId)) || [];
   const last = shardEvents.at(-1);
   return last
     ? { shard_id: shardId, sequence: last.sequence, event_hash: last.event_hash }
@@ -51,6 +55,7 @@ export function createInMemoryAuthorities() {
   const operations = new Map();
   const identities = new Map();
   const anchoredByShard = new Map();
+  const anchorEventLocations = new Map();
 
   const witness = {
     async append(input) {
@@ -62,10 +67,12 @@ export function createInMemoryAuthorities() {
         );
       }
       requireRequest(input);
-      const operationKey = [input.namespace, input.shard_map_version, input.operation_id].join("/");
+      const operationKey = scopedKey(input.namespace, input.operation_id);
       const priorOperation = operations.get(operationKey);
       if (priorOperation) {
-        if (priorOperation.request_hash !== input.request_hash) {
+        if (priorOperation.request_hash !== input.request_hash ||
+            priorOperation.identity_key !== input.identity_key ||
+            priorOperation.record_sha256 !== input.record_sha256) {
           throw new ReplayAuthorityError(
             AUTHORITY_ERROR_CODES.OPERATION_ID_CONFLICT,
             "Operation ID was reused with a different canonical request."
@@ -78,7 +85,7 @@ export function createInMemoryAuthorities() {
         };
       }
 
-      const head = headFor(eventsByShard, input.shard_id);
+      const head = headFor(eventsByShard, input.namespace, input.shard_map_version, input.shard_id);
       if (head.sequence !== input.expected_sequence ||
           head.event_hash !== input.expected_event_hash) {
         throw new ReplayAuthorityError(
@@ -87,7 +94,7 @@ export function createInMemoryAuthorities() {
         );
       }
 
-      const identityKey = [input.namespace, input.shard_map_version, input.identity_key].join("/");
+      const identityKey = scopedKey(input.namespace, input.identity_key);
       const existingIdentity = identities.get(identityKey);
       let outcome = "CONSUMED";
       if (existingIdentity) {
@@ -111,11 +118,13 @@ export function createInMemoryAuthorities() {
         ...event,
         event_hash: hash(event)
       };
-      if (!eventsByShard.has(input.shard_id)) eventsByShard.set(input.shard_id, []);
-      eventsByShard.get(input.shard_id).push(clone(receipt));
+      const eventStreamKey = scopedKey(input.namespace, input.shard_map_version, input.shard_id);
+      if (!eventsByShard.has(eventStreamKey)) eventsByShard.set(eventStreamKey, []);
+      eventsByShard.get(eventStreamKey).push(clone(receipt));
       operations.set(operationKey, {
         request_hash: input.request_hash,
         identity_key: input.identity_key,
+        record_sha256: input.record_sha256,
         receipt: clone(receipt)
       });
       if (!existingIdentity) {
@@ -133,35 +142,48 @@ export function createInMemoryAuthorities() {
       return { status: outcome, receipt: clone(receipt), idempotent_replay: false };
     },
 
-    async lookupByOperation({ operation_id, identity_key, request_hash, namespace = "staging", shard_map_version = "v1" }) {
+    async lookupByOperation({ operation_id, identity_key, request_hash, namespace = "staging" }) {
       if (faults.witness.unavailable) {
         throw new ReplayAuthorityError(AUTHORITY_ERROR_CODES.UNAVAILABLE, "Witness authority is unavailable.", { retryable: true });
       }
-      const record = operations.get([namespace, shard_map_version, operation_id].join("/"));
+      const record = operations.get(scopedKey(namespace, operation_id));
       if (!record || record.identity_key !== identity_key || record.request_hash !== request_hash) {
         return { status: "NOT_FOUND" };
       }
       return { status: "COMMITTED", receipt: clone(record.receipt) };
     },
 
-    async getHead({ shard_id }) {
+    async lookupIdentity({ namespace = "staging", identity_key }) {
       if (faults.witness.unavailable) {
         throw new ReplayAuthorityError(AUTHORITY_ERROR_CODES.UNAVAILABLE, "Witness authority is unavailable.", { retryable: true });
       }
-      return headFor(eventsByShard, shard_id);
+      const record = identities.get(scopedKey(namespace, identity_key));
+      if (!record) return { status: "NOT_FOUND" };
+      return {
+        status: "CONSUMED",
+        record_sha256: record.record_sha256,
+        receipt: clone(record.receipt)
+      };
     },
 
-    async readEvents({ shard_id, from_sequence = 1, to_sequence = Number.MAX_SAFE_INTEGER }) {
+    async getHead({ namespace = "staging", shard_map_version = "v1", shard_id }) {
       if (faults.witness.unavailable) {
         throw new ReplayAuthorityError(AUTHORITY_ERROR_CODES.UNAVAILABLE, "Witness authority is unavailable.", { retryable: true });
       }
-      return clone((eventsByShard.get(shard_id) || []).filter(
+      return headFor(eventsByShard, namespace, shard_map_version, shard_id);
+    },
+
+    async readEvents({ namespace = "staging", shard_map_version = "v1", shard_id, from_sequence = 1, to_sequence = Number.MAX_SAFE_INTEGER }) {
+      if (faults.witness.unavailable) {
+        throw new ReplayAuthorityError(AUTHORITY_ERROR_CODES.UNAVAILABLE, "Witness authority is unavailable.", { retryable: true });
+      }
+      return clone((eventsByShard.get(scopedKey(namespace, shard_map_version, shard_id)) || []).filter(
         event => event.sequence >= from_sequence && event.sequence <= to_sequence
       ));
     },
 
-    async eventCount(shard_id) {
-      return (eventsByShard.get(shard_id) || []).length;
+    async eventCount(shard_id, { namespace = "staging", shard_map_version = "v1" } = {}) {
+      return (eventsByShard.get(scopedKey(namespace, shard_map_version, shard_id)) || []).length;
     }
   };
 
@@ -170,13 +192,17 @@ export function createInMemoryAuthorities() {
       if (faults.anchor.unavailable) {
         throw new ReplayAuthorityError(AUTHORITY_ERROR_CODES.UNAVAILABLE, "Anchor authority is unavailable.", { retryable: true });
       }
-      if (!receipt || typeof receipt.shard_id !== "string" ||
+      if (!receipt || typeof receipt.namespace !== "string" ||
+          typeof receipt.shard_map_version !== "string" ||
+          typeof receipt.shard_id !== "string" ||
           !Number.isSafeInteger(receipt.sequence) || receipt.sequence <= 0 ||
           typeof receipt.event_hash !== "string" || !SHA256.test(receipt.event_hash) ||
           typeof receipt.previous_event_hash !== "string" || !SHA256.test(receipt.previous_event_hash)) {
         throw new ReplayAuthorityError(AUTHORITY_ERROR_CODES.INVALID_REQUEST, "Anchor event envelope is invalid.");
       }
-      const records = anchoredByShard.get(receipt.shard_id) || [];
+      const anchorStreamKey = scopedKey(receipt.namespace, receipt.shard_map_version, receipt.shard_id);
+      const locator = scopedKey(receipt.namespace, receipt.shard_map_version, receipt.shard_id, receipt.sequence);
+      const records = anchoredByShard.get(anchorStreamKey) || [];
       const existing = records.find(item => item.sequence === receipt.sequence);
       if (existing) {
         if (existing.event_hash !== receipt.event_hash) {
@@ -194,10 +220,15 @@ export function createInMemoryAuthorities() {
       if (receipt.previous_event_hash !== expectedHash) {
         throw new ReplayAuthorityError(AUTHORITY_ERROR_CODES.ANCHOR_PREVIOUS_HASH_MISMATCH, "Anchor previous-event hash did not match its head.");
       }
+      const knownLocation = anchorEventLocations.get(receipt.event_hash);
+      if (knownLocation && knownLocation !== locator) {
+        throw new ReplayAuthorityError(AUTHORITY_ERROR_CODES.ANCHOR_FORK, "Anchor rejected an event hash reused at another locator.");
+      }
 
       const stored = clone(receipt);
       records.push(stored);
-      anchoredByShard.set(receipt.shard_id, records);
+      anchoredByShard.set(anchorStreamKey, records);
+      anchorEventLocations.set(receipt.event_hash, locator);
       if (faults.anchor.dropNextAppendAcknowledgement) {
         faults.anchor.dropNextAppendAcknowledgement = false;
         throw new ReplayAuthorityError(
@@ -209,37 +240,37 @@ export function createInMemoryAuthorities() {
       return { status: "ANCHORED", receipt: clone(stored), idempotent_replay: false };
     },
 
-    async lookupEvent({ shard_id, sequence, event_hash }) {
+    async lookupEvent({ namespace = "staging", shard_map_version = "v1", shard_id, sequence, event_hash }) {
       if (faults.anchor.unavailable) {
         throw new ReplayAuthorityError(AUTHORITY_ERROR_CODES.UNAVAILABLE, "Anchor authority is unavailable.", { retryable: true });
       }
-      const record = (anchoredByShard.get(shard_id) || []).find(item => item.sequence === sequence);
+      const record = (anchoredByShard.get(scopedKey(namespace, shard_map_version, shard_id)) || []).find(item => item.sequence === sequence);
       if (!record || record.event_hash !== event_hash) return { status: "NOT_FOUND" };
       return { status: "ANCHORED", receipt: clone(record) };
     },
 
-    async getHead({ shard_id }) {
+    async getHead({ namespace = "staging", shard_map_version = "v1", shard_id }) {
       if (faults.anchor.unavailable) {
         throw new ReplayAuthorityError(AUTHORITY_ERROR_CODES.UNAVAILABLE, "Anchor authority is unavailable.", { retryable: true });
       }
-      const records = anchoredByShard.get(shard_id) || [];
+      const records = anchoredByShard.get(scopedKey(namespace, shard_map_version, shard_id)) || [];
       const last = records.at(-1);
       return last
         ? { shard_id, sequence: last.sequence, event_hash: last.event_hash }
         : { shard_id, sequence: 0, event_hash: GENESIS_HASH };
     },
 
-    async readEvents({ shard_id, from_sequence = 1, to_sequence = Number.MAX_SAFE_INTEGER }) {
+    async readEvents({ namespace = "staging", shard_map_version = "v1", shard_id, from_sequence = 1, to_sequence = Number.MAX_SAFE_INTEGER }) {
       if (faults.anchor.unavailable) {
         throw new ReplayAuthorityError(AUTHORITY_ERROR_CODES.UNAVAILABLE, "Anchor authority is unavailable.", { retryable: true });
       }
-      return clone((anchoredByShard.get(shard_id) || []).filter(
+      return clone((anchoredByShard.get(scopedKey(namespace, shard_map_version, shard_id)) || []).filter(
         event => event.sequence >= from_sequence && event.sequence <= to_sequence
       ));
     },
 
-    async eventCount(shard_id) {
-      return (anchoredByShard.get(shard_id) || []).length;
+    async eventCount(shard_id, { namespace = "staging", shard_map_version = "v1" } = {}) {
+      return (anchoredByShard.get(scopedKey(namespace, shard_map_version, shard_id)) || []).length;
     }
   };
 

@@ -278,3 +278,55 @@ test("signEvent callback cannot mutate the canonical event after its hash is com
   assert.deepEqual(await witness.readEvents({ ...SHARD }), []);
 });
 
+
+
+test("concurrent same-identity operations serialize to one CONSUMED binding", async () => {
+  let releaseSigner;
+  const signerGate = new Promise(resolve => { releaseSigner = resolve; });
+  let signerCalls = 0;
+  const witness = createMemoryWitness({
+    signer_id: "test-witness",
+    key_id: "test-key-01",
+    signEvent: async () => {
+      signerCalls += 1;
+      if (signerCalls === 2) releaseSigner();
+      await signerGate;
+      return new Uint8Array(64).fill(0x5a);
+    }
+  });
+  const leftRequest = request();
+  const rightRequest = request({
+    operation_id: "op_abcdef0123456789",
+    request_hash: "d".repeat(64)
+  });
+
+  const [left, right] = await Promise.all([
+    witness.append(leftRequest),
+    witness.append(rightRequest)
+  ]);
+  const results = [
+    { request: leftRequest, result: left },
+    { request: rightRequest, result: right }
+  ];
+  assert.equal(results.filter(item => item.result.outcome === WITNESS_OUTCOME.CONSUMED).length, 1);
+  assert.equal(results.filter(item => item.result.outcome === WITNESS_OUTCOME.CAS_MISMATCH).length, 1);
+  assert.equal((await witness.getHead(SHARD)).sequence, 1);
+
+  const loser = results.find(item => item.result.outcome === WITNESS_OUTCOME.CAS_MISMATCH);
+  const head = await witness.getHead(SHARD);
+  const retry = await witness.append({
+    ...loser.request,
+    expected_head: { sequence: head.sequence, event_hash: head.event_hash }
+  });
+  assert.equal(retry.outcome, WITNESS_OUTCOME.REPLAY);
+  assert.equal(retry.event.sequence, 2);
+  assert.equal((await witness.getHead(SHARD)).sequence, 2);
+
+  const lookup = await witness.lookup({
+    ...SHARD,
+    operation_id: loser.request.operation_id,
+    identity: IDENTITY
+  });
+  assert.equal(lookup.identity_binding.record_sha256, "b".repeat(64));
+  assert.notEqual(lookup.identity_binding.first_operation_id, loser.request.operation_id);
+});

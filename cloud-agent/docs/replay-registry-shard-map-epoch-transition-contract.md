@@ -36,12 +36,12 @@ Allowed forward states:
 `ACTIVE(E_n) -> DRAINING(E_n) -> FROZEN(E_n) -> VERIFIED(E_n,E_{n+1}) -> ACTIVE(E_{n+1})`
 
 - **ACTIVE:** new PREPARED intents may bind to this epoch.
-- **DRAINING:** no new intents bind to the old epoch; already PREPARED intents may finish only against the old epoch.
+- **DRAINING:** no new intents bind to the old epoch; already PREPARED intents may finish only against the old epoch. New requests are rejected as not accepted before a PREPARED record is created; they are not silently queued, assigned a new epoch, or admitted through a fallback authority. The caller may retry only after a verified successor epoch becomes ACTIVE.
 - **FROZEN:** no new Witness decisions are accepted in the old epoch. Every known operation is either conclusively committed/rejected or explicitly quarantined; UNKNOWN blocks activation.
 - **VERIFIED:** independent verifiers have validated the old epoch's final heads, complete identity commitments, Anchor archive, and transition certificate.
 - **ACTIVE(new):** the new epoch may accept new intents only after the transition certificate is independently anchored and the routing authority publishes a monotonic activation record.
 
-No rollback to a prior epoch is permitted. An aborted transition before activation may leave the old epoch ACTIVE only if the freeze fence was never committed; after FROZEN, recovery is forward-only. If safe activation cannot be proven, remain frozen/quarantined.
+No rollback to a prior epoch is permitted. An aborted transition before activation may leave the old epoch ACTIVE only if the freeze fence was never committed; after FROZEN, recovery is forward-only. If safe activation cannot be proven, remain frozen/quarantined. Quarantine is containment, not resolution: any unresolved UNKNOWN operation, including one marked QUARANTINED, blocks FROZEN -> VERIFIED and prevents activation of the successor epoch. Only exact authoritative recovery or a separately specified, independently evidenced terminal resolution can clear that blocker.
 
 ## 4. Required transition evidence
 

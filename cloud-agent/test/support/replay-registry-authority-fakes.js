@@ -173,7 +173,9 @@ export class InMemoryReplayWitness extends FaultInjectable {
       return {
         status: existing.anchor_attestation ? WITNESS_APPEND_STATUS.ALREADY_COMMITTED : WITNESS_APPEND_STATUS.WITNESS_COMMITTED,
         envelope: clone(existing.envelope),
+        request_hash: existing.request_hash,
         outcome: existing.outcome,
+        anchor_attestation: existing.anchor_attestation ? clone(existing.anchor_attestation) : null,
         head: await this.getHead(request)
       };
     }
@@ -222,7 +224,9 @@ export class InMemoryReplayWitness extends FaultInjectable {
       return {
         status: duplicateAfterHash.anchor_attestation ? WITNESS_APPEND_STATUS.ALREADY_COMMITTED : WITNESS_APPEND_STATUS.WITNESS_COMMITTED,
         envelope: clone(duplicateAfterHash.envelope),
+        request_hash: duplicateAfterHash.request_hash,
         outcome: duplicateAfterHash.outcome,
+        anchor_attestation: duplicateAfterHash.anchor_attestation ? clone(duplicateAfterHash.anchor_attestation) : null,
         head: await this.getHead(request)
       };
     }
@@ -248,7 +252,9 @@ export class InMemoryReplayWitness extends FaultInjectable {
     return {
       status: WITNESS_APPEND_STATUS.WITNESS_COMMITTED,
       envelope: clone(envelope),
+      request_hash: request.request_hash,
       outcome,
+      anchor_attestation: null,
       head: clone(this.heads.get(key))
     };
   }
@@ -263,6 +269,7 @@ export class InMemoryReplayWitness extends FaultInjectable {
     return {
       status: operation.anchor_attestation ? OPERATION_STATUS.COMMITTED : OPERATION_STATUS.WITNESS_COMMITTED,
       envelope: clone(operation.envelope),
+      request_hash: operation.request_hash,
       outcome: operation.outcome,
       anchor_attestation: operation.anchor_attestation ? clone(operation.anchor_attestation) : null
     };
@@ -273,15 +280,19 @@ export class InMemoryReplayWitness extends FaultInjectable {
   }
 
   async finalize(request, attestation) {
+    validateRequest(request);
     const operation = this.operations.get(operationKey(request));
     if (!operation) return { status: FINALIZE_STATUS.NOT_FOUND };
+    if (operation.request_hash !== request.request_hash) {
+      return { status: FINALIZE_STATUS.QUARANTINED };
+    }
     requireExactRecord(attestation, ATTESTATION_KEYS, "Anchor attestation");
     const event = operation.envelope.event;
     const expected = makeAttestation(event, operation.envelope.event_hash);
     if (!sameAttestation(expected, attestation)) return { status: FINALIZE_STATUS.QUARANTINED };
     if (operation.anchor_attestation) {
       return sameAttestation(operation.anchor_attestation, attestation)
-        ? { status: FINALIZE_STATUS.ALREADY_COMMITTED, envelope: clone(operation.envelope), outcome: operation.outcome, anchor_attestation: clone(attestation) }
+        ? { status: FINALIZE_STATUS.ALREADY_COMMITTED, envelope: clone(operation.envelope), request_hash: operation.request_hash, outcome: operation.outcome, anchor_attestation: clone(attestation) }
         : { status: FINALIZE_STATUS.QUARANTINED };
     }
     operation.anchor_attestation = clone(attestation);
@@ -289,6 +300,7 @@ export class InMemoryReplayWitness extends FaultInjectable {
     return {
       status: FINALIZE_STATUS.COMMITTED,
       envelope: clone(operation.envelope),
+      request_hash: operation.request_hash,
       outcome: operation.outcome,
       anchor_attestation: clone(attestation)
     };

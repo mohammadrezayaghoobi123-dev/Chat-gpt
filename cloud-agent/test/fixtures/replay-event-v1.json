@@ -1,0 +1,27 @@
+{
+  "event": {
+    "schema_version": 1,
+    "namespace": "tenant-مستر-🧠",
+    "shard_map_version": "replay-registry-v1",
+    "shard_id": "replay-registry-v1-shard-07",
+    "epoch": 1,
+    "sequence": 9007199254740991,
+    "previous_event_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "operation_id": "019b4f0e-7c2a-7b11-9a52-4d7f0e2b8a10",
+    "identity": {
+      "issuer": "https://token.actions.githubusercontent.com",
+      "workflow_identity": "https://github.com/mohammadrezayaghoobi123-dev/master-brain-security-engine/.github/workflows/trusted-candidate-source-fetch.yml@refs/heads/main",
+      "repository_id": 1490047517,
+      "run_id": 654321,
+      "run_attempt": 1
+    },
+    "record_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "outcome": "CONSUMED",
+    "signer_id": "trusted-authority-مستر-🧠",
+    "key_id": "ed25519:key\"v1\\primary"
+  },
+  "canonical_utf8": "[\"master-brain-replay-event-v1\",1,\"tenant-مستر-🧠\",\"replay-registry-v1\",\"replay-registry-v1-shard-07\",1,9007199254740991,\"0000000000000000000000000000000000000000000000000000000000000000\",\"019b4f0e-7c2a-7b11-9a52-4d7f0e2b8a10\",[\"https://token.actions.githubusercontent.com\",\"https://github.com/mohammadrezayaghoobi123-dev/master-brain-security-engine/.github/workflows/trusted-candidate-source-fetch.yml@refs/heads/main\",1490047517,654321,1],\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"CONSUMED\",\"trusted-authority-مستر-🧠\",\"ed25519:key\\\"v1\\\\primary\"]",
+  "event_hash": "285920912e954e479ed26f0433ccdbe2179868885e99e9398ec1c1ebc55ff3c8",
+  "public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+  "signature": "M3WU8oxmq85X1AjEZrxZ2rrhzcsRV72OBt5k3F4NhHiTnRv50dXae-vf0-y4Ve_jf8k-_M29hrSppB4s7rvdCQ"
+}

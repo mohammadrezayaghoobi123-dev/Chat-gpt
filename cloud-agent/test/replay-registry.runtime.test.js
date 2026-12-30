@@ -332,6 +332,8 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
   it("rolls back first consumption when the audit summary write fails", async () => {
     const value = payload();
     const stub = await registryStub(value);
+    const initialized = await stub.fetch(new Request(BASE + "/consume", { method: "GET" }));
+    expect(initialized.status).toBe(404);
     await runInDurableObject(stub, async (_instance, state) => {
       state.storage.sql.exec(`
         CREATE TRIGGER reject_replay_audit_summary

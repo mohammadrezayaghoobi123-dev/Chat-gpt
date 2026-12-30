@@ -242,6 +242,9 @@ export async function verifyAnchorCheckpointV2(rawAnchor, rawKeyset, bootstrapRo
       positive(previousAnchorState.checkpoint_time_ms, "state checkpoint_time_ms");
       if (!sameLocator(core, previousAnchorState)) return false;
       if (core.sequence === previousAnchorState.sequence && envelope.checkpoint_hash === previousAnchorState.checkpoint_hash) {
+        if (previousAnchorState.previous_event_hash !== core.previous_event_hash ||
+            previousAnchorState.event_hash !== core.event_hash ||
+            previousAnchorState.checkpoint_time_ms !== core.checkpoint_time_ms) return false;
         return { verified: true, checkpoint_hash: envelope.checkpoint_hash, state: previousAnchorState, keyset_state: keyset.state, idempotent: true };
       }
       if (core.sequence !== previousAnchorState.sequence + 1 ||

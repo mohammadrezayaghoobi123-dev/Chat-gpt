@@ -106,7 +106,7 @@ The persisted Anchor high-water state has exactly namespace, shard_map_version, 
 
 ### 5.3 Key resolution and checkpoint trust
 
-V2 Policy, Witness, and Anchor public keys are resolved only from a successfully verified keyset checkpoint. A key is selected by role plus its declared identity and epoch, and its validity interval is checked against the signed event creation time or Anchor checkpoint time. Revoked, not-yet-active, ambiguous, or absent keys fail closed. The bootstrap root and high-water state are independent inputs; neither may be replaced by data carried only inside an untrusted checkpoint.
+V2 Policy, Witness, and Anchor public keys are resolved only from a successfully verified keyset checkpoint. A key is selected by role plus its declared identity and epoch, and its validity interval is checked against the signed event creation time or Anchor checkpoint time. Revoked, not-yet-active, ambiguous, or absent keys fail closed. The Cloud Agent's `verifyAnchoredReplayV2Envelope` composition verifies the Policy authorization and Witness event first, then requires the Anchor checkpoint to bind the exact event hash, namespace, shard-map version, shard ID, sequence, and previous-event hash. The bootstrap root and high-water state are independent inputs; neither may be replaced by data carried only inside an untrusted checkpoint.
 
 ## 6. Verification order and fail-closed outcomes
 

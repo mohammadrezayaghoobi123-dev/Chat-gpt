@@ -46,20 +46,6 @@ export function createMemoryWitness({ signer_id, key_id, signEvent, faults = {} 
   const operations = new Map();
   const identities = new Map();
 
-  function getOrCreateShard(locator, epoch) {
-    const key = shardKey(locator);
-    let shard = shards.get(key);
-    if (!shard) {
-      shard = {
-        locator: { ...locator },
-        head: { epoch, sequence: 0, event_hash: REPLAY_WITNESS_GENESIS_HASH },
-        events: []
-      };
-      shards.set(key, shard);
-    }
-    return shard;
-  }
-
   async function append(request) {
     if (faults.witnessUnavailable === true) {
       return { outcome: WITNESS_OUTCOME.UNAVAILABLE };
@@ -75,9 +61,23 @@ export function createMemoryWitness({ signer_id, key_id, signEvent, faults = {} 
       return copyReceipt(priorOperation.receipt);
     }
 
-    const shard = getOrCreateShard(request, request.epoch);
-    if (shard.head.epoch !== request.epoch || !sameHead(shard.head, request.expected_head)) {
+    const key = shardKey(request);
+    let shard = shards.get(key);
+    const currentHead = shard?.head ?? {
+      epoch: request.epoch,
+      sequence: 0,
+      event_hash: REPLAY_WITNESS_GENESIS_HASH
+    };
+    if (currentHead.epoch !== request.epoch || !sameHead(currentHead, request.expected_head)) {
       return { outcome: WITNESS_OUTCOME.CAS_MISMATCH };
+    }
+    if (!shard) {
+      shard = {
+        locator: { namespace: request.namespace, shard_map_version: request.shard_map_version, shard_id: request.shard_id },
+        head: { ...currentHead },
+        events: []
+      };
+      shards.set(key, shard);
     }
 
     const priorIdentity = identities.get(identityIndexKey);

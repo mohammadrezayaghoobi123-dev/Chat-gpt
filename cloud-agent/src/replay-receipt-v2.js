@@ -39,15 +39,17 @@ function normalize(value, seen = new Set()) {
     if (proto !== Object.prototype && proto !== null) throw new TypeError("Only plain objects are permitted");
     const out = Object.create(null);
     const names = new Set();
-    for (const key of Reflect.ownKeys(value)) {
+    const entries = Reflect.ownKeys(value).map(key => {
       if (typeof key !== "string") throw new TypeError("Symbol member names are forbidden");
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (!descriptor || !Object.hasOwn(descriptor, "value")) throw new TypeError("Accessor properties are forbidden");
       const name = key.normalize("NFC");
       if (names.has(name)) throw new TypeError("Object member names collide after NFC normalization");
       names.add(name);
-      out[name] = normalize(descriptor.value, seen);
-    }
+      return [name, descriptor.value];
+    });
+    entries.sort((left, right) => left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : 0);
+    for (const [name, member] of entries) out[name] = normalize(member, seen);
     return out;
   } finally { seen.delete(value); }
 }

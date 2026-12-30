@@ -47,8 +47,8 @@ test("Witness append is idempotent for the same operation and canonical request"
   const { witness } = createInMemoryAuthorities();
   const first = await witness.append(request());
   const retry = await witness.append(request());
-  assert.equal(first.status, "COMMITTED");
-  assert.equal(retry.status, "COMMITTED");
+  assert.equal(first.status, "CONSUMED");
+  assert.equal(retry.status, "CONSUMED");
   assert.deepEqual(retry.receipt, first.receipt);
   assert.equal(retry.idempotent_replay, true);
   assert.equal(await witness.eventCount("shard-07"), 1);

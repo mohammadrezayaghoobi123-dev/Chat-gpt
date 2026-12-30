@@ -3090,6 +3090,29 @@ export class OrchestratorLedger extends DurableObject {
       const platformShape = ["admission_id","jti","grant_digest","created_at"].every(name => columns.has(name));
       const humanShape = ["receipt_id","issuer","admission_jti","grant_sha256","rechecked_at","recheck_decision_id","consumed_at","evidence_json","evidence_sha256","replay_fingerprint_sha256","audit_event_id"].every(name => columns.has(name));
       if (platformShape === humanShape) throw fail("Schema v34 cannot unambiguously classify the existing Admission Receipt shape.", "LEDGER_SCHEMA_CORRUPT");
+      const allowedLegacyColumns = humanShape ? new Set([
+        "receipt_id", "issuer", "key_id", "admission_jti", "grant_sha256", "admission_id",
+        "principal_id", "tenant_id", "project_id", "task_id", "task_digest",
+        "idempotency_key_digest", "input_hash", "membership_id", "membership_version",
+        "policy_scope_epoch", "policy_rule_version", "policy_rule_resource_digest",
+        "policy_decision_id", "rechecked_at", "recheck_decision_id", "issued_at",
+        "expires_at", "consumed_at", "evidence_json", "evidence_sha256",
+        "replay_fingerprint_sha256", "audit_event_id", "action", "resource_digest",
+        "registry_linkage_digest",
+      ]) : new Set([
+        "admission_id", "jti", "task_id", "tenant_id", "project_id", "principal_id",
+        "action", "resource_digest", "task_digest", "idempotency_key_digest", "input_hash",
+        "membership_id", "membership_version", "policy_scope_epoch", "policy_rule_version",
+        "policy_rule_resource_digest", "policy_decision_id", "issued_at", "expires_at",
+        "key_id", "grant_digest", "created_at", "registry_linkage_digest",
+      ]);
+      const unexpectedLegacyColumns = [...columns].filter(name => !allowedLegacyColumns.has(name));
+      if (unexpectedLegacyColumns.length) {
+        throw fail(
+          "Schema v34 refuses unexpected columns attached to historical Admission Receipt storage.",
+          "LEDGER_SCHEMA_CORRUPT",
+        );
+      }
 
       const rows = sql.exec("SELECT * FROM orchestrator_task_admission_receipts").toArray();
       const seen = new Map(["admission_id","task_id","scope_idempotency","receipt_id","jti","issuer_jti","grant_jti"].map(key => [key,new Set()]));

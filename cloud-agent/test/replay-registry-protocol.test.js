@@ -4,7 +4,7 @@ import test from "node:test";
 import { hashReplayEvent } from "../src/replay-receipt.js";
 import {
   ANCHOR_APPEND_STATUS, ANCHOR_PROTOCOL_VERSION, BUSINESS_OUTCOME, FINALIZE_STATUS,
-  OPERATION_STATUS, REPLAY_REGISTRY_GENESIS_HASH, replayRegistryShardId, WITNESS_APPEND_STATUS, WITNESS_PROTOCOL_VERSION
+  OPERATION_REQUEST_HASH_DOMAIN, OPERATION_STATUS, REPLAY_REGISTRY_GENESIS_HASH, replayRegistryShardId, WITNESS_APPEND_STATUS, WITNESS_PROTOCOL_VERSION
 } from "../src/replay-registry-protocol.js";
 import {
   InMemoryReplayAnchor, InMemoryReplayWitness, SimulatedAuthorityFailure, TEST_FAULT_POINT
@@ -69,6 +69,7 @@ test("commits a first consume only after Anchor retention and finalization", asy
   assert.equal((await witness.getOperation(request)).status, OPERATION_STATUS.WITNESS_COMMITTED);
   const anchored = await anchor.append(pending.envelope);
   assert.equal(anchored.status, ANCHOR_APPEND_STATUS.ANCHORED);
+  assert.equal((await witness.getOperation(request)).status, OPERATION_STATUS.WITNESS_COMMITTED);
   const finalized = await witness.finalize(request, anchored.attestation);
   assert.equal(finalized.status, FINALIZE_STATUS.COMMITTED);
   assert.equal((await witness.getOperation(request)).status, OPERATION_STATUS.COMMITTED);
@@ -80,6 +81,17 @@ test("operation ID retries are idempotent and changed requests conflict", async 
   assert.equal(retry.status, WITNESS_APPEND_STATUS.WITNESS_COMMITTED);
   assert.deepEqual(retry.envelope, first.envelope);
   assert.equal((await witness.getHead(request)).sequence, 1);
+  assert.equal(request.request_hash, "9bd45113c031b49c4e921bc256778b3c5a0cb287b3ae37eecf7aff87382913ed");
+  const laterRequest = await makeNextRequest(witness, {
+    runId: 700006,
+    operationId: "operation-00000002",
+    digest: DIGEST_B
+  });
+  await witness.append(laterRequest);
+  const lateRetry = await witness.append(request);
+  assert.equal(lateRetry.status, WITNESS_APPEND_STATUS.WITNESS_COMMITTED);
+  assert.deepEqual(lateRetry.envelope, first.envelope);
+  assert.equal((await witness.getHead(request)).sequence, 2);
   const changed = makeRequest({ operationId: request.operation_id, digest: DIGEST_B });
   assert.equal((await witness.append(changed)).status, WITNESS_APPEND_STATUS.OPERATION_CONFLICT);
   assert.equal((await witness.getHead(request)).sequence, 1);

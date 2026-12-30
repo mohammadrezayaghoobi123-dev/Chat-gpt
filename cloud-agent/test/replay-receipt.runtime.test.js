@@ -39,4 +39,24 @@ describe("Cloudflare Workers runtime: Replay Event v1 primitives", () => {
     expect(await verifyReplayEventEnvelope({ ...envelope, event_hash: "0".repeat(64) }, trustedKey)).toBe(false);
     expect(await verifyReplayEventEnvelope(envelope, { ...trustedKey, key_id: "untrusted-key" })).toBe(false);
   });
+
+  it("pins the v1 shard map and first-event genesis invariant in Workers", () => {
+    expect(() => canonicalizeReplayEvent({
+      ...fixture.event,
+      shard_map_version: "replay-registry-v2"
+    })).toThrow(/shard_map_version/i);
+    expect(() => canonicalizeReplayEvent({
+      ...fixture.event,
+      shard_id: "replay-registry-v1-shard-32"
+    })).toThrow(/shard_id/i);
+    expect(() => canonicalizeReplayEvent({
+      ...fixture.event,
+      sequence: 1,
+      previous_event_hash: "1".repeat(64)
+    })).toThrow(/genesis|previous_event_hash/i);
+    expect(() => canonicalizeReplayEvent({
+      ...fixture.event,
+      operation_id: "op-1"
+    })).toThrow(/operation_id/i);
+  });
 });

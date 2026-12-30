@@ -42,9 +42,9 @@
 
 - [x] **Step 1: Write failing tests** for first CONSUMED append, same-operation idempotency, same-identity REPLAY, changed-digest IDENTITY_CONFLICT, changed-request OPERATION_CONFLICT, stale-head CAS rejection, concurrent same-shard appends, dropped response after commit, unavailable Witness, ordered full-range retrieval, namespace isolation, namespace-wide identity lookup, and cross-epoch operation/identity retries including concurrent old/new-epoch submissions.
 - [x] **Step 2: Run** `node --test cloud-agent/test/replay-witness-memory.test.js`. RED was observed for the initial-shard CAS side effect, missing epoch comparison, and map-scoped operation/identity indexes. After repair, the focused matrix is green.
-- [ ] **Step 3: Implement** the frozen outcome contract and in-memory fake. Use Phase B JCS/hash primitives, per-shard event arrays and heads, a namespace-scoped operation index, and a namespace-wide canonical-identity index independent of shard/epoch. Event streams remain scoped by namespace + shard-map version + shard. Serialize by operation key and identity key; re-check the full shard head after any awaited signer callback before committing.
-- [ ] **Step 4: Run** the focused test file; PASS on exact HEAD (91/91 Node tests overall) without weakening assertions.
-- [ ] **Step 5: Commit** as `feat(replay-registry): add deterministic memory Witness port`.
+- [x] **Step 3: Implement** the frozen outcome contract and in-memory fake. Use Phase B JCS/hash primitives, per-shard event arrays and heads, a namespace-scoped operation index, and a namespace-wide canonical-identity index independent of shard/epoch. Event streams remain scoped by namespace + shard-map version + shard. Serialize by operation key and identity key; re-check the full shard head after any awaited signer callback before committing.
+- [x] **Step 4: Run** the focused test file; PASS on exact HEAD (91/91 Node tests overall) without weakening assertions.
+- [x] **Step 5: Commit** as `feat(replay-registry): add deterministic memory Witness port`.
 
 ### Task 2: Anchor port and deterministic append-only Memory Anchor
 
@@ -56,21 +56,21 @@
 - `verifyEvent(event, eventHash, signature)` is an injected deterministic test callback; the fake must not claim Ed25519 or retention-lock guarantees.
 - Anchor stores the complete signed event envelope and a deterministic test-only attestation reference.
 
-- [ ] **Step 1: Write failing tests** for valid append, duplicate idempotency, invalid signature rejection, expected-head mismatch, sequence gap, same-sequence fork, dropped response after commit and lookup, unavailable Anchor, and complete ordered archive retrieval.
-- [ ] **Step 2: Run** `node --test cloud-agent/test/replay-anchor-memory.test.js`. RED was observed against the scaffold: the Anchor behavior tests failed until append, verification, CAS, fork/gap and recovery behavior was implemented.
-- [ ] **Step 3: Implement** the in-memory append-only Anchor fake with independent per-shard heads and event archives. Reject invalid signature callbacks before mutation; enforce contiguous sequence and previous-hash linkage.
-- [ ] **Step 4: Run** the focused test file; all Anchor adversarial cases pass in exact-head CI.
-- [ ] **Step 5: Commit** as `feat(replay-registry): add deterministic memory Anchor port`.
+- [x] **Step 1: Write failing tests** for valid append, duplicate idempotency, invalid signature rejection, expected-head mismatch, sequence gap, same-sequence fork, dropped response after commit and lookup, unavailable Anchor, and complete ordered archive retrieval.
+- [x] **Step 2: Run** `node --test cloud-agent/test/replay-anchor-memory.test.js`. RED was observed against the scaffold: the Anchor behavior tests failed until append, verification, CAS, fork/gap and recovery behavior was implemented.
+- [x] **Step 3: Implement** the in-memory append-only Anchor fake with independent per-shard heads and event archives. Reject invalid signature callbacks before mutation; enforce contiguous sequence and previous-hash linkage.
+- [x] **Step 4: Run** the focused test file; all Anchor adversarial cases pass in exact-head CI.
+- [x] **Step 5: Commit** as `feat(replay-registry): add deterministic memory Anchor port`.
 
 ### Task 3: Standard checks and whole-phase verification
 
 **Files:** Modify `cloud-agent/package.json`; modify the design document only if a factual Phase C status note is needed.
 
-- [ ] **Step 1:** Include both new test files and source modules in `test:node` and `check`.
-- [ ] **Step 2:** `npm run check`: PASS in exact-head Cloud Agent CI.
-- [ ] **Step 3:** `npm test`: Node and Workers runtime suites PASS in exact-head CI (91 Node tests; 5 runtime files).
-- [ ] **Step 4:** Run `git diff --check`; inspect changed files and confirm no Worker route, Wrangler, secret, schema, or consumer changes.
-- [ ] **Step 5:** Exact-head Cloud Agent CI and Full History Secret Scan PASS; PR remains Draft and unmerged.
+- [x] **Step 1:** Include both new test files and source modules in `test:node` and `check`.
+- [x] **Step 2:** `npm run check`: PASS in exact-head Cloud Agent CI.
+- [x] **Step 3:** `npm test`: Node and Workers runtime suites PASS in exact-head CI (91 Node tests; 5 runtime files).
+- [x] **Step 4:** Run `git diff --check`; inspect changed files and confirm no Worker route, Wrangler, secret, schema, or consumer changes.
+- [x] **Step 5:** Exact-head Cloud Agent CI and Full History Secret Scan PASS; PR remains Draft and unmerged.
 
 
 

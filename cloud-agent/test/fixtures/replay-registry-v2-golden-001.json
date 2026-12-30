@@ -1,0 +1,80 @@
+{
+  "vector_id": "master-brain-replay-registry-v2-golden-001",
+  "profile": "JCS_NFC",
+  "request_core": {
+    "schema_version": 2,
+    "namespace": "master-brain-test-tenant",
+    "identity": {
+      "issuer": "https://token.actions.githubusercontent.com",
+      "workflow_identity": "repo:master-brain/security-engine:ref:refs/heads/main",
+      "repository_id": 1490047517,
+      "run_id": 20261231,
+      "run_attempt": 1
+    },
+    "record_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "protocol_version": "replay-registry-v2"
+  },
+  "request_canonical_utf8": "{\"identity\":{\"issuer\":\"https://token.actions.githubusercontent.com\",\"repository_id\":1490047517,\"run_attempt\":1,\"run_id\":20261231,\"workflow_identity\":\"repo:master-brain/security-engine:ref:refs/heads/main\"},\"namespace\":\"master-brain-test-tenant\",\"protocol_version\":\"replay-registry-v2\",\"record_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"schema_version\":2}",
+  "request_hash": "0b9cdfecf8112b8626e2432efe2ecf422b1abb038b99e2eff32bae0ed4e26a17",
+  "authorization_core": {
+    "schema_version": 2,
+    "authorization_id": "golden-auth-0001",
+    "namespace": "master-brain-test-tenant",
+    "identity": {
+      "issuer": "https://token.actions.githubusercontent.com",
+      "workflow_identity": "repo:master-brain/security-engine:ref:refs/heads/main",
+      "repository_id": 1490047517,
+      "run_id": 20261231,
+      "run_attempt": 1
+    },
+    "operation_id": "golden-operation-0001",
+    "request_hash": "0b9cdfecf8112b8626e2432efe2ecf422b1abb038b99e2eff32bae0ed4e26a17",
+    "authority_epoch": 7,
+    "shard_map_version": "map-v2-001",
+    "shard_id": "shard-003",
+    "expected_sequence": 41,
+    "expected_previous_event_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "policy_epoch": 3,
+    "policy_key_id": "policy-test-key-0003",
+    "max_clock_quality_ms": 5,
+    "not_before_ms": 1767225600000,
+    "expires_at_ms": 1767225660000
+  },
+  "authorization_canonical_utf8": "{\"authority_epoch\":7,\"authorization_id\":\"golden-auth-0001\",\"expected_previous_event_hash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"expected_sequence\":41,\"expires_at_ms\":1767225660000,\"identity\":{\"issuer\":\"https://token.actions.githubusercontent.com\",\"repository_id\":1490047517,\"run_attempt\":1,\"run_id\":20261231,\"workflow_identity\":\"repo:master-brain/security-engine:ref:refs/heads/main\"},\"max_clock_quality_ms\":5,\"namespace\":\"master-brain-test-tenant\",\"not_before_ms\":1767225600000,\"operation_id\":\"golden-operation-0001\",\"policy_epoch\":3,\"policy_key_id\":\"policy-test-key-0003\",\"request_hash\":\"0b9cdfecf8112b8626e2432efe2ecf422b1abb038b99e2eff32bae0ed4e26a17\",\"schema_version\":2,\"shard_id\":\"shard-003\",\"shard_map_version\":\"map-v2-001\"}",
+  "authorization_hash": "60e66d3e09c43178ec73440ec8bb9294a15e550edefd650a0c7de69c6e98e72e",
+  "policy_public_key": "gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q",
+  "policy_signature": "5EH-kr6ljbnBR8c8TtuybMrHqX95CZ3qo7ACmT8nyjpBLjQ-fWzILw8nZwJwN1DlHWP4rZX1fWqJ3elqtV7YDA",
+  "event_core": {
+    "schema_version": 2,
+    "namespace": "master-brain-test-tenant",
+    "shard_map_version": "map-v2-001",
+    "shard_id": "shard-003",
+    "authority_epoch": 7,
+    "sequence": 42,
+    "previous_event_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "operation_id": "golden-operation-0001",
+    "identity": {
+      "issuer": "https://token.actions.githubusercontent.com",
+      "workflow_identity": "repo:master-brain/security-engine:ref:refs/heads/main",
+      "repository_id": 1490047517,
+      "run_id": 20261231,
+      "run_attempt": 1
+    },
+    "request_hash": "0b9cdfecf8112b8626e2432efe2ecf422b1abb038b99e2eff32bae0ed4e26a17",
+    "record_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "outcome": "CONSUMED",
+    "created_at_ms": 1767225605000,
+    "clock_quality_ms": 3,
+    "signer_id": "witness-test-authority",
+    "key_id": "witness-test-key-0007",
+    "signature_algorithm": "Ed25519",
+    "key_epoch": 7,
+    "policy_authorization_id": "golden-auth-0001",
+    "policy_epoch": 3,
+    "policy_authorization_hash": "60e66d3e09c43178ec73440ec8bb9294a15e550edefd650a0c7de69c6e98e72e"
+  },
+  "event_canonical_utf8": "{\"authority_epoch\":7,\"clock_quality_ms\":3,\"created_at_ms\":1767225605000,\"identity\":{\"issuer\":\"https://token.actions.githubusercontent.com\",\"repository_id\":1490047517,\"run_attempt\":1,\"run_id\":20261231,\"workflow_identity\":\"repo:master-brain/security-engine:ref:refs/heads/main\"},\"key_epoch\":7,\"key_id\":\"witness-test-key-0007\",\"namespace\":\"master-brain-test-tenant\",\"operation_id\":\"golden-operation-0001\",\"outcome\":\"CONSUMED\",\"policy_authorization_hash\":\"60e66d3e09c43178ec73440ec8bb9294a15e550edefd650a0c7de69c6e98e72e\",\"policy_authorization_id\":\"golden-auth-0001\",\"policy_epoch\":3,\"previous_event_hash\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"record_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"request_hash\":\"0b9cdfecf8112b8626e2432efe2ecf422b1abb038b99e2eff32bae0ed4e26a17\",\"schema_version\":2,\"sequence\":42,\"shard_id\":\"shard-003\",\"shard_map_version\":\"map-v2-001\",\"signature_algorithm\":\"Ed25519\",\"signer_id\":\"witness-test-authority\"}",
+  "event_hash": "8d9f74f5ba7b84e554ac949a68e460d92c18a48e4425f3d8b0b72826240f9865",
+  "witness_public_key": "iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w",
+  "witness_signature": "_HXSk0AASsbt_rsLs5tIa8_IjQFQ2MQAa43TFDV4toAjPy_3X56T2aRSuYLMuF-NQnrbgDJ3HMceyPCgc53BAQ"
+}

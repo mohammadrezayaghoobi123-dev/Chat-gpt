@@ -1,6 +1,6 @@
 # Replay Registry Witness / Anchor Provider Evaluation
 
-**Phase:** D — provider and trust-boundary preflight only.  
+**Phase:** D — provider and trust-boundary preflight only.
 **Status:** RECOMMENDATION FOR REVIEW — no provider resource has been created and no public attestation has been written.
 
 ## 1. Decision summary

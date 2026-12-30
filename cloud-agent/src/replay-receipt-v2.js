@@ -106,8 +106,8 @@ export function parseReplayV2Json(source) {
     return fail();
   };
   const value = (depth = 0) => {
-    if (depth > 16) fail();
     ws();
+    if (depth >= 16 && (source[i] === "{" || source[i] === "[")) fail();
     if (source[i] === '"') return string();
     if (source[i] === "{") {
       i++; ws(); const out = Object.create(null); const names = new Set();

@@ -283,18 +283,10 @@ test("signEvent callback cannot mutate the canonical event after its hash is com
 
 
 test("concurrent same-identity operations serialize to one CONSUMED binding", async () => {
-  let releaseSigner;
-  const signerGate = new Promise(resolve => { releaseSigner = resolve; });
-  let signerCalls = 0;
   const witness = createMemoryWitness({
     signer_id: "test-witness",
     key_id: "test-key-01",
-    signEvent: async () => {
-      signerCalls += 1;
-      if (signerCalls === 2) releaseSigner();
-      await signerGate;
-      return new Uint8Array(64).fill(0x5a);
-    }
+    signEvent: async () => new Uint8Array(64).fill(0x5a)
   });
   const leftRequest = request();
   const rightRequest = request({

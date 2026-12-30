@@ -33,7 +33,7 @@ function createHarness(options = {}) {
   const authorities = createInMemoryReplayAuthorities({
     signEvent: async ({ event, event_hash }) => ({
       event,
-      event_hash,
+      event_hash: options.wrongWitnessEventHash ? ZERO_HASH : event_hash,
       signature: options.invalidEventSignature ? "bad-signature" : "test-signature"
     }),
     ...options
@@ -233,4 +233,13 @@ test("per-shard compare-and-swap serializes concurrent appends and preserves con
   const sequences = witness.inspect().map(item => item.event.sequence).sort((a, b) => a - b);
   assert.deepEqual(sequences, [1, 2]);
   assert.deepEqual(witness.inspect().map(item => item.event.outcome).sort(), ["CONSUMED", "REPLAY"]);
+});
+
+test("rejects a signed Witness envelope whose event hash is not canonical", async () => {
+  const { protocol, anchor } = createHarness({ wrongWitnessEventHash: true });
+  await assert.rejects(
+    protocol.append(BASE_EVENT),
+    error => error.code === "INVALID_EVENT_HASH"
+  );
+  assert.equal(anchor.inspect().length, 0);
 });

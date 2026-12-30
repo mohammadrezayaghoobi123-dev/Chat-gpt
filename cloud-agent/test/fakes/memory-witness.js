@@ -61,6 +61,10 @@ export function createMemoryWitness({ signer_id, key_id, signEvent, faults = {} 
   }
 
   async function append(request) {
+    if (faults.witnessUnavailable === true) {
+      return { outcome: WITNESS_OUTCOME.UNAVAILABLE };
+    }
+
     const opKey = operationKey(request);
     const identityIndexKey = identityKey(request);
     const priorOperation = operations.get(opKey);
@@ -118,6 +122,12 @@ export function createMemoryWitness({ signer_id, key_id, signEvent, faults = {} 
         record_sha256: request.record_sha256,
         first_operation_id: request.operation_id
       });
+    }
+    if (faults.dropWitnessResponseAfterCommit === true) {
+      faults.dropWitnessResponseAfterCommit = false;
+      const error = new Error("Witness response was lost after the in-memory commit.");
+      error.code = "WITNESS_RESPONSE_LOST";
+      throw error;
     }
     return copyReceipt(receipt);
   }

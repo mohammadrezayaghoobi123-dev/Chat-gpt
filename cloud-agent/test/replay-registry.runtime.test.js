@@ -33,6 +33,18 @@ async function consume(value, token = AUTH, runtimeEnv = testEnv, contentType = 
   }), runtimeEnv);
 }
 
+async function consumeInBatches(value, count, batchSize = 32) {
+  const responses = [];
+  for (let offset = 0; offset < count; offset += batchSize) {
+    const size = Math.min(batchSize, count - offset);
+    const batch = await Promise.all(
+      Array.from({ length: size }, () => consume(value))
+    );
+    responses.push(...batch);
+  }
+  return responses;
+}
+
 async function registryStub(value) {
   const name = await replayRegistryObjectName(value);
   return env.REPLAY_REGISTRY.get(env.REPLAY_REGISTRY.idFromName(name));
@@ -169,13 +181,18 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
   it("compacts 1000 replay and 1000 conflict attempts into one summary row", async () => {
     const value = payload();
     expect((await consume(value)).status).toBe(201);
-    for (let index = 0; index < 1000; index += 1) {
-      expect((await consume(value)).status).toBe(409);
-    }
+    const replayStartedAt = performance.now();
+    const replayResponses = await consumeInBatches(value, 1000);
+    expect(replayResponses).toHaveLength(1000);
+    expect(replayResponses.every(response => response.status === 409)).toBe(true);
+    console.info(`[replay-registry-stress] replay_attempts=1000 duration_ms=${Math.round(performance.now() - replayStartedAt)}`);
+
     const conflicting = { ...value, record_sha256: "d".repeat(64) };
-    for (let index = 0; index < 1000; index += 1) {
-      expect((await consume(conflicting)).status).toBe(409);
-    }
+    const conflictStartedAt = performance.now();
+    const conflictResponses = await consumeInBatches(conflicting, 1000);
+    expect(conflictResponses).toHaveLength(1000);
+    expect(conflictResponses.every(response => response.status === 409)).toBe(true);
+    console.info(`[replay-registry-stress] conflict_attempts=1000 duration_ms=${Math.round(performance.now() - conflictStartedAt)}`);
     const stub = await registryStub(value);
     await runInDurableObject(stub, async (_instance, state) => {
       const identityArgs = [
@@ -198,7 +215,7 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
       expect(summaries[0].conflict_first_at).toEqual(expect.any(String));
       expect(summaries[0].conflict_last_at).toEqual(expect.any(String));
     });
-  });
+  }, 180_000);
 
   it("migrates legacy audit events atomically and preserves their aggregate", async () => {
     const value = payload();

@@ -16,6 +16,7 @@ export const AUTHORITY_ERROR_CODES = Object.freeze({
 const WITNESS_METHODS = Object.freeze([
   "append",
   "lookupByOperation",
+  "lookupIdentity",
   "getHead",
   "readEvents"
 ]);

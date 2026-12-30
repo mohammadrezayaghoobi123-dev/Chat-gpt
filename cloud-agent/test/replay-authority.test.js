@@ -32,6 +32,9 @@ test("authority adapters fail closed when a required protocol method is absent",
     error instanceof ReplayAuthorityError &&
     error.code === AUTHORITY_ERROR_CODES.INVALID_ADAPTER
   );
+  assert.throws(() => assertWitnessAuthority({
+    append() {}, lookupByOperation() {}, getHead() {}, readEvents() {}
+  }), error => error.code === AUTHORITY_ERROR_CODES.INVALID_ADAPTER);
 });
 
 test("authority errors expose stable codes and retryability without leaking provider details", () => {
@@ -183,4 +186,112 @@ test("unavailable authority calls return typed retryable failures and do not mut
     error.retryable === true
   );
   assert.equal(await witness.eventCount("shard-07"), 0);
+});
+
+test("Witness operation idempotency is namespace-wide across shard-map epochs", async () => {
+  const { witness } = createInMemoryAuthorities();
+  const first = await witness.append(request({ shard_map_version: "v1", shard_id: "shard-old" }));
+  const retry = await witness.append(request({
+    shard_map_version: "v2",
+    shard_id: "shard-new",
+    expected_sequence: 0,
+    expected_event_hash: "0".repeat(64)
+  }));
+
+  assert.equal(retry.idempotent_replay, true);
+  assert.deepEqual(retry.receipt, first.receipt);
+  const lookup = await witness.lookupByOperation({
+    operation_id: "operation-001",
+    identity_key: identity,
+    request_hash: "a".repeat(64),
+    namespace: "staging",
+    shard_map_version: "v2"
+  });
+  assert.equal(lookup.status, "COMMITTED");
+  assert.deepEqual(lookup.receipt, first.receipt);
+  assert.equal(await witness.eventCount("shard-old"), 1);
+  assert.equal(await witness.eventCount("shard-new"), 0);
+});
+
+test("Witness consuming identity uniqueness spans shard-map epochs within a namespace", async () => {
+  const { witness } = createInMemoryAuthorities();
+  const first = await witness.append(request({ shard_map_version: "v1", shard_id: "shard-old" }));
+  const secondEpochAttempt = await witness.append(request({
+    operation_id: "operation-epoch-two",
+    shard_map_version: "v2",
+    shard_id: "shard-new",
+    expected_sequence: 0,
+    expected_event_hash: "0".repeat(64)
+  }));
+
+  assert.equal(first.status, "CONSUMED");
+  assert.equal(secondEpochAttempt.status, "REPLAY");
+  assert.equal(secondEpochAttempt.receipt.outcome, "REPLAY");
+  assert.equal(await witness.eventCount("shard-old"), 1);
+  assert.equal(await witness.eventCount("shard-new", { shard_map_version: "v2" }), 1);
+});
+
+test("Witness namespace isolation remains intact when identity and operation ids match", async () => {
+  const { witness } = createInMemoryAuthorities();
+  const first = await witness.append(request({ namespace: "tenant-a", shard_id: "shared-shard" }));
+  const otherNamespace = await witness.append(request({ namespace: "tenant-b", shard_id: "shared-shard" }));
+
+  assert.equal(first.status, "CONSUMED");
+  assert.equal(otherNamespace.status, "CONSUMED");
+  assert.notDeepEqual(otherNamespace.receipt, first.receipt);
+});
+
+
+test("Anchor stream heads and reads are scoped by namespace and shard-map epoch", async () => {
+  const { witness, anchor } = createInMemoryAuthorities();
+  const first = await witness.append(request({ namespace: "tenant-a", shard_map_version: "v1", shard_id: "shared-shard" }));
+  const nextEpoch = await witness.append(request({
+    namespace: "tenant-a",
+    operation_id: "operation-epoch-two",
+    shard_map_version: "v2",
+    shard_id: "shared-shard",
+    expected_sequence: 0,
+    expected_event_hash: "0".repeat(64)
+  }));
+  const otherTenant = await witness.append(request({ namespace: "tenant-b", shard_map_version: "v1", shard_id: "shared-shard" }));
+
+  await anchor.append(first.receipt);
+  await anchor.append(nextEpoch.receipt);
+  await anchor.append(otherTenant.receipt);
+
+  assert.equal((await anchor.getHead({ namespace: "tenant-a", shard_map_version: "v1", shard_id: "shared-shard" })).event_hash, first.receipt.event_hash);
+  assert.equal((await anchor.getHead({ namespace: "tenant-a", shard_map_version: "v2", shard_id: "shared-shard" })).event_hash, nextEpoch.receipt.event_hash);
+  assert.equal((await anchor.getHead({ namespace: "tenant-b", shard_map_version: "v1", shard_id: "shared-shard" })).event_hash, otherTenant.receipt.event_hash);
+  assert.equal((await anchor.readEvents({ namespace: "tenant-a", shard_map_version: "v2", shard_id: "shared-shard" })).length, 1);
+});
+
+test("Anchor rejects reuse of one event hash at a different immutable locator", async () => {
+  const { witness, anchor } = createInMemoryAuthorities();
+  const first = await witness.append(request());
+  await anchor.append(first.receipt);
+
+  await assert.rejects(
+    anchor.append({ ...first.receipt, shard_id: "different-shard" }),
+    error => error.code === AUTHORITY_ERROR_CODES.ANCHOR_FORK
+  );
+});
+
+
+test("Witness identity lookup returns the namespace-wide consuming binding across epochs", async () => {
+  const { witness } = createInMemoryAuthorities();
+  const first = await witness.append(request({ shard_map_version: "v1", shard_id: "shard-old" }));
+  const retryInNewEpoch = await witness.append(request({
+    operation_id: "operation-epoch-two",
+    shard_map_version: "v2",
+    shard_id: "shard-new",
+    expected_sequence: 0,
+    expected_event_hash: "0".repeat(64)
+  }));
+  const binding = await witness.lookupIdentity({ namespace: "staging", identity_key: identity });
+  const otherNamespace = await witness.lookupIdentity({ namespace: "other-tenant", identity_key: identity });
+
+  assert.equal(retryInNewEpoch.status, "REPLAY");
+  assert.equal(binding.status, "CONSUMED");
+  assert.deepEqual(binding.receipt, first.receipt);
+  assert.equal(otherNamespace.status, "NOT_FOUND");
 });

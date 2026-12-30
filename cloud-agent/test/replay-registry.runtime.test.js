@@ -22,14 +22,14 @@ function payload(overrides = {}) {
   };
 }
 
-async function consume(value, token = AUTH, runtimeEnv = testEnv, contentType = "application/json") {
+async function consume(value, token = AUTH, runtimeEnv = testEnv, contentType = "application/json", rawBody = JSON.stringify(value)) {
   return worker.fetch(new Request(BASE + "/internal/replay-registry/consume", {
     method: "POST",
     headers: {
       ...(contentType === null ? {} : { "content-type": contentType }),
       ...(token === null ? {} : { authorization: "Bearer " + token })
     },
-    body: JSON.stringify(value)
+    body: rawBody
   }), runtimeEnv);
 }
 
@@ -118,6 +118,9 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
 
     const textType = await consume(value, AUTH, testEnv, "text/plain");
     expect(textType.status).toBe(415);
+
+    const malformedBody = await consume(value, AUTH, testEnv, "text/plain", "{");
+    expect(malformedBody.status).toBe(415);
 
     const structuredSuffix = await consume(value, AUTH, testEnv, "application/problem+json");
     expect(structuredSuffix.status).toBe(415);

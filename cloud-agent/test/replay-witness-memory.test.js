@@ -16,7 +16,7 @@ const IDENTITY = {
   run_id: 987654,
   run_attempt: 1
 };
-const GENESIS_HEAD = { sequence: 0, event_hash: "0".repeat(64) };
+const GENESIS_HEAD = { epoch: 0, sequence: 0, event_hash: "0".repeat(64) };
 
 function request(overrides = {}) {
   return {
@@ -158,6 +158,7 @@ test("same identity and digest under a new operation is REPLAY and preserves the
     operation_id: "op_abcdef0123456789",
     request_hash: "d".repeat(64),
     expected_head: {
+      epoch: first.event.epoch,
       sequence: first.event.sequence,
       event_hash: first.event_hash
     }
@@ -316,7 +317,7 @@ test("concurrent same-identity operations serialize to one CONSUMED binding", as
   const head = await witness.getHead(SHARD);
   const retry = await witness.append({
     ...loser.request,
-    expected_head: { sequence: head.sequence, event_hash: head.event_hash }
+    expected_head: { epoch: head.epoch, sequence: head.sequence, event_hash: head.event_hash }
   });
   assert.equal(retry.outcome, WITNESS_OUTCOME.REPLAY);
   assert.equal(retry.event.sequence, 2);

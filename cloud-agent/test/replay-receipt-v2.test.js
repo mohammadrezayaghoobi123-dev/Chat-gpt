@@ -228,3 +228,13 @@ test("rejects malformed Unicode in object member names", () => {
   const malformedName = String.fromCharCode(0xd800);
   assert.throws(() => canonicalizeReplayV2({ [malformedName]: 1 }), /Unicode/i);
 });
+
+test("strict parser rejects oversized and excessively nested JSON", () => {
+  assert.throws(() => parseReplayV2Json('" + "x".repeat(65536) + "'), /64 KiB/i);
+  assert.throws(() => parseReplayV2Json("[".repeat(18) + "0" + "]".repeat(18)), /nesting/i);
+});
+test("canonicalization rejects arrays with non-standard prototypes", () => {
+  const values = [];
+  Object.setPrototypeOf(values, { toJSON() { return "attacker-controlled"; } });
+  assert.throws(() => canonicalizeReplayV2(values), /ordinary arrays/i);
+});

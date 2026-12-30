@@ -4,7 +4,7 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const MAP = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const IDENTITY = ["issuer", "workflow_identity", "repository_id", "run_id", "run_attempt"];
 const REQUEST = ["schema_version", "namespace", "identity", "record_sha256", "protocol_version"];
-const AUTH = ["schema_version", "authorization_id", "namespace", "identity", "operation_id", "request_hash", "authority_epoch", "shard_map_version", "shard_id", "expected_sequence", "expected_previous_event_hash", "policy_epoch", "policy_key_id", "not_before_ms", "expires_at_ms"];
+const AUTH = ["schema_version", "authorization_id", "namespace", "identity", "operation_id", "request_hash", "authority_epoch", "shard_map_version", "shard_id", "expected_sequence", "expected_previous_event_hash", "policy_epoch", "policy_key_id", "max_clock_quality_ms", "not_before_ms", "expires_at_ms"];
 const EVENT = ["schema_version", "namespace", "shard_map_version", "shard_id", "authority_epoch", "sequence", "previous_event_hash", "operation_id", "identity", "request_hash", "record_sha256", "outcome", "created_at_ms", "clock_quality_ms", "signer_id", "key_id", "signature_algorithm", "key_epoch", "policy_authorization_id", "policy_epoch", "policy_authorization_hash"];
 const AUTH_ENVELOPE = ["authorization_core", "authorization_hash", "policy_signature"];
 const ENVELOPE = ["event_core", "event_hash", "witness_signature", "policy_authorization"];
@@ -70,6 +70,7 @@ function normalize(value, seen = new Set()) {
       if (typeof key !== "string") throw new TypeError("Symbol member names are forbidden");
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (!descriptor || !Object.hasOwn(descriptor, "value") || !descriptor.enumerable) throw new TypeError("Object members must be enumerable data properties");
+      assertWellFormedUnicode(key);
       const name = key.normalize("NFC");
       if (names.has(name)) throw new TypeError("Object member names collide after NFC normalization");
       names.add(name);
@@ -158,7 +159,7 @@ function authorization(v) {
   id(v.authorization_id, "authorization_id"); text(v.namespace, 128, "namespace"); identity(v.identity); id(v.operation_id, "operation_id"); hash(v.request_hash, "request_hash");
   pos(v.authority_epoch, "authority_epoch"); if (typeof v.shard_map_version !== "string" || !MAP.test(v.shard_map_version)) throw new TypeError("shard_map_version is invalid");
   id(v.shard_id, "shard_id"); nonneg(v.expected_sequence, "expected_sequence"); hash(v.expected_previous_event_hash, "expected_previous_event_hash");
-  pos(v.policy_epoch, "policy_epoch"); id(v.policy_key_id, "policy_key_id"); pos(v.not_before_ms, "not_before_ms"); pos(v.expires_at_ms, "expires_at_ms");
+  pos(v.policy_epoch, "policy_epoch"); id(v.policy_key_id, "policy_key_id"); nonneg(v.max_clock_quality_ms, "max_clock_quality_ms"); pos(v.not_before_ms, "not_before_ms"); pos(v.expires_at_ms, "expires_at_ms");
   if (v.not_before_ms >= v.expires_at_ms) throw new TypeError("authorization validity interval is invalid");
 }
 function event(v) {
@@ -211,7 +212,7 @@ export async function verifyReplayV2Envelope(envelope, trustedKeys) {
     if (e.policy_authorization_id !== a.authorization_id || e.policy_authorization_hash !== envelope.policy_authorization.authorization_hash || e.policy_epoch !== a.policy_epoch) return false;
     for (const k of ["namespace", "operation_id", "request_hash", "authority_epoch", "shard_map_version", "shard_id"]) if (e[k] !== a[k]) return false;
     if (!same(e.identity, a.identity) || a.expected_sequence >= Number.MAX_SAFE_INTEGER || e.sequence !== a.expected_sequence + 1 || e.previous_event_hash !== a.expected_previous_event_hash) return false;
-    if (e.created_at_ms < a.not_before_ms || e.created_at_ms > a.expires_at_ms) return false;
+    if (e.created_at_ms < a.not_before_ms || e.created_at_ms > a.expires_at_ms || e.clock_quality_ms > a.max_clock_quality_ms) return false;
     const requestCore = { schema_version: 2, namespace: e.namespace, identity: e.identity, record_sha256: e.record_sha256, protocol_version: "replay-registry-v2" };
     if (await hashReplayRequestV2(requestCore) !== e.request_hash) return false;
     if (await hashReplayAuthorizationV2(a) !== envelope.policy_authorization.authorization_hash) return false;

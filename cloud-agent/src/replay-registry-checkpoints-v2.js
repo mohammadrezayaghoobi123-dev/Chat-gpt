@@ -1,6 +1,7 @@
 import {
   canonicalizeReplayV2,
   parseReplayV2Json,
+  parseAndValidateReplayV2Envelope,
   verifyReplayV2Envelope
 } from "./replay-receipt-v2.js";
 
@@ -206,7 +207,7 @@ export async function verifyReplayV2EnvelopeWithKeyset(rawEnvelope, rawKeyset, b
   try {
     const verifiedKeyset = await verifyKeysetCheckpointV2(rawKeyset, bootstrapRoot, previousKeysetState);
     if (!verifiedKeyset) return false;
-    const envelope = parseReplayV2Json(rawEnvelope);
+    const envelope = parseAndValidateReplayV2Envelope(rawEnvelope);
     const event = envelope.event_core, authorization = envelope.policy_authorization.authorization_core;
     const policyKey = resolveKey(verifiedKeyset.core, "POLICY", authorization.policy_key_id, authorization.policy_epoch, undefined, event.created_at_ms);
     const witnessKey = resolveKey(verifiedKeyset.core, "WITNESS", event.key_id, event.key_epoch, event.signer_id, event.created_at_ms);
@@ -285,9 +286,9 @@ export async function verifyAnchoredReplayV2Envelope(
       rawEventEnvelope, rawKeysetCheckpoint, bootstrapRoot, previousKeysetState
     );
     if (!eventVerification) return false;
-    const eventEnvelope = parseReplayV2Json(rawEventEnvelope);
+    const eventEnvelope = parseAndValidateReplayV2Envelope(rawEventEnvelope);
     const anchorEnvelope = parseReplayV2Json(rawAnchorCheckpoint);
-    exact(eventEnvelope, ["event_core", "event_hash", "witness_signature", "policy_authorization"], "v2 event envelope");
+    exact(anchorEnvelope, CHECKPOINT_ENVELOPE, "Anchor checkpoint envelope");
     exact(anchorEnvelope, CHECKPOINT_ENVELOPE, "Anchor checkpoint envelope");
     const event = eventEnvelope.event_core;
     const anchor = anchorEnvelope.checkpoint_core;

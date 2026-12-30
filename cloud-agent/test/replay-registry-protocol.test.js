@@ -73,7 +73,13 @@ test("commits a first consume only after Anchor retention and finalization", asy
   assert.equal((await witness.getOperation(request)).status, OPERATION_STATUS.WITNESS_COMMITTED);
   const finalized = await witness.finalize(request, anchored.attestation);
   assert.equal(finalized.status, FINALIZE_STATUS.COMMITTED);
-  assert.equal((await witness.getOperation(request)).status, OPERATION_STATUS.COMMITTED);
+  const operation = await witness.getOperation(request);
+  assert.equal(operation.status, OPERATION_STATUS.COMMITTED);
+  assert.equal(operation.request_hash, request.request_hash);
+  const finalizedRetry = await witness.append(request);
+  assert.equal(finalizedRetry.status, WITNESS_APPEND_STATUS.ALREADY_COMMITTED);
+  assert.equal(finalizedRetry.request_hash, request.request_hash);
+  assert.deepEqual(finalizedRetry.anchor_attestation, anchored.attestation);
 });
 
 test("operation ID retries are idempotent and changed requests conflict", async () => {
@@ -158,6 +164,19 @@ test("lost finalization response is recovered by operation lookup", async () => 
   await assert.rejects(witness.finalize(request, anchored.attestation), e => e instanceof SimulatedAuthorityFailure && e.ambiguous);
   assert.equal((await witness.getOperation(request)).status, OPERATION_STATUS.COMMITTED);
   assert.equal((await witness.finalize(request, anchored.attestation)).status, FINALIZE_STATUS.ALREADY_COMMITTED);
+});
+
+
+test("does not finalize an operation when its ID is reused with a changed request hash", async () => {
+  const witness = new InMemoryReplayWitness();
+  const anchor = new InMemoryReplayAnchor();
+  const request = makeRequest();
+  const pending = await witness.append(request);
+  const anchored = await anchor.append(pending.envelope);
+  const changed = makeRequest({ operationId: request.operation_id, digest: DIGEST_B });
+  const result = await witness.finalize(changed, anchored.attestation);
+  assert.equal(result.status, FINALIZE_STATUS.QUARANTINED);
+  assert.equal((await witness.getOperation(request)).status, OPERATION_STATUS.WITNESS_COMMITTED);
 });
 
 test("Anchor rejects tampering, gaps and same-sequence forks", async () => {

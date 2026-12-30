@@ -71,13 +71,12 @@ Malformed event envelopes throw TypeError. Incorrect key/signature byte lengths 
 
 ## 5. Frozen conformance vector
 
-The following vector is deterministic and is shared by the Node and Cloudflare Workers runtime tests.
+A deterministic event-hash and Ed25519 verification vector is shared by the Node and Cloudflare Workers runtime tests. The canonical event hash, raw public key, and raw signature are maintained only as executable fixtures in:
 
-- Event hash: d5194b5473d6ebe0d25984aa3d57faddaf92cc12c240a5e25ec1a0db2ff0e91e
-- Raw Ed25519 public key: d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a
-- Raw Ed25519 signature: c66db9b5a53e5bd8eb04801198c9e3a5428c361e3d6677c4c25c311947e3134402543042fe819020ff33906fb771462f74000fad4da0d972aa23645221fd3807
+- test/replay-receipt.test.js
+- test/replay-receipt.runtime.test.js
 
-The private seed used to generate this public conformance vector is a published test-only Ed25519 vector. It is not a production key and must never be provisioned into any Worker, Witness, Anchor, repository secret, or customer environment.
+The vector's private seed is a published test-only Ed25519 vector. It is not a production key and must never be provisioned into any Worker, Witness, Anchor, repository secret, or customer environment.
 
 ## 6. API surface in this phase
 

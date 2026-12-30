@@ -40,9 +40,9 @@
 - `append(request)` binds namespace, shard-map version, shard, epoch, operation ID, request hash, full identity, record digest, and expected head.
 - `lookup({ namespace, shard_map_version, operation_id, identity })` reports both operation-ID and identity-index status.
 
-- [ ] **Step 1: Write failing tests** for first CONSUMED append, same-operation idempotency, same-identity REPLAY, changed-digest IDENTITY_CONFLICT, changed-request OPERATION_CONFLICT, stale-head CAS rejection, concurrent same-shard appends, dropped response after commit, unavailable Witness, and ordered full-range retrieval.
-- [ ] **Step 2: Run** `node --test cloud-agent/test/replay-witness-memory.test.js`. Expected: FAIL because the contract and fake modules do not exist.
-- [ ] **Step 3: Implement** the frozen outcome contract and in-memory fake. Use Phase B JCS/hash primitives, per-shard event arrays and heads, a scoped operation index, and a namespace/map/full-identity index. Re-check expected head after any awaited signer callback before committing.
+- [x] **Step 1: Write failing tests** for first CONSUMED append, same-operation idempotency, same-identity REPLAY, changed-digest IDENTITY_CONFLICT, changed-request OPERATION_CONFLICT, stale-head CAS rejection, concurrent same-shard appends, dropped response after commit, unavailable Witness, ordered full-range retrieval, namespace isolation, namespace-wide identity lookup, and cross-epoch operation/identity retries including concurrent old/new-epoch submissions.
+- [ ] **Step 2: Run** `node --test cloud-agent/test/replay-witness-memory.test.js`. Expected RED: missing initial-shard CAS guard, missing epoch comparison, and map-scoped operation/identity indexes must be caught by focused regressions.
+- [ ] **Step 3: Implement** the frozen outcome contract and in-memory fake. Use Phase B JCS/hash primitives, per-shard event arrays and heads, a namespace-scoped operation index, and a namespace-wide canonical-identity index independent of shard/epoch. Serialize by operation key and identity key; re-check the full shard head after any awaited signer callback before committing.
 - [ ] **Step 4: Run** the focused test file and confirm every case passes without weakening assertions.
 - [ ] **Step 5: Commit** as `feat(replay-registry): add deterministic memory Witness port`.
 
@@ -71,6 +71,16 @@
 - [ ] **Step 3:** Run `npm test` in `cloud-agent`. Expected: Node and Workers runtime suites PASS.
 - [ ] **Step 4:** Run `git diff --check`; inspect changed files and confirm no Worker route, Wrangler, secret, schema, or consumer changes.
 - [ ] **Step 5:** Verify exact-head GitHub CI and Full History Secret Scan; keep the PR Draft and unmerged.
+
+
+
+## Exact-head completion evidence
+
+- Code/test HEAD: `11be2a889edcb2f29f3031a833db11ef4a9f1bb5`.
+- Cloud Agent CI run `52833639382`: SUCCESS — 91/91 Node tests; 5/5 Workers runtime test files; `npm run check` and syntax checks passed.
+- Full History Secret Scan run `52833639282`: SUCCESS — 12,084 commits scanned; zero baseline leaks; 275 merge resolutions covered (274 eligible, 0 unsupported, 0 unscanned); exact 35-coordinate necessity manifest passed.
+- Local Windows full runtime suite was not independently completed because the isolated worktree lacks the Vitest executable; the exact-head GitHub CI ran all runtime suites successfully.
+- Phase C completion is limited to deterministic protocol fakes. It does not establish independent Witness/Anchor services, external signer custody, retention lock, key custody, or production anti-replay.
 
 ## Completion Boundary
 

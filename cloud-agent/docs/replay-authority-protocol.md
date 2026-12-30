@@ -33,7 +33,8 @@ The abstraction returns a successful `COMMITTED` result only after both verifica
 
 ## Protocol behavior
 
-- `append(event, { expectedHead })` computes a deterministic logical request hash, asks Witness to append with compare-and-swap, verifies the returned signed envelope, then asks Anchor to retain it and verifies the attestation.
+- `append(event, { expectedHead })` computes a deterministic logical request hash, asks Witness to append with compare-and-swap, independently recomputes and checks the canonical event hash, verifies the returned signed envelope, then asks Anchor to retain it and verifies the attestation.
+- `recover(operationId)` also recomputes the canonical event hash before trusting an existing Anchor record or attempting idempotent retention.
 - `HEAD_CONFLICT` is a typed result for caller-controlled head refresh/retry using the same operation ID.
 - `recover(operationId)` reads the original Witness decision and idempotently completes or retrieves its Anchor record. It never creates a new operation or event.
 - A lost acknowledgment is ambiguous, not a negative decision. Recovery must use the original operation ID.

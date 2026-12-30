@@ -36,6 +36,10 @@ function fromHex(value) {
 test("canonicalizes nested JSON objects using deterministic UTF-16 key ordering", () => {
   const value = { z: 0, a: { c: 1, b: 2 } };
   assert.equal(canonicalizeJcs(value), '{"a":{"b":2,"c":1},"z":0}');
+  const nullPrototype = Object.create(null);
+  nullPrototype.b = 2;
+  nullPrototype.a = 1;
+  assert.equal(canonicalizeJcs(nullPrototype), '{"a":1,"b":2}');
 
   const unicodeKeys = {};
   unicodeKeys["\uE000"] = 1;
@@ -126,5 +130,11 @@ test("rejects malformed event envelopes before hashing or signature verification
   await assert.rejects(computeReplayEventHash({ ...EVENT, sequence: Number.MAX_SAFE_INTEGER + 1 }), TypeError);
   await assert.rejects(computeReplayEventHash({ ...EVENT, previous_event_hash: "1".repeat(64) }), TypeError);
   await assert.rejects(computeReplayEventHash({ ...EVENT, outcome: "UNKNOWN" }), TypeError);
+  await assert.rejects(computeReplayEventHash({ ...EVENT, namespace: "Master-Brain" }), TypeError);
+  await assert.rejects(computeReplayEventHash({ ...EVENT, shard_map_version: "replay-registry-v2" }), TypeError);
+  await assert.rejects(computeReplayEventHash({ ...EVENT, shard_id: "replay-registry-v1-shard-32" }), TypeError);
+  await assert.rejects(computeReplayEventHash({ ...EVENT, operation_id: "short" }), TypeError);
+  await assert.rejects(computeReplayEventHash({ ...EVENT, epoch: 0 }), TypeError);
+  await assert.rejects(computeReplayEventHash({ ...EVENT, identity: { ...EVENT.identity, unexpected: true } }), TypeError);
   await assert.rejects(verifyReplayEventSignature({ ...EVENT, key_id: "" }, new Uint8Array(64), new Uint8Array(32)), TypeError);
 });

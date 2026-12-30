@@ -42,7 +42,11 @@ function createHarness(options = {}) {
     witness: authorities.witness,
     anchor: authorities.anchor,
     verifyEventEnvelope: async envelope => envelope.signature === "test-signature",
-    verifyAnchorAttestation: async attestation => attestation.valid === true
+    verifyAnchorAttestation: async (attestation, envelope) =>
+      attestation.valid === true &&
+      attestation.event_hash === envelope.event_hash &&
+      attestation.sequence === envelope.event.sequence &&
+      attestation.shard_id === envelope.event.shard_id
   });
   return { ...authorities, protocol };
 }
@@ -160,6 +164,11 @@ test("invalid event signature or Anchor attestation never returns COMMITTED", as
   const invalidAnchor = createHarness({ invalidAnchorAttestation: true });
   await assert.rejects(
     invalidAnchor.protocol.append(BASE_EVENT),
+    error => error.code === "INVALID_ANCHOR_ATTESTATION"
+  );
+  const substitutedAnchor = createHarness({ wrongAnchorEventHash: true });
+  await assert.rejects(
+    substitutedAnchor.protocol.append(BASE_EVENT),
     error => error.code === "INVALID_ANCHOR_ATTESTATION"
   );
 });

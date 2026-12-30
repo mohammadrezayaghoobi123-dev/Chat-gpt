@@ -84,7 +84,7 @@ test("rejects values outside the JSON data model and ambiguous object shapes", (
   assert.throws(() => canonicalizeJcs(extraArrayProperty), TypeError);
 
   const badKey = {};
-  badKey["\\uD800"] = true;
+  badKey["\uD800"] = true;
   assert.throws(() => canonicalizeJcs(badKey), TypeError);
 
   const symbolKeyed = { visible: true };

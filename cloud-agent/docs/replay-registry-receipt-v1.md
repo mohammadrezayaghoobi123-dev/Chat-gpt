@@ -8,16 +8,16 @@ The event is a JSON object with exactly these fields:
 
 - `schema_version`: integer exactly `1`.
 - `namespace`: non-empty, well-formed Unicode string, at most 128 UTF-8 bytes.
-- `shard_map_version`: lowercase ASCII identifier, 1–64 characters.
-- `shard_id`: ASCII identifier, 1–128 characters.
+- `shard_map_version`: exact string `replay-registry-v1`.
+- `shard_id`: exact v1 shard identifier `replay-registry-v1-shard-00` through `replay-registry-v1-shard-31`; no unknown or future shard IDs are accepted by this v1 verifier.
 - `epoch`, `sequence`: positive safe integers no greater than `9007199254740991`.
 - `previous_event_hash`, `record_sha256`: exactly 64 lowercase hexadecimal characters.
-- `operation_id`: ASCII identifier, 1–128 characters.
+- `operation_id`: ASCII identifier, 16–128 characters; callers persist and reuse the same ID across retries.
 - `identity`: object with exactly `issuer`, `workflow_identity`, `repository_id`, `run_id`, `run_attempt`; the last three are positive safe integers.
 - `outcome`: one of `CONSUMED`, `REPLAY`, `IDENTITY_CONFLICT`.
 - `signer_id`, `key_id`: non-empty, well-formed Unicode strings, at most 128 UTF-8 bytes.
 
-Unknown fields, unknown schema versions, non-integer numbers, booleans in integer positions, unsafe integers, control characters, and unpaired UTF-16 surrogates are rejected.
+Unknown fields, unknown schema versions, unsupported shard-map versions or IDs, non-integer numbers, booleans in integer positions, unsafe integers, control characters, and unpaired UTF-16 surrogates are rejected. The event and identity must be plain JSON objects containing only own enumerable data properties; accessors and exotic object prototypes are rejected before field values are read. The namespace intentionally permits well-formed Unicode up to 128 UTF-8 bytes for international tenant identifiers; this is a frozen v1 choice and supersedes the earlier provisional ASCII-only namespace suggestion in Phase A.
 
 ## Canonical tuple encoding
 
@@ -42,7 +42,7 @@ Do not serialize the event object directly. Build this fixed-position JSON array
 ]
 ```
 
-The canonical bytes are UTF-8 encoding of compact JSON serialization of that array. Strings use JSON escaping; no insignificant whitespace is emitted. All numeric values are safe integers. This is a versioned Master Brain tuple encoding, not a claim of generic RFC 8785 compatibility. Changing field order or representation requires a new encoding version and cross-runtime vectors.
+The canonical bytes are UTF-8 encoding of compact JSON serialization of that array. Strings use JSON escaping; no insignificant whitespace is emitted. All numeric values are safe integers. When `sequence` is `1`, `previous_event_hash` must be exactly 64 zeroes (the fixed shard genesis hash). Later sequence continuity and predecessor equality are enforced by the Witness/Anchor protocol, not inferred by this pure encoder. This is a versioned Master Brain tuple encoding, not a claim of generic RFC 8785 compatibility. Changing field order or representation requires a new encoding version and cross-runtime vectors.
 
 ## Domain-separated hash and signature
 

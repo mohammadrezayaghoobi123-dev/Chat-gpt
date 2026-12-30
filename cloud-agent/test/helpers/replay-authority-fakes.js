@@ -12,6 +12,7 @@ function hash(value) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
+// Test-only authority adapter: map labels are opaque test inputs, not Event v1/v2 schema validation.
 function requireRequest(input) {
   if (!input || typeof input !== "object" ||
       typeof input.operation_id !== "string" ||
@@ -165,6 +166,7 @@ export function createInMemoryAuthorities() {
       const outcome = existingIdentity
         ? existingIdentity.record_sha256 === input.record_sha256 ? "REPLAY" : "IDENTITY_CONFLICT"
         : "CONSUMED";
+      // Synthetic authority record only; this object is not a Replay Event v1/v2 wire envelope.
       const event = {
         namespace: input.namespace,
         shard_map_version: input.shard_map_version,

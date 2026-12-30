@@ -57,6 +57,60 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
     expect((await replay.json()).status).toBe("REPLAY");
   });
 
+  it("fails closed when consumption commits but its response is lost, without consuming twice on retry", async () => {
+    const value = payload();
+    const objectName = await replayRegistryObjectName(value);
+    const objectId = env.REPLAY_REGISTRY.idFromName(objectName);
+    const durableObjectStub = env.REPLAY_REGISTRY.get(objectId);
+    let loseResponse = true;
+    const ambiguousEnv = {
+      ...testEnv,
+      REPLAY_REGISTRY: {
+        idFromName: () => objectId,
+        get: () => ({
+          fetch: async request => {
+            const response = await durableObjectStub.fetch(request);
+            if (loseResponse) {
+              loseResponse = false;
+              throw new Error("Injected response loss after Durable Object commit.");
+            }
+            return response;
+          }
+        })
+      }
+    };
+
+    const uncertain = await consume(value, AUTH, ambiguousEnv);
+    expect(uncertain.status).toBe(503);
+
+    const retry = await consume(value);
+    expect(retry.status).toBe(409);
+    expect((await retry.json()).status).toBe("REPLAY");
+
+    const stub = await registryStub(value);
+    await runInDurableObject(stub, async (_instance, state) => {
+      const identityArgs = [
+        value.issuer,
+        value.workflow_identity,
+        value.repository_id,
+        value.run_id,
+        value.run_attempt
+      ];
+      const consumptionCount = state.storage.sql.exec(
+        `SELECT COUNT(*) AS count FROM replay_consumptions
+         WHERE issuer = ? AND workflow_identity = ? AND repository_id = ? AND run_id = ? AND run_attempt = ?`,
+        ...identityArgs
+      ).one().count;
+      const summary = state.storage.sql.exec(
+        `SELECT replay_count FROM replay_audit_summary
+         WHERE issuer = ? AND workflow_identity = ? AND repository_id = ? AND run_id = ? AND run_attempt = ?`,
+        ...identityArgs
+      ).one();
+      expect(consumptionCount).toBe(1);
+      expect(summary.replay_count).toBe(1);
+    });
+  });
+
   it("rejects a changed digest for the same identity as IDENTITY_CONFLICT", async () => {
     const value = payload();
     expect((await consume(value)).status).toBe(201);

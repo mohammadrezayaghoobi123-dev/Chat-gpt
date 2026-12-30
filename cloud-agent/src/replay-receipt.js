@@ -11,8 +11,11 @@ const IDENTITY_KEYS = [
 const ENVELOPE_KEYS = ["event", "event_hash", "signature"];
 const TRUSTED_KEY_KEYS = ["signer_id", "key_id", "public_key"];
 const HEX_256 = /^[0-9a-f]{64}$/;
-const SHARD_MAP_VERSION = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const SHARD_MAP_VERSION = "replay-registry-v1";
+const SHARD_ID_PATTERN = /^replay-registry-v1-shard-(0[0-9]|[12][0-9]|3[01])$/;
+const GENESIS_EVENT_HASH = "0".repeat(64);
 const ASCII_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const OPERATION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{15,127}$/;
 const OUTCOMES = new Set(["CONSUMED", "REPLAY", "IDENTITY_CONFLICT"]);
 const MAX_SAFE_INTEGER = Number.MAX_SAFE_INTEGER;
 const encoder = new TextEncoder();
@@ -21,10 +24,20 @@ function requireExactKeys(value, expected, label) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new TypeError(label + " must be an object.");
   }
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw new TypeError(label + " must be a plain object.");
+  }
   const keys = Reflect.ownKeys(value);
   if (keys.length !== expected.length ||
       keys.some(key => typeof key !== "string" || !expected.includes(key))) {
     throw new TypeError(label + " field set is invalid.");
+  }
+  for (const key of expected) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor || !descriptor.enumerable || !Object.hasOwn(descriptor, "value")) {
+      throw new TypeError(label + " must contain enumerable data properties only; accessors are rejected.");
+    }
   }
 }
 
@@ -63,20 +76,22 @@ function validateEvent(event) {
     throw new TypeError("Replay event schema version is unsupported.");
   }
   requireText(event.namespace, 128, "namespace");
-  if (typeof event.shard_map_version !== "string" ||
-      !SHARD_MAP_VERSION.test(event.shard_map_version)) {
-    throw new TypeError("shard_map_version is invalid.");
+  if (event.shard_map_version !== SHARD_MAP_VERSION) {
+    throw new TypeError("shard_map_version is unsupported.");
   }
-  if (typeof event.shard_id !== "string" || !ASCII_IDENTIFIER.test(event.shard_id)) {
-    throw new TypeError("shard_id is invalid.");
+  if (typeof event.shard_id !== "string" || !SHARD_ID_PATTERN.test(event.shard_id)) {
+    throw new TypeError("shard_id is invalid for the pinned v1 shard map.");
   }
   requirePositiveSafeInteger(event.epoch, "epoch");
   requirePositiveSafeInteger(event.sequence, "sequence");
   if (typeof event.previous_event_hash !== "string" || !HEX_256.test(event.previous_event_hash)) {
     throw new TypeError("previous_event_hash must be lowercase SHA-256 hex.");
   }
-  if (typeof event.operation_id !== "string" || !ASCII_IDENTIFIER.test(event.operation_id)) {
-    throw new TypeError("operation_id is invalid.");
+  if (event.sequence === 1 && event.previous_event_hash !== GENESIS_EVENT_HASH) {
+    throw new TypeError("The first event in a shard must reference the fixed genesis hash.");
+  }
+  if (typeof event.operation_id !== "string" || !OPERATION_ID_PATTERN.test(event.operation_id)) {
+    throw new TypeError("operation_id must contain 16 to 128 ASCII identifier characters.");
   }
 
   requireExactKeys(event.identity, IDENTITY_KEYS, "Replay event identity");

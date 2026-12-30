@@ -58,6 +58,7 @@ async function signedFixture() {
     expected_previous_event_hash: zeroHash,
     policy_epoch: 1,
     policy_key_id: "policy-key-1",
+    max_clock_quality_ms: 5,
     not_before_ms: 1000,
     expires_at_ms: 2000
   };
@@ -215,4 +216,15 @@ test("rejects missing, extra, unsafe and wrong-version event fields", async () =
   const missing = { ...envelope.event_core };
   delete missing.policy_epoch;
   await assert.rejects(hashReplayEventV2(missing), /field set/i);
+});
+
+test("rejects event clock quality above the signed policy bound", async () => {
+  const { envelope, trustedKeys } = await signedFixture();
+  const overLimit = structuredClone(envelope);
+  overLimit.event_core.clock_quality_ms = 6;
+  assert.equal(await verifyReplayV2Envelope(overLimit, trustedKeys), false);
+});
+test("rejects malformed Unicode in object member names", () => {
+  const malformedName = String.fromCharCode(0xd800);
+  assert.throws(() => canonicalizeReplayV2({ [malformedName]: 1 }), /Unicode/i);
 });

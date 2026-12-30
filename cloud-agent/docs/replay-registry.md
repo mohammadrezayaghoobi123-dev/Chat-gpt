@@ -60,7 +60,9 @@ The caller must validate the Sigstore bundle, OIDC issuer, exact workflow identi
 Required headers:
 
 - `Authorization: Bearer <REPLAY_REGISTRY_AUTH_TOKEN>`
-- `Content-Type: application/json`
+- `Content-Type: application/json` (media type is checked case-insensitively; an optional parameter such as `charset=utf-8` is accepted)
+
+Requests without the JSON media type are rejected with HTTP 415 after bearer authentication and before the request body is parsed or the Durable Object is contacted.
 
 Required JSON keys (additional keys are rejected):
 
@@ -111,6 +113,7 @@ The summary is bounded per identity, not globally bounded: new unique identities
 | `CONSUMED` | 201 | First successful consumption |
 | `REPLAY` | 409 | Exact identity and digest already consumed |
 | `IDENTITY_CONFLICT` | 409 | Identity already bound to another digest |
+| Unsupported media type | 415 | Request body is not declared as JSON; no consumption is attempted |
 | Unavailable / transaction failure | 503 | Fail closed; caller MUST NOT continue |
 
 A retry is not idempotent success. There is no receipt-recovery read endpoint in this change, and the returned timestamps are not a cryptographically signed receipt.

@@ -22,11 +22,11 @@ function payload(overrides = {}) {
   };
 }
 
-async function consume(value, token = AUTH, runtimeEnv = testEnv) {
+async function consume(value, token = AUTH, runtimeEnv = testEnv, contentType = "application/json") {
   return worker.fetch(new Request(BASE + "/internal/replay-registry/consume", {
     method: "POST",
     headers: {
-      "content-type": "application/json",
+      ...(contentType === null ? {} : { "content-type": contentType }),
       ...(token === null ? {} : { authorization: "Bearer " + token })
     },
     body: JSON.stringify(value)
@@ -109,6 +109,22 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
     expect((await consume({ ...value, repository_id: 1 })).status).toBe(400);
     expect((await consume({ ...value, record_sha256: "A".repeat(64) })).status).toBe(400);
     expect((await consume({ ...value, unexpected: true })).status).toBe(400);
+  });
+
+  it("rejects missing or non-JSON media types without consuming the identity", async () => {
+    const value = payload();
+    const missingType = await consume(value, AUTH, testEnv, null);
+    expect(missingType.status).toBe(415);
+
+    const textType = await consume(value, AUTH, testEnv, "text/plain");
+    expect(textType.status).toBe(415);
+
+    const structuredSuffix = await consume(value, AUTH, testEnv, "application/problem+json");
+    expect(structuredSuffix.status).toBe(415);
+
+    const withCharset = await consume(value, AUTH, testEnv, "application/json; charset=utf-8");
+    expect(withCharset.status).toBe(201);
+    expect((await withCharset.json()).status).toBe("CONSUMED");
   });
 
   it("rejects invalid run identifiers and non-POST methods", async () => {

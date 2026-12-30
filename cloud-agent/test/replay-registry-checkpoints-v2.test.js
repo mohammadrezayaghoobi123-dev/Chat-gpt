@@ -130,7 +130,7 @@ test("keyset genesis rejects a non-zero previous hash and non-canonical key orde
   assert.equal(await verifyKeysetCheckpointV2(unsorted.raw, f.root), false);
 });
 
-test("rejects duplicate key epochs and key material that is not Ed25519", async () => {
+test("rejects duplicate key epochs that make POLICY resolution ambiguous and invalid key material", async () => {
   const f = await fixture();
   const duplicates = f.keys.map(k => ({ ...k }));
   duplicates.push({
@@ -150,6 +150,25 @@ test("rejects duplicate key epochs and key material that is not Ed25519", async 
   invalidKey[0].public_key = "not-a-key";
   const bad = await f.makeKeyset(1, ZERO, 1000, invalidKey);
   assert.equal(await verifyKeysetCheckpointV2(bad.raw, f.root), false);
+});
+
+test("keyset tuple order uses JCS_NFC UTF-16 code units for non-ASCII signer IDs", async () => {
+  const f = await fixture();
+  const policy = f.keys.find(k => k.authority_role === "POLICY");
+  const extra = [
+    { ...policy, signer_id: String.fromCodePoint(0x10000), key_id: "policy-astral", key_epoch: 2 },
+    { ...policy, signer_id: String.fromCharCode(0xe000), key_id: "policy-bmp", key_epoch: 2 }
+  ];
+  const all = [...f.keys, ...extra].sort((a, b) => {
+    for (const field of ["authority_role", "signer_id", "key_id"]) {
+      const left = a[field].normalize("NFC"), right = b[field].normalize("NFC");
+      if (left < right) return -1;
+      if (left > right) return 1;
+    }
+    return 0;
+  });
+  const cp = await f.makeKeyset(1, ZERO, 1000, all);
+  assert.ok(await verifyKeysetCheckpointV2(cp.raw, f.root));
 });
 
 test("accepts Anchor genesis and a contiguous checkpoint with both chains linked", async () => {

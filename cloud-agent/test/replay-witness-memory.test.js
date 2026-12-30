@@ -419,6 +419,14 @@ test("operation idempotency is namespace-wide across shard-map epochs", async ()
   assert.deepEqual(retry.event, first.event);
   assert.equal(retry.event.shard_map_version, SHARD.shard_map_version);
   assert.deepEqual(await witness.readEvents({ ...NEXT_EPOCH_SHARD }), []);
+  assert.equal(retry.idempotent_replay, true);
+  const changedRequest = await witness.append(request({
+    ...NEXT_EPOCH_SHARD,
+    epoch: 2,
+    request_hash: "c".repeat(64),
+    expected_head: { epoch: 0, sequence: 0, event_hash: "0".repeat(64) }
+  }));
+  assert.equal(changedRequest.outcome, WITNESS_OUTCOME.OPERATION_CONFLICT);
   const lookup = await witness.lookup({
     ...NEXT_EPOCH_SHARD,
     operation_id: "op_0123456789abcdef",
@@ -508,4 +516,36 @@ test("Witness exposes namespace-wide identity lookup across shard-map epochs", a
   assert.equal(binding.first_operation_id, "op_0123456789abcdef");
   assert.deepEqual(binding.receipt.event, first.event);
   assert.equal(otherNamespace.status, "ABSENT");
+});
+
+
+test("concurrent same identity submissions across shard-map epochs create only one CONSUMED binding", async () => {
+  const witness = createMemoryWitness({
+    signer_id: "test-witness",
+    key_id: "test-key-01",
+    signEvent: async () => {
+      await Promise.resolve();
+      return new Uint8Array(64).fill(0x5a);
+    }
+  });
+  const [first, second] = await Promise.all([
+    witness.append(request()),
+    witness.append(request({
+      ...NEXT_EPOCH_SHARD,
+      epoch: 2,
+      operation_id: "op_abcdef0123456789",
+      request_hash: "d".repeat(64),
+      expected_head: { epoch: 0, sequence: 0, event_hash: "0".repeat(64) }
+    }))
+  ]);
+
+  assert.deepEqual([first.outcome, second.outcome], [
+    WITNESS_OUTCOME.CONSUMED,
+    WITNESS_OUTCOME.REPLAY
+  ]);
+  assert.equal((await witness.readEvents({ ...SHARD })).length, 1);
+  assert.equal((await witness.readEvents({ ...NEXT_EPOCH_SHARD })).length, 1);
+  const binding = await witness.lookupIdentity({ namespace: SHARD.namespace, identity: IDENTITY });
+  assert.equal(binding.first_operation_id, "op_0123456789abcdef");
+  assert.equal(binding.receipt.event.shard_map_version, SHARD.shard_map_version);
 });

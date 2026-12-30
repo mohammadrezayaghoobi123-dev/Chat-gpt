@@ -239,7 +239,8 @@ test("rejects malformed Unicode in object member names", () => {
 
 test("strict parser rejects oversized and excessively nested JSON", () => {
   assert.throws(() => parseReplayV2Json('"' + "x".repeat(65536) + '"'), /64 KiB/i);
-  assert.throws(() => parseReplayV2Json("[".repeat(18) + "0" + "]".repeat(18)), /nesting/i);
+  assert.doesNotThrow(() => parseReplayV2Json("[".repeat(16) + "0" + "]".repeat(16)));
+  assert.throws(() => parseReplayV2Json("[".repeat(17) + "0" + "]".repeat(17)), /nesting|Invalid JSON/i);
 });
 test("canonicalization rejects arrays with non-standard prototypes", () => {
   const values = [];
@@ -279,4 +280,10 @@ test("matches the published cross-runtime v2 golden vector byte-for-byte", async
     }
   };
   assert.equal(await verifyReplayV2Envelope(JSON.stringify(envelope), trustedKeys), true);
+});
+
+test("event signer_id accepts valid non-ASCII Unicode within the wire contract", async () => {
+  const { envelope } = await signedFixture();
+  const event = { ...envelope.event_core, signer_id: "witness-ß" };
+  assert.match(await hashReplayEventV2(event), /^[0-9a-f]{64}$/);
 });

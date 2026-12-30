@@ -3179,7 +3179,8 @@ export class OrchestratorLedger extends DurableObject {
       ).toArray();
       const allowedLegacyAutoindexes = new Set(humanShape
         ? ["pk:receipt_id", "u:task_id", "u:audit_event_id", "u:issuer,admission_jti"]
-        : ["pk:admission_id", "u:jti", "u:task_id", "u:tenant_id,project_id,idempotency_key_digest"]);      const unexpectedLegacyAutoindexes = receiptIndexes.filter(index => {
+        : ["pk:admission_id", "u:jti", "u:task_id", "u:tenant_id,project_id,idempotency_key_digest"]);
+      const unexpectedLegacyAutoindexes = receiptIndexes.filter(index => {
         if (index.origin === "c") return false;
         if (Number(index.unique) !== 1 || Number(index.partial) !== 0) return true;
         if (index.origin !== "pk" && index.origin !== "u") return true;

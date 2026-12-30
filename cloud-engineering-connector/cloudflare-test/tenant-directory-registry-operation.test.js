@@ -174,22 +174,34 @@ async function prepareRegistryClaimIntentContext(kind) {
   delete runtimePublicJwk.d;
   const runtimePrivateKeys = JSON.stringify({ runtime: runtimePrivateJwk });
   const runtimePublicKeys = JSON.stringify({ runtime: runtimePublicJwk });
-  const orchestratorAssertion = await createOrchestratorWorkerAssertion(runtimePrivateKeys, "runtime", {
+  const makeOrchestratorAssertion = ({
+    tenantId: assertionTenantId = tenantId,
+    projectId: assertionProjectId = projectId,
+    taskId: assertionTaskId = taskId,
+  } = {}) => createOrchestratorWorkerAssertion(runtimePrivateKeys, "runtime", {
     subject: "orchestrator-runtime",
     operation: "prepareRegistryClaimForAdmission",
     actorId: "orchestrator-scheduler",
     actorRole: "scheduler",
     jti: "scheduler-caller-jti-" + crypto.randomUUID(),
-    tenantId, projectId, taskId,
+    tenantId: assertionTenantId,
+    projectId: assertionProjectId,
+    taskId: assertionTaskId,
     nowMs: Date.now(),
   });
-  const makeRuntimeAssertion = () => createAgentWorkerAssertion(workerKeySet, "workerA", {
+  const makeRuntimeAssertion = ({
+    tenantId: assertionTenantId = tenantId,
+    projectId: assertionProjectId = projectId,
+    taskId: assertionTaskId = taskId,
+  } = {}) => createAgentWorkerAssertion(workerKeySet, "workerA", {
     subject: "orchestrator-runtime",
     operation: "prepareRegistryClaimForAdmission",
-    tenantId, projectId, taskId,
+    tenantId: assertionTenantId,
+    projectId: assertionProjectId,
+    taskId: assertionTaskId,
     nowMs: Date.now(),
   });
-  await runInDurableObject(ledger, instance => {
+  const orchestratorAssertion = await makeOrchestratorAssertion();  await runInDurableObject(ledger, instance => {
     instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
     instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeySet;
     instance.env.LEDGER_WORKER_ASSERTION_ACTIVE_KID = "workerA";
@@ -198,10 +210,44 @@ async function prepareRegistryClaimIntentContext(kind) {
   const runtimeAssertion = await makeRuntimeAssertion();
   return {
     tenantId, projectId, taskId, ledger, prepared,
-    orchestratorAssertion, makeRuntimeAssertion, runtimeAssertion,
+    orchestratorAssertion, makeOrchestratorAssertion, makeRuntimeAssertion, runtimeAssertion,
   };
 }
 
+async function expectRegistryClaimReconciliation(context, field, substitutedValue) {
+  const { tenantId, projectId, taskId, ledger, runtimeAssertion, orchestratorAssertion } = context;
+  const originalContext = TenantDirectory.prototype.getRegistryAdmissionReservationContext;
+  const intercept = vi.spyOn(TenantDirectory.prototype, "getRegistryAdmissionReservationContext")
+    .mockImplementation(async function (input) {
+      const current = await originalContext.call(this, input);
+      return { ...current, [field]: substitutedValue };
+    });
+  let result;
+  try {
+    result = await ledger.prepareRegistryClaimForAdmission({
+      tenantId, projectId, taskId, runtimeAssertion, orchestratorAssertion,
+    });
+  } finally {
+    intercept.mockRestore();
+  }
+  expect(result).toEqual({
+    registryRequired: true,
+    claimed: false,
+    reason: "REGISTRY_CLAIM_RECONCILIATION_REQUIRED",
+  });
+  const persisted = await runInDurableObject(ledger, instance =>
+    instance.ctx.storage.sql.exec(
+      "SELECT status, terminal_reason, claim_event_id FROM orchestrator_registry_claim_attempts " +
+        "WHERE tenant_id=? AND project_id=? AND task_id=?",
+      tenantId, projectId, taskId,
+    ).toArray()[0],
+  );
+  expect(persisted).toMatchObject({
+    status: "RECONCILIATION_REQUIRED",
+    terminal_reason: "DIRECTORY_CLAIM_EVIDENCE_MISMATCH",
+  });
+  expect(persisted.claim_event_id).toBeNull();
+}
 describe("TenantDirectory Registry operation acceptance", () => {
   it("atomically persists the operation root, permit attempt, ready outbox, and acceptance event", async () => {
     const tenantId = "tenant-registry-operation-accept";
@@ -1716,89 +1762,30 @@ describe("OrchestratorLedger pre-admission Registry claim intent", () => {
   });
 
   it("rejects replay of a consumed worker assertion JTI with a fresh Scheduler Runtime assertion", async () => {
-    const suffix = crypto.randomUUID();
-    const tenantId = "tenant-registry-worker-replay-" + suffix;
-    const projectId = "project-registry-worker-replay-" + suffix;
-    const taskId = "task-registry-worker-replay-" + suffix;
-    const workerKeySet = JSON.stringify({ workerA: "a".repeat(64) });
-    const { stub: directory, keyPair } = await prepareDirectory(tenantId);
-    const prepared = await makeRegistryPermit({
-      keyPair, tenantId, projectId, taskId,
-      schedulerNamespace: "scheduler-" + suffix,
-      scheduledWindow: "window-" + suffix,
-      permitId: "trp-permit-" + suffix,
-      permitJti: "trp-jti-" + suffix,
-    });
-    await directory.acceptRegistryOperation({
-      permit: prepared.permit,
-      operationPayload: prepared.operationPayload,
-    });
-    const ledger = env.ORCHESTRATOR_LEDGER.get(
-      env.ORCHESTRATOR_LEDGER.idFromName("ledger-" + tenantId),
-    );
-    const runtimePair = await crypto.subtle.generateKey(
-      { name: "Ed25519" }, true, ["sign", "verify"],
-    );
-    const runtimePrivateJwk = await crypto.subtle.exportKey("jwk", runtimePair.privateKey);
-    const runtimePublicJwk = await crypto.subtle.exportKey("jwk", runtimePair.publicKey);
-    delete runtimePublicJwk.d;
-    const runtimePrivateKeys = JSON.stringify({ runtime: runtimePrivateJwk });
-    const runtimePublicKeys = JSON.stringify({ runtime: runtimePublicJwk });
-    const makeOrchestratorAssertion = () => createOrchestratorWorkerAssertion(runtimePrivateKeys, "runtime", {
-      subject: "orchestrator-runtime",
-      operation: "prepareRegistryClaimForAdmission",
-      actorId: "orchestrator-scheduler",
-      actorRole: "scheduler",
-      jti: "scheduler-caller-jti-" + crypto.randomUUID(),
-      tenantId, projectId, taskId,
-      nowMs: Date.now(),
-    });
-    const makeRuntimeAssertion = () => createAgentWorkerAssertion(workerKeySet, "workerA", {
-      subject: "orchestrator-runtime",
-      operation: "prepareRegistryClaimForAdmission",
-      tenantId, projectId, taskId,
-      nowMs: Date.now(),
-    });
-    await runInDurableObject(ledger, instance => {
-      instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeySet;
-      instance.env.LEDGER_WORKER_ASSERTION_ACTIVE_KID = "workerA";
-      instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = runtimePublicKeys;
-    });
-    const runtimeAssertion = await makeRuntimeAssertion();
+    const context = await prepareRegistryClaimIntentContext("worker-replay");
+    const { tenantId, projectId, taskId, ledger, orchestratorAssertion, makeOrchestratorAssertion, makeRuntimeAssertion } = context;
+    const workerAssertion = await makeRuntimeAssertion();
+
     const first = await ledger.prepareRegistryClaimForAdmission({
-      tenantId, projectId, taskId,
-      runtimeAssertion,
-      orchestratorAssertion: await makeOrchestratorAssertion(),
+      tenantId, projectId, taskId, runtimeAssertion: workerAssertion, orchestratorAssertion,
     });
     expect(first).toMatchObject({ registryRequired: true, claimed: true, replay: false });
     const consumedAfterFirst = await runInDurableObject(ledger, instance =>
-      instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions",
-      ).one().count,
+      instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions").one().count,
     );
     expect(consumedAfterFirst).toBe(2);
 
-    // Reuse only the HMAC worker assertion; mint a fresh Ed25519 Scheduler
-    // assertion so this specifically exercises the worker proof's consumed JTI.
     const replay = await ledger.prepareRegistryClaimForAdmission({
       tenantId, projectId, taskId,
-      runtimeAssertion,
+      runtimeAssertion: workerAssertion,
       orchestratorAssertion: await makeOrchestratorAssertion(),
     });
-    expect(replay).toEqual({
-      registryRequired: true,
-      claimed: false,
-      reason: "AUTHENTICATED_RUNTIME_REQUIRED",
-    });
+    expect(replay).toEqual({ registryRequired: true, claimed: false, reason: "AUTHENTICATED_RUNTIME_REQUIRED" });
     const consumedAfterReplay = await runInDurableObject(ledger, instance =>
-      instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions",
-      ).one().count,
+      instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions").one().count,
     );
     expect(consumedAfterReplay).toBe(consumedAfterFirst);
   });
-
   it("rolls back both Runtime proof JTIs when Registry claim-intent insertion fails", async () => {
     const context = await prepareRegistryClaimIntentContext("claim-rollback");
     const { tenantId, projectId, taskId, ledger, orchestratorAssertion, runtimeAssertion } = context;
@@ -1862,457 +1849,67 @@ describe("OrchestratorLedger pre-admission Registry claim intent", () => {
   });
 
   it("rejects cross-tenant substitution independently for Scheduler and worker proofs", async () => {
-    const suffix = crypto.randomUUID();
-    const sourceTenantId = "tenant-registry-proof-source-" + suffix;
-    const sourceProjectId = "project-registry-proof-source-" + suffix;
-    const sourceTaskId = "task-registry-proof-source-" + suffix;
-    const targetTenantId = "tenant-registry-proof-target-" + suffix;
-    const targetProjectId = "project-registry-proof-target-" + suffix;
-    const targetTaskId = "task-registry-proof-target-" + suffix;
-    const workerKeySet = JSON.stringify({ workerA: "a".repeat(64) });
-    const { stub: directory, keyPair } = await prepareDirectory(targetTenantId);
-    const prepared = await makeRegistryPermit({
-      keyPair, tenantId: targetTenantId, projectId: targetProjectId, taskId: targetTaskId,
-      schedulerNamespace: "scheduler-" + suffix,
-      scheduledWindow: "window-" + suffix,
-      permitId: "trp-permit-" + suffix,
-      permitJti: "trp-jti-" + suffix,
-    });
-    await directory.acceptRegistryOperation({
-      permit: prepared.permit,
-      operationPayload: prepared.operationPayload,
-    });
-
-    const ledger = env.ORCHESTRATOR_LEDGER.get(
-      env.ORCHESTRATOR_LEDGER.idFromName("ledger-" + targetTenantId),
-    );
-    const runtimePair = await crypto.subtle.generateKey(
-      { name: "Ed25519" }, true, ["sign", "verify"],
-    );
-    const runtimePrivateJwk = await crypto.subtle.exportKey("jwk", runtimePair.privateKey);
-    const runtimePublicJwk = await crypto.subtle.exportKey("jwk", runtimePair.publicKey);
-    delete runtimePublicJwk.d;
-    const runtimePrivateKeys = JSON.stringify({ runtime: runtimePrivateJwk });
-    const runtimePublicKeys = JSON.stringify({ runtime: runtimePublicJwk });
-    await runInDurableObject(ledger, instance => {
-      instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeySet;
-      instance.env.LEDGER_WORKER_ASSERTION_ACTIVE_KID = "workerA";
-      instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = runtimePublicKeys;
-    });
-
-    const makeSchedulerAssertion = (tenantId, projectId, taskId) =>
-      createOrchestratorWorkerAssertion(runtimePrivateKeys, "runtime", {
-        subject: "orchestrator-runtime",
-        operation: "prepareRegistryClaimForAdmission",
-        actorId: "orchestrator-scheduler",
-        actorRole: "scheduler",
-        jti: "scheduler-caller-jti-" + crypto.randomUUID(),
-        tenantId, projectId, taskId,
-        nowMs: Date.now(),
-      });
-    const makeWorkerAssertion = (tenantId, projectId, taskId) =>
-      createAgentWorkerAssertion(workerKeySet, "workerA", {
-        subject: "orchestrator-runtime",
-        operation: "prepareRegistryClaimForAdmission",
-        tenantId, projectId, taskId,
-        nowMs: Date.now(),
-      });
-    const targetScope = {
-      tenantId: targetTenantId, projectId: targetProjectId, taskId: targetTaskId,
+    const { tenantId, projectId, taskId, ledger, makeOrchestratorAssertion, makeRuntimeAssertion } =
+      await prepareRegistryClaimIntentContext("proof-tenant");
+    const target = { tenantId, projectId, taskId };
+    const source = {
+      tenantId: "tenant-source-" + crypto.randomUUID(),
+      projectId: "project-source-" + crypto.randomUUID(),
+      taskId: "task-source-" + crypto.randomUUID(),
     };
-
-    const schedulerScopeSubstitution = await ledger.prepareRegistryClaimForAdmission({
-      ...targetScope,
-      runtimeAssertion: await makeWorkerAssertion(targetTenantId, targetProjectId, targetTaskId),
-      orchestratorAssertion: await makeSchedulerAssertion(sourceTenantId, sourceProjectId, sourceTaskId),
-    });
-    expect(schedulerScopeSubstitution).toEqual({
-      registryRequired: true, claimed: false, reason: "AUTHENTICATED_RUNTIME_REQUIRED",
-    });
-
-    const workerScopeSubstitution = await ledger.prepareRegistryClaimForAdmission({
-      ...targetScope,
-      runtimeAssertion: await makeWorkerAssertion(sourceTenantId, sourceProjectId, sourceTaskId),
-      orchestratorAssertion: await makeSchedulerAssertion(targetTenantId, targetProjectId, targetTaskId),
-    });
-    expect(workerScopeSubstitution).toEqual({
-      registryRequired: true, claimed: false, reason: "AUTHENTICATED_RUNTIME_REQUIRED",
-    });
-
+    const rejected = { registryRequired: true, claimed: false, reason: "AUTHENTICATED_RUNTIME_REQUIRED" };
+    for (const [workerScope, schedulerScope] of [[target, source], [source, target]]) {
+      const result = await ledger.prepareRegistryClaimForAdmission({
+        ...target,
+        runtimeAssertion: await makeRuntimeAssertion(workerScope),
+        orchestratorAssertion: await makeOrchestratorAssertion(schedulerScope),
+      });
+      expect(result).toEqual(rejected);
+    }
     const finalState = await runInDurableObject(ledger, instance => ({
-      consumed: instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions",
-      ).one().count,
-      intents: instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_registry_claim_attempts",
-      ).one().count,
+      consumed: instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions").one().count,
+      intents: instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_registry_claim_attempts").one().count,
     }));
     expect(finalState).toEqual({ consumed: 0, intents: 0 });
   });
-
   it("rejects cross-project and cross-task substitution independently for Scheduler and worker proofs", async () => {
-    const suffix = crypto.randomUUID();
-    const tenantId = "tenant-registry-proof-scope-" + suffix;
-    const targetProjectId = "project-registry-proof-target-" + suffix;
-    const sourceProjectId = "project-registry-proof-source-" + suffix;
-    const targetTaskId = "task-registry-proof-target-" + suffix;
-    const sourceTaskId = "task-registry-proof-source-" + suffix;
-    const workerKeySet = JSON.stringify({ workerA: "a".repeat(64) });
-    const { stub: directory, keyPair } = await prepareDirectory(tenantId);
-    const prepared = await makeRegistryPermit({
-      keyPair, tenantId, projectId: targetProjectId, taskId: targetTaskId,
-      schedulerNamespace: "scheduler-" + suffix,
-      scheduledWindow: "window-" + suffix,
-      permitId: "trp-permit-" + suffix,
-      permitJti: "trp-jti-" + suffix,
-    });
-    await directory.acceptRegistryOperation({
-      permit: prepared.permit,
-      operationPayload: prepared.operationPayload,
-    });
-
-    const ledger = env.ORCHESTRATOR_LEDGER.get(
-      env.ORCHESTRATOR_LEDGER.idFromName("ledger-" + tenantId),
-    );
-    const runtimePair = await crypto.subtle.generateKey(
-      { name: "Ed25519" }, true, ["sign", "verify"],
-    );
-    const runtimePrivateJwk = await crypto.subtle.exportKey("jwk", runtimePair.privateKey);
-    const runtimePublicJwk = await crypto.subtle.exportKey("jwk", runtimePair.publicKey);
-    delete runtimePublicJwk.d;
-    const runtimePrivateKeys = JSON.stringify({ runtime: runtimePrivateJwk });
-    const runtimePublicKeys = JSON.stringify({ runtime: runtimePublicJwk });
-    await runInDurableObject(ledger, instance => {
-      instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeySet;
-      instance.env.LEDGER_WORKER_ASSERTION_ACTIVE_KID = "workerA";
-      instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = runtimePublicKeys;
-    });
-
-    const makeSchedulerAssertion = (projectId, taskId) =>
-      createOrchestratorWorkerAssertion(runtimePrivateKeys, "runtime", {
-        subject: "orchestrator-runtime",
-        operation: "prepareRegistryClaimForAdmission",
-        actorId: "orchestrator-scheduler",
-        actorRole: "scheduler",
-        jti: "scheduler-caller-jti-" + crypto.randomUUID(),
-        tenantId, projectId, taskId,
-        nowMs: Date.now(),
+    const { tenantId, projectId, taskId, ledger, makeOrchestratorAssertion, makeRuntimeAssertion } =
+      await prepareRegistryClaimIntentContext("proof-project-task");
+    const target = { tenantId, projectId, taskId };
+    const sourceProject = { tenantId, projectId: "project-source-" + crypto.randomUUID(), taskId };
+    const sourceTask = { tenantId, projectId, taskId: "task-source-" + crypto.randomUUID() };
+    const rejected = { registryRequired: true, claimed: false, reason: "AUTHENTICATED_RUNTIME_REQUIRED" };
+    for (const [workerScope, schedulerScope] of [
+      [target, sourceProject], [sourceProject, target], [target, sourceTask], [sourceTask, target],
+    ]) {
+      const result = await ledger.prepareRegistryClaimForAdmission({
+        ...target,
+        runtimeAssertion: await makeRuntimeAssertion(workerScope),
+        orchestratorAssertion: await makeOrchestratorAssertion(schedulerScope),
       });
-    const makeWorkerAssertion = (projectId, taskId) =>
-      createAgentWorkerAssertion(workerKeySet, "workerA", {
-        subject: "orchestrator-runtime",
-        operation: "prepareRegistryClaimForAdmission",
-        tenantId, projectId, taskId,
-        nowMs: Date.now(),
-      });
-    const targetScope = { tenantId, projectId: targetProjectId, taskId: targetTaskId };
-    const expectedRejection = {
-      registryRequired: true, claimed: false, reason: "AUTHENTICATED_RUNTIME_REQUIRED",
-    };
-
-    const schedulerProjectSubstitution = await ledger.prepareRegistryClaimForAdmission({
-      ...targetScope,
-      runtimeAssertion: await makeWorkerAssertion(targetProjectId, targetTaskId),
-      orchestratorAssertion: await makeSchedulerAssertion(sourceProjectId, targetTaskId),
-    });
-    expect(schedulerProjectSubstitution).toEqual(expectedRejection);
-
-    const workerProjectSubstitution = await ledger.prepareRegistryClaimForAdmission({
-      ...targetScope,
-      runtimeAssertion: await makeWorkerAssertion(sourceProjectId, targetTaskId),
-      orchestratorAssertion: await makeSchedulerAssertion(targetProjectId, targetTaskId),
-    });
-    expect(workerProjectSubstitution).toEqual(expectedRejection);
-
-    const schedulerTaskSubstitution = await ledger.prepareRegistryClaimForAdmission({
-      ...targetScope,
-      runtimeAssertion: await makeWorkerAssertion(targetProjectId, targetTaskId),
-      orchestratorAssertion: await makeSchedulerAssertion(targetProjectId, sourceTaskId),
-    });
-    expect(schedulerTaskSubstitution).toEqual(expectedRejection);
-
-    const workerTaskSubstitution = await ledger.prepareRegistryClaimForAdmission({
-      ...targetScope,
-      runtimeAssertion: await makeWorkerAssertion(targetProjectId, sourceTaskId),
-      orchestratorAssertion: await makeSchedulerAssertion(targetProjectId, targetTaskId),
-    });
-    expect(workerTaskSubstitution).toEqual(expectedRejection);
-
+      expect(result).toEqual(rejected);
+    }
     const finalState = await runInDurableObject(ledger, instance => ({
-      consumed: instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions",
-      ).one().count,
-      intents: instance.ctx.storage.sql.exec(
-        "SELECT COUNT(*) AS count FROM orchestrator_registry_claim_attempts",
-      ).one().count,
+      consumed: instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_consumed_assertions").one().count,
+      intents: instance.ctx.storage.sql.exec("SELECT COUNT(*) AS count FROM orchestrator_registry_claim_attempts").one().count,
     }));
     expect(finalState).toEqual({ consumed: 0, intents: 0 });
   });
-
-
   it("keeps a Registry claim in reconciliation when Directory returns a substituted reservation project", async () => {
-    const suffix = crypto.randomUUID();
-    const tenantId = "tenant-registry-context-project-" + suffix;
-    const projectId = "project-registry-context-target-" + suffix;
-    const taskId = "task-registry-context-" + suffix;
-    const workerKeySet = JSON.stringify({ workerA: "a".repeat(64) });
-    const { stub: directory, keyPair } = await prepareDirectory(tenantId);
-    const prepared = await makeRegistryPermit({
-      keyPair, tenantId, projectId, taskId,
-      schedulerNamespace: "scheduler-" + suffix,
-      scheduledWindow: "window-" + suffix,
-      permitId: "trp-context-" + suffix,
-      permitJti: "trp-jti-context-" + suffix,
-    });
-    await directory.acceptRegistryOperation({
-      permit: prepared.permit,
-      operationPayload: prepared.operationPayload,
-    });
-
-    const ledger = env.ORCHESTRATOR_LEDGER.get(
-      env.ORCHESTRATOR_LEDGER.idFromName("ledger-" + tenantId),
-    );
-    const runtimePair = await crypto.subtle.generateKey(
-      { name: "Ed25519" }, true, ["sign", "verify"],
-    );
-    const runtimePrivateJwk = await crypto.subtle.exportKey("jwk", runtimePair.privateKey);
-    const runtimePublicJwk = await crypto.subtle.exportKey("jwk", runtimePair.publicKey);
-    delete runtimePublicJwk.d;
-    const runtimePrivateKeys = JSON.stringify({ runtime: runtimePrivateJwk });
-    const runtimePublicKeys = JSON.stringify({ runtime: runtimePublicJwk });
-    const orchestratorAssertion = await createOrchestratorWorkerAssertion(runtimePrivateKeys, "runtime", {
-      subject: "orchestrator-runtime",
-      operation: "prepareRegistryClaimForAdmission",
-      actorId: "orchestrator-scheduler",
-      actorRole: "scheduler",
-      jti: "scheduler-caller-jti-" + crypto.randomUUID(),
-      tenantId, projectId, taskId,
-      nowMs: Date.now(),
-    });
-    const runtimeAssertion = await createAgentWorkerAssertion(workerKeySet, "workerA", {
-      subject: "orchestrator-runtime",
-      operation: "prepareRegistryClaimForAdmission",
-      tenantId, projectId, taskId,
-      nowMs: Date.now(),
-    });
-    await runInDurableObject(ledger, instance => {
-      instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeySet;
-      instance.env.LEDGER_WORKER_ASSERTION_ACTIVE_KID = "workerA";
-      instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = runtimePublicKeys;
-    });
-
-    const originalContext = TenantDirectory.prototype.getRegistryAdmissionReservationContext;
-    const intercept = vi.spyOn(TenantDirectory.prototype, "getRegistryAdmissionReservationContext")
-      .mockImplementation(async function (input) {
-        const context = await originalContext.call(this, input);
-        return { ...context, projectId: "project-substituted-" + suffix };
-      });
-    let result;
-    try {
-      result = await ledger.prepareRegistryClaimForAdmission({
-        tenantId, projectId, taskId, runtimeAssertion, orchestratorAssertion,
-      });
-    } finally {
-      intercept.mockRestore();
-    }
-
-    expect(result).toEqual({
-      registryRequired: true,
-      claimed: false,
-      reason: "REGISTRY_CLAIM_RECONCILIATION_REQUIRED",
-    });
-    const persisted = await runInDurableObject(ledger, instance =>
-      instance.ctx.storage.sql.exec(
-        "SELECT status, terminal_reason, claim_event_id FROM orchestrator_registry_claim_attempts " +
-          "WHERE tenant_id=? AND project_id=? AND task_id=?",
-        tenantId, projectId, taskId,
-      ).toArray()[0],
-    );
-    expect(persisted).toMatchObject({
-      status: "RECONCILIATION_REQUIRED",
-      terminal_reason: "DIRECTORY_CLAIM_EVIDENCE_MISMATCH",
-    });
-    expect(persisted.claim_event_id).toBeNull();
+    const context = await prepareRegistryClaimIntentContext("directory-project-substitution");
+    await expectRegistryClaimReconciliation(context, "projectId", "project-substituted-" + crypto.randomUUID());
   });
-
   it("keeps a Registry claim in reconciliation when Directory returns a substituted reservation task", async () => {
-    const suffix = crypto.randomUUID();
-    const tenantId = "tenant-registry-context-project-" + suffix;
-    const projectId = "project-registry-context-target-" + suffix;
-    const taskId = "task-registry-context-" + suffix;
-    const workerKeySet = JSON.stringify({ workerA: "a".repeat(64) });
-    const { stub: directory, keyPair } = await prepareDirectory(tenantId);
-    const prepared = await makeRegistryPermit({
-      keyPair, tenantId, projectId, taskId,
-      schedulerNamespace: "scheduler-" + suffix,
-      scheduledWindow: "window-" + suffix,
-      permitId: "trp-context-" + suffix,
-      permitJti: "trp-jti-context-" + suffix,
-    });
-    await directory.acceptRegistryOperation({
-      permit: prepared.permit,
-      operationPayload: prepared.operationPayload,
-    });
-
-    const ledger = env.ORCHESTRATOR_LEDGER.get(
-      env.ORCHESTRATOR_LEDGER.idFromName("ledger-" + tenantId),
-    );
-    const runtimePair = await crypto.subtle.generateKey(
-      { name: "Ed25519" }, true, ["sign", "verify"],
-    );
-    const runtimePrivateJwk = await crypto.subtle.exportKey("jwk", runtimePair.privateKey);
-    const runtimePublicJwk = await crypto.subtle.exportKey("jwk", runtimePair.publicKey);
-    delete runtimePublicJwk.d;
-    const runtimePrivateKeys = JSON.stringify({ runtime: runtimePrivateJwk });
-    const runtimePublicKeys = JSON.stringify({ runtime: runtimePublicJwk });
-    const orchestratorAssertion = await createOrchestratorWorkerAssertion(runtimePrivateKeys, "runtime", {
-      subject: "orchestrator-runtime",
-      operation: "prepareRegistryClaimForAdmission",
-      actorId: "orchestrator-scheduler",
-      actorRole: "scheduler",
-      jti: "scheduler-caller-jti-" + crypto.randomUUID(),
-      tenantId, projectId, taskId,
-      nowMs: Date.now(),
-    });
-    const runtimeAssertion = await createAgentWorkerAssertion(workerKeySet, "workerA", {
-      subject: "orchestrator-runtime",
-      operation: "prepareRegistryClaimForAdmission",
-      tenantId, projectId, taskId,
-      nowMs: Date.now(),
-    });
-    await runInDurableObject(ledger, instance => {
-      instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeySet;
-      instance.env.LEDGER_WORKER_ASSERTION_ACTIVE_KID = "workerA";
-      instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = runtimePublicKeys;
-    });
-
-    const originalContext = TenantDirectory.prototype.getRegistryAdmissionReservationContext;
-    const intercept = vi.spyOn(TenantDirectory.prototype, "getRegistryAdmissionReservationContext")
-      .mockImplementation(async function (input) {
-        const context = await originalContext.call(this, input);
-        return { ...context, taskId: "task-substituted-" + suffix };
-      });
-    let result;
-    try {
-      result = await ledger.prepareRegistryClaimForAdmission({
-        tenantId, projectId, taskId, runtimeAssertion, orchestratorAssertion,
-      });
-    } finally {
-      intercept.mockRestore();
-    }
-
-    expect(result).toEqual({
-      registryRequired: true,
-      claimed: false,
-      reason: "REGISTRY_CLAIM_RECONCILIATION_REQUIRED",
-    });
-    const persisted = await runInDurableObject(ledger, instance =>
-      instance.ctx.storage.sql.exec(
-        "SELECT status, terminal_reason, claim_event_id FROM orchestrator_registry_claim_attempts " +
-          "WHERE tenant_id=? AND project_id=? AND task_id=?",
-        tenantId, projectId, taskId,
-      ).toArray()[0],
-    );
-    expect(persisted).toMatchObject({
-      status: "RECONCILIATION_REQUIRED",
-      terminal_reason: "DIRECTORY_CLAIM_EVIDENCE_MISMATCH",
-    });
-    expect(persisted.claim_event_id).toBeNull();
+    const context = await prepareRegistryClaimIntentContext("directory-task-substitution");
+    await expectRegistryClaimReconciliation(context, "taskId", "task-substituted-" + crypto.randomUUID());
   });
-
   it.each([
     ["claimAssertionJti", "jti-substituted-" + crypto.randomUUID()],
     ["claimGeneration", Number.MAX_SAFE_INTEGER],
     ["claimEventId", "event-substituted-" + crypto.randomUUID()],
     ["claimLeaseUntil", Number.MAX_SAFE_INTEGER],
-  ])("rejects substituted Directory claim evidence field %s", async (field, substitutedValue) => {
-    const suffix = crypto.randomUUID();
-    const tenantId = "tenant-registry-context-project-" + suffix;
-    const projectId = "project-registry-context-target-" + suffix;
-    const taskId = "task-registry-context-" + suffix;
-    const workerKeySet = JSON.stringify({ workerA: "a".repeat(64) });
-    const { stub: directory, keyPair } = await prepareDirectory(tenantId);
-    const prepared = await makeRegistryPermit({
-      keyPair, tenantId, projectId, taskId,
-      schedulerNamespace: "scheduler-" + suffix,
-      scheduledWindow: "window-" + suffix,
-      permitId: "trp-context-" + suffix,
-      permitJti: "trp-jti-context-" + suffix,
-    });
-    await directory.acceptRegistryOperation({
-      permit: prepared.permit,
-      operationPayload: prepared.operationPayload,
-    });
-
-    const ledger = env.ORCHESTRATOR_LEDGER.get(
-      env.ORCHESTRATOR_LEDGER.idFromName("ledger-" + tenantId),
-    );
-    const runtimePair = await crypto.subtle.generateKey(
-      { name: "Ed25519" }, true, ["sign", "verify"],
-    );
-    const runtimePrivateJwk = await crypto.subtle.exportKey("jwk", runtimePair.privateKey);
-    const runtimePublicJwk = await crypto.subtle.exportKey("jwk", runtimePair.publicKey);
-    delete runtimePublicJwk.d;
-    const runtimePrivateKeys = JSON.stringify({ runtime: runtimePrivateJwk });
-    const runtimePublicKeys = JSON.stringify({ runtime: runtimePublicJwk });
-    const orchestratorAssertion = await createOrchestratorWorkerAssertion(runtimePrivateKeys, "runtime", {
-      subject: "orchestrator-runtime",
-      operation: "prepareRegistryClaimForAdmission",
-      actorId: "orchestrator-scheduler",
-      actorRole: "scheduler",
-      jti: "scheduler-caller-jti-" + crypto.randomUUID(),
-      tenantId, projectId, taskId,
-      nowMs: Date.now(),
-    });
-    const runtimeAssertion = await createAgentWorkerAssertion(workerKeySet, "workerA", {
-      subject: "orchestrator-runtime",
-      operation: "prepareRegistryClaimForAdmission",
-      tenantId, projectId, taskId,
-      nowMs: Date.now(),
-    });
-    await runInDurableObject(ledger, instance => {
-      instance.env.TENANT_DIRECTORY_ENVIRONMENT = "staging";
-      instance.env.LEDGER_WORKER_ASSERTION_KEYS = workerKeySet;
-      instance.env.LEDGER_WORKER_ASSERTION_ACTIVE_KID = "workerA";
-      instance.env.ORCHESTRATOR_LEDGER_RUNTIME_ASSERTION_PUBLIC_KEYS = runtimePublicKeys;
-    });
-
-    const originalContext = TenantDirectory.prototype.getRegistryAdmissionReservationContext;
-    const intercept = vi.spyOn(TenantDirectory.prototype, "getRegistryAdmissionReservationContext")
-      .mockImplementation(async function (input) {
-        const context = await originalContext.call(this, input);
-        return { ...context, [field]: substitutedValue };
-      });
-    let result;
-    try {
-      result = await ledger.prepareRegistryClaimForAdmission({
-        tenantId, projectId, taskId, runtimeAssertion, orchestratorAssertion,
-      });
-    } finally {
-      intercept.mockRestore();
-    }
-
-    expect(result).toEqual({
-      registryRequired: true,
-      claimed: false,
-      reason: "REGISTRY_CLAIM_RECONCILIATION_REQUIRED",
-    });
-    const persisted = await runInDurableObject(ledger, instance =>
-      instance.ctx.storage.sql.exec(
-        "SELECT status, terminal_reason, claim_event_id FROM orchestrator_registry_claim_attempts " +
-          "WHERE tenant_id=? AND project_id=? AND task_id=?",
-        tenantId, projectId, taskId,
-      ).toArray()[0],
-    );
-    expect(persisted).toMatchObject({
-      status: "RECONCILIATION_REQUIRED",
-      terminal_reason: "DIRECTORY_CLAIM_EVIDENCE_MISMATCH",
-    });
-    expect(persisted.claim_event_id).toBeNull();
+  ])("rejects substituted Directory claim evidence field %s", async (field, value) => {
+    const context = await prepareRegistryClaimIntentContext("directory-evidence-field");
+    await expectRegistryClaimReconciliation(context, field, value);
   });
-
 });

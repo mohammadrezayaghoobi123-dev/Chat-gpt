@@ -22,6 +22,19 @@ function payload(overrides = {}) {
   };
 }
 
+function isolateRegistryNamespace(runtimeEnv, value) {
+  const namespace = runtimeEnv?.REPLAY_REGISTRY;
+  if (!namespace || typeof namespace.idFromName !== "function" ||
+      typeof namespace.get !== "function" || !value) return runtimeEnv;
+  return {
+    ...runtimeEnv,
+    REPLAY_REGISTRY: {
+      idFromName: name => namespace.idFromName(String(value.run_id) + ":" + name),
+      get: id => namespace.get(id)
+    }
+  };
+}
+
 async function consume(value, token = AUTH, runtimeEnv = testEnv, contentType = "application/json", rawBody = JSON.stringify(value)) {
   return worker.fetch(new Request(BASE + "/internal/replay-registry/consume", {
     method: "POST",
@@ -30,12 +43,12 @@ async function consume(value, token = AUTH, runtimeEnv = testEnv, contentType = 
       ...(token === null ? {} : { authorization: "Bearer " + token })
     },
     body: rawBody
-  }), runtimeEnv);
+  }), isolateRegistryNamespace(runtimeEnv, value));
 }
 
 async function registryStub(value) {
   const name = await replayRegistryObjectName(value);
-  return env.REPLAY_REGISTRY.get(env.REPLAY_REGISTRY.idFromName(name));
+  return env.REPLAY_REGISTRY.get(env.REPLAY_REGISTRY.idFromName(String(value.run_id) + ":" + name));
 }
 
 describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
@@ -442,7 +455,7 @@ describe("Cloudflare Workers runtime: isolated Replay Registry staging entrypoin
         ...(token === null ? {} : { authorization: "Bearer " + token })
       },
       body: method === "GET" ? undefined : JSON.stringify(body)
-    }), runtimeEnv);
+    }), isolateRegistryNamespace(runtimeEnv, body));
   }
 
   it("does not expose routes other than the exact consume endpoint", async () => {

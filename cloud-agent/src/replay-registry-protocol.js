@@ -70,6 +70,48 @@ export const FINALIZE_STATUS = Object.freeze({
  * @param {{issuer:string,workflow_identity:string,repository_id:number,run_id:number,run_attempt:number}} identity
  * @returns {Promise<string>}
  */
+const SHARD_IDENTITY_KEYS = ["issuer", "workflow_identity", "repository_id", "run_id", "run_attempt"];
+const shardEncoder = new TextEncoder();
+
+/**
+ * Recomputes the immutable v1 shard assignment from the full workflow identity.
+ * The first four SHA-256 bytes are an unsigned big-endian integer modulo 32.
+ * @param {{issuer:string,workflow_identity:string,repository_id:number,run_id:number,run_attempt:number}} identity
+ * @returns {Promise<string>}
+ */
 export async function replayRegistryShardId(identity) {
-  return "NOT_IMPLEMENTED";
+  if (!identity || typeof identity !== "object" || Array.isArray(identity) ||
+      (Object.getPrototypeOf(identity) !== Object.prototype && Object.getPrototypeOf(identity) !== null)) {
+    throw new TypeError("Workflow identity must be a plain object.");
+  }
+  const keys = Reflect.ownKeys(identity);
+  if (keys.length !== SHARD_IDENTITY_KEYS.length ||
+      keys.some(key => typeof key !== "string" || !SHARD_IDENTITY_KEYS.includes(key))) {
+    throw new TypeError("Workflow identity field set is invalid.");
+  }
+  for (const key of SHARD_IDENTITY_KEYS) {
+    const descriptor = Object.getOwnPropertyDescriptor(identity, key);
+    if (!descriptor || !descriptor.enumerable || !Object.hasOwn(descriptor, "value")) {
+      throw new TypeError("Workflow identity must contain enumerable data properties only.");
+    }
+  }
+  if (typeof identity.issuer !== "string" || !identity.issuer ||
+      typeof identity.workflow_identity !== "string" || !identity.workflow_identity ||
+      !Number.isSafeInteger(identity.repository_id) || identity.repository_id < 1 ||
+      !Number.isSafeInteger(identity.run_id) || identity.run_id < 1 ||
+      !Number.isSafeInteger(identity.run_attempt) || identity.run_attempt < 1) {
+    throw new TypeError("Workflow identity contains invalid shard-key fields.");
+  }
+  const serialized = JSON.stringify([
+    "replay-registry-v1",
+    identity.issuer,
+    identity.workflow_identity,
+    identity.repository_id,
+    identity.run_id,
+    identity.run_attempt
+  ]);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", shardEncoder.encode(serialized)));
+  const prefix = ((digest[0] << 24) | (digest[1] << 16) | (digest[2] << 8) | digest[3]) >>> 0;
+  const shard = prefix % 32;
+  return "replay-registry-v1-shard-" + String(shard).padStart(2, "0");
 }

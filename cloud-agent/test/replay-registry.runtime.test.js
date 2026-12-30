@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import worker from "../src/worker.js";
 import stagingWorker from "../src/replay-registry-staging.js";
 import { ReplayRegistry, replayRegistryObjectName, TRUSTED_REPLAY_IDENTITY } from "../src/replay-registry.js";
+import { replayRegistryShardId } from "../src/replay-registry-protocol.js";
 
 const BASE = "https://agent-replay.test";
 const AUTH = "test-only-replay-registry-token-0123456789abcdef0123456789";
@@ -368,6 +369,20 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
     const second = await replayRegistryObjectName(value);
     expect(first).toBe(second);
     expect(first).toMatch(/^replay-registry-v1-shard-(0[0-9]|[12][0-9]|3[01])$/);
+  });
+
+  it("keeps live DO name derivation identical to the Witness/Anchor v1 shard mapping", async () => {
+    const identity = {
+      issuer: TRUSTED_REPLAY_IDENTITY.issuer,
+      workflow_identity: TRUSTED_REPLAY_IDENTITY.workflow_identity,
+      repository_id: TRUSTED_REPLAY_IDENTITY.repository_id,
+      run_id: 700000,
+      run_attempt: 1
+    };
+    expect(await replayRegistryShardId(identity)).toBe(await replayRegistryObjectName(identity));
+    const secondVector = { ...identity, run_id: 654321 };
+    expect(await replayRegistryShardId(secondVector)).toBe(await replayRegistryObjectName(secondVector));
+    expect(await replayRegistryShardId(secondVector)).toBe("replay-registry-v1-shard-00");
   });
 
   it("keeps registry storage inaccessible when the binding is absent", async () => {

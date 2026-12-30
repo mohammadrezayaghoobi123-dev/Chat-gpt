@@ -94,6 +94,8 @@ export function createMemoryWitness({ signer_id, key_id, signEvent, faults = {} 
       signer_id,
       key_id
     };
+    Object.freeze(event.identity);
+    Object.freeze(event);
     const eventHash = await computeReplayEventHash(event);
     const signature = await signEvent(event, eventHash);
     if (!(signature instanceof Uint8Array) || signature.byteLength !== 64) {

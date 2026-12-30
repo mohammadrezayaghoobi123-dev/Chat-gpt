@@ -50,6 +50,13 @@ test("rejects a mismatched signer or key id", async () => {
   }), false);
 });
 
+test("rejects cryptographically altered signatures and same-id substituted public keys", async () => {
+  const changedSignature = envelope.signature.replace(/^./, envelope.signature[0] === "A" ? "B" : "A");
+  const changedPublicKey = trustedKey.public_key.replace(/^./, trustedKey.public_key[0] === "A" ? "B" : "A");
+  assert.equal(await verifyReplayEventEnvelope({ ...envelope, signature: changedSignature }, trustedKey), false);
+  assert.equal(await verifyReplayEventEnvelope(envelope, { ...trustedKey, public_key: changedPublicKey }), false);
+});
+
 test("rejects malformed signature and public-key encodings", async () => {
   assert.equal(await verifyReplayEventEnvelope({ ...envelope, signature: "not-base64url" }, trustedKey), false);
   assert.equal(await verifyReplayEventEnvelope(envelope, {

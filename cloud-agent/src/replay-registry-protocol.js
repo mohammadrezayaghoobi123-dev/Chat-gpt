@@ -47,7 +47,7 @@ export const REPLAY_REGISTRY_GENESIS_HASH = "0".repeat(64);
 export const BUSINESS_OUTCOME = Object.freeze({ CONSUMED: "CONSUMED", REPLAY: "REPLAY", IDENTITY_CONFLICT: "IDENTITY_CONFLICT" });
 export const WITNESS_APPEND_STATUS = Object.freeze({
   WITNESS_COMMITTED: "WITNESS_COMMITTED", ALREADY_COMMITTED: "ALREADY_COMMITTED",
-  HEAD_MISMATCH: "HEAD_MISMATCH", OPERATION_CONFLICT: "OPERATION_CONFLICT",
+  HEAD_MISMATCH: "HEAD_MISMATCH", SHARD_MISMATCH: "SHARD_MISMATCH", OPERATION_CONFLICT: "OPERATION_CONFLICT",
   UNAVAILABLE: "UNAVAILABLE", AMBIGUOUS: "AMBIGUOUS"
 });
 export const ANCHOR_APPEND_STATUS = Object.freeze({
@@ -63,3 +63,13 @@ export const FINALIZE_STATUS = Object.freeze({
   COMMITTED: "COMMITTED", ALREADY_COMMITTED: "ALREADY_COMMITTED",
   NOT_FOUND: "NOT_FOUND", RECOVERY_REQUIRED: "RECOVERY_REQUIRED", QUARANTINED: "QUARANTINED"
 });
+
+/**
+ * Computes the immutable v1 shard assignment for a workflow identity.
+ * This placeholder is intentionally RED until the implementation commit.
+ * @param {{issuer:string,workflow_identity:string,repository_id:number,run_id:number,run_attempt:number}} identity
+ * @returns {Promise<string>}
+ */
+export async function replayRegistryShardId(identity) {
+  return "NOT_IMPLEMENTED";
+}

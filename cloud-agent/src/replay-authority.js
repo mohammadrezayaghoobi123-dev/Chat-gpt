@@ -10,6 +10,20 @@ function protocolError(code, message) {
   return error;
 }
 
+async function withAsyncLock(locks, key, work) {
+  const previous = locks.get(key) ?? Promise.resolve();
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  locks.set(key, gate);
+  await previous;
+  try {
+    return await work();
+  } finally {
+    release();
+    if (locks.get(key) === gate) locks.delete(key);
+  }
+}
+
 function requireAdapter(adapter, methods, label) {
   if (!adapter || typeof adapter !== "object") {
     throw new TypeError(label + " adapter is required.");
@@ -163,8 +177,11 @@ export function createInMemoryReplayAuthorities(options = {}) {
   const operations = new Map();
   const identities = new Map();
   const shardHeads = new Map();
+  const witnessShardLocks = new Map();
+  const witnessOperationLocks = new Map();
   const anchoredEvents = new Map();
   const anchorHeads = new Map();
+  const anchorShardLocks = new Map();
   let witnessAckLost = false;
   let anchorAckLost = false;
 
@@ -189,7 +206,12 @@ export function createInMemoryReplayAuthorities(options = {}) {
         : { status: "NOT_FOUND" };
     },
 
-    async append({ event, request_hash, expected_head }) {
+    async append(args) {
+      const { event } = args;
+      const shard = shardKey(event);
+      return withAsyncLock(witnessOperationLocks, event.operation_id, () =>
+        withAsyncLock(witnessShardLocks, shard, async () => {
+      const { request_hash, expected_head } = args;
       if (options.witnessAvailable === false) return { status: "UNAVAILABLE" };
       const prior = operations.get(event.operation_id);
       if (prior) {
@@ -241,6 +263,8 @@ export function createInMemoryReplayAuthorities(options = {}) {
         throw protocolError("WITNESS_ACK_UNKNOWN", "Injected lost Witness acknowledgment.");
       }
       return { status: "COMMITTED", envelope, head: { ...nextHead } };
+        })
+      );
     },
 
     inspect() {
@@ -268,6 +292,8 @@ export function createInMemoryReplayAuthorities(options = {}) {
     },
 
     async append({ envelope }) {
+      const key = shardKey(envelope.event);
+      return withAsyncLock(anchorShardLocks, key, async () => {
       if (options.anchorAvailable === false) {
         throw protocolError("ANCHOR_UNAVAILABLE", "Injected Anchor outage.");
       }
@@ -303,6 +329,7 @@ export function createInMemoryReplayAuthorities(options = {}) {
         throw protocolError("ANCHOR_ACK_UNKNOWN", "Injected lost Anchor acknowledgment.");
       }
       return { status: "ANCHORED", attestation };
+      });
     },
 
     inspect() {

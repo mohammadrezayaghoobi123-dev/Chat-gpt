@@ -24,7 +24,7 @@ const domain = (name, hash) => concat(
 );
 const b64url = bytes => Buffer.from(bytes).toString("base64url");
 
-async function signedFixture() {
+async function signedFixture(options = {}) {
   const subtle = globalThis.crypto.subtle;
   const witness = await subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
   const policy = await subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
@@ -32,14 +32,14 @@ async function signedFixture() {
   const policyPublic = new Uint8Array(await subtle.exportKey("raw", policy.publicKey));
   const identity = {
     issuer: "https://issuer.example",
-    workflow_identity: "repo:org/project:ref:refs/heads/main",
+    workflow_identity: options.workflowIdentity ?? "repo:org/project:ref:refs/heads/main",
     repository_id: 11,
     run_id: 22,
     run_attempt: 1
   };
   const requestCore = {
     schema_version: 2,
-    namespace: "tenant-a",
+    namespace: options.requestNamespace ?? "tenant-a",
     identity,
     record_sha256: "a".repeat(64),
     protocol_version: "replay-registry-v2"
@@ -48,7 +48,7 @@ async function signedFixture() {
   const authorizationCore = {
     schema_version: 2,
     authorization_id: "auth-1",
-    namespace: "tenant-a",
+    namespace: options.authorizationNamespace ?? "tenant-a",
     identity,
     operation_id: "op-1",
     request_hash: requestHash,
@@ -70,7 +70,7 @@ async function signedFixture() {
   )));
   const eventCore = {
     schema_version: 2,
-    namespace: "tenant-a",
+    namespace: options.eventNamespace ?? "tenant-a",
     shard_map_version: "map-1",
     shard_id: "shard-1",
     authority_epoch: 1,
@@ -83,8 +83,8 @@ async function signedFixture() {
     outcome: "CONSUMED",
     created_at_ms: 1500,
     clock_quality_ms: 2,
-    signer_id: "witness-1",
-    key_id: "witness-key-1",
+    signer_id: options.signerId ?? "witness-1",
+    key_id: options.keyId ?? "witness-key-1",
     signature_algorithm: "Ed25519",
     key_epoch: 1,
     policy_authorization_id: "auth-1",
@@ -109,8 +109,8 @@ async function signedFixture() {
     },
     trustedKeys: {
       witness: {
-        signer_id: "witness-1",
-        key_id: "witness-key-1",
+        signer_id: options.trustedSignerId ?? options.signerId ?? "witness-1",
+        key_id: options.trustedKeyId ?? options.keyId ?? "witness-key-1",
         key_epoch: 1,
         public_key: b64url(witnessPublic)
       },
@@ -282,8 +282,22 @@ test("matches the published cross-runtime v2 golden vector byte-for-byte", async
   assert.equal(await verifyReplayV2Envelope(JSON.stringify(envelope), trustedKeys), true);
 });
 
-test("event signer_id accepts valid non-ASCII Unicode within the wire contract", async () => {
+test("event signer_id and key_id accept valid non-ASCII Unicode within the wire contract", async () => {
   const { envelope } = await signedFixture();
-  const event = { ...envelope.event_core, signer_id: "witness-ß" };
+  const event = { ...envelope.event_core, signer_id: "witness-ß", key_id: "key-ß" };
   assert.match(await hashReplayEventV2(event), /^[0-9a-f]{64}$/);
+});
+
+test("verification normalizes decomposed Unicode fields before hashing and binding", async () => {
+  const { envelope, trustedKeys } = await signedFixture({
+    requestNamespace: "tenant-é",
+    authorizationNamespace: "tenant-e\u0301",
+    eventNamespace: "tenant-é",
+    workflowIdentity: "repo:org/cafe\u0301:ref:refs/heads/main",
+    signerId: "witness-é",
+    trustedSignerId: "witness-e\u0301",
+    keyId: "key-é",
+    trustedKeyId: "key-e\u0301"
+  });
+  assert.equal(await verifyReplayV2Envelope(JSON.stringify(envelope), trustedKeys), true);
 });

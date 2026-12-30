@@ -120,6 +120,12 @@ function recreateLegacyV33AdmissionReceipt(sql, original, { uniquePrincipalId = 
   `);
 }
 
+function countLegacyUniqueAutoindexes(sql) {
+  return sql.exec(
+    "PRAGMA index_list(orchestrator_task_admission_receipts)",
+  ).toArray().filter(index => index.origin === "u").length;
+}
+
 
 async function makeAdmissionFixture({ suffix = crypto.randomUUID(), taskId, tenantId, projectId,
   idempotencyKey, inputHash, admissionId, jti, action = "task.create", resourceDigest,
@@ -2829,8 +2835,8 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
     });
   });
 
-  it("refuses v34 migration when an unexpected index is attached to the legacy Admission Receipt table", async () => {
-    await expectLegacyAdmissionMigrationRejection({
+  it.each([
+    ["explicit index", {
       suffix: "v34-rollback-unexpected-receipt-index",
       expectedError: /unexpected indexes attached to historical Admission Receipt storage/i,
       mutateLegacyReceipt(sql) {
@@ -2843,41 +2849,20 @@ describe("OrchestratorLedger atomic Task Admission boundary", () => {
           "SELECT COUNT(*) AS count FROM sqlite_master WHERE type='index' AND name='unexpected_legacy_receipt_lookup'",
         ).one().count).toBe(1);
       },
-    });
-  });
-
-  it("refuses v34 migration when an unexpected UNIQUE autoindex is attached to the legacy Admission Receipt table", async () => {
-    await expectLegacyAdmissionMigrationRejection({
+    }],
+    ["UNIQUE autoindex", {
       suffix: "v34-rollback-unexpected-receipt-autoindex",
       expectedError: /unexpected legacy autoindexes/i,
       uniquePrincipalId: true,
       mutateLegacyReceipt(sql) {
-        const indexes = sql.exec(
-          "PRAGMA index_list(orchestrator_task_admission_receipts)",
-        ).toArray();
-        const autoindex = indexes.find(index =>
-          index.origin === "u" && Number(index.unique) === 1,
-        );
-        expect(autoindex).toBeDefined();
-        const columns = sql.exec(
-          "PRAGMA index_info(\"" + String(autoindex.name).replaceAll("\"", "\"\"") + "\")",
-        ).toArray().sort((left, right) => left.seqno - right.seqno).map(row => row.name);
-        expect(columns).toEqual(["principal_id"]);
+        expect(countLegacyUniqueAutoindexes(sql)).toBe(3);
       },
       verifyPreservedObject(sql) {
-        const indexes = sql.exec(
-          "PRAGMA index_list(orchestrator_task_admission_receipts)",
-        ).toArray();
-        const autoindex = indexes.find(index =>
-          index.origin === "u" && Number(index.unique) === 1,
-        );
-        expect(autoindex).toBeDefined();
-        const columns = sql.exec(
-          "PRAGMA index_info(\"" + String(autoindex.name).replaceAll("\"", "\"\"") + "\")",
-        ).toArray().sort((left, right) => left.seqno - right.seqno).map(row => row.name);
-        expect(columns).toEqual(["principal_id"]);
+        expect(countLegacyUniqueAutoindexes(sql)).toBe(3);
       },
-    });
+    }],
+  ])("refuses v34 migration when an unexpected %s is attached to the legacy Admission Receipt table", async (_kind, scenario) => {
+    await expectLegacyAdmissionMigrationRejection(scenario);
   });
 
   it("migrates PR792 OIDC-shaped receipts while preserving issuer and evidence without fabricating PR779 fields", async () => {

@@ -3187,9 +3187,14 @@ export class OrchestratorLedger extends DurableObject {
         if (index.origin === "c") return false;
         if (Number(index.unique) !== 1 || Number(index.partial) !== 0) return true;
         if (index.origin !== "pk" && index.origin !== "u") return true;
-        const columns = sql.exec(
-          "PRAGMA index_info(\"" + String(index.name).replaceAll("\"", "\"\"") + "\")",
-        ).toArray().sort((left, right) => left.seqno - right.seqno).map(row => row.name);
+        const keyColumns = sql.exec(
+          "PRAGMA index_xinfo(\"" + String(index.name).replaceAll("\"", "\"\"") + "\")",
+        ).toArray().filter(row => Number(row.key) === 1)
+          .sort((left, right) => left.seqno - right.seqno);
+        if (!keyColumns.length || keyColumns.some(row =>
+          typeof row.name !== "string" || row.coll !== "BINARY" || Number(row.desc) !== 0
+        )) return true;
+        const columns = keyColumns.map(row => row.name);
         return !allowedLegacyAutoindexes.has(index.origin + ":" + columns.join(","));
       });
       if (unexpectedLegacyAutoindexes.length) {

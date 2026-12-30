@@ -1,41 +1,37 @@
 # Replay Registry Witness / Anchor Provider Evaluation
 
-**Phase:** D — provider and trust-boundary preflight only.
-**Status:** RECOMMENDATION FOR REVIEW — no provider resource has been created and no public attestation has been written.
+**Phase:** D — provider and trust-boundary preflight.
+**Status:** REVIEW REQUIRED — no provider resource has been created and no public attestation has been written.
 
 ## 1. Decision summary
 
-**Recommended prototype:** Cloudflare SQLite-backed Durable Object as the transactional Witness, plus a dedicated GitHub Actions signer workflow using GitHub Artifact Attestations and the Sigstore Public Good Instance as the independent Anchor.
+**Recommended prototype topology:** Cloudflare SQLite-backed Durable Object as the transactional Witness, plus a dedicated protected GitHub Actions signer workflow in a purpose-built public repository, using GitHub Artifact Attestations and the Sigstore Public Good Instance as the independent Anchor.
 
-This is the strongest currently evidenced low-cost candidate because:
-- Cloudflare Durable Objects are available on Workers Free with SQLite storage.
-- Public GitHub repositories can generate Artifact Attestations on current GitHub plans.
-- Public-repository attestations use the Sigstore Public Good Instance; GitHub stores a bundle and writes it to a publicly readable immutable transparency log.
-- The signing workflow receives a short-lived Sigstore signing certificate through OIDC; no long-lived private signing key needs to be stored in the Registry Worker.
-- Rekor exposes append, retrieval-by-UUID, and inclusion-proof APIs.
+This is a candidate architecture, not a production GO. A public signer repository is required for the public Sigstore transparency-log behavior on GitHub Free/Pro/Team. The existing `mohammadrezayaghoobi123-dev/master-brain-security-engine` repository was checked through GitHub metadata and is **PRIVATE**. It therefore cannot be treated as the public signer repository for this design on the current plan. No assumption is made that this repository can be made public.
 
-**Important boundary:** this is a prototype recommendation, not a production GO. The public log is irreversible and publicly readable. The full event payload contains workflow and repository metadata. No synthetic event will be written to the public log until the user explicitly approves that irreversible public write.
+The existing public `mohammadrezayaghoobi123-dev/Chat-gpt` repository is technically eligible for public Artifact Attestations, but using the Registry codebase itself as the independent signer would weaken control-plane separation. It is not selected by default.
+
+**Decision still required:** authorize creation/use of a separate public signer repository, or explicitly accept the weaker trust separation of using the existing public Chat-gpt repository. No repository is created by this PR.
 
 ## 2. Candidate topology
 
 ```text
-Replay Registry Worker / Durable Object
-  - validates the trusted caller
+Replay Registry Worker
+  - validates caller
   - persists PREPARED intent
-  - calls Witness append
-  - remains RECOVERY_REQUIRED until external anchor evidence verifies
+  - remains RECOVERY_REQUIRED until external proof verifies
                  |
                  v
 Cloudflare Witness Durable Object (SQLite)
   - operation-ID idempotency
-  - first-consumption identity binding
+  - identity uniqueness
   - per-shard CAS sequence and hash chain
   - complete local append log
-  - read-only event retrieval for the signer
+  - read-only authoritative event retrieval
                  |
                  v
-Dedicated protected GitHub Actions signer workflow
-  - fetches the authoritative event from Witness by operation ID
+Dedicated protected public GitHub Actions signer
+  - fetches authoritative event from Witness by operation ID
   - validates event hash, sequence, predecessor, shard map and policy
   - creates a custom in-toto/Sigstore attestation using OIDC
                  |
@@ -43,123 +39,79 @@ Dedicated protected GitHub Actions signer workflow
 Sigstore Public Good Instance / Rekor
   - immutable public transparency entry
   - signed entry timestamp and inclusion proof
-  - publicly retrievable full attestation body
+  - publicly retrievable attestation material
                  |
                  v
-Witness finalizes only after the attestation and inclusion evidence verify
+Witness finalizes only after attestation and inclusion evidence verify
                  |
                  v
 Registry verifies the same evidence, applies local projection, then may respond
 ```
 
-The GitHub workflow must fetch the event from Witness; it must not blindly sign arbitrary event JSON supplied by a caller or dispatch payload. Its signer identity is pinned by repository, workflow path, protected ref, and approved commit SHA. A change to that signer identity is a trust-root change and requires a separately reviewed pin update.
+The signer must fetch authoritative bytes from Witness. It must not sign event JSON supplied by a caller, dispatch input, or untrusted artifact. Signer identity must be pinned by repository, workflow path, protected ref, and exact approved workflow commit. Any identity/pin change is a trust-root change.
 
-## 3. Evidence and platform constraints
+## 3. Verified repository and plan constraints
 
-### Cloudflare Durable Objects as Witness
-
-The current Cloudflare pricing documentation states:
-- Durable Objects are available on Workers Free and Workers Paid.
-- Workers Free supports SQLite-backed Durable Objects only.
-- Workers Free includes 100,000 Durable Object requests/day and 13,000 GB-s/day.
-- SQLite free allowances are 5 million rows read/day, 100,000 rows written/day, and 5 GB total stored data.
-- Exceeding a free limit can make further operations fail. Exceeding daily row-read or row-write limits can prevent SQLite-backed objects in the account from starting until the daily reset at 00:00 UTC.
-
-This is sufficient for a low-volume Staging prototype, but the quota is account-wide and existing account usage has not yet been measured. The Witness must return fail-closed errors when limits are exhausted; it must never fall back to an unanchored local success.
-
-Official source: https://developers.cloudflare.com/durable-objects/platform/pricing/
-
-### GitHub Artifact Attestations as Anchor
-
-GitHub's current documentation states:
-- Artifact Attestations are available on current GitHub plans.
-- On GitHub Free, Pro, and Team, they are available for public repositories; private/internal repositories require GitHub Enterprise Cloud.
-- Public-repository attestations use the Sigstore Public Good Instance. A bundle is stored with GitHub and written to an immutable transparency log that is publicly readable.
-- Attestations are cryptographically signed and include repository, workflow, environment, commit SHA, triggering event and OIDC identity information.
-- The workflow uses OIDC and the `actions/attest` action. Standard permissions include `id-token: write`, `attestations: write`, and `contents: read`.
-- Custom predicates are supported by the `actions/attest` action. The proposed predicate would contain the complete canonical Replay Registry event envelope; the subject digest would bind the event hash.
-
-**Repository visibility is a hard gate.** If the signer repository becomes private, GitHub uses its private Sigstore instance, which does not provide the public transparency log required by this design. The signer repository must remain public for this Anchor choice.
+- `master-brain-security-engine`: GitHub metadata reports `visibility=private`. It is not eligible to use GitHub's public-good Sigstore path on Free/Pro/Team.
+- `Chat-gpt`: GitHub metadata reports `visibility=public`. It is technically eligible, but shares the Registry repository trust domain and is not the preferred independent signer.
+- Preferred isolation: a dedicated public signer repository, subject to explicit user approval before repository creation.
+- GitHub documents that public-repository attestations use the Sigstore Public Good Instance and are written to an immutable, publicly readable transparency log. Private/internal repositories use GitHub's private Sigstore instance, which does not provide that public transparency log.
+- Cloudflare Durable Objects remain a candidate Witness only. The account-wide quota and shared-administrator risk must be measured and explicitly accepted before creating resources.
 
 Official sources:
 - https://docs.github.com/en/actions/concepts/security/artifact-attestations
 - https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations
 - https://github.com/actions/attest
-
-### Rekor transparency properties
-
-Sigstore documents its public Rekor instance as having a 99.5% availability SLO. Rekor is an append-only, verifiable transparency log; its API supports creating entries, retrieving entries by UUID, and retrieving the information needed to verify inclusion proofs.
-
-The 99.5% SLO is not a guarantee of uninterrupted availability. Any outage, timeout, invalid proof, or stale checkpoint leaves the operation pending and fail-closed. No successful consume response may be returned before the entry and proof are verified.
-
-Official sources:
-- https://docs.sigstore.dev/logging/overview/
-- https://github.com/sigstore/rekor/blob/main/openapi.yaml
+- https://developers.cloudflare.com/durable-objects/platform/pricing/
 
 ## 4. Event representation and verification contract
 
-The prototype should create one attestation per accepted Witness event.
+One attestation is intended per accepted Witness event.
 
-- **Subject:** the SHA-256 digest of the canonical event envelope.
-- **Predicate type:** a versioned URI for the Master Brain Replay Registry event schema.
-- **Predicate body:** the complete event envelope, including namespace, shard-map version, shard ID, epoch, sequence, previous-event hash, operation ID, identity tuple, record digest, outcome, signer ID and key ID.
-- **Signer identity:** the exact GitHub repository, workflow path, protected ref and approved workflow commit SHA.
-- **Transparency evidence:** Sigstore bundle, Rekor entry UUID/index, signed entry timestamp, inclusion proof, root hash and signed checkpoint.
+- **Subject:** SHA-256 digest of the canonical Replay Event v1 envelope.
+- **Predicate type:** versioned URI for the Master Brain Replay Registry event schema.
+- **Predicate body:** complete canonical event envelope required for archive reconstruction.
+- **Synthetic test restriction:** the first public entry must be explicitly marked synthetic and non-production; use only fabricated namespace, operation ID, identity tuple, signer ID, key ID and deterministic fixture digest. Never include actual user, tenant, workflow, repository secret, token, or Production metadata.
+- **Signer identity:** exact public repository, workflow path, protected ref and approved commit SHA.
+- **Transparency evidence:** Sigstore bundle, Rekor entry identity/index, signed entry timestamp, inclusion proof, root hash and signed checkpoint.
 
-The verifier must check all of the following before finalization:
+Before finalization, the verifier must establish:
 1. Sigstore bundle signature and certificate chain against the trusted Sigstore root.
-2. Certificate identity matches the pinned signer workflow and approved commit/ref policy.
-3. Attestation subject digest equals the canonical event hash.
-4. Predicate payload is byte-for-byte/canonicalization-equivalent to the event being finalized.
+2. Certificate identity matches the exact pinned signer workflow and approved ref/commit policy.
+3. Subject digest equals the canonical event hash.
+4. Predicate payload matches the authoritative Witness event.
 5. Rekor inclusion proof and signed checkpoint verify.
-6. Event sequence, predecessor hash, epoch, shard-map version and identity-derived shard assignment are valid.
-7. The same operation ID has not been finalized with a different logical request hash.
+6. Sequence, predecessor hash, epoch, shard-map version and identity-derived shard assignment are valid.
+7. Operation-ID idempotency and original logical request hash remain unchanged.
 
-The full event body must be recoverable from the attestation/transparency entry. A digest-only subject with no recoverable event payload is insufficient for the Recovery objective.
+A digest-only subject is insufficient: the complete event must be recoverable from the attestation material.
 
 ## 5. Threat model and residual risks
 
 | Risk | Control | Residual limitation |
 |---|---|---|
-| Registry/DO PITR or deletion | External immutable attestation log with full event payload and per-shard chain | Recovery depends on the public log and successful proof verification |
-| Cloudflare account compromise | Signer and public Anchor are in a separate GitHub/Sigstore control plane | If Registry and Witness share one Cloudflare account, that account can still disrupt both local services; the Anchor must reconstruct them |
-| Malicious or compromised Worker submits an event | Signer workflow independently fetches and validates the Witness event; signer identity is pinned | Signer workflow code and its branch protection become part of the trust root |
-| GitHub signer repository becomes private | Explicit visibility check and fail-closed readiness gate | Public event metadata remains publicly visible and cannot be recalled |
-| Sigstore/Rekor outage | Keep operation pending; retry same operation ID; no success response | Published public Rekor SLO is 99.5%, not 100% |
-| Free Cloudflare quota exhausted | Monitor usage; reject new writes; retain pending intents | Account-wide limits may be shared with existing Workers and Durable Objects |
-| Public event data exposure | Publish only approved non-secret identity/digest metadata; never include tokens or credentials | Event identity/run metadata is permanently public once anchored |
-| Signer workflow change | Pin repository, workflow path, protected ref and exact approved commit SHA | Pin rotation requires a separate reviewed trust-root update |
+| Registry/Witness PITR or deletion | External immutable attestation log with complete event envelope | Recovery depends on the public log and proof verification |
+| Registry submits a forged event | Signer independently fetches and validates Witness event | Witness itself remains a trust boundary |
+| Signer workflow compromise | Dedicated public repository, protected ref, pinned workflow identity and reviewed pin rotation | Repository governance is part of the trust root |
+| Public event data exposure | Synthetic-only first publication; explicit schema allowlist; reject secrets and production identifiers | Published metadata cannot be recalled |
+| Rekor outage or invalid proof | Keep operation pending and fail closed | Availability is not 100% |
+| Cloudflare quota exhaustion | Measure account usage; retain pending state; no unanchored success | Account-wide limits can affect unrelated objects |
+| Shared Cloudflare administrator | Separate Anchor control plane | Shared Registry/Witness account still has common-mode risk |
 
-## 6. Alternatives considered
+## 6. Atomic implementation gates
 
-### Direct Rekor API with a self-managed signing key
-
-Rekor's API directly supports signed entries and inclusion proofs. This would avoid the GitHub Artifact Attestation abstraction, but it introduces private-key custody, rotation, revocation and runtime compatibility work. It is not the preferred first prototype because the GitHub public-repository flow already provides a short-lived OIDC-based Sigstore certificate.
-
-### Separate Cloudflare account for Witness
-
-This gives better account-level isolation from the existing Registry account. Durable Objects are available on the Free plan, but the card requirement for creating another Cloudflare account has not been verified. This is a stronger variant if a separate account is available; it is not assumed.
-
-### Self-hosted Rekor
-
-Not recommended for the no-capital prototype: it would require independent infrastructure, operations, storage, monitoring and key management, while removing the benefit of the public independent log.
-
-## 7. Atomic implementation gates
-
-No Phase D code or external resource is authorized by this evaluation. After explicit approval, the work should be split into separate Draft PRs:
-
-1. **D1 — Signer workflow contract:** protected public workflow, custom predicate schema, exact signer identity and permissions. No public log write.
-2. **D2 — Synthetic Anchor proof:** one non-sensitive synthetic event; generate an attestation; retrieve the bundle/entry; independently verify the signature, inclusion proof, full event recovery and signer identity. This step creates an irreversible public transparency entry and requires explicit approval immediately before execution.
-3. **D3 — Witness adapter:** Cloudflare SQLite implementation of operation idempotency, identity uniqueness, per-shard CAS, append log and pending-anchor state. Local tests only.
+1. **D1 — Signer workflow contract:** schema, protected workflow identity, input boundary, authoritative Witness fetch, event validation, and no-publication validation mode. No attestation permission or public log write in D1.
+2. **D2 — Synthetic Anchor proof:** one fabricated, non-sensitive event; add the minimum attestation permissions; publish exactly one attestation; retrieve the bundle/entry; independently verify signature, inclusion proof, signer identity and full event recovery. This is irreversible but is covered by the user's explicit approval for synthetic-only metadata. Do not use any real or Production event.
+3. **D3 — Witness adapter:** SQLite implementation of idempotency, identity uniqueness, per-shard CAS, append log and pending-anchor state. Local tests only.
 4. **D4 — Registry orchestration:** PREPARED → WITNESS_COMMITTED → ANCHORED → FINALIZED; no caller success before all proofs verify.
-5. **D5 — Fault matrix:** timeout before/after append, duplicate dispatch, lost response, invalid bundle, wrong signer, Rekor outage, stale checkpoint, fork, quota exhaustion and full archive recovery.
-6. **D6 — Isolated Staging qualification:** only after D1–D5 are green and credentials/visibility/retention policy are approved. No Production.
+5. **D5 — Fault matrix:** before/after append timeout, duplicate dispatch, lost response, invalid bundle, wrong signer, Rekor outage, stale checkpoint, fork, quota exhaustion and archive recovery.
+6. **D6 — Isolated Staging qualification:** only after D1–D5 are green and repository, credentials, account isolation and retention policy are approved. No Production.
 
-## 8. Open approvals
+## 7. Approval and execution boundaries
 
-Before any external write or resource creation, confirm:
-- Whether the full event metadata may be published permanently to a public transparency log.
-- Whether the signer workflow may live in the existing public `master-brain-security-engine` repository, or must be a separate public repository.
-- Whether the Witness may initially share the existing Cloudflare account with the Registry, accepting the documented shared-admin residual risk, or must use a separate account.
+- **Approved:** one public transparency entry containing only a fabricated, non-sensitive synthetic event.
+- **Not approved by that decision:** publishing real event metadata; creating a repository; provisioning credentials/secrets; creating Cloudflare resources; sharing the existing Cloudflare account; deploying or changing Production.
+- **Repository placement:** still requires a decision. The existing Security Engine repository is private; the public Chat-gpt repository is not selected as the independent signer.
+- **Witness account isolation:** still requires a decision before any Cloudflare resource creation.
 
-No token, secret, public attestation, Worker, Durable Object namespace, repository, or cloud resource was created by this evaluation.
+No token, secret, public attestation, Worker, Durable Object namespace, repository, or cloud resource is created by this evaluation.

@@ -62,29 +62,15 @@ If any common principal can alter both authorities, independence is NOT ESTABLIS
 
 ## 4. Canonical event and signature contract
 
-The signed envelope is a versioned tuple of `event_core`, `event_hash`, `witness_signature`, and separately verifiable policy-authorization evidence. `event_core` contains, at minimum:
+Phase D MUST use the schema-version-2 wire format defined in replay-registry-event-v2-wire-contract.md. That document is normative for exact field sets, request and policy-authorization cores, JCS-NFC canonicalization, domain separators, signatures, keyset checkpoints, Anchor checkpoints, and v1/v2 compatibility.
 
-- protocol and schema version;
-- tenant/namespace identifier and canonical replay identity;
-- immutable operation ID and canonical request hash;
-- record digest and decision outcome;
-- shard-map version, shard ID, sequence, and previous event hash;
-- event creation time from the authority clock and a bounded clock-quality indicator;
-- signer key ID, key epoch, and signature algorithm identifier;
-- policy-authorization ID, policy epoch, and digest of the signed authorization.
+The existing Phase B replay-registry-receipt-v1.md and src/replay-receipt.js implement schema version 1 using a fixed-position JSON tuple and the master-brain-replay-event-hash-v1 and master-brain-replay-event-signature-v1 domains. That implementation is not RFC 8785 JCS and does not bind the Phase D one-time policy authorization. Preserve it unchanged for explicit historical v1 verification only. A v1 envelope MUST NOT be interpreted as v2, upgraded by field injection, or accepted through a fallback path. It cannot authorize new consumption, shard-map cutover, or v2 Anchor confirmation.
 
-Use RFC 8785 JSON Canonicalization Scheme (JCS) over UTF-8 bytes for `event_core` and `request_core`. Normalize every string value in both structures to Unicode NFC before canonicalization; reject duplicate object member names, invalid Unicode, non-I-JSON values, non-finite numbers, and fields outside the versioned schema. Integer values must be within the exact interoperable range (-(2^53-1) through +(2^53-1)); larger integers must be encoded as schema-defined canonical decimal strings. Required fields are always present; optional-field omission and null semantics are fixed by the schema. The canonicalization profile and schema version are protocol requirements, not provider implementation details.
+For v2, request_hash, authorization_hash, and event_hash are computed over their exact canonical cores with distinct V2 domain separators. The Witness signature covers only the raw 32-byte event_hash with the V2 signature domain; it does not recursively sign itself or the outer envelope. The policy authorization is separately signed by the independently administered Policy / Key Authority and is bound into event_core by authorization ID, policy epoch, and authorization hash. Anchor verifies both signatures, all field bindings, and the independently checkpointed non-revoked key epochs before retention-locked append.
 
-The hash and signature preimages are deliberately separate and non-recursive:
+The exact v2 preimages, field sets, keyset/checkpoint formats, and required golden vectors are specified in the referenced wire contract. No provider may substitute JSON.stringify, transport serialization, a v1 tuple, or provider-specific canonicalization for JCS-NFC. No v2 runtime primitive is claimed by this design document.
 
-1. `event_hash = SHA-256(UTF8("MASTER-BRAIN-REPLAY-EVENT-V1\0") || JCS(event_core))`.
-2. `witness_signature = Ed25519.Sign(witness_private_key, UTF8("MASTER-BRAIN-REPLAY-SIGNATURE-V1\0") || raw_32_bytes(event_hash))`.
-
-`event_hash` and `witness_signature` are envelope fields and are excluded from `event_core`; the signature is never included in its own signing preimage. Encode the hash as lowercase hexadecimal and the signature as unpadded base64url. Domain separators and schema versions must change together when the signed contract changes. Define `request_core` as the versioned semantic request fields: namespace, canonical replay identity, record digest, protocol/schema version, and policy-relevant caller claims. Compute `request_hash = SHA-256(UTF8("MASTER-BRAIN-REPLAY-REQUEST-V1\0") || JCS(request_core))`. `operation_id` is a separate idempotency key bound into `event_core` and the policy authorization; it is not transport metadata. The request hash must never be computed from transport JSON or provider-specific serialization.
-
-The Witness signature binds `event_core` through `event_hash`. Anchor independently reconstructs JCS bytes, recomputes the domain-separated event hash, verifies the Witness signature and the independent policy authorization against authorized non-rolled-back key epochs, and only then appends the envelope. Anchor returns a signed checkpoint binding namespace, shard-map version, shard, sequence, event hash, archive identity, retention policy ID, and checkpoint time.
-
-The algorithm and key sizes must be selected by a documented cryptographic review. The implementation must use an approved standard library/HSM integration; no custom cryptography.
+The algorithm and key sizes remain subject to documented cryptographic review. Implementations must use approved standard libraries and HSM/KMS APIs; no custom cryptography.
 
 ## 5. Witness contract requirements
 
@@ -98,14 +84,16 @@ Witness append is a single atomic transaction over:
 
 On retry with an identical operation ID and request hash, Witness first resolves any already-committed operation and returns the exact original envelope; it does not require or consume a second policy authorization. If no operation is committed, Witness validates the signed authorization and consumes it atomically with the append. A consumed authorization can never authorize another operation ID or expected head. Reuse of an operation ID with a different request hash returns OPERATION_ID_CONFLICT without mutation. A different operation ID for an already-consumed identity may append a distinct `REPLAY` or `IDENTITY_CONFLICT` audit event, but that event is non-consuming and cannot alter the original `CONSUMED` receipt or identity binding. A second `CONSUMED` event for the same namespace/identity is always rejected, including during shard-map migration.
 
-Witness must expose strongly consistent operation lookup, namespace-wide identity lookup, head lookup, and bounded event-range reads. Every lookup must state its consistency scope and the shard-map epoch observed. A timeout does not imply non-commit. If operation lookup, identity lookup, or policy authorization is unavailable or contradictory, consumer state remains UNKNOWN and the scope is quarantined or held pending bounded recovery; it must not retry under a new ID.
+Witness must expose strongly consistent operation lookup, namespace-wide identity lookup, head lookup, and bounded event-range reads. Every lookup must state its consistency scope, authority epoch, and shard-map version observed. A timeout does not imply non-commit. If operation lookup, identity lookup, or policy authorization is unavailable or contradictory, consumer state remains UNKNOWN and the scope is quarantined or held pending bounded recovery; it must not retry under a new ID.
 
 ## 6. Anchor contract and retention
 
 Anchor accepts only a complete Witness-signed envelope. Before append it verifies:
-- signature and active key epoch;
-- canonical payload and event hash;
-- namespace, shard-map version, and shard binding;
+- v2 Witness signature and active key epoch;
+- v2 canonical payload, request hash, policy-authorization hash, and event hash;
+- independently signed policy authorization with exact namespace/identity/operation/request/authority-epoch/shard-map/shard/head binding;
+- unique (namespace, authorization_id) across all archived events, independent of shard-map epoch;
+- namespace, authority epoch, shard-map version, and shard binding;
 - exact next sequence and previous event hash;
 - idempotent duplicate event at the exact `(namespace, shard_map_version, shard_id, sequence)` locator with the same event hash;
 - absence of conflicting event at the same sequence.
@@ -117,7 +105,7 @@ Retention policy must be retention-locked and separately administered. The polic
 ## 7. Key custody, rotation, and revocation
 
 - Witness private signing keys are non-exportable and held in an HSM/KMS boundary administered separately from the consumer, Witness service operators, Witness cloud-account administrators, and Anchor.
-- Before an append, the independent Policy / Key Authority issues a signed, one-time authorization bound to namespace, canonical identity, operation ID, request hash, active shard-map epoch, shard, expected sequence, and previous event hash. Witness consumes it atomically with the append; Anchor independently verifies the authorization signature and exact field binding. If this separate authorization path is absent, resistance to a malicious Witness operator is NOT ESTABLISHED.
+- Before an append, the independent Policy / Key Authority issues a signed, one-time authorization bound to namespace, canonical identity, operation ID, request hash, authority epoch, active shard-map version, shard, expected sequence, and previous event hash; the authorization also carries its policy epoch and key ID. Witness consumes it atomically with the append; Anchor independently verifies the authorization signature and exact field binding. If this separate authorization path is absent, resistance to a malicious Witness operator is NOT ESTABLISHED.
 - Anchor holds only the public verification material and its own attestation key, if required.
 - Key metadata and the authorized signer/policy keyset are versioned by monotonically increasing epochs; rollback to a prior epoch is rejected. The Anchor and reconciler obtain a signed keyset checkpoint through an independently controlled distribution path, not from caller-supplied metadata or a mutable shared configuration.
 - Rotation uses an overlap window with a signed transition statement that binds old key ID, new key ID, epoch increment, activation time, and prior checkpoint.

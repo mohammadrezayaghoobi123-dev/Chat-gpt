@@ -181,3 +181,50 @@ test("unavailable Anchor fails closed without mutating its head or archive", asy
   assert.deepEqual(await anchor.getHead(SHARD), GENESIS);
   assert.deepEqual(await anchor.readEvents(SHARD), []);
 });
+
+
+test("Anchor retains the complete ordered event archive for recovery reads", async () => {
+  const witness = createMemoryWitness({
+    signer_id: "test-witness",
+    key_id: "test-key-01",
+    signEvent: async () => new Uint8Array(SIGNATURE)
+  });
+  const identity = {
+    issuer: "https://token.actions.githubusercontent.com",
+    workflow_identity: "https://github.com/example/repo/.github/workflows/test.yml@refs/heads/main",
+    repository_id: 123456,
+    run_id: 987654,
+    run_attempt: 1
+  };
+  const first = await witness.append({
+    ...SHARD, epoch: 1, operation_id: "op_0123456789abcdef",
+    request_hash: "a".repeat(64), identity, record_sha256: "b".repeat(64), expected_head: GENESIS
+  });
+  const second = await witness.append({
+    ...SHARD, epoch: 1, operation_id: "op_abcdef0123456789",
+    request_hash: "d".repeat(64), identity: { ...identity, run_id: identity.run_id + 1 },
+    record_sha256: "e".repeat(64),
+    expected_head: { epoch: 1, sequence: 1, event_hash: first.event_hash }
+  });
+  const anchor = createAnchor();
+  await anchor.append({
+    ...SHARD, epoch: 1, event: first.event, event_hash: first.event_hash,
+    signature: first.signature, expected_head: GENESIS
+  });
+  await anchor.append({
+    ...SHARD, epoch: 1, event: second.event, event_hash: second.event_hash,
+    signature: second.signature,
+    expected_head: { epoch: 1, sequence: 1, event_hash: first.event_hash }
+  });
+
+  const archive = await anchor.readEvents({ ...SHARD, from_sequence: 1, limit: 10 });
+  assert.deepEqual(archive.map(record => record.event.sequence), [1, 2]);
+  assert.equal(archive[0].event_hash, first.event_hash);
+  assert.equal(archive[1].event.previous_event_hash, first.event_hash);
+  assert.equal(archive[1].event_hash, second.event_hash);
+  assert.deepEqual(await anchor.getHead(SHARD), {
+    epoch: 1,
+    sequence: 2,
+    event_hash: second.event_hash
+  });
+});

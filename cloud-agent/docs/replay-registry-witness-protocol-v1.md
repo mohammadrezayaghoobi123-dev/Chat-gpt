@@ -32,6 +32,7 @@ A Witness append request contains namespace, pinned shard-map version, exact sha
 - For a new operation, Witness compares the expected sequence/hash with its current head and allocates exactly the next sequence using compare-and-swap semantics.
 - The first identity/digest pair is `CONSUMED`. The same identity and digest under a new operation ID is `REPLAY`. The same identity with a different digest is `IDENTITY_CONFLICT`; the original digest binding is never changed.
 - Every accepted attempt is an append-only event. Replay/conflict events advance the shard sequence but do not change the first-consumption binding.
+- Shard assignment is recomputed by both authorities from `SHA-256(UTF8(JSON.stringify([\"replay-registry-v1\", issuer, workflow_identity, repository_id, run_id, run_attempt])))`; interpret the first four digest bytes as an unsigned big-endian 32-bit integer, then take modulo 32. The resulting ID is `replay-registry-v1-shard-00` through `-31`. A caller-supplied shard ID that differs from this deterministic assignment is rejected by both Witness and Anchor.
 - Each shard chain begins at sequence 1 with the fixed all-zero genesis hash. Later events must point to the exact previous event hash.
 - Shard heads and sequences are independent. No cross-shard transaction or global ordering is claimed.
 

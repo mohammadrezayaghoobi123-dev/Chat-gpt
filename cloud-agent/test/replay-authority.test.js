@@ -77,8 +77,8 @@ test("Witness enforces identity uniqueness independently of operation identity",
     operation_id: "operation-003",
     request_hash: "d".repeat(64),
     record_sha256: "e".repeat(64),
-    expected_sequence: 1,
-    expected_event_hash: first.receipt.event_hash
+    expected_sequence: 2,
+    expected_event_hash: replay.receipt.event_hash
   }));
   assert.equal(conflict.status, "IDENTITY_CONFLICT");
   assert.equal(await witness.eventCount("shard-07"), 3);

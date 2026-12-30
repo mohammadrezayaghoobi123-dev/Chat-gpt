@@ -65,6 +65,53 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
     expect((await conflict.json()).status).toBe("IDENTITY_CONFLICT");
   });
 
+  it("characterizes a committed consume whose response is lost as ambiguous until receipt recovery exists", async () => {
+    const value = payload();
+    const realBinding = testEnv.REPLAY_REGISTRY;
+    const responseDroppingBinding = {
+      idFromName: name => realBinding.idFromName(name),
+      get: id => {
+        const realStub = realBinding.get(id);
+        return {
+          fetch: async request => {
+            await realStub.fetch(request);
+            throw new Error("Injected response loss after Durable Object response");
+          }
+        };
+      }
+    };
+
+    const ambiguous = await consume(value, AUTH, {
+      ...testEnv,
+      REPLAY_REGISTRY: responseDroppingBinding
+    });
+    expect(ambiguous.status).toBe(503);
+    expect((await ambiguous.json()).error).toMatch(/unavailable|not confirmed/i);
+
+    const retry = await consume(value);
+    expect(retry.status).toBe(409);
+    expect((await retry.json()).status).toBe("REPLAY");
+
+    const stub = await registryStub(value);
+    await runInDurableObject(stub, async (_instance, state) => {
+      const row = state.storage.sql.exec(
+        `SELECT c.record_sha256, s.replay_count, s.last_outcome
+         FROM replay_consumptions c
+         JOIN replay_audit_summary s
+           ON s.issuer = c.issuer
+          AND s.workflow_identity = c.workflow_identity
+          AND s.repository_id = c.repository_id
+          AND s.run_id = c.run_id
+          AND s.run_attempt = c.run_attempt
+         WHERE c.issuer = ? AND c.workflow_identity = ? AND c.repository_id = ? AND c.run_id = ? AND c.run_attempt = ?`,
+        value.issuer, value.workflow_identity, value.repository_id, value.run_id, value.run_attempt
+      ).one();
+      expect(row.record_sha256).toBe(value.record_sha256);
+      expect(row.replay_count).toBe(1);
+      expect(row.last_outcome).toBe("REPLAY");
+    });
+  });
+
   it("treats a new run attempt as a distinct identity", async () => {
     const value = payload();
     expect((await consume(value)).status).toBe(201);

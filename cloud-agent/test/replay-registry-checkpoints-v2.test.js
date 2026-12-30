@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canonicalizeReplayV2 } from "../src/replay-receipt-v2.js";
+import {
+  canonicalizeReplayV2,
+  hashReplayRequestV2,
+  hashReplayAuthorizationV2,
+  hashReplayEventV2
+} from "../src/replay-receipt-v2.js";
 import {
   verifyKeysetCheckpointV2,
-  verifyAnchorCheckpointV2
+  verifyAnchorCheckpointV2,
+  verifyAnchoredReplayV2Envelope
 } from "../src/replay-registry-checkpoints-v2.js";
 
 const ZERO = "0".repeat(64);
@@ -62,7 +68,7 @@ async function fixture() {
     const signature = await sign(rootPair.privateKey, "MASTER-BRAIN-REPLAY-KEYSET-SIGNATURE-V2", checkpoint_hash);
     return { raw: JSON.stringify({ checkpoint_core: core, checkpoint_hash, signature }), core, checkpoint_hash };
   };
-  const makeAnchor = async (seq, prevEvent, prevCheckpoint, checkpointTime = 2000, anchorKey = keys.find(k => k.authority_role === "ANCHOR")) => {
+  const makeAnchor = async (seq, prevEvent, prevCheckpoint, checkpointTime = 2000, anchorKey = keys.find(k => k.authority_role === "ANCHOR"), eventHash = seq.toString(16).padStart(64, "0")) => {
     const core = {
       schema_version: 2,
       namespace: "tenant-a",
@@ -70,7 +76,7 @@ async function fixture() {
       shard_id: "shard-1",
       sequence: seq,
       previous_event_hash: prevEvent,
-      event_hash: (seq.toString(16).padStart(64, "0")),
+      event_hash: eventHash,
       archive_identity: "archive://immutable/tenant-a/shard-1",
       retention_policy_id: "retention-7y",
       checkpoint_time_ms: checkpointTime,
@@ -82,7 +88,7 @@ async function fixture() {
     const signature = await sign(generated.ANCHOR.privateKey, "MASTER-BRAIN-REPLAY-ANCHOR-SIGNATURE-V2", checkpoint_hash);
     return { raw: JSON.stringify({ checkpoint_core: core, checkpoint_hash, signature }), core, checkpoint_hash };
   };
-  return { root, makeKeyset, makeAnchor, keys };
+  return { root, makeKeyset, makeAnchor, keys, generated };
 }
 
 test("accepts a signed keyset genesis and returns an explicit high-water state", async () => {
@@ -223,6 +229,113 @@ test("Anchor rejects a revoked or not-yet-active key and an untrusted keyset", a
   assert.equal(await verifyAnchorCheckpointV2(anchor.raw, revokedKeyset.raw, f.root), false);
   const wrongRoot = { ...f.root, authority_id: "other-authority" };
   assert.equal(await verifyAnchorCheckpointV2(anchor.raw, (await f.makeKeyset()).raw, wrongRoot), false);
+});
+
+async function signedEventFixture(f) {
+  const policyKey = f.keys.find(k => k.authority_role === "POLICY");
+  const witnessKey = f.keys.find(k => k.authority_role === "WITNESS");
+  const identity = {
+    issuer: "https://issuer.example",
+    workflow_identity: "repo:org/project:ref:refs/heads/main",
+    repository_id: 11,
+    run_id: 22,
+    run_attempt: 1
+  };
+  const requestCore = {
+    schema_version: 2,
+    namespace: "tenant-a",
+    identity,
+    record_sha256: "a".repeat(64),
+    protocol_version: "replay-registry-v2"
+  };
+  const requestHash = await hashReplayRequestV2(requestCore);
+  const authorizationCore = {
+    schema_version: 2,
+    authorization_id: "auth-1",
+    namespace: "tenant-a",
+    identity,
+    operation_id: "op-1",
+    request_hash: requestHash,
+    authority_epoch: 1,
+    shard_map_version: "map-1",
+    shard_id: "shard-1",
+    expected_sequence: 0,
+    expected_previous_event_hash: ZERO,
+    policy_epoch: policyKey.key_epoch,
+    policy_key_id: policyKey.key_id,
+    max_clock_quality_ms: 5,
+    not_before_ms: 1000,
+    expires_at_ms: 2000
+  };
+  const authorizationHash = await hashReplayAuthorizationV2(authorizationCore);
+  const policySignature = await sign(
+    f.generated.POLICY.privateKey,
+    "MASTER-BRAIN-REPLAY-POLICY-SIGNATURE-V2",
+    authorizationHash
+  );
+  const eventCore = {
+    schema_version: 2,
+    namespace: "tenant-a",
+    shard_map_version: "map-1",
+    shard_id: "shard-1",
+    authority_epoch: 1,
+    sequence: 1,
+    previous_event_hash: ZERO,
+    operation_id: "op-1",
+    identity,
+    request_hash: requestHash,
+    record_sha256: requestCore.record_sha256,
+    outcome: "CONSUMED",
+    created_at_ms: 1500,
+    clock_quality_ms: 2,
+    signer_id: witnessKey.signer_id,
+    key_id: witnessKey.key_id,
+    signature_algorithm: "Ed25519",
+    key_epoch: witnessKey.key_epoch,
+    policy_authorization_id: authorizationCore.authorization_id,
+    policy_epoch: authorizationCore.policy_epoch,
+    policy_authorization_hash: authorizationHash
+  };
+  const eventHash = await hashReplayEventV2(eventCore);
+  const witnessSignature = await sign(
+    f.generated.WITNESS.privateKey,
+    "MASTER-BRAIN-REPLAY-SIGNATURE-V2",
+    eventHash
+  );
+  const envelope = {
+    event_core: eventCore,
+    event_hash: eventHash,
+    witness_signature: witnessSignature,
+    policy_authorization: {
+      authorization_core: authorizationCore,
+      authorization_hash: authorizationHash,
+      policy_signature: policySignature
+    }
+  };
+  return { raw: JSON.stringify(envelope), eventCore, eventHash };
+}
+
+test("composed verifier requires the Anchor checkpoint to bind the verified signed event", async () => {
+  const f = await fixture();
+  const keyset = await f.makeKeyset();
+  const event = await signedEventFixture(f);
+  const anchor = await f.makeAnchor(1, ZERO, ZERO, 2000, undefined, event.eventHash);
+  const verified = await verifyAnchoredReplayV2Envelope(event.raw, anchor.raw, keyset.raw, f.root);
+  assert.ok(verified);
+  assert.equal(verified.event_hash, event.eventHash);
+  assert.equal(verified.anchor_state.event_hash, event.eventHash);
+
+  const otherEvent = await f.makeAnchor(1, ZERO, ZERO, 2000, undefined, "f".repeat(64));
+  assert.equal(await verifyAnchoredReplayV2Envelope(event.raw, otherEvent.raw, keyset.raw, f.root), false);
+  const otherLocator = JSON.parse(anchor.raw);
+  otherLocator.checkpoint_core.shard_id = "shard-other";
+  otherLocator.checkpoint_hash = await hash("MASTER-BRAIN-REPLAY-ANCHOR-CHECKPOINT-V2", otherLocator.checkpoint_core);
+  otherLocator.signature = await sign(
+    f.generated.ANCHOR.privateKey,
+    "MASTER-BRAIN-REPLAY-ANCHOR-SIGNATURE-V2",
+    otherLocator.checkpoint_hash
+  );
+  assert.equal(await verifyAnchoredReplayV2Envelope(event.raw, JSON.stringify(otherLocator), keyset.raw, f.root), false);
 });
 
 test("identical keyset checkpoint is idempotent but same-epoch conflicting state is rejected", async () => {

@@ -108,3 +108,57 @@ test("rejects malformed UTF-16 instead of producing runtime-dependent bytes", ()
     /unicode/i
   );
 });
+
+test("pins the v1 shard map and rejects unknown versions or shard identifiers", () => {
+  assert.throws(
+    () => canonicalizeReplayEvent({ ...fixture.event, shard_map_version: "replay-registry-v2" }),
+    /shard_map_version/i
+  );
+  assert.throws(
+    () => canonicalizeReplayEvent({ ...fixture.event, shard_id: "replay-registry-v1-shard-32" }),
+    /shard_id/i
+  );
+  assert.throws(
+    () => canonicalizeReplayEvent({ ...fixture.event, shard_id: "replay-registry-v2-shard-07" }),
+    /shard_id/i
+  );
+});
+
+test("requires the fixed genesis hash for the first event in a shard", () => {
+  const firstEvent = {
+    ...fixture.event,
+    sequence: 1,
+    previous_event_hash: "0".repeat(64)
+  };
+  assert.equal(typeof canonicalizeReplayEvent(firstEvent), "string");
+  assert.throws(
+    () => canonicalizeReplayEvent({ ...firstEvent, previous_event_hash: "1".repeat(64) }),
+    /genesis|previous_event_hash/i
+  );
+});
+
+test("rejects short operation identifiers", () => {
+  assert.throws(
+    () => canonicalizeReplayEvent({ ...fixture.event, operation_id: "op-1" }),
+    /operation_id/i
+  );
+});
+
+test("rejects accessor-backed event fields without invoking getters", () => {
+  let getterInvoked = false;
+  const event = { ...fixture.event };
+  Object.defineProperty(event, "namespace", {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterInvoked = true;
+      return fixture.event.namespace;
+    }
+  });
+
+  assert.throws(() => canonicalizeReplayEvent(event), /accessor|data property|plain object/i);
+  assert.equal(getterInvoked, false);
+
+  const exotic = Object.assign(Object.create({ inherited: true }), fixture.event);
+  assert.throws(() => canonicalizeReplayEvent(exotic), /plain object|prototype/i);
+});

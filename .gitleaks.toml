@@ -486,7 +486,7 @@ regexTarget = "line"
 regexes = ['''^\s*idempotencyKey = "admission-idempotency-001",$''']
 
 [[allowlists]]
-description = "Published public Ed25519 conformance-vector key in historical documentation; exact commit, file, line and rule only."
+description = "Public Ed25519 conformance key line 77 (31687870)."
 targetRules = ["generic-api-key"]
 condition = "AND"
 commits = ["316878707dd7e178dcb8b3325990b850436e12cd"]

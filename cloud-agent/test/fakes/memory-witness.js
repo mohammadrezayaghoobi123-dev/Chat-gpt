@@ -62,22 +62,14 @@ export function createMemoryWitness({ signer_id, key_id, signEvent, faults = {} 
     }
 
     const key = shardKey(request);
-    let shard = shards.get(key);
-    const currentHead = shard?.head ?? {
+    const currentShard = shards.get(key);
+    const currentHead = currentShard?.head ?? {
       epoch: request.epoch,
       sequence: 0,
       event_hash: REPLAY_WITNESS_GENESIS_HASH
     };
     if (currentHead.epoch !== request.epoch || !sameHead(currentHead, request.expected_head)) {
       return { outcome: WITNESS_OUTCOME.CAS_MISMATCH };
-    }
-    if (!shard) {
-      shard = {
-        locator: { namespace: request.namespace, shard_map_version: request.shard_map_version, shard_id: request.shard_id },
-        head: { ...currentHead },
-        events: []
-      };
-      shards.set(key, shard);
     }
 
     const priorIdentity = identities.get(identityIndexKey);
@@ -93,8 +85,8 @@ export function createMemoryWitness({ signer_id, key_id, signEvent, faults = {} 
       shard_map_version: request.shard_map_version,
       shard_id: request.shard_id,
       epoch: request.epoch,
-      sequence: shard.head.sequence + 1,
-      previous_event_hash: shard.head.event_hash,
+      sequence: currentHead.sequence + 1,
+      previous_event_hash: currentHead.event_hash,
       operation_id: request.operation_id,
       identity: { ...request.identity },
       record_sha256: request.record_sha256,
@@ -109,9 +101,26 @@ export function createMemoryWitness({ signer_id, key_id, signEvent, faults = {} 
     }
 
     // The signer callback may await. Re-check the CAS head before committing.
-    if (!sameHead(shard.head, request.expected_head) || shard.head.epoch !== request.epoch) {
+    const latestShard = shards.get(key);
+    const latestHead = latestShard?.head ?? {
+      epoch: request.epoch,
+      sequence: 0,
+      event_hash: REPLAY_WITNESS_GENESIS_HASH
+    };
+    if (!sameHead(latestHead, request.expected_head) || latestHead.epoch !== request.epoch) {
       return { outcome: WITNESS_OUTCOME.CAS_MISMATCH };
     }
+
+    const shard = latestShard ?? {
+      locator: {
+        namespace: request.namespace,
+        shard_map_version: request.shard_map_version,
+        shard_id: request.shard_id
+      },
+      head: { ...latestHead },
+      events: []
+    };
+    if (!latestShard) shards.set(key, shard);
 
     const receipt = { outcome, event, event_hash: eventHash, signature: new Uint8Array(signature) };
     shard.events.push(copyReceipt(receipt));

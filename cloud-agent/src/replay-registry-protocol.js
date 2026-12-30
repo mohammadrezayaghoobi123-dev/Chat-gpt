@@ -42,6 +42,7 @@
  * @property {(range:Object)=>Promise<ReplayEventEnvelope[]>} readEvents
  */
 export const WITNESS_PROTOCOL_VERSION = "master-brain-replay-witness/v1";
+export const OPERATION_REQUEST_HASH_DOMAIN = "master-brain-replay-operation-v1";
 export const ANCHOR_PROTOCOL_VERSION = "master-brain-replay-anchor/v1";
 export const REPLAY_REGISTRY_GENESIS_HASH = "0".repeat(64);
 export const BUSINESS_OUTCOME = Object.freeze({ CONSUMED: "CONSUMED", REPLAY: "REPLAY", IDENTITY_CONFLICT: "IDENTITY_CONFLICT" });

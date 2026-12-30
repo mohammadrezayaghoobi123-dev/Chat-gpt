@@ -30,6 +30,7 @@ function makeRequest({
     epoch: 1, operation_id: operationId, identity, record_sha256: digest
   };
   const request_hash = createHash("sha256").update(JSON.stringify([
+    OPERATION_REQUEST_HASH_DOMAIN,
     logical.namespace, logical.shard_map_version, logical.shard_id, logical.epoch,
     logical.operation_id, identity.issuer, identity.workflow_identity,
     identity.repository_id, identity.run_id, identity.run_attempt, logical.record_sha256

@@ -304,5 +304,14 @@
     "StartColumn": 4,
     "EndLine": 94,
     "EndColumn": 47
+  },
+  {
+    "Commit": "316878707dd7e178dcb8b3325990b850436e12cd",
+    "File": "cloud-agent/docs/replay-receipt-contract-v1.md",
+    "RuleID": "generic-api-key",
+    "StartLine": 77,
+    "StartColumn": 23,
+    "EndLine": 77,
+    "EndColumn": 91
   }
 ]

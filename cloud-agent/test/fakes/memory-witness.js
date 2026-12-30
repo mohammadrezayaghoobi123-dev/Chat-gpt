@@ -17,7 +17,7 @@ function identityKey({ namespace, shard_map_version, identity }) {
 }
 
 function sameHead(left, right) {
-  return left.sequence === right.sequence && left.event_hash === right.event_hash;
+  return left.epoch === right.epoch && left.sequence === right.sequence && left.event_hash === right.event_hash;
 }
 
 function copyReceipt(receipt) {
@@ -64,11 +64,12 @@ export function createMemoryWitness({ signer_id, key_id, signEvent, faults = {} 
     const key = shardKey(request);
     const currentShard = shards.get(key);
     const currentHead = currentShard?.head ?? {
-      epoch: request.epoch,
+      epoch: 0,
       sequence: 0,
       event_hash: REPLAY_WITNESS_GENESIS_HASH
     };
-    if (currentHead.epoch !== request.epoch || !sameHead(currentHead, request.expected_head)) {
+    const expectedEpoch = currentShard ? currentHead.epoch : currentHead.epoch + 1;
+    if (!sameHead(currentHead, request.expected_head) || request.epoch !== expectedEpoch) {
       return { outcome: WITNESS_OUTCOME.CAS_MISMATCH };
     }
 
@@ -105,11 +106,12 @@ export function createMemoryWitness({ signer_id, key_id, signEvent, faults = {} 
     // The signer callback may await. Re-check the CAS head before committing.
     const latestShard = shards.get(key);
     const latestHead = latestShard?.head ?? {
-      epoch: request.epoch,
+      epoch: 0,
       sequence: 0,
       event_hash: REPLAY_WITNESS_GENESIS_HASH
     };
-    if (!sameHead(latestHead, request.expected_head) || latestHead.epoch !== request.epoch) {
+    const latestExpectedEpoch = latestShard ? latestHead.epoch : latestHead.epoch + 1;
+    if (!sameHead(latestHead, request.expected_head) || request.epoch !== latestExpectedEpoch) {
       return { outcome: WITNESS_OUTCOME.CAS_MISMATCH };
     }
 
@@ -119,7 +121,7 @@ export function createMemoryWitness({ signer_id, key_id, signEvent, faults = {} 
         shard_map_version: request.shard_map_version,
         shard_id: request.shard_id
       },
-      head: { ...latestHead },
+      head: { ...latestHead, epoch: request.epoch },
       events: []
     };
     if (!latestShard) shards.set(key, shard);

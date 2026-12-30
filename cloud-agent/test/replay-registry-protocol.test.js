@@ -4,7 +4,7 @@ import test from "node:test";
 import { hashReplayEvent } from "../src/replay-receipt.js";
 import {
   ANCHOR_APPEND_STATUS, ANCHOR_PROTOCOL_VERSION, BUSINESS_OUTCOME, FINALIZE_STATUS,
-  OPERATION_STATUS, REPLAY_REGISTRY_GENESIS_HASH, WITNESS_APPEND_STATUS, WITNESS_PROTOCOL_VERSION
+  OPERATION_STATUS, REPLAY_REGISTRY_GENESIS_HASH, replayRegistryShardId, WITNESS_APPEND_STATUS, WITNESS_PROTOCOL_VERSION
 } from "../src/replay-registry-protocol.js";
 import {
   InMemoryReplayAnchor, InMemoryReplayWitness, SimulatedAuthorityFailure, TEST_FAULT_POINT
@@ -12,12 +12,12 @@ import {
 
 const NAMESPACE = "tenant-master-brain";
 const SHARD_MAP_VERSION = "replay-registry-v1";
-const SHARD_ID = "replay-registry-v1-shard-07";
+const SHARD_ID = "replay-registry-v1-shard-12";
 const DIGEST_A = "a".repeat(64);
 const DIGEST_B = "b".repeat(64);
 
 function makeRequest({
-  runId = 654321, operationId = "operation-00000001", digest = DIGEST_A,
+  runId = 700000, operationId = "operation-00000001", digest = DIGEST_A, shardId = SHARD_ID,
   expectedSequence = 0, expectedPreviousHash = REPLAY_REGISTRY_GENESIS_HASH
 } = {}) {
   const identity = {
@@ -26,7 +26,7 @@ function makeRequest({
     repository_id: 1490047517, run_id: runId, run_attempt: 1
   };
   const logical = {
-    namespace: NAMESPACE, shard_map_version: SHARD_MAP_VERSION, shard_id: SHARD_ID,
+    namespace: NAMESPACE, shard_map_version: SHARD_MAP_VERSION, shard_id: shardId,
     epoch: 1, operation_id: operationId, identity, record_sha256: digest
   };
   const request_hash = createHash("sha256").update(JSON.stringify([
@@ -89,9 +89,9 @@ test("identity uniqueness distinguishes REPLAY from IDENTITY_CONFLICT without re
   const witness = new InMemoryReplayWitness(), anchor = new InMemoryReplayAnchor();
   const first = makeRequest();
   assert.equal((await appendAndAnchor(witness, anchor, first)).finalized.outcome, BUSINESS_OUTCOME.CONSUMED);
-  const replayRequest = await makeNextRequest(witness, { runId: 654321, operationId: "operation-00000002", digest: DIGEST_A });
+  const replayRequest = await makeNextRequest(witness, { runId: 700000, operationId: "operation-00000002", digest: DIGEST_A });
   assert.equal((await appendAndAnchor(witness, anchor, replayRequest)).finalized.outcome, BUSINESS_OUTCOME.REPLAY);
-  const conflictRequest = await makeNextRequest(witness, { runId: 654321, operationId: "operation-00000003", digest: DIGEST_B });
+  const conflictRequest = await makeNextRequest(witness, { runId: 700000, operationId: "operation-00000003", digest: DIGEST_B });
   assert.equal((await appendAndAnchor(witness, anchor, conflictRequest)).finalized.outcome, BUSINESS_OUTCOME.IDENTITY_CONFLICT);
   assert.equal(await witness.getIdentityBinding(first), DIGEST_A);
   assert.equal((await witness.getHead(first)).sequence, 3);
@@ -99,8 +99,8 @@ test("identity uniqueness distinguishes REPLAY from IDENTITY_CONFLICT without re
 
 test("same-head concurrent appends use compare-and-swap and retry the loser", async () => {
   const witness = new InMemoryReplayWitness();
-  const left = makeRequest({ runId: 700001, operationId: "operation-concurrent-01" });
-  const right = makeRequest({ runId: 700002, operationId: "operation-concurrent-02" });
+  const left = makeRequest({ runId: 700000, operationId: "operation-concurrent-01" });
+  const right = makeRequest({ runId: 700006, operationId: "operation-concurrent-02" });
   const [leftResult, rightResult] = await Promise.all([witness.append(left), witness.append(right)]);
   const results = [leftResult, rightResult];
   assert.equal(results.filter(x => x.status === WITNESS_APPEND_STATUS.WITNESS_COMMITTED).length, 1);
@@ -160,10 +160,35 @@ test("Anchor rejects tampering, gaps and same-sequence forks", async () => {
   assert.equal((await anchor.append({ event: forkEvent, event_hash: forkHash, signature: "test-only:" + forkHash })).status, ANCHOR_APPEND_STATUS.FORK);
 });
 
+
+test("pins identity-to-shard mapping and rejects cross-shard bypasses", async () => {
+  const validIdentity = makeRequest().identity;
+  assert.equal(await replayRegistryShardId(validIdentity), SHARD_ID);
+  assert.equal(
+    await replayRegistryShardId(makeRequest({ runId: 654321 }).identity),
+    "replay-registry-v1-shard-00"
+  );
+
+  const witness = new InMemoryReplayWitness();
+  const wrongRequest = makeRequest({ shardId: "replay-registry-v1-shard-07" });
+  assert.equal((await witness.append(wrongRequest)).status, WITNESS_APPEND_STATUS.SHARD_MISMATCH);
+
+  const anchor = new InMemoryReplayAnchor();
+  const valid = await witness.append(makeRequest());
+  const wrongShardEvent = { ...valid.envelope.event, shard_id: "replay-registry-v1-shard-07" };
+  const wrongHash = await hashReplayEvent(wrongShardEvent);
+  const wrongEnvelope = {
+    event: wrongShardEvent,
+    event_hash: wrongHash,
+    signature: "test-only:" + wrongHash
+  };
+  assert.equal((await anchor.append(wrongEnvelope)).status, ANCHOR_APPEND_STATUS.INVALID_EVENT);
+});
+
 test("Witness and Anchor expose the same complete ordered event archive", async () => {
   const witness = new InMemoryReplayWitness(), anchor = new InMemoryReplayAnchor(), first = makeRequest();
   const firstResult = await appendAndAnchor(witness, anchor, first);
-  const second = await makeNextRequest(witness, { runId: 654322, operationId: "operation-00000002", digest: DIGEST_B });
+  const second = await makeNextRequest(witness, { runId: 700006, operationId: "operation-00000002", digest: DIGEST_B });
   await appendAndAnchor(witness, anchor, second);
   const witnessEvents = await witness.readEvents(first), anchorEvents = await anchor.readEvents(first);
   assert.deepEqual(witnessEvents.map(x => x.event.sequence), [1, 2]);

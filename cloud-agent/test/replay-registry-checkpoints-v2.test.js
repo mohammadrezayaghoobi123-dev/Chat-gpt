@@ -62,7 +62,7 @@ async function fixture() {
     const signature = await sign(rootPair.privateKey, "MASTER-BRAIN-REPLAY-KEYSET-SIGNATURE-V2", checkpoint_hash);
     return { raw: JSON.stringify({ checkpoint_core: core, checkpoint_hash, signature }), core, checkpoint_hash };
   };
-  const makeAnchor = async (seq, prevEvent, prevCheckpoint, checkpointTime = 2000, anchorKey = keys[2]) => {
+  const makeAnchor = async (seq, prevEvent, prevCheckpoint, checkpointTime = 2000, anchorKey = keys.find(k => k.authority_role === "ANCHOR")) => {
     const core = {
       schema_version: 2,
       namespace: "tenant-a",

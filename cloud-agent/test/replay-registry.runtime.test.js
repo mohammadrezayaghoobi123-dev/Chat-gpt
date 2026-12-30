@@ -519,5 +519,11 @@ describe("Cloudflare Workers runtime: isolated Replay Registry staging entrypoin
     const replay = await stagingRequest("/internal/replay-registry/consume", "POST", AUTH, value);
     expect(replay.status).toBe(409);
     expect((await replay.json()).status).toBe("REPLAY");
+    const recovered = await stagingRequest("/internal/replay-registry/receipt", "POST", AUTH, value);
+    expect(recovered.status).toBe(200);
+    expect((await recovered.json()).status).toBe("CONSUMED");
+    expect((await stagingRequest("/internal/replay-registry/receipt", "POST", AUTH, {
+      ...value, record_sha256: "f".repeat(64)
+    })).status).toBe(404);
   });
 });

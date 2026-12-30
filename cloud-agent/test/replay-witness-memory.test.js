@@ -190,6 +190,7 @@ test("same identity with a changed digest is IDENTITY_CONFLICT and cannot replac
     request_hash: "d".repeat(64),
     record_sha256: "e".repeat(64),
     expected_head: {
+      epoch: first.event.epoch,
       sequence: first.event.sequence,
       event_hash: first.event_hash
     }

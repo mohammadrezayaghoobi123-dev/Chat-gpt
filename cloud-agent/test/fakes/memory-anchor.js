@@ -37,6 +37,7 @@ export function createMemoryAnchor({ verifyEvent, faults = {} }) {
   }
 
   const shards = new Map();
+  const activeEpochs = new Map();
 
   async function append(request) {
     if (faults.anchorUnavailable === true) {
@@ -95,12 +96,20 @@ export function createMemoryAnchor({ verifyEvent, faults = {} }) {
       event_hash: REPLAY_WITNESS_GENESIS_HASH
     };
 
+    const activeEpoch = activeEpochs.get(namespace);
     if (event.sequence <= currentHead.sequence) {
       const existing = shard?.events.find(item => item.event.sequence === event.sequence);
       if (existing && existing.event_hash === event_hash) {
         return copyRecord(existing);
       }
+      if (activeEpoch !== undefined && event.epoch !== activeEpoch) {
+        return { outcome: ANCHOR_OUTCOME.CAS_MISMATCH };
+      }
       return { outcome: ANCHOR_OUTCOME.FORK };
+    }
+
+    if (activeEpoch !== undefined && event.epoch !== activeEpoch) {
+      return { outcome: ANCHOR_OUTCOME.CAS_MISMATCH };
     }
 
     if (event.sequence > currentHead.sequence + 1) {
@@ -111,7 +120,7 @@ export function createMemoryAnchor({ verifyEvent, faults = {} }) {
       return { outcome: ANCHOR_OUTCOME.CAS_MISMATCH };
     }
 
-    const expectedEpoch = shard ? currentHead.epoch : currentHead.epoch + 1;
+    const expectedEpoch = activeEpoch ?? (shard ? currentHead.epoch : currentHead.epoch + 1);
     if (
       event.epoch !== expectedEpoch
       || event.sequence !== currentHead.sequence + 1
@@ -142,6 +151,7 @@ export function createMemoryAnchor({ verifyEvent, faults = {} }) {
     target.events.push(copyRecord(record));
     target.head = nextHead;
     if (!shard) shards.set(key, target);
+    if (!activeEpochs.has(namespace)) activeEpochs.set(namespace, event.epoch);
 
     if (faults.dropAnchorResponseAfterCommit === true) {
       faults.dropAnchorResponseAfterCommit = false;
@@ -185,5 +195,14 @@ export function createMemoryAnchor({ verifyEvent, faults = {} }) {
       .map(copyRecord);
   }
 
-  return Object.freeze({ append, lookup, getHead, readEvents });
+  function transitionShardMapEpoch({ namespace, expected_epoch, next_epoch }) {
+    const current = activeEpochs.get(namespace);
+    if (!Number.isSafeInteger(expected_epoch) || !Number.isSafeInteger(next_epoch)
+      || !Number.isSafeInteger(expected_epoch + 1) || next_epoch !== expected_epoch + 1
+      || current !== expected_epoch) return false;
+    activeEpochs.set(namespace, next_epoch);
+    return true;
+  }
+
+  return Object.freeze({ append, lookup, getHead, readEvents, transitionShardMapEpoch });
 }

@@ -11,14 +11,37 @@ const ENVELOPE = ["event_core", "event_hash", "witness_signature", "policy_autho
 
 function exact(value, keys, label) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new TypeError(label + " must be an object");
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) throw new TypeError(label + " must be a plain object");
   const actual = Reflect.ownKeys(value);
   if (actual.length !== keys.length || actual.some(k => typeof k !== "string" || !keys.includes(k))) {
     throw new TypeError(label + " field set is invalid");
   }
+  for (const key of actual) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor || !Object.hasOwn(descriptor, "value") || !descriptor.enumerable) {
+      throw new TypeError(label + " fields must be enumerable data properties");
+    }
+  }
+}
+function assertWellFormedUnicode(value) {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(i + 1);
+      if (i + 1 >= value.length || next < 0xdc00 || next > 0xdfff) throw new TypeError("Malformed Unicode scalar value");
+      i++;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      throw new TypeError("Malformed Unicode scalar value");
+    }
+  }
 }
 function normalize(value, seen = new Set()) {
   if (value === null || typeof value === "boolean") return value;
-  if (typeof value === "string") return value.normalize("NFC");
+  if (typeof value === "string") {
+    assertWellFormedUnicode(value);
+    return value.normalize("NFC");
+  }
   if (typeof value === "number") {
     if (!Number.isFinite(value)) throw new TypeError("Non-finite numbers are forbidden");
     return value;
@@ -31,7 +54,11 @@ function normalize(value, seen = new Set()) {
       const out = [];
       for (let i = 0; i < value.length; i++) {
         if (!Object.hasOwn(value, i)) throw new TypeError("Sparse arrays are forbidden");
-        out.push(normalize(value[i], seen));
+        const descriptor = Object.getOwnPropertyDescriptor(value, String(i));
+        if (!descriptor || !Object.hasOwn(descriptor, "value") || !descriptor.enumerable) {
+          throw new TypeError("Array elements must be enumerable data properties");
+        }
+        out.push(normalize(descriptor.value, seen));
       }
       return out;
     }
@@ -42,7 +69,7 @@ function normalize(value, seen = new Set()) {
     const entries = Reflect.ownKeys(value).map(key => {
       if (typeof key !== "string") throw new TypeError("Symbol member names are forbidden");
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
-      if (!descriptor || !Object.hasOwn(descriptor, "value")) throw new TypeError("Accessor properties are forbidden");
+      if (!descriptor || !Object.hasOwn(descriptor, "value") || !descriptor.enumerable) throw new TypeError("Object members must be enumerable data properties");
       const name = key.normalize("NFC");
       if (names.has(name)) throw new TypeError("Object member names collide after NFC normalization");
       names.add(name);
@@ -172,6 +199,7 @@ async function verify(publicText, signatureText, domain, hashValue) {
 function same(a, b) { return canonicalizeReplayV2(a) === canonicalizeReplayV2(b); }
 export async function verifyReplayV2Envelope(envelope, trustedKeys) {
   try {
+    if (typeof envelope === "string") envelope = parseReplayV2Json(envelope);
     exact(envelope, ENVELOPE, "v2 envelope"); exact(envelope.policy_authorization, AUTH_ENVELOPE, "policy_authorization");
     exact(trustedKeys, ["witness", "policy"], "trustedKeys");
     exact(trustedKeys.witness, ["signer_id", "key_id", "key_epoch", "public_key"], "witness key");

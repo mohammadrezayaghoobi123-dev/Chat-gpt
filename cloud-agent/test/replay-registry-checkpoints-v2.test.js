@@ -338,6 +338,14 @@ test("composed verifier requires the Anchor checkpoint to bind the verified sign
   assert.equal(await verifyAnchoredReplayV2Envelope(event.raw, JSON.stringify(otherLocator), keyset.raw, f.root), false);
 });
 
+test("composed verifier rejects malformed event envelopes before field cross-checks", async () => {
+  const f = await fixture();
+  const keyset = await f.makeKeyset();
+  const anchor = await f.makeAnchor(1, ZERO, ZERO);
+  assert.equal(await verifyAnchoredReplayV2Envelope('{"event_core":null}', anchor.raw, keyset.raw, f.root), false);
+  assert.equal(await verifyAnchoredReplayV2Envelope('{"event_core":{}}', anchor.raw, keyset.raw, f.root), false);
+});
+
 test("identical keyset checkpoint is idempotent but same-epoch conflicting state is rejected", async () => {
   const f = await fixture();
   const cp = await f.makeKeyset();

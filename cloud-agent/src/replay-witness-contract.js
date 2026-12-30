@@ -41,6 +41,7 @@ export const REPLAY_WITNESS_GENESIS_HASH = "0".repeat(64);
  * @typedef {Object} ReplayWitnessPort
  * @property {(request: ReplayWitnessAppendRequest) => Promise<ReplayWitnessReceipt|{outcome:string}>} append
  * @property {(query: Object) => Promise<Object>} lookup
+ * @property {(query: {namespace:string,identity:Object}) => Promise<Object>} lookupIdentity
  * @property {(shard: Object) => Promise<ReplayWitnessHead>} getHead
  * @property {(range: Object) => Promise<Array<ReplayWitnessReceipt>>} readEvents
  */

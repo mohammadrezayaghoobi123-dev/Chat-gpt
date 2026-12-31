@@ -8,7 +8,7 @@ const ENVELOPE = ["keyset_core", "keyset_hash", "signature"];
 const CORE = ["schema_version", "authority_id", "authority_role", "bootstrap_key_id", "keyset_epoch", "previous_checkpoint_hash", "issued_at_ms", "keys"];
 const KEY = ["signer_id", "key_id", "algorithm", "public_key", "key_epoch", "activated_at_ms", "revoked_at_ms"];
 const ROOT = ["authority_id", "authority_role", "bootstrap_key_id", "public_key"];
-const STATE = ["authority_id", "authority_role", "keyset_epoch", "keyset_hash", "issued_at_ms", "key_epoch_high_water"];
+const STATE = ["authority_id", "authority_role", "bootstrap_key_id", "bootstrap_root_digest", "keyset_epoch", "keyset_hash", "issued_at_ms", "key_epoch_high_water"];
 const HIGH = KEY;
 
 function exact(value, fields, label) {
@@ -70,7 +70,7 @@ function validateKey(key) {
   if (key.revoked_at_ms !== 0 && key.revoked_at_ms <= key.activated_at_ms) throw new TypeError("key validity interval is invalid");
 }
 function validateKeyHistory(history, bootstrapPublicKey) {
-  if (!Array.isArray(history)) throw new TypeError("key epoch history is invalid");
+  if (!Array.isArray(history) || history.length === 0) throw new TypeError("key epoch history is invalid");
   const publicKeys = new Set();
   let previous = null;
   for (const key of history) {
@@ -91,14 +91,20 @@ function validateKeyHistory(history, bootstrapPublicKey) {
     previous = key;
   }
 }
-function validateState(state, bootstrapPublicKey) {
+function validateState(state, bootstrapRoot, bootstrapRootDigest) {
   exact(state, STATE, "keyset state");
   text(state.authority_id, "state authority_id");
+  text(state.bootstrap_key_id, "state bootstrap_key_id");
   if (!ROLES.has(state.authority_role)) throw new TypeError("state role is invalid");
+  hash(state.bootstrap_root_digest, "state bootstrap_root_digest");
+  if (state.authority_id.normalize("NFC") !== bootstrapRoot.authority_id.normalize("NFC") ||
+      state.authority_role !== bootstrapRoot.authority_role ||
+      state.bootstrap_key_id.normalize("NFC") !== bootstrapRoot.bootstrap_key_id.normalize("NFC") ||
+      state.bootstrap_root_digest !== bootstrapRootDigest) throw new TypeError("bootstrap root continuity mismatch");
   integer(state.keyset_epoch, 1, "state keyset_epoch");
   hash(state.keyset_hash, "state keyset_hash");
   integer(state.issued_at_ms, 1, "state issued_at_ms");
-  validateKeyHistory(state.key_epoch_high_water, bootstrapPublicKey);
+  validateKeyHistory(state.key_epoch_high_water, bootstrapRoot.public_key);
 }
 async function digest(domain, value) {
   const prefix = enc.encode(domain + "\0");
@@ -199,6 +205,12 @@ export async function verifyTransitionAuthorityKeysetV1(rawEnvelope, bootstrapRo
   try {
     if (typeof rawEnvelope !== "string") return false;
     validateRoot(bootstrapRoot);
+    const bootstrapRootDigest = await digest("MASTER-BRAIN-TRANSITION-AUTHORITY-BOOTSTRAP-ROOT-V1", {
+      authority_id: bootstrapRoot.authority_id.normalize("NFC"),
+      authority_role: bootstrapRoot.authority_role,
+      bootstrap_key_id: bootstrapRoot.bootstrap_key_id.normalize("NFC"),
+      public_key: bootstrapRoot.public_key
+    });
     const envelope = parseReplayV2Json(rawEnvelope);
     exact(envelope, ENVELOPE, "transition authority keyset envelope");
     const core = envelope.keyset_core;
@@ -231,7 +243,7 @@ export async function verifyTransitionAuthorityKeysetV1(rawEnvelope, bootstrapRo
     if (previousState === null) {
       if (core.keyset_epoch !== 1 || core.previous_checkpoint_hash !== ZERO) return false;
     } else {
-      validateState(previousState, bootstrapRoot.public_key);
+      validateState(previousState, bootstrapRoot, bootstrapRootDigest);
       if (previousState.authority_id.normalize("NFC") !== core.authority_id.normalize("NFC") ||
           previousState.authority_role !== core.authority_role) return false;
       if (core.keyset_epoch === previousState.keyset_epoch &&
@@ -254,6 +266,8 @@ export async function verifyTransitionAuthorityKeysetV1(rawEnvelope, bootstrapRo
       state: {
         authority_id: core.authority_id.normalize("NFC"),
         authority_role: core.authority_role,
+        bootstrap_key_id: bootstrapRoot.bootstrap_key_id.normalize("NFC"),
+        bootstrap_root_digest: bootstrapRootDigest,
         keyset_epoch: core.keyset_epoch,
         keyset_hash: envelope.keyset_hash,
         issued_at_ms: core.issued_at_ms,

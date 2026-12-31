@@ -511,3 +511,22 @@ commits = ["294f6288c3649b433a49820fed12152483295d3f"]
 paths = ['''^cloud-agent/test/fixtures/replay-registry-d4-issuer-grant-v1\.json$''']
 regexTarget = "line"
 regexes = ['''^\s*"expected_keyset_checkpoint_hash": "1aa5b2f43afd3bd02e2eab382564e42e029fc1d7f03a130dcc446c4d01ba0494",$''']
+
+
+[[allowlists]]
+description = "Historical Replay Transition Authority keyset hash fixture line 39 (fc1d848f)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["fc1d848fffeae7d8a11ba04d54a8dd2f944ccf41"]
+paths = ['''^cloud-agent/test/fixtures/replay-transition-authority-v1\.json$''']
+regexTarget = "line"
+regexes = ['''^\s*"keyset_hash": "8b66e512fdfdbdbf00da3fdb5894413b27d6a81bf8319e647bc361ea78fa0734",$''']
+
+[[allowlists]]
+description = "Historical Replay Transition Authority envelope keyset hash fixture line 46 (fc1d848f)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["fc1d848fffeae7d8a11ba04d54a8dd2f944ccf41"]
+paths = ['''^cloud-agent/test/fixtures/replay-transition-authority-v1\.json$''']
+regexTarget = "line"
+regexes = ['''^\s*"keyset_hash": "8b66e512fdfdbdbf00da3fdb5894413b27d6a81bf8319e647bc361ea78fa0734",$''']

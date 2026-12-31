@@ -44,6 +44,8 @@ function normalize(value, seen = new Set()) {
   }
   if (typeof value === "number") {
     if (!Number.isFinite(value)) throw new TypeError("Non-finite numbers are forbidden");
+    if (!Number.isInteger(value)) throw new TypeError("Floating-point values are not permitted in the v2 wire profile");
+    if (!Number.isSafeInteger(value)) throw new TypeError("Integer exceeds the interoperable safe integer range");
     return value;
   }
   if (!value || typeof value !== "object" || seen.has(value)) throw new TypeError("Value is outside the JSON data model");
@@ -133,7 +135,8 @@ export function parseReplayV2Json(source) {
     }
     const m = source.slice(i).match(/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/);
     if (!m) return fail();
-    i += m[0].length; const n = JSON.parse(m[0]); if (!Number.isFinite(n)) fail(); return n;
+    if (/[.eE]/.test(m[0])) throw new TypeError("Floating-point JSON values are not permitted in the v2 wire profile");
+    i += m[0].length; const n = JSON.parse(m[0]); if (!Number.isSafeInteger(n)) throw new TypeError("Integer exceeds the interoperable safe integer range"); return n;
   };
   const result = value(); ws(); if (i !== source.length) fail(); return result;
 }

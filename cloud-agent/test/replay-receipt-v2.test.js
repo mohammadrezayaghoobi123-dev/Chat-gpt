@@ -311,3 +311,20 @@ test("verification normalizes decomposed Unicode fields before hashing and bindi
   });
   assert.equal(await verifyReplayV2Envelope(JSON.stringify(envelope), trustedKeys), true);
 });
+
+test("strict JSON parser rejects floating-point and unsafe integer tokens", () => {
+  for (const raw of [
+    '{"value":1.5}',
+    '{"value":1.0}',
+    '{"value":1e0}',
+    '{"value":9007199254740992}',
+    '{"value":-9007199254740992}'
+  ]) {
+    assert.throws(() => parseReplayV2Json(raw), /floating-point|safe integer/i, raw);
+  }
+});
+test("JCS_NFC rejects floating-point and unsafe integer values", () => {
+  for (const value of [1.5, 9007199254740992, -9007199254740992]) {
+    assert.throws(() => canonicalizeReplayV2({ value }), /floating-point|safe integer/i, String(value));
+  }
+});

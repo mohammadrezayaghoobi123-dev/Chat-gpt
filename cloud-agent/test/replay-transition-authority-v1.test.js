@@ -31,20 +31,25 @@ test("supports ROUTING only with its separately pinned root role",async()=>{
  assert.equal(await verifyTransitionAuthorityKeysetV1(cp.raw,{...f.root,authority_role:"THIRD_DOMAIN"}),false);
 });
 test("enforces monotonic checkpoint chain and exact idempotent retry",async()=>{
- const f=await fixture(),a=await f.make(1,ZERO,1000,f.keys.map(k=>({...k,key_epoch:2}))),s=await verifyTransitionAuthorityKeysetV1(a.raw,f.root);
+ const f=await fixture(),a=await f.make(1,ZERO,1000,f.keys),s=await verifyTransitionAuthorityKeysetV1(a.raw,f.root);
  const retry=await verifyTransitionAuthorityKeysetV1(a.raw,f.root,s.state);assert.equal(retry?.idempotent,true);
- assert.ok(await verifyTransitionAuthorityKeysetV1((await f.make(2,a.keyset_hash,1000,f.keys.map(k=>({...k,key_epoch:2})))).raw,f.root,s.state));
+ assert.ok(await verifyTransitionAuthorityKeysetV1((await f.make(2,a.keyset_hash,1000,f.keys)).raw,f.root,s.state));
  assert.equal(await verifyTransitionAuthorityKeysetV1((await f.make(3,a.keyset_hash,1100)).raw,f.root,s.state),false);
  assert.equal(await verifyTransitionAuthorityKeysetV1((await f.make(2,"f".repeat(64),1100)).raw,f.root,s.state),false);
  assert.equal(await verifyTransitionAuthorityKeysetV1((await f.make(2,a.keyset_hash,999)).raw,f.root,s.state),false);
 });
 test("rejects key epoch rollback, duplicate pairs, unsorted keys and invalid intervals",async()=>{
- const f=await fixture(),a=await f.make(1,ZERO,1000,f.keys.map(k=>({...k,key_epoch:2}))),s=await verifyTransitionAuthorityKeysetV1(a.raw,f.root);
- assert.equal(await verifyTransitionAuthorityKeysetV1((await f.make(2,a.keyset_hash,1100,f.keys)).raw,f.root,s.state),false);
+ const f=await fixture(),a=await f.make(1,ZERO,1000,f.keys),s=await verifyTransitionAuthorityKeysetV1(a.raw,f.root);
+ const revoked=f.keys.map((k,i)=>i===0?{...k,revoked_at_ms:1050}:k);
+ const second=await f.make(2,a.keyset_hash,1100,revoked),state2=await verifyTransitionAuthorityKeysetV1(second.raw,f.root,s.state);assert.ok(state2);
+ const fresh=await crypto.subtle.generateKey({name:"Ed25519"},true,["sign","verify"]);
+ const rotated=[{...revoked[0],public_key:await pub(fresh.publicKey),key_epoch:2,activated_at_ms:1100,revoked_at_ms:0},revoked[1]];
+ const third=await f.make(3,second.keyset_hash,1200,rotated),state3=await verifyTransitionAuthorityKeysetV1(third.raw,f.root,state2.state);assert.ok(state3);
+ assert.equal(await verifyTransitionAuthorityKeysetV1((await f.make(4,third.keyset_hash,1300,revoked)).raw,f.root,state3.state),false);
  assert.equal(await verifyTransitionAuthorityKeysetV1((await f.make(1,ZERO,1000,[f.keys[0],{...f.keys[0],key_epoch:2}])).raw,f.root),false);
  assert.equal(await verifyTransitionAuthorityKeysetV1((await f.make(1,ZERO,1000,[...f.keys].reverse())).raw,f.root),false);
  assert.equal(await verifyTransitionAuthorityKeysetV1((await f.make(1,ZERO,1000,f.keys.map(k=>({...k,revoked_at_ms:100})))).raw,f.root),false);
-});
+ });
 test("rejects wrong authority, root id, role, algorithm, unknown fields and signature",async()=>{
  const f=await fixture(),cp=await f.make();
  for(const raw of [(await f.make(1,ZERO,1000,f.keys,"POLICY")).raw,(await f.make(1,ZERO,1000,f.keys,"THIRD_DOMAIN","other")).raw,(await f.make(1,ZERO,1000,f.keys,"THIRD_DOMAIN",f.root.authority_id,"wrong-root")).raw,(await f.make(1,ZERO,1000,f.keys.map(k=>({...k,algorithm:"RSA"})))).raw]){
@@ -106,4 +111,17 @@ test("does not conflate distinct signer/key tuples containing NUL separators",as
  const first=await f.make(1,ZERO,1000,pairs),state=await verifyTransitionAuthorityKeysetV1(first.raw,f.root);
  assert.ok(state);
  assert.equal(await verifyTransitionAuthorityKeysetV1((await f.make(2,first.keyset_hash,1100,[pairs[0]])).raw,f.root,state.state),false);
+});
+test("rejects one Ed25519 public key aliased under distinct signer identities",async()=>{
+ const f=await fixture();
+ const aliased=[f.keys[0],{...f.keys[1],public_key:f.keys[0].public_key}];
+ assert.equal(await verifyTransitionAuthorityKeysetV1((await f.make(1,ZERO,1000,aliased)).raw,f.root),false);
+});
+test("rejects persisted high-water histories with skipped epochs or duplicate key material",async()=>{
+ const f=await fixture(),first=await f.make(),state=await verifyTransitionAuthorityKeysetV1(first.raw,f.root);
+ const gap={...state.state,key_epoch_high_water:[...state.state.key_epoch_high_water.map(k=>({...k})),{...state.state.key_epoch_high_water[0],key_epoch:3,public_key:state.state.key_epoch_high_water[1].public_key}]};
+ gap.key_epoch_high_water.sort((a,b)=>a.signer_id.localeCompare(b.signer_id)||a.key_id.localeCompare(b.key_id)||a.key_epoch-b.key_epoch);
+ assert.equal(await verifyTransitionAuthorityKeysetV1(first.raw,f.root,gap),false);
+ const rootAlias={...state.state,key_epoch_high_water:state.state.key_epoch_high_water.map((k,i)=>i===0?{...k,public_key:f.root.public_key}:k)};
+ assert.equal(await verifyTransitionAuthorityKeysetV1(first.raw,f.root,rootAlias),false);
 });

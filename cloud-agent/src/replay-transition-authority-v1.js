@@ -69,20 +69,36 @@ function validateKey(key) {
   integer(key.revoked_at_ms, 0, "revoked_at_ms");
   if (key.revoked_at_ms !== 0 && key.revoked_at_ms <= key.activated_at_ms) throw new TypeError("key validity interval is invalid");
 }
-function validateState(state) {
+function validateKeyHistory(history, bootstrapPublicKey) {
+  if (!Array.isArray(history)) throw new TypeError("key epoch history is invalid");
+  const publicKeys = new Set();
+  let previous = null;
+  for (const key of history) {
+    validateKey(key);
+    if (key.public_key === bootstrapPublicKey || publicKeys.has(key.public_key)) {
+      throw new TypeError("bootstrap or duplicate public key material is forbidden");
+    }
+    publicKeys.add(key.public_key);
+    if (previous) {
+      const pairOrder = comparePair(previous, key);
+      if (pairOrder > 0 || (pairOrder === 0 && key.key_epoch !== previous.key_epoch + 1) ||
+          (pairOrder < 0 && key.key_epoch !== 1)) {
+        throw new TypeError("key epoch history ordering or continuity is invalid");
+      }
+    } else if (key.key_epoch !== 1) {
+      throw new TypeError("key epoch history must begin at epoch one");
+    }
+    previous = key;
+  }
+}
+function validateState(state, bootstrapPublicKey) {
   exact(state, STATE, "keyset state");
   text(state.authority_id, "state authority_id");
   if (!ROLES.has(state.authority_role)) throw new TypeError("state role is invalid");
   integer(state.keyset_epoch, 1, "state keyset_epoch");
   hash(state.keyset_hash, "state keyset_hash");
   integer(state.issued_at_ms, 1, "state issued_at_ms");
-  if (!Array.isArray(state.key_epoch_high_water)) throw new TypeError("key epoch history is invalid");
-  for (let i = 0; i < state.key_epoch_high_water.length; i++) {
-    validateKey(state.key_epoch_high_water[i]);
-    if (i && compareHistory(state.key_epoch_high_water[i - 1], state.key_epoch_high_water[i]) >= 0) {
-      throw new TypeError("key epoch history ordering is invalid");
-    }
-  }
+  validateKeyHistory(state.key_epoch_high_water, bootstrapPublicKey);
 }
 async function digest(domain, value) {
   const prefix = enc.encode(domain + "\0");
@@ -197,8 +213,11 @@ export async function verifyTransitionAuthorityKeysetV1(rawEnvelope, bootstrapRo
     hash(core.previous_checkpoint_hash, "previous_checkpoint_hash");
     integer(core.issued_at_ms, 1, "issued_at_ms");
     if (!Array.isArray(core.keys) || core.keys.length === 0) return false;
+    const currentPublicKeys = new Set();
     for (let i = 0; i < core.keys.length; i++) {
       validateKey(core.keys[i]);
+      if (core.keys[i].public_key === bootstrapRoot.public_key || currentPublicKeys.has(core.keys[i].public_key)) return false;
+      currentPublicKeys.add(core.keys[i].public_key);
       if (core.keys[i].activated_at_ms > core.issued_at_ms ||
           core.keys[i].public_key === bootstrapRoot.public_key ||
           (i && comparePair(core.keys[i - 1], core.keys[i]) >= 0)) return false;
@@ -212,7 +231,7 @@ export async function verifyTransitionAuthorityKeysetV1(rawEnvelope, bootstrapRo
     if (previousState === null) {
       if (core.keyset_epoch !== 1 || core.previous_checkpoint_hash !== ZERO) return false;
     } else {
-      validateState(previousState);
+      validateState(previousState, bootstrapRoot.public_key);
       if (previousState.authority_id.normalize("NFC") !== core.authority_id.normalize("NFC") ||
           previousState.authority_role !== core.authority_role) return false;
       if (core.keyset_epoch === previousState.keyset_epoch &&
@@ -228,6 +247,7 @@ export async function verifyTransitionAuthorityKeysetV1(rawEnvelope, bootstrapRo
       history = previousState.key_epoch_high_water;
     }
     history = mergeHistory(history, core.keys, core.issued_at_ms);
+    validateKeyHistory(history, bootstrapRoot.public_key);
     return {
       keyset_hash: envelope.keyset_hash,
       core,

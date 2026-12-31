@@ -13,8 +13,8 @@ const CHECKPOINT_ENVELOPE = ["checkpoint_core", "checkpoint_hash", "signature"];
 const KEY_RECORD = ["authority_role", "signer_id", "key_id", "algorithm", "public_key", "key_epoch", "activated_at_ms", "revoked_at_ms"];
 const ROOT = ["authority_id", "signer_id", "key_id", "key_epoch", "public_key"];
 const KEYSET_STATE = ["authority_id", "keyset_epoch", "checkpoint_hash", "issued_at_ms"];
-const ANCHOR_CORE = ["schema_version", "namespace", "shard_map_version", "shard_id", "sequence", "previous_event_hash", "event_hash", "archive_identity", "retention_policy_id", "checkpoint_time_ms", "anchor_key_id", "anchor_key_epoch", "previous_checkpoint_hash"];
-const ANCHOR_STATE = ["namespace", "shard_map_version", "shard_id", "sequence", "previous_event_hash", "event_hash", "checkpoint_hash", "checkpoint_time_ms"];
+const ANCHOR_CORE = ["schema_version", "namespace", "authority_epoch", "shard_map_version", "shard_id", "sequence", "previous_event_hash", "event_hash", "archive_identity", "retention_policy_id", "checkpoint_time_ms", "anchor_key_id", "anchor_key_epoch", "previous_checkpoint_hash"];
+const ANCHOR_STATE = ["namespace", "authority_epoch", "shard_map_version", "shard_id", "sequence", "previous_event_hash", "event_hash", "checkpoint_hash", "checkpoint_time_ms"];
 const ROLES = new Set(["POLICY", "WITNESS", "ANCHOR"]);
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const MAP = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -141,6 +141,7 @@ function validateAnchorCore(core) {
   exact(core, ANCHOR_CORE, "Anchor checkpoint core");
   if (core.schema_version !== 2) throw new TypeError("Anchor schema_version must be 2");
   text(core.namespace, 128, "Anchor namespace");
+  positive(core.authority_epoch, "Anchor authority_epoch");
   shardMap(core.shard_map_version);
   identifier(core.shard_id, "Anchor shard_id");
   positive(core.sequence, "Anchor sequence");
@@ -164,6 +165,7 @@ function resolveKey(core, role, keyId, keyEpoch, signerId, at) {
   return matches[0];
 }
 function sameLocator(a, b) {
+  // Authority epoch fences writers but does not reset the archive stream sequence.
   return a.namespace.normalize("NFC") === b.namespace.normalize("NFC") &&
     a.shard_map_version === b.shard_map_version && a.shard_id === b.shard_id;
 }
@@ -240,6 +242,7 @@ export async function verifyAnchorCheckpointV2(rawAnchor, rawKeyset, bootstrapRo
     } else {
       stateObject(previousAnchorState, ANCHOR_STATE, "Anchor high-water state");
       text(previousAnchorState.namespace, 128, "state namespace");
+      positive(previousAnchorState.authority_epoch, "state authority_epoch");
       shardMap(previousAnchorState.shard_map_version);
       identifier(previousAnchorState.shard_id, "state shard_id");
       positive(previousAnchorState.sequence, "state sequence");
@@ -247,7 +250,7 @@ export async function verifyAnchorCheckpointV2(rawAnchor, rawKeyset, bootstrapRo
       hash(previousAnchorState.event_hash, "state event_hash");
       hash(previousAnchorState.checkpoint_hash, "state checkpoint_hash");
       positive(previousAnchorState.checkpoint_time_ms, "state checkpoint_time_ms");
-      if (!sameLocator(core, previousAnchorState)) return false;
+      if (!sameLocator(core, previousAnchorState) || core.authority_epoch < previousAnchorState.authority_epoch) return false;
       if (core.sequence === previousAnchorState.sequence && envelope.checkpoint_hash === previousAnchorState.checkpoint_hash) {
         if (previousAnchorState.previous_event_hash !== core.previous_event_hash ||
             previousAnchorState.event_hash !== core.event_hash ||
@@ -261,6 +264,7 @@ export async function verifyAnchorCheckpointV2(rawAnchor, rawKeyset, bootstrapRo
     }
     const state = {
       namespace: core.namespace.normalize("NFC"),
+      authority_epoch: core.authority_epoch,
       shard_map_version: core.shard_map_version,
       shard_id: core.shard_id,
       sequence: core.sequence,
@@ -292,6 +296,7 @@ export async function verifyAnchoredReplayV2Envelope(
     const event = eventEnvelope.event_core;
     const anchor = anchorEnvelope.checkpoint_core;
     if (anchor.namespace.normalize("NFC") !== event.namespace.normalize("NFC") ||
+        anchor.authority_epoch !== event.authority_epoch ||
         anchor.shard_map_version !== event.shard_map_version ||
         anchor.shard_id !== event.shard_id ||
         anchor.sequence !== event.sequence ||

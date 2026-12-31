@@ -69,10 +69,11 @@ async function fixture() {
     const signature = await sign(rootPair.privateKey, "MASTER-BRAIN-REPLAY-KEYSET-SIGNATURE-V2", checkpoint_hash);
     return { raw: JSON.stringify({ checkpoint_core: core, checkpoint_hash, signature }), core, checkpoint_hash };
   };
-  const makeAnchor = async (seq, prevEvent, prevCheckpoint, checkpointTime = 2000, anchorKey = keys.find(k => k.authority_role === "ANCHOR"), eventHash = seq.toString(16).padStart(64, "0")) => {
+  const makeAnchor = async (seq, prevEvent, prevCheckpoint, checkpointTime = 2000, anchorKey = keys.find(k => k.authority_role === "ANCHOR"), eventHash = seq.toString(16).padStart(64, "0"), authorityEpoch = 1) => {
     const core = {
       schema_version: 2,
       namespace: "tenant-a",
+      authority_epoch: authorityEpoch,
       shard_map_version: "map-1",
       shard_id: "shard-1",
       sequence: seq,
@@ -190,6 +191,22 @@ test("accepts Anchor genesis and a contiguous checkpoint with both chains linked
   assert.ok(next);
   assert.equal(next.state.sequence, 2);
   assert.equal(next.state.previous_event_hash, first.core.event_hash);
+});
+
+test("Anchor sequence remains continuous across a monotonically increasing authority epoch", async () => {
+  const f = await fixture();
+  const keyset = await f.makeKeyset();
+  const first = await f.makeAnchor(1, ZERO, ZERO, 2000, undefined, "1".repeat(64), 1);
+  const verifiedFirst = await verifyAnchorCheckpointV2(first.raw, keyset.raw, f.root);
+  assert.ok(verifiedFirst);
+  const second = await f.makeAnchor(2, first.core.event_hash, first.checkpoint_hash, 2100, undefined, "2".repeat(64), 2);
+  const verifiedSecond = await verifyAnchorCheckpointV2(second.raw, keyset.raw, f.root, verifiedFirst.keyset_state, verifiedFirst.state);
+  assert.ok(verifiedSecond);
+  assert.equal(verifiedSecond.state.sequence, 2);
+  assert.equal(verifiedSecond.state.authority_epoch, 2);
+
+  const regressed = await f.makeAnchor(3, second.core.event_hash, second.checkpoint_hash, 2200, undefined, "3".repeat(64), 1);
+  assert.equal(await verifyAnchorCheckpointV2(regressed.raw, keyset.raw, verifiedSecond.keyset_state, verifiedSecond.state), false);
 });
 
 test("Anchor high-water rejects rollback, sequence gaps, event forks and checkpoint forks", async () => {
@@ -328,6 +345,8 @@ test("composed verifier requires the Anchor checkpoint to bind the verified sign
 
   const otherEvent = await f.makeAnchor(1, ZERO, ZERO, 2000, undefined, "f".repeat(64));
   assert.equal(await verifyAnchoredReplayV2Envelope(event.raw, otherEvent.raw, keyset.raw, f.root), false);
+  const wrongAuthorityEpoch = await f.makeAnchor(1, ZERO, ZERO, 2000, undefined, event.eventHash, 2);
+  assert.equal(await verifyAnchoredReplayV2Envelope(event.raw, wrongAuthorityEpoch.raw, keyset.raw, f.root), false);
   const otherLocator = JSON.parse(anchor.raw);
   otherLocator.checkpoint_core.shard_id = "shard-other";
   otherLocator.checkpoint_hash = await hash("MASTER-BRAIN-REPLAY-ANCHOR-CHECKPOINT-V2", otherLocator.checkpoint_core);
@@ -373,15 +392,18 @@ test("high-water comparator accepts the exact state shapes returned by V2 verifi
   const result = reconcileReplayRegistryHighWaterV2({
     witness_head: {
       namespace: anchor.core.namespace,
+      authority_epoch: anchor.core.authority_epoch,
       shard_map_version: anchor.core.shard_map_version,
       shard_id: anchor.core.shard_id,
       sequence: anchor.core.sequence,
       event_hash: anchor.core.event_hash
     },
+    witness_ancestor: null,
     anchor_state: verifiedAnchor.state,
     keyset_state: verifiedAnchor.keyset_state,
     observed_anchor: {
       namespace: verifiedAnchor.state.namespace,
+      authority_epoch: verifiedAnchor.state.authority_epoch,
       shard_map_version: verifiedAnchor.state.shard_map_version,
       shard_id: verifiedAnchor.state.shard_id,
       sequence: verifiedAnchor.state.sequence,

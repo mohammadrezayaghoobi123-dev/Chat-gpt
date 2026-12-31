@@ -87,7 +87,7 @@ No distributed ACID transaction is claimed. The protocol is a durable-intent + i
 Do not compare numeric revisions across different authority domains.
 
 - **Witness event head:** `(namespace, authority_epoch, shard_map_version, shard_id, sequence, event_hash)`. Namespace-wide uniqueness indexes survive shard-map changes; old epoch is fenced/read-only after verified cutover.
-- **Anchor archive head:** `(namespace, authority_epoch, shard_map_version, shard_id, sequence, event_hash, checkpoint_hash)`, with complete envelope retention and snapshot-bound range proofs.
+- **Anchor archive head:** `(namespace, authority_epoch, shard_map_version, shard_id, sequence, event_hash, checkpoint_hash)`, with complete envelope retention and snapshot-bound range proofs. Sequence remains continuous across authority-epoch advances for the same `(namespace, shard_map_version, shard_id)` stream.
 - **Keyset head:** `(authority_id, keyset_epoch, checkpoint_hash, issued_at)`; genesis and each successor must satisfy the existing v2 keyset contract (exact epoch progression, previous hash link, monotonic issue time, valid signer/role/key intervals).
 - **Third-domain observation:** binds authority identity, stream locator, observed revision/epoch, head/checkpoint hash, observation sequence/time, and prior observation hash. Its signer and administrators must be independent of Witness, Anchor, Policy/Key Authority, and consumer.
 
@@ -136,14 +136,15 @@ D4 provider implementation and D5 staging evidence require separate isolated rep
 
 The Cloud Agent exposes `reconcileReplayRegistryHighWaterV2` as a pure consistency comparator. Its inputs are:
 - a strongly consistent Witness head;
+- when Anchor is behind Witness, a cryptographically authenticated Witness ancestry proof for the exact Anchor sequence and immutable stream locator, explicitly bound to the exact observed Witness head `(authority_epoch, sequence, event_hash)`; absence or head-binding mismatch yields `UNKNOWN`, and a hash/scope/epoch conflict yields `QUARANTINED`;
 - the state returned by successful Anchor checkpoint verification;
 - the state returned by successful Keyset checkpoint verification;
 - the latest independently authenticated third-domain observation for the exact Anchor stream;
 - the latest independently authenticated third-domain observation for the exact Keyset authority.
 
-The caller MUST authenticate the Witness/Anchor reads and cryptographically verify Anchor, Keyset, and third-domain evidence before passing the normalized states to this comparator. The comparator itself does not verify signatures, establish strong consistency, persist state, perform network calls, or prove independence. A caller must not treat arbitrary JSON objects as authenticated evidence.
+The caller MUST authenticate the Witness/Anchor reads and cryptographically verify Anchor, Keyset, and third-domain evidence before passing the normalized states to this comparator. For `witness_ancestor`, the caller MUST verify the Witness Ed25519 signature over a domain-separated canonical proof digest whose signed body includes the immutable locator, `authority_epoch`, ancestor sequence/hash, and the exact Witness head sequence/hash. The normalized proof metadata includes the proof digest, Witness key ID, and key epoch; the comparator checks all head/scope bindings but does not re-verify the signature. The comparator itself does not authenticate adapters, establish strong consistency, persist state, perform network calls, or prove independence. A caller must not treat arbitrary JSON objects as authenticated evidence.
 
-The comparator never compares Anchor sequence numbers with Keyset epochs. It returns only:
+The comparator never compares Anchor sequence numbers with Keyset epochs. `PENDING_ARCHIVE` is permitted only when a cryptographically authenticated Witness ancestry proof binds the Anchor event hash at its exact sequence and immutable locator to the exact current Witness head, including authority epoch; a lower Anchor sequence or an unbound ancestor tuple is insufficient evidence of a valid prefix. It returns only:
 - `CONSISTENT`: Witness, Anchor, Keyset, and their third-domain observations match exactly.
 - `PENDING_ARCHIVE`: Anchor is behind the Witness head, and the third domain confirms the exact current Anchor head.
 - `PENDING_OBSERVATION`: the local Anchor/Keyset state is ahead of its last third-domain observation; final confirmation waits for a new independent observation.
@@ -157,10 +158,12 @@ The comparator is deliberately not a persistence mechanism. The actual monotonic
 
 The D3 comparator accepts exact, accessor-free, own-data-property objects:
 
-- `witness_head`: `namespace`, `shard_map_version`, `shard_id`, `sequence`, `event_hash`. The Witness adapter must attach the requested immutable namespace and shard-map scope to its strongly consistent `getHead` result; the adapter must not infer or substitute scope.
-- `anchor_state`: the exact state object returned by `verifyAnchorCheckpointV2`: `namespace`, `shard_map_version`, `shard_id`, `sequence`, `previous_event_hash`, `event_hash`, `checkpoint_hash`, `checkpoint_time_ms`.
+- `witness_head`: `namespace`, `authority_epoch`, `shard_map_version`, `shard_id`, `sequence`, `event_hash`. The Witness adapter must attach the requested immutable namespace, authority epoch, and shard-map scope to its strongly consistent `getHead` result; the adapter must not infer or substitute scope.
+- `witness_ancestor`: `namespace`, `authority_epoch`, `shard_map_version`, `shard_id`, `sequence`, `event_hash`, `witness_head_sequence`, `witness_head_event_hash`, `proof_hash`, `witness_key_id`, `witness_key_epoch`. The proof must be cryptographically verified by the adapter and bound to the exact supplied Witness head; the comparator independently checks the binding tuple.
+- `anchor_state`: the exact state object returned by `verifyAnchorCheckpointV2`: `namespace`, `authority_epoch`, `shard_map_version`, `shard_id`, `sequence`, `previous_event_hash`, `event_hash`, `checkpoint_hash`, `checkpoint_time_ms`. The signed Anchor checkpoint core MUST bind `authority_epoch`.
+
 - `keyset_state`: the exact state object returned by `verifyKeysetCheckpointV2`: `authority_id`, `keyset_epoch`, `checkpoint_hash`, `issued_at_ms`.
-- `observed_anchor`: the independently authenticated observation normalized to `namespace`, `shard_map_version`, `shard_id`, `sequence`, `event_hash`, `checkpoint_hash`.
+- `observed_anchor`: the independently authenticated observation normalized to `namespace`, `authority_epoch`, `shard_map_version`, `shard_id`, `sequence`, `event_hash`, `checkpoint_hash`.
 - `observed_keyset`: the independently authenticated observation normalized to `authority_id`, `keyset_epoch`, `checkpoint_hash`.
 
 All sequences/epochs/timestamps must be positive safe integers; hashes must be lowercase 64-character SHA-256 hex. The input and each nested record reject extra fields, inherited fields, accessors, symbols, and malformed values. The comparator does not invoke getters. A normalized observation is still untrusted unless its source signature and consistency guarantees were verified by the caller.

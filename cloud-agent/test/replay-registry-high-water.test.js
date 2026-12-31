@@ -10,6 +10,7 @@ const C = "c".repeat(64);
 
 const witnessHead = (overrides = {}) => ({
   namespace: "tenant-a",
+  authority_epoch: 7,
   shard_map_version: "map-4",
   shard_id: "shard-07",
   sequence: 12,
@@ -18,6 +19,7 @@ const witnessHead = (overrides = {}) => ({
 });
 const anchorState = (overrides = {}) => ({
   namespace: "tenant-a",
+  authority_epoch: 7,
   shard_map_version: "map-4",
   shard_id: "shard-07",
   previous_event_hash: ZERO,
@@ -36,6 +38,7 @@ const keysetState = (overrides = {}) => ({
 });
 const anchorObservation = (overrides = {}) => ({
   namespace: "tenant-a",
+  authority_epoch: 7,
   shard_map_version: "map-4",
   shard_id: "shard-07",
   sequence: 12,
@@ -51,11 +54,52 @@ const keysetObservation = (overrides = {}) => ({
 });
 const evidence = (overrides = {}) => ({
   witness_head: witnessHead(),
+  witness_ancestor: null,
   anchor_state: anchorState(),
   keyset_state: keysetState(),
   observed_anchor: anchorObservation(),
   observed_keyset: keysetObservation(),
   ...overrides
+});
+
+test("authority epoch mismatch between Witness and Anchor is quarantined", () => {
+  const result = reconcileReplayRegistryHighWaterV2(evidence({
+    witness_head: witnessHead({ authority_epoch: 8 }),
+    anchor_state: anchorState({ authority_epoch: 7 }),
+    observed_anchor: anchorObservation({ authority_epoch: 7 })
+  }));
+  assert.deepEqual(result, { status: "QUARANTINED", reason: "WITNESS_ANCHOR_AUTHORITY_EPOCH_MISMATCH" });
+});
+
+test("Witness ancestry proof must bind the exact current Witness head", () => {
+  const result = reconcileReplayRegistryHighWaterV2(evidence({
+    anchor_state: anchorState({ authority_epoch: 7, sequence: 11, event_hash: B, checkpoint_hash: C }),
+    observed_anchor: anchorObservation({ authority_epoch: 7, sequence: 11, event_hash: B, checkpoint_hash: C }),
+    witness_ancestor: {
+      namespace: "tenant-a", authority_epoch: 7, shard_map_version: "map-4", shard_id: "shard-07",
+      sequence: 11, event_hash: B, witness_head_sequence: 12, witness_head_event_hash: C,
+      proof_hash: A, witness_key_id: "witness-key-1", witness_key_epoch: 1
+    }
+  }));
+  assert.deepEqual(result, { status: "UNKNOWN", reason: "WITNESS_ANCESTRY_HEAD_BINDING_MISMATCH" });
+});
+
+test("Witness ancestry proof with a mismatched head sequence is UNKNOWN", () => {
+  const result = reconcileReplayRegistryHighWaterV2(evidence({
+    anchor_state: anchorState({ sequence: 11, event_hash: B, checkpoint_hash: C }),
+    observed_anchor: anchorObservation({ sequence: 11, event_hash: B, checkpoint_hash: C }),
+    witness_ancestor: { namespace: "tenant-a", authority_epoch: 7, shard_map_version: "map-4", shard_id: "shard-07", sequence: 11, event_hash: B, witness_head_sequence: 13, witness_head_event_hash: A, proof_hash: C, witness_key_id: "witness-key-1", witness_key_epoch: 1 }
+  }));
+  assert.deepEqual(result, { status: "UNKNOWN", reason: "WITNESS_ANCESTRY_HEAD_BINDING_MISMATCH" });
+});
+
+test("Witness ancestry proof from another authority epoch is quarantined", () => {
+  const result = reconcileReplayRegistryHighWaterV2(evidence({
+    anchor_state: anchorState({ sequence: 11, event_hash: B, checkpoint_hash: C }),
+    observed_anchor: anchorObservation({ sequence: 11, event_hash: B, checkpoint_hash: C }),
+    witness_ancestor: { namespace: "tenant-a", authority_epoch: 8, shard_map_version: "map-4", shard_id: "shard-07", sequence: 11, event_hash: B, witness_head_sequence: 12, witness_head_event_hash: A, proof_hash: C, witness_key_id: "witness-key-1", witness_key_epoch: 1 }
+  }));
+  assert.deepEqual(result, { status: "QUARANTINED", reason: "WITNESS_ANCESTRY_SCOPE_MISMATCH" });
 });
 
 test("high-water reconciliation accepts matching independently scoped heads", () => {
@@ -64,10 +108,49 @@ test("high-water reconciliation accepts matching independently scoped heads", ()
   });
 });
 
-test("high-water reconciliation keeps an Anchor-behind Witness state pending when the third domain confirms that exact Anchor head", () => {
+test("Anchor lag without a Witness ancestry proof is UNKNOWN, not PENDING_ARCHIVE", () => {
   const result = reconcileReplayRegistryHighWaterV2(evidence({
     anchor_state: anchorState({ sequence: 11, event_hash: B, checkpoint_hash: C }),
     observed_anchor: anchorObservation({ sequence: 11, event_hash: B, checkpoint_hash: C })
+  }));
+  assert.deepEqual(result, { status: "UNKNOWN", reason: "WITNESS_ANCESTRY_REQUIRED_FOR_ARCHIVE_LAG" });
+});
+
+test("Anchor lag with a conflicting authenticated Witness ancestor is quarantined", () => {
+  const result = reconcileReplayRegistryHighWaterV2(evidence({
+    anchor_state: anchorState({ sequence: 11, event_hash: B, checkpoint_hash: C }),
+    observed_anchor: anchorObservation({ sequence: 11, event_hash: B, checkpoint_hash: C }),
+    witness_ancestor: {
+      namespace: "tenant-a", authority_epoch: 7, shard_map_version: "map-4", shard_id: "shard-07",
+      sequence: 11, event_hash: C, witness_head_sequence: 12, witness_head_event_hash: A,
+      proof_hash: C, witness_key_id: "witness-key-1", witness_key_epoch: 1
+    }
+  }));
+  assert.deepEqual(result, { status: "QUARANTINED", reason: "WITNESS_ANCHOR_ANCESTRY_FORK" });
+});
+test("Witness ancestry from another immutable locator is quarantined during Anchor lag", () => {
+  const result = reconcileReplayRegistryHighWaterV2(evidence({
+    anchor_state: anchorState({ sequence: 11, event_hash: B, checkpoint_hash: C }),
+    observed_anchor: anchorObservation({ sequence: 11, event_hash: B, checkpoint_hash: C }),
+    witness_ancestor: { namespace: "tenant-a", authority_epoch: 7, shard_map_version: "map-4", shard_id: "shard-08", sequence: 11, event_hash: B, witness_head_sequence: 12, witness_head_event_hash: A, proof_hash: C, witness_key_id: "witness-key-1", witness_key_epoch: 1 }
+  }));
+  assert.deepEqual(result, { status: "QUARANTINED", reason: "WITNESS_ANCESTRY_SCOPE_MISMATCH" });
+});
+
+test("Witness ancestry at a different sequence is UNKNOWN during Anchor lag", () => {
+  const result = reconcileReplayRegistryHighWaterV2(evidence({
+    anchor_state: anchorState({ sequence: 11, event_hash: B, checkpoint_hash: C }),
+    observed_anchor: anchorObservation({ sequence: 11, event_hash: B, checkpoint_hash: C }),
+    witness_ancestor: { namespace: "tenant-a", authority_epoch: 7, shard_map_version: "map-4", shard_id: "shard-07", sequence: 10, event_hash: B, witness_head_sequence: 12, witness_head_event_hash: A, proof_hash: C, witness_key_id: "witness-key-1", witness_key_epoch: 1 }
+  }));
+  assert.deepEqual(result, { status: "UNKNOWN", reason: "WITNESS_ANCESTRY_SEQUENCE_MISMATCH" });
+});
+
+test("high-water reconciliation keeps an Anchor-behind Witness state pending when the third domain confirms that exact Anchor head", () => {
+  const result = reconcileReplayRegistryHighWaterV2(evidence({
+    anchor_state: anchorState({ sequence: 11, event_hash: B, checkpoint_hash: C }),
+    observed_anchor: anchorObservation({ sequence: 11, event_hash: B, checkpoint_hash: C }),
+    witness_ancestor: { namespace: "tenant-a", authority_epoch: 7, shard_map_version: "map-4", shard_id: "shard-07", sequence: 11, event_hash: B, witness_head_sequence: 12, witness_head_event_hash: A, proof_hash: C, witness_key_id: "witness-key-1", witness_key_epoch: 1 }
   }));
   assert.deepEqual(result, { status: "PENDING_ARCHIVE", reason: "ANCHOR_BEHIND_WITNESS" });
 });
@@ -155,6 +238,13 @@ test("third-domain Keyset observation from another authority is quarantined", ()
     observed_keyset: keysetObservation({ authority_id: "different-policy-root" })
   }));
   assert.deepEqual(result, { status: "QUARANTINED", reason: "THIRD_DOMAIN_KEYSET_SCOPE_MISMATCH" });
+});
+
+test("third-domain Anchor observation from another authority epoch is quarantined", () => {
+  const result = reconcileReplayRegistryHighWaterV2(evidence({
+    observed_anchor: anchorObservation({ authority_epoch: 8 })
+  }));
+  assert.deepEqual(result, { status: "QUARANTINED", reason: "THIRD_DOMAIN_ANCHOR_SCOPE_MISMATCH" });
 });
 
 test("third-domain Anchor observation from another immutable locator is quarantined", () => {

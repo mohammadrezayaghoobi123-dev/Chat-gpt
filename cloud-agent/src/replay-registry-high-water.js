@@ -1,10 +1,11 @@
 const HASH = /^[0-9a-f]{64}$/;
 
 const FIELDS = Object.freeze({
-  witness_head: ["namespace", "shard_map_version", "shard_id", "sequence", "event_hash"],
-  anchor_state: ["namespace", "shard_map_version", "shard_id", "sequence", "previous_event_hash", "event_hash", "checkpoint_hash", "checkpoint_time_ms"],
+  witness_head: ["namespace", "authority_epoch", "shard_map_version", "shard_id", "sequence", "event_hash"],
+  witness_ancestor: ["namespace", "authority_epoch", "shard_map_version", "shard_id", "sequence", "event_hash", "witness_head_sequence", "witness_head_event_hash", "proof_hash", "witness_key_id", "witness_key_epoch"],
+  anchor_state: ["namespace", "authority_epoch", "shard_map_version", "shard_id", "sequence", "previous_event_hash", "event_hash", "checkpoint_hash", "checkpoint_time_ms"],
   keyset_state: ["authority_id", "keyset_epoch", "checkpoint_hash", "issued_at_ms"],
-  observed_anchor: ["namespace", "shard_map_version", "shard_id", "sequence", "event_hash", "checkpoint_hash"],
+  observed_anchor: ["namespace", "authority_epoch", "shard_map_version", "shard_id", "sequence", "event_hash", "checkpoint_hash"],
   observed_keyset: ["authority_id", "keyset_epoch", "checkpoint_hash"]
 });
 
@@ -35,20 +36,25 @@ function validHash(value) {
 function validEvidence(input) {
   if (!exactObject(input, Object.keys(FIELDS))) return false;
   for (const [name, fields] of Object.entries(FIELDS)) {
+    if (name === "witness_ancestor" && input[name] === null) continue;
     if (!exactObject(input[name], fields)) return false;
   }
 
-  const { witness_head: witness, anchor_state: anchor, keyset_state: keyset,
+  const { witness_head: witness, witness_ancestor: ancestor, anchor_state: anchor, keyset_state: keyset,
     observed_anchor: observedAnchor, observed_keyset: observedKeyset } = input;
 
   if (![witness.namespace, witness.shard_map_version, witness.shard_id,
     anchor.namespace, anchor.shard_map_version, anchor.shard_id,
     observedAnchor.namespace, observedAnchor.shard_map_version, observedAnchor.shard_id,
     keyset.authority_id, observedKeyset.authority_id].every(nonEmpty)) return false;
+  if (![witness.authority_epoch, anchor.authority_epoch, observedAnchor.authority_epoch].every(positive)) return false;
 
   if (![witness.sequence, anchor.sequence, anchor.checkpoint_time_ms,
     observedAnchor.sequence, keyset.keyset_epoch, keyset.issued_at_ms,
     observedKeyset.keyset_epoch].every(positive)) return false;
+  if (ancestor && (![ancestor.namespace, ancestor.shard_map_version, ancestor.shard_id, ancestor.witness_key_id].every(nonEmpty) ||
+      ![ancestor.authority_epoch, ancestor.sequence, ancestor.witness_head_sequence, ancestor.witness_key_epoch].every(positive) ||
+      ![ancestor.event_hash, ancestor.witness_head_event_hash, ancestor.proof_hash].every(validHash))) return false;
 
   return [witness.event_hash, anchor.previous_event_hash, anchor.event_hash, anchor.checkpoint_hash,
     observedAnchor.event_hash, observedAnchor.checkpoint_hash,
@@ -69,10 +75,11 @@ export function reconcileReplayRegistryHighWaterV2(input) {
   try {
     if (!validEvidence(input)) return result("UNKNOWN", "INCOMPLETE_OR_INVALID_EVIDENCE");
 
-    const { witness_head: witness, anchor_state: anchor, keyset_state: keyset,
+    const { witness_head: witness, witness_ancestor: ancestor, anchor_state: anchor, keyset_state: keyset,
       observed_anchor: observedAnchor, observed_keyset: observedKeyset } = input;
 
     if (observedAnchor.namespace !== anchor.namespace ||
+        observedAnchor.authority_epoch !== anchor.authority_epoch ||
         observedAnchor.shard_map_version !== anchor.shard_map_version ||
         observedAnchor.shard_id !== anchor.shard_id) {
       return result("QUARANTINED", "THIRD_DOMAIN_ANCHOR_SCOPE_MISMATCH");
@@ -101,6 +108,9 @@ export function reconcileReplayRegistryHighWaterV2(input) {
       return result("QUARANTINED", "THIRD_DOMAIN_KEYSET_FORK");
     }
 
+    if (witness.authority_epoch !== anchor.authority_epoch) {
+      return result("QUARANTINED", "WITNESS_ANCHOR_AUTHORITY_EPOCH_MISMATCH");
+    }
     if (witness.namespace !== anchor.namespace ||
         witness.shard_map_version !== anchor.shard_map_version ||
         witness.shard_id !== anchor.shard_id) {
@@ -108,6 +118,23 @@ export function reconcileReplayRegistryHighWaterV2(input) {
     }
 
     if (anchor.sequence < witness.sequence) {
+      if (!ancestor) return result("UNKNOWN", "WITNESS_ANCESTRY_REQUIRED_FOR_ARCHIVE_LAG");
+      if (ancestor.namespace !== anchor.namespace ||
+          ancestor.authority_epoch !== anchor.authority_epoch ||
+          ancestor.shard_map_version !== anchor.shard_map_version ||
+          ancestor.shard_id !== anchor.shard_id) {
+        return result("QUARANTINED", "WITNESS_ANCESTRY_SCOPE_MISMATCH");
+      }
+      if (ancestor.sequence !== anchor.sequence) {
+        return result("UNKNOWN", "WITNESS_ANCESTRY_SEQUENCE_MISMATCH");
+      }
+      if (ancestor.event_hash !== anchor.event_hash) {
+        return result("QUARANTINED", "WITNESS_ANCHOR_ANCESTRY_FORK");
+      }
+      if (ancestor.witness_head_sequence !== witness.sequence ||
+          ancestor.witness_head_event_hash !== witness.event_hash) {
+        return result("UNKNOWN", "WITNESS_ANCESTRY_HEAD_BINDING_MISMATCH");
+      }
       return result("PENDING_ARCHIVE", "ANCHOR_BEHIND_WITNESS");
     }
     if (anchor.sequence > witness.sequence) {

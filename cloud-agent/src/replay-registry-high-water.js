@@ -79,16 +79,24 @@ export function reconcileReplayRegistryHighWaterV2(input) {
       observed_anchor: observedAnchor, observed_keyset: observedKeyset } = input;
 
     if (observedAnchor.namespace !== anchor.namespace ||
-        observedAnchor.authority_epoch !== anchor.authority_epoch ||
         observedAnchor.shard_map_version !== anchor.shard_map_version ||
         observedAnchor.shard_id !== anchor.shard_id) {
       return result("QUARANTINED", "THIRD_DOMAIN_ANCHOR_SCOPE_MISMATCH");
     }
     if (observedAnchor.sequence > anchor.sequence) {
+      if (observedAnchor.authority_epoch < anchor.authority_epoch) {
+        return result("QUARANTINED", "THIRD_DOMAIN_ANCHOR_EPOCH_SEQUENCE_CONFLICT");
+      }
       return result("UNKNOWN", "LOCAL_ANCHOR_BEHIND_THIRD_DOMAIN");
     }
     if (observedAnchor.sequence < anchor.sequence) {
+      if (observedAnchor.authority_epoch > anchor.authority_epoch) {
+        return result("QUARANTINED", "THIRD_DOMAIN_ANCHOR_EPOCH_SEQUENCE_CONFLICT");
+      }
       return result("PENDING_OBSERVATION", "ANCHOR_HEAD_NOT_YET_EXTERNALLY_WITNESSED");
+    }
+    if (observedAnchor.authority_epoch !== anchor.authority_epoch) {
+      return result("QUARANTINED", "THIRD_DOMAIN_ANCHOR_SCOPE_MISMATCH");
     }
     if (observedAnchor.event_hash !== anchor.event_hash ||
         observedAnchor.checkpoint_hash !== anchor.checkpoint_hash) {
@@ -108,9 +116,6 @@ export function reconcileReplayRegistryHighWaterV2(input) {
       return result("QUARANTINED", "THIRD_DOMAIN_KEYSET_FORK");
     }
 
-    if (witness.authority_epoch !== anchor.authority_epoch) {
-      return result("QUARANTINED", "WITNESS_ANCHOR_AUTHORITY_EPOCH_MISMATCH");
-    }
     if (witness.namespace !== anchor.namespace ||
         witness.shard_map_version !== anchor.shard_map_version ||
         witness.shard_id !== anchor.shard_id) {
@@ -124,6 +129,9 @@ export function reconcileReplayRegistryHighWaterV2(input) {
           ancestor.shard_map_version !== anchor.shard_map_version ||
           ancestor.shard_id !== anchor.shard_id) {
         return result("QUARANTINED", "WITNESS_ANCESTRY_SCOPE_MISMATCH");
+      }
+      if (ancestor.authority_epoch > witness.authority_epoch) {
+        return result("QUARANTINED", "WITNESS_AUTHORITY_EPOCH_REGRESSION");
       }
       if (ancestor.sequence !== anchor.sequence) {
         return result("UNKNOWN", "WITNESS_ANCESTRY_SEQUENCE_MISMATCH");
@@ -139,6 +147,9 @@ export function reconcileReplayRegistryHighWaterV2(input) {
     }
     if (anchor.sequence > witness.sequence) {
       return result("QUARANTINED", "ANCHOR_AHEAD_OF_WITNESS");
+    }
+    if (witness.authority_epoch !== anchor.authority_epoch) {
+      return result("QUARANTINED", "WITNESS_ANCHOR_AUTHORITY_EPOCH_MISMATCH");
     }
     if (anchor.event_hash !== witness.event_hash) {
       return result("QUARANTINED", "WITNESS_ANCHOR_EVENT_FORK");

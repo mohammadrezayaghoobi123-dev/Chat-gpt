@@ -31,6 +31,8 @@ const anchorState = (overrides = {}) => ({
 });
 const keysetState = (overrides = {}) => ({
   authority_id: "policy-root",
+  bootstrap_root_key_id: "bootstrap-key-1",
+  bootstrap_root_digest: "3f8b3666e79ae6e2c0c5428336ab51f729ec0a28a7998a1633fa48ce8b620577",
   keyset_epoch: 3,
   checkpoint_hash: C,
   issued_at_ms: 4000,
@@ -353,5 +355,16 @@ test("third-domain Anchor epoch and sequence ordering conflicts are quarantined"
   }));
   assert.deepEqual(lowerEpochAtHigherSequence, {
     status: "QUARANTINED", reason: "THIRD_DOMAIN_ANCHOR_EPOCH_SEQUENCE_CONFLICT"
+  });
+});
+
+
+test("third-domain Keyset observation must pin the same bootstrap root identity", () => {
+  const result = reconcileReplayRegistryHighWaterV2(evidence({
+    observed_keyset: keysetObservation({ bootstrap_root_digest: "e".repeat(64) })
+  }));
+  assert.deepEqual(result, {
+    status: "QUARANTINED",
+    reason: "THIRD_DOMAIN_KEYSET_ROOT_MISMATCH"
   });
 });

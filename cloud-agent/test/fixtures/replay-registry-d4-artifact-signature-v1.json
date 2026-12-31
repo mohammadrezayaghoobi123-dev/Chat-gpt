@@ -1,0 +1,49 @@
+{
+  "artifact": {
+    "artifact_id": "artifact-atomic-append-1",
+    "expires_at_ms": 2000,
+    "immutable_locator": "witness://evidence/atomic-append/1",
+    "issued_at_ms": 1000,
+    "issuer_domain_id": "domain-witness",
+    "kind": "atomic_append",
+    "sha256": "bf746a5e917bd1ef56cdc5295c13d94e506177f39089f86acfe1b250f3f88cec",
+    "signature_ref": "witness://signatures/atomic-append/1"
+  },
+  "artifact_bytes_base64url": "c3ludGhldGljIEQ0IGV2aWRlbmNlIGFydGlmYWN0Cg",
+  "declared_domain_ids": [
+    "domain-witness",
+    "domain-anchor"
+  ],
+  "expected_canonical_utf8": "{\"artifact_id\":\"artifact-atomic-append-1\",\"expires_at_ms\":2000,\"immutable_locator\":\"witness://evidence/atomic-append/1\",\"issued_at_ms\":1000,\"issuer_domain_id\":\"domain-witness\",\"key_id\":\"witness-ed25519-2026-01\",\"kind\":\"atomic_append\",\"qualification_id\":\"d4-qualification-1\",\"schema_version\":1,\"sha256\":\"bf746a5e917bd1ef56cdc5295c13d94e506177f39089f86acfe1b250f3f88cec\",\"signature_ref\":\"witness://signatures/atomic-append/1\"}",
+  "expected_message_hex": "4d41535445522d425241494e2d44342d45564944454e43452d41525449464143542d5349474e41545552452d563100cc4ef715bdec5159803c3a36cf9a121f9f3d76c80778c32bb88589d96ddb705f",
+  "expected_signed_core": {
+    "artifact_id": "artifact-atomic-append-1",
+    "expires_at_ms": 2000,
+    "immutable_locator": "witness://evidence/atomic-append/1",
+    "issued_at_ms": 1000,
+    "issuer_domain_id": "domain-witness",
+    "key_id": "witness-ed25519-2026-01",
+    "kind": "atomic_append",
+    "qualification_id": "d4-qualification-1",
+    "schema_version": 1,
+    "sha256": "bf746a5e917bd1ef56cdc5295c13d94e506177f39089f86acfe1b250f3f88cec",
+    "signature_ref": "witness://signatures/atomic-append/1"
+  },
+  "qualification_id": "d4-qualification-1",
+  "signature_envelope": {
+    "key_id": "witness-ed25519-2026-01",
+    "signature": "pnJdKgTkIzPttknLpK2enhXhAQExhkvHBz5YIqBHGS9fpnsi17YXerr3iqlRZg9iqPUXZeWBjCg3-k_XaxwSDg"
+  },
+  "trusted_issuer": {
+    "activated_at_ms": 500,
+    "algorithm": "Ed25519",
+    "allowed_kinds": [
+      "atomic_append"
+    ],
+    "issuer_domain_id": "domain-witness",
+    "key_id": "witness-ed25519-2026-01",
+    "public_key": "OEGaF6vZ-aqHG85DF8XMqq9J6km4JcrrXP4Zh-AbbOw",
+    "revoked_at_ms": 0
+  },
+  "trusted_now_ms": 1500
+}

@@ -1,3 +1,5 @@
+import { canonicalizeReplayV2 } from "./replay-receipt-v2.js";
+
 const HASH = /^[0-9a-f]{64}$/;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/;
 
@@ -232,5 +234,191 @@ export function validateReplayRegistryD4QualificationManifest(input) {
     return result("READY_FOR_EXTERNAL_VERIFICATION", "STRUCTURAL_PREFLIGHT_ONLY");
   } catch {
     return result("UNKNOWN", "INVALID_OR_UNREADABLE_MANIFEST");
+  }
+}
+
+
+const D4_ARTIFACT_SIGNATURE_INPUT_FIELDS = [
+  "qualification_id", "artifact", "declared_domain_ids", "artifact_bytes",
+  "signature_envelope", "trusted_issuer", "trusted_now_ms"
+];
+const D4_SIGNATURE_ENVELOPE_FIELDS = ["key_id", "signature"];
+const D4_TRUSTED_ISSUER_FIELDS = [
+  "issuer_domain_id", "key_id", "algorithm", "public_key",
+  "activated_at_ms", "revoked_at_ms", "allowed_kinds"
+];
+const D4_SIGNATURE_DOMAIN = "MASTER-BRAIN-D4-EVIDENCE-ARTIFACT-SIGNATURE-V1";
+const d4Encoder = new TextEncoder();
+
+function decodeD4Base64Url(value, expectedLength) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]+$/.test(value)) return null;
+  try {
+    const padded = value.replace(/-/g, "+").replace(/_/g, "/") +
+      "=".repeat((4 - value.length % 4) % 4);
+    const raw = atob(padded);
+    const bytes = Uint8Array.from(raw, character => character.charCodeAt(0));
+    const canonical = btoa(String.fromCharCode(...bytes))
+      .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+    return bytes.length === expectedLength && canonical === value ? bytes : null;
+  } catch {
+    return null;
+  }
+}
+
+function d4BytesToHex(bytes) {
+  return Array.from(bytes, value => value.toString(16).padStart(2, "0")).join("");
+}
+
+function validateD4ArtifactDescriptor(artifact) {
+  if (!exactRecord(artifact, ARTIFACT_FIELDS)) return false;
+  return identifier(read(artifact, "artifact_id")) &&
+    identifier(read(artifact, "kind")) &&
+    identifier(read(artifact, "issuer_domain_id")) &&
+    identifier(read(artifact, "immutable_locator")) &&
+    identifier(read(artifact, "signature_ref")) &&
+    typeof read(artifact, "sha256") === "string" &&
+    HASH.test(read(artifact, "sha256")) &&
+    positiveSafeInteger(read(artifact, "issued_at_ms")) &&
+    positiveSafeInteger(read(artifact, "expires_at_ms")) &&
+    read(artifact, "expires_at_ms") > read(artifact, "issued_at_ms");
+}
+
+export async function buildReplayRegistryD4ArtifactSignatureMessageV1(
+  qualificationId, artifact, keyId
+) {
+  if (!identifier(qualificationId) || !validateD4ArtifactDescriptor(artifact) ||
+      !identifier(keyId)) {
+    throw new TypeError("D4 artifact signature core is invalid");
+  }
+  const core = {
+    schema_version: 1,
+    qualification_id: qualificationId,
+    artifact_id: read(artifact, "artifact_id"),
+    kind: read(artifact, "kind"),
+    issuer_domain_id: read(artifact, "issuer_domain_id"),
+    sha256: read(artifact, "sha256"),
+    immutable_locator: read(artifact, "immutable_locator"),
+    signature_ref: read(artifact, "signature_ref"),
+    issued_at_ms: read(artifact, "issued_at_ms"),
+    expires_at_ms: read(artifact, "expires_at_ms"),
+    key_id: keyId
+  };
+  const canonical = d4Encoder.encode(canonicalizeReplayV2(core));
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", canonical));
+  const prefix = d4Encoder.encode(D4_SIGNATURE_DOMAIN + "\0");
+  const message = new Uint8Array(prefix.length + digest.length);
+  message.set(prefix);
+  message.set(digest, prefix.length);
+  return message;
+}
+
+export async function verifyReplayRegistryD4ArtifactV1(input, signatureVerifier) {
+  try {
+    if (!exactRecord(input, D4_ARTIFACT_SIGNATURE_INPUT_FIELDS)) {
+      return result("UNKNOWN", "INVALID_VERIFIER_INPUT");
+    }
+    const qualificationId = read(input, "qualification_id");
+    const artifact = read(input, "artifact");
+    const declaredDomainIds = read(input, "declared_domain_ids");
+    const artifactBytes = read(input, "artifact_bytes");
+    const envelope = read(input, "signature_envelope");
+    const trustedIssuer = read(input, "trusted_issuer");
+    const trustedNow = read(input, "trusted_now_ms");
+    if (!identifier(qualificationId) || !validateD4ArtifactDescriptor(artifact) ||
+        !exactArray(declaredDomainIds, 5) || declaredDomainIds.length === 0 ||
+        !Number.isSafeInteger(trustedNow) || trustedNow <= 0 ||
+        !(artifactBytes instanceof Uint8Array) || artifactBytes.byteLength === 0) {
+      return result("UNKNOWN", "INVALID_VERIFIER_INPUT");
+    }
+    const domainSet = new Set();
+    for (const domainId of declaredDomainIds) {
+      if (!identifier(domainId) || domainSet.has(domainId)) {
+        return result("UNKNOWN", "INVALID_DECLARED_DOMAIN_INVENTORY");
+      }
+      domainSet.add(domainId);
+    }
+    const issuerDomain = read(artifact, "issuer_domain_id");
+    if (!domainSet.has(issuerDomain)) {
+      return result("QUARANTINED", "ARTIFACT_ISSUER_DOMAIN_UNDECLARED");
+    }
+    if (!exactRecord(envelope, D4_SIGNATURE_ENVELOPE_FIELDS) ||
+        !identifier(read(envelope, "key_id"))) {
+      return result("UNKNOWN", "INVALID_SIGNATURE_ENVELOPE");
+    }
+    const signature = decodeD4Base64Url(read(envelope, "signature"), 64);
+    if (!signature) return result("UNKNOWN", "INVALID_SIGNATURE_ENVELOPE");
+    if (!exactRecord(trustedIssuer, D4_TRUSTED_ISSUER_FIELDS) ||
+        !identifier(read(trustedIssuer, "issuer_domain_id")) ||
+        !identifier(read(trustedIssuer, "key_id")) ||
+        read(trustedIssuer, "algorithm") !== "Ed25519" ||
+        !positiveSafeInteger(read(trustedIssuer, "activated_at_ms")) ||
+        !Number.isSafeInteger(read(trustedIssuer, "revoked_at_ms")) ||
+        read(trustedIssuer, "revoked_at_ms") < 0 ||
+        (read(trustedIssuer, "revoked_at_ms") !== 0 &&
+          read(trustedIssuer, "revoked_at_ms") <= read(trustedIssuer, "activated_at_ms"))) {
+      return result("UNKNOWN", "INVALID_TRUST_RECORD");
+    }
+    const publicKey = decodeD4Base64Url(read(trustedIssuer, "public_key"), 32);
+    if (!publicKey) return result("UNKNOWN", "INVALID_TRUST_RECORD");
+    const allowedKinds = read(trustedIssuer, "allowed_kinds");
+    if (!exactArray(allowedKinds, 64) || allowedKinds.length === 0) {
+      return result("UNKNOWN", "INVALID_TRUST_RECORD");
+    }
+    const allowedSet = new Set();
+    for (const kind of allowedKinds) {
+      if (!identifier(kind) || allowedSet.has(kind)) return result("UNKNOWN", "INVALID_TRUST_RECORD");
+      allowedSet.add(kind);
+    }
+    const keyId = read(envelope, "key_id");
+    const activatedAt = read(trustedIssuer, "activated_at_ms");
+    const revokedAt = read(trustedIssuer, "revoked_at_ms");
+    const issuedAt = read(artifact, "issued_at_ms");
+    if (read(trustedIssuer, "issuer_domain_id") !== issuerDomain) {
+      return result("QUARANTINED", "TRUSTED_ISSUER_DOMAIN_MISMATCH");
+    }
+    if (read(trustedIssuer, "key_id") !== keyId) {
+      return result("QUARANTINED", "SIGNING_KEY_ID_MISMATCH");
+    }
+    if (!allowedSet.has(read(artifact, "kind"))) {
+      return result("QUARANTINED", "ISSUER_NOT_AUTHORIZED_FOR_EVIDENCE_KIND");
+    }
+    if (trustedNow < issuedAt || trustedNow >= read(artifact, "expires_at_ms")) {
+      return result("QUARANTINED", "ARTIFACT_OUTSIDE_TRUSTED_VALIDITY");
+    }
+    if (issuedAt < activatedAt || (revokedAt !== 0 && issuedAt >= revokedAt)) {
+      return result("QUARANTINED", "SIGNING_KEY_OUTSIDE_VALIDITY");
+    }
+    if (revokedAt !== 0 && trustedNow >= revokedAt) {
+      return result("QUARANTINED", "SIGNING_KEY_REVOKED");
+    }
+    const actualDigest = d4BytesToHex(
+      new Uint8Array(await crypto.subtle.digest("SHA-256", artifactBytes))
+    );
+    if (actualDigest !== read(artifact, "sha256")) {
+      return result("QUARANTINED", "ARTIFACT_CONTENT_HASH_MISMATCH");
+    }
+    if (typeof signatureVerifier !== "function") {
+      return result("UNKNOWN", "SIGNATURE_VERIFIER_UNAVAILABLE");
+    }
+    const message = await buildReplayRegistryD4ArtifactSignatureMessageV1(
+      qualificationId, artifact, keyId
+    );
+    let verified;
+    try {
+      verified = await signatureVerifier(publicKey, signature, message);
+    } catch {
+      return result("UNKNOWN", "SIGNATURE_VERIFIER_UNAVAILABLE");
+    }
+    if (verified === false) return result("QUARANTINED", "INVALID_ARTIFACT_SIGNATURE");
+    if (verified !== true) return result("UNKNOWN", "INVALID_SIGNATURE_VERIFIER_RESULT");
+    return Object.freeze({
+      status: "ARTIFACT_VERIFIED",
+      reason: "CONTENT_SIGNATURE_AND_ISSUER_POLICY_VALID",
+      artifact_id: read(artifact, "artifact_id"),
+      issuer_domain_id: issuerDomain,
+      key_id: keyId
+    });
+  } catch {
+    return result("UNKNOWN", "INVALID_OR_UNREADABLE_ARTIFACT_EVIDENCE");
   }
 }

@@ -1,0 +1,4415 @@
+[
+  {
+    "case_id": "valid",
+    "expected": {
+      "reason": "STRUCTURAL_PREFLIGHT_ONLY",
+      "status": "READY_FOR_EXTERNAL_VERIFICATION"
+    },
+    "manifest": {
+      "artifacts": [
+        {
+          "artifact_id": "artifact-1",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-1",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-1",
+          "kind": "atomic_append",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+          "signature_ref": "signature-ref-1"
+        },
+        {
+          "artifact_id": "artifact-2",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-2",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-2",
+          "kind": "same_operation_retry",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+          "signature_ref": "signature-ref-2"
+        },
+        {
+          "artifact_id": "artifact-3",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-3",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-3",
+          "kind": "strong_readback",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000003",
+          "signature_ref": "signature-ref-3"
+        },
+        {
+          "artifact_id": "artifact-4",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-4",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-4",
+          "kind": "concurrency_race",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000004",
+          "signature_ref": "signature-ref-4"
+        },
+        {
+          "artifact_id": "artifact-5",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-5",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-5",
+          "kind": "restart_recovery",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000005",
+          "signature_ref": "signature-ref-5"
+        },
+        {
+          "artifact_id": "artifact-6",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-6",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-6",
+          "kind": "backup_restore",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000006",
+          "signature_ref": "signature-ref-6"
+        },
+        {
+          "artifact_id": "artifact-7",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-7",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-7",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000007",
+          "signature_ref": "signature-ref-7"
+        },
+        {
+          "artifact_id": "artifact-8",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-8",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-8",
+          "kind": "signature_validation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000008",
+          "signature_ref": "signature-ref-8"
+        },
+        {
+          "artifact_id": "artifact-9",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-9",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-9",
+          "kind": "immutable_retention",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000009",
+          "signature_ref": "signature-ref-9"
+        },
+        {
+          "artifact_id": "artifact-10",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-10",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-10",
+          "kind": "complete_range_read",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000a",
+          "signature_ref": "signature-ref-10"
+        },
+        {
+          "artifact_id": "artifact-11",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-11",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-11",
+          "kind": "idempotent_archive_retry",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000b",
+          "signature_ref": "signature-ref-11"
+        },
+        {
+          "artifact_id": "artifact-12",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-12",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-12",
+          "kind": "backup_restore",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000c",
+          "signature_ref": "signature-ref-12"
+        },
+        {
+          "artifact_id": "artifact-13",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-13",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-13",
+          "kind": "audit_export",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000d",
+          "signature_ref": "signature-ref-13"
+        },
+        {
+          "artifact_id": "artifact-14",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-14",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-14",
+          "kind": "one_time_authorization",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000e",
+          "signature_ref": "signature-ref-14"
+        },
+        {
+          "artifact_id": "artifact-15",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-15",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-15",
+          "kind": "keyset_checkpoint",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000f",
+          "signature_ref": "signature-ref-15"
+        },
+        {
+          "artifact_id": "artifact-16",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-16",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-16",
+          "kind": "key_rotation_revocation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000010",
+          "signature_ref": "signature-ref-16"
+        },
+        {
+          "artifact_id": "artifact-17",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-17",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-17",
+          "kind": "key_custody",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000011",
+          "signature_ref": "signature-ref-17"
+        },
+        {
+          "artifact_id": "artifact-18",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-18",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-18",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000012",
+          "signature_ref": "signature-ref-18"
+        },
+        {
+          "artifact_id": "artifact-19",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-19",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-19",
+          "kind": "append_only_observation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000013",
+          "signature_ref": "signature-ref-19"
+        },
+        {
+          "artifact_id": "artifact-20",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-20",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-20",
+          "kind": "independent_signer",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000014",
+          "signature_ref": "signature-ref-20"
+        },
+        {
+          "artifact_id": "artifact-21",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-21",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-21",
+          "kind": "rollback_detection",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000015",
+          "signature_ref": "signature-ref-21"
+        },
+        {
+          "artifact_id": "artifact-22",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-22",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-22",
+          "kind": "readback",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000016",
+          "signature_ref": "signature-ref-22"
+        },
+        {
+          "artifact_id": "artifact-23",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-23",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-23",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000017",
+          "signature_ref": "signature-ref-23"
+        },
+        {
+          "artifact_id": "artifact-24",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-24",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-24",
+          "kind": "durable_prepared",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000018",
+          "signature_ref": "signature-ref-24"
+        },
+        {
+          "artifact_id": "artifact-25",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-25",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-25",
+          "kind": "same_operation_id_retry",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000019",
+          "signature_ref": "signature-ref-25"
+        },
+        {
+          "artifact_id": "artifact-26",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-26",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-26",
+          "kind": "restart_recovery",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001a",
+          "signature_ref": "signature-ref-26"
+        },
+        {
+          "artifact_id": "artifact-27",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-27",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-27",
+          "kind": "projection_rebuild",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001b",
+          "signature_ref": "signature-ref-27"
+        },
+        {
+          "artifact_id": "artifact-28",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-28",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-28",
+          "kind": "backup_restore",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001c",
+          "signature_ref": "signature-ref-28"
+        }
+      ],
+      "domains": [
+        {
+          "account_id": "account-WITNESS",
+          "admin_domain_id": "admin-WITNESS",
+          "backup_admin_domain_id": "backup-admin-WITNESS",
+          "deployment_principal_id": "deployer-WITNESS",
+          "evidence": {
+            "atomic_append": "artifact-1",
+            "audit_export": "artifact-7",
+            "backup_restore": "artifact-6",
+            "concurrency_race": "artifact-4",
+            "restart_recovery": "artifact-5",
+            "same_operation_retry": "artifact-2",
+            "strong_readback": "artifact-3"
+          },
+          "key_custody_domain_id": "key-custody-WITNESS",
+          "organization_id": "organization-WITNESS",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000065"
+          ],
+          "project_id": "project-WITNESS",
+          "provider_id": "provider-WITNESS",
+          "role": "WITNESS"
+        },
+        {
+          "account_id": "account-ANCHOR",
+          "admin_domain_id": "admin-ANCHOR",
+          "backup_admin_domain_id": "backup-admin-ANCHOR",
+          "deployment_principal_id": "deployer-ANCHOR",
+          "evidence": {
+            "audit_export": "artifact-13",
+            "backup_restore": "artifact-12",
+            "complete_range_read": "artifact-10",
+            "idempotent_archive_retry": "artifact-11",
+            "immutable_retention": "artifact-9",
+            "signature_validation": "artifact-8"
+          },
+          "key_custody_domain_id": "key-custody-ANCHOR",
+          "organization_id": "organization-ANCHOR",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000066"
+          ],
+          "project_id": "project-ANCHOR",
+          "provider_id": "provider-ANCHOR",
+          "role": "ANCHOR"
+        },
+        {
+          "account_id": "account-POLICY_KEY_AUTHORITY",
+          "admin_domain_id": "admin-POLICY_KEY_AUTHORITY",
+          "backup_admin_domain_id": "backup-admin-POLICY_KEY_AUTHORITY",
+          "deployment_principal_id": "deployer-POLICY_KEY_AUTHORITY",
+          "evidence": {
+            "audit_export": "artifact-18",
+            "key_custody": "artifact-17",
+            "key_rotation_revocation": "artifact-16",
+            "keyset_checkpoint": "artifact-15",
+            "one_time_authorization": "artifact-14"
+          },
+          "key_custody_domain_id": "key-custody-POLICY_KEY_AUTHORITY",
+          "organization_id": "organization-POLICY_KEY_AUTHORITY",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000067"
+          ],
+          "project_id": "project-POLICY_KEY_AUTHORITY",
+          "provider_id": "provider-POLICY_KEY_AUTHORITY",
+          "role": "POLICY_KEY_AUTHORITY"
+        },
+        {
+          "account_id": "account-THIRD_DOMAIN_OBSERVER",
+          "admin_domain_id": "admin-THIRD_DOMAIN_OBSERVER",
+          "backup_admin_domain_id": "backup-admin-THIRD_DOMAIN_OBSERVER",
+          "deployment_principal_id": "deployer-THIRD_DOMAIN_OBSERVER",
+          "evidence": {
+            "append_only_observation": "artifact-19",
+            "audit_export": "artifact-23",
+            "independent_signer": "artifact-20",
+            "readback": "artifact-22",
+            "rollback_detection": "artifact-21"
+          },
+          "key_custody_domain_id": "key-custody-THIRD_DOMAIN_OBSERVER",
+          "organization_id": "organization-THIRD_DOMAIN_OBSERVER",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000068"
+          ],
+          "project_id": "project-THIRD_DOMAIN_OBSERVER",
+          "provider_id": "provider-THIRD_DOMAIN_OBSERVER",
+          "role": "THIRD_DOMAIN_OBSERVER"
+        },
+        {
+          "account_id": "account-CONSUMER",
+          "admin_domain_id": "admin-CONSUMER",
+          "backup_admin_domain_id": "backup-admin-CONSUMER",
+          "deployment_principal_id": "deployer-CONSUMER",
+          "evidence": {
+            "backup_restore": "artifact-28",
+            "durable_prepared": "artifact-24",
+            "projection_rebuild": "artifact-27",
+            "restart_recovery": "artifact-26",
+            "same_operation_id_retry": "artifact-25"
+          },
+          "key_custody_domain_id": "key-custody-CONSUMER",
+          "organization_id": "organization-CONSUMER",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000069"
+          ],
+          "project_id": "project-CONSUMER",
+          "provider_id": "provider-CONSUMER",
+          "role": "CONSUMER"
+        }
+      ],
+      "qualification_id": "d4-qualification-1",
+      "schema_version": 1
+    }
+  },
+  {
+    "case_id": "missing_domain",
+    "expected": {
+      "reason": "REQUIRED_AUTHORITY_DOMAIN_MISSING",
+      "status": "INCOMPLETE"
+    },
+    "manifest": {
+      "artifacts": [
+        {
+          "artifact_id": "artifact-1",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-1",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-1",
+          "kind": "atomic_append",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+          "signature_ref": "signature-ref-1"
+        },
+        {
+          "artifact_id": "artifact-2",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-2",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-2",
+          "kind": "same_operation_retry",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+          "signature_ref": "signature-ref-2"
+        },
+        {
+          "artifact_id": "artifact-3",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-3",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-3",
+          "kind": "strong_readback",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000003",
+          "signature_ref": "signature-ref-3"
+        },
+        {
+          "artifact_id": "artifact-4",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-4",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-4",
+          "kind": "concurrency_race",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000004",
+          "signature_ref": "signature-ref-4"
+        },
+        {
+          "artifact_id": "artifact-5",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-5",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-5",
+          "kind": "restart_recovery",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000005",
+          "signature_ref": "signature-ref-5"
+        },
+        {
+          "artifact_id": "artifact-6",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-6",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-6",
+          "kind": "backup_restore",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000006",
+          "signature_ref": "signature-ref-6"
+        },
+        {
+          "artifact_id": "artifact-7",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-7",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-7",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000007",
+          "signature_ref": "signature-ref-7"
+        },
+        {
+          "artifact_id": "artifact-8",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-8",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-8",
+          "kind": "signature_validation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000008",
+          "signature_ref": "signature-ref-8"
+        },
+        {
+          "artifact_id": "artifact-9",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-9",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-9",
+          "kind": "immutable_retention",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000009",
+          "signature_ref": "signature-ref-9"
+        },
+        {
+          "artifact_id": "artifact-10",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-10",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-10",
+          "kind": "complete_range_read",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000a",
+          "signature_ref": "signature-ref-10"
+        },
+        {
+          "artifact_id": "artifact-11",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-11",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-11",
+          "kind": "idempotent_archive_retry",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000b",
+          "signature_ref": "signature-ref-11"
+        },
+        {
+          "artifact_id": "artifact-12",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-12",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-12",
+          "kind": "backup_restore",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000c",
+          "signature_ref": "signature-ref-12"
+        },
+        {
+          "artifact_id": "artifact-13",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-13",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-13",
+          "kind": "audit_export",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000d",
+          "signature_ref": "signature-ref-13"
+        },
+        {
+          "artifact_id": "artifact-14",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-14",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-14",
+          "kind": "one_time_authorization",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000e",
+          "signature_ref": "signature-ref-14"
+        },
+        {
+          "artifact_id": "artifact-15",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-15",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-15",
+          "kind": "keyset_checkpoint",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000f",
+          "signature_ref": "signature-ref-15"
+        },
+        {
+          "artifact_id": "artifact-16",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-16",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-16",
+          "kind": "key_rotation_revocation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000010",
+          "signature_ref": "signature-ref-16"
+        },
+        {
+          "artifact_id": "artifact-17",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-17",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-17",
+          "kind": "key_custody",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000011",
+          "signature_ref": "signature-ref-17"
+        },
+        {
+          "artifact_id": "artifact-18",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-18",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-18",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000012",
+          "signature_ref": "signature-ref-18"
+        },
+        {
+          "artifact_id": "artifact-19",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-19",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-19",
+          "kind": "append_only_observation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000013",
+          "signature_ref": "signature-ref-19"
+        },
+        {
+          "artifact_id": "artifact-20",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-20",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-20",
+          "kind": "independent_signer",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000014",
+          "signature_ref": "signature-ref-20"
+        },
+        {
+          "artifact_id": "artifact-21",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-21",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-21",
+          "kind": "rollback_detection",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000015",
+          "signature_ref": "signature-ref-21"
+        },
+        {
+          "artifact_id": "artifact-22",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-22",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-22",
+          "kind": "readback",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000016",
+          "signature_ref": "signature-ref-22"
+        },
+        {
+          "artifact_id": "artifact-23",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-23",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-23",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000017",
+          "signature_ref": "signature-ref-23"
+        },
+        {
+          "artifact_id": "artifact-24",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-24",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-24",
+          "kind": "durable_prepared",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000018",
+          "signature_ref": "signature-ref-24"
+        },
+        {
+          "artifact_id": "artifact-25",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-25",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-25",
+          "kind": "same_operation_id_retry",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000019",
+          "signature_ref": "signature-ref-25"
+        },
+        {
+          "artifact_id": "artifact-26",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-26",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-26",
+          "kind": "restart_recovery",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001a",
+          "signature_ref": "signature-ref-26"
+        },
+        {
+          "artifact_id": "artifact-27",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-27",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-27",
+          "kind": "projection_rebuild",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001b",
+          "signature_ref": "signature-ref-27"
+        },
+        {
+          "artifact_id": "artifact-28",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-28",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-28",
+          "kind": "backup_restore",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001c",
+          "signature_ref": "signature-ref-28"
+        }
+      ],
+      "domains": [
+        {
+          "account_id": "account-WITNESS",
+          "admin_domain_id": "admin-WITNESS",
+          "backup_admin_domain_id": "backup-admin-WITNESS",
+          "deployment_principal_id": "deployer-WITNESS",
+          "evidence": {
+            "atomic_append": "artifact-1",
+            "audit_export": "artifact-7",
+            "backup_restore": "artifact-6",
+            "concurrency_race": "artifact-4",
+            "restart_recovery": "artifact-5",
+            "same_operation_retry": "artifact-2",
+            "strong_readback": "artifact-3"
+          },
+          "key_custody_domain_id": "key-custody-WITNESS",
+          "organization_id": "organization-WITNESS",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000065"
+          ],
+          "project_id": "project-WITNESS",
+          "provider_id": "provider-WITNESS",
+          "role": "WITNESS"
+        },
+        {
+          "account_id": "account-ANCHOR",
+          "admin_domain_id": "admin-ANCHOR",
+          "backup_admin_domain_id": "backup-admin-ANCHOR",
+          "deployment_principal_id": "deployer-ANCHOR",
+          "evidence": {
+            "audit_export": "artifact-13",
+            "backup_restore": "artifact-12",
+            "complete_range_read": "artifact-10",
+            "idempotent_archive_retry": "artifact-11",
+            "immutable_retention": "artifact-9",
+            "signature_validation": "artifact-8"
+          },
+          "key_custody_domain_id": "key-custody-ANCHOR",
+          "organization_id": "organization-ANCHOR",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000066"
+          ],
+          "project_id": "project-ANCHOR",
+          "provider_id": "provider-ANCHOR",
+          "role": "ANCHOR"
+        },
+        {
+          "account_id": "account-POLICY_KEY_AUTHORITY",
+          "admin_domain_id": "admin-POLICY_KEY_AUTHORITY",
+          "backup_admin_domain_id": "backup-admin-POLICY_KEY_AUTHORITY",
+          "deployment_principal_id": "deployer-POLICY_KEY_AUTHORITY",
+          "evidence": {
+            "audit_export": "artifact-18",
+            "key_custody": "artifact-17",
+            "key_rotation_revocation": "artifact-16",
+            "keyset_checkpoint": "artifact-15",
+            "one_time_authorization": "artifact-14"
+          },
+          "key_custody_domain_id": "key-custody-POLICY_KEY_AUTHORITY",
+          "organization_id": "organization-POLICY_KEY_AUTHORITY",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000067"
+          ],
+          "project_id": "project-POLICY_KEY_AUTHORITY",
+          "provider_id": "provider-POLICY_KEY_AUTHORITY",
+          "role": "POLICY_KEY_AUTHORITY"
+        },
+        {
+          "account_id": "account-THIRD_DOMAIN_OBSERVER",
+          "admin_domain_id": "admin-THIRD_DOMAIN_OBSERVER",
+          "backup_admin_domain_id": "backup-admin-THIRD_DOMAIN_OBSERVER",
+          "deployment_principal_id": "deployer-THIRD_DOMAIN_OBSERVER",
+          "evidence": {
+            "append_only_observation": "artifact-19",
+            "audit_export": "artifact-23",
+            "independent_signer": "artifact-20",
+            "readback": "artifact-22",
+            "rollback_detection": "artifact-21"
+          },
+          "key_custody_domain_id": "key-custody-THIRD_DOMAIN_OBSERVER",
+          "organization_id": "organization-THIRD_DOMAIN_OBSERVER",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000068"
+          ],
+          "project_id": "project-THIRD_DOMAIN_OBSERVER",
+          "provider_id": "provider-THIRD_DOMAIN_OBSERVER",
+          "role": "THIRD_DOMAIN_OBSERVER"
+        }
+      ],
+      "qualification_id": "d4-qualification-1",
+      "schema_version": 1
+    }
+  },
+  {
+    "case_id": "missing_evidence",
+    "expected": {
+      "reason": "REQUIRED_EVIDENCE_MISSING_OR_UNREFERENCED",
+      "status": "INCOMPLETE"
+    },
+    "manifest": {
+      "artifacts": [
+        {
+          "artifact_id": "artifact-2",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-2",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-2",
+          "kind": "same_operation_retry",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+          "signature_ref": "signature-ref-2"
+        },
+        {
+          "artifact_id": "artifact-3",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-3",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-3",
+          "kind": "strong_readback",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000003",
+          "signature_ref": "signature-ref-3"
+        },
+        {
+          "artifact_id": "artifact-4",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-4",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-4",
+          "kind": "concurrency_race",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000004",
+          "signature_ref": "signature-ref-4"
+        },
+        {
+          "artifact_id": "artifact-5",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-5",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-5",
+          "kind": "restart_recovery",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000005",
+          "signature_ref": "signature-ref-5"
+        },
+        {
+          "artifact_id": "artifact-6",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-6",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-6",
+          "kind": "backup_restore",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000006",
+          "signature_ref": "signature-ref-6"
+        },
+        {
+          "artifact_id": "artifact-7",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-7",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-7",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000007",
+          "signature_ref": "signature-ref-7"
+        },
+        {
+          "artifact_id": "artifact-8",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-8",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-8",
+          "kind": "signature_validation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000008",
+          "signature_ref": "signature-ref-8"
+        },
+        {
+          "artifact_id": "artifact-9",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-9",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-9",
+          "kind": "immutable_retention",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000009",
+          "signature_ref": "signature-ref-9"
+        },
+        {
+          "artifact_id": "artifact-10",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-10",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-10",
+          "kind": "complete_range_read",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000a",
+          "signature_ref": "signature-ref-10"
+        },
+        {
+          "artifact_id": "artifact-11",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-11",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-11",
+          "kind": "idempotent_archive_retry",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000b",
+          "signature_ref": "signature-ref-11"
+        },
+        {
+          "artifact_id": "artifact-12",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-12",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-12",
+          "kind": "backup_restore",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000c",
+          "signature_ref": "signature-ref-12"
+        },
+        {
+          "artifact_id": "artifact-13",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-13",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-13",
+          "kind": "audit_export",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000d",
+          "signature_ref": "signature-ref-13"
+        },
+        {
+          "artifact_id": "artifact-14",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-14",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-14",
+          "kind": "one_time_authorization",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000e",
+          "signature_ref": "signature-ref-14"
+        },
+        {
+          "artifact_id": "artifact-15",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-15",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-15",
+          "kind": "keyset_checkpoint",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000f",
+          "signature_ref": "signature-ref-15"
+        },
+        {
+          "artifact_id": "artifact-16",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-16",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-16",
+          "kind": "key_rotation_revocation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000010",
+          "signature_ref": "signature-ref-16"
+        },
+        {
+          "artifact_id": "artifact-17",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-17",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-17",
+          "kind": "key_custody",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000011",
+          "signature_ref": "signature-ref-17"
+        },
+        {
+          "artifact_id": "artifact-18",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-18",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-18",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000012",
+          "signature_ref": "signature-ref-18"
+        },
+        {
+          "artifact_id": "artifact-19",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-19",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-19",
+          "kind": "append_only_observation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000013",
+          "signature_ref": "signature-ref-19"
+        },
+        {
+          "artifact_id": "artifact-20",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-20",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-20",
+          "kind": "independent_signer",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000014",
+          "signature_ref": "signature-ref-20"
+        },
+        {
+          "artifact_id": "artifact-21",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-21",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-21",
+          "kind": "rollback_detection",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000015",
+          "signature_ref": "signature-ref-21"
+        },
+        {
+          "artifact_id": "artifact-22",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-22",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-22",
+          "kind": "readback",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000016",
+          "signature_ref": "signature-ref-22"
+        },
+        {
+          "artifact_id": "artifact-23",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-23",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-23",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000017",
+          "signature_ref": "signature-ref-23"
+        },
+        {
+          "artifact_id": "artifact-24",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-24",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-24",
+          "kind": "durable_prepared",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000018",
+          "signature_ref": "signature-ref-24"
+        },
+        {
+          "artifact_id": "artifact-25",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-25",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-25",
+          "kind": "same_operation_id_retry",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000019",
+          "signature_ref": "signature-ref-25"
+        },
+        {
+          "artifact_id": "artifact-26",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-26",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-26",
+          "kind": "restart_recovery",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001a",
+          "signature_ref": "signature-ref-26"
+        },
+        {
+          "artifact_id": "artifact-27",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-27",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-27",
+          "kind": "projection_rebuild",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001b",
+          "signature_ref": "signature-ref-27"
+        },
+        {
+          "artifact_id": "artifact-28",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-28",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-28",
+          "kind": "backup_restore",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001c",
+          "signature_ref": "signature-ref-28"
+        }
+      ],
+      "domains": [
+        {
+          "account_id": "account-WITNESS",
+          "admin_domain_id": "admin-WITNESS",
+          "backup_admin_domain_id": "backup-admin-WITNESS",
+          "deployment_principal_id": "deployer-WITNESS",
+          "evidence": {
+            "atomic_append": null,
+            "audit_export": "artifact-7",
+            "backup_restore": "artifact-6",
+            "concurrency_race": "artifact-4",
+            "restart_recovery": "artifact-5",
+            "same_operation_retry": "artifact-2",
+            "strong_readback": "artifact-3"
+          },
+          "key_custody_domain_id": "key-custody-WITNESS",
+          "organization_id": "organization-WITNESS",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000065"
+          ],
+          "project_id": "project-WITNESS",
+          "provider_id": "provider-WITNESS",
+          "role": "WITNESS"
+        },
+        {
+          "account_id": "account-ANCHOR",
+          "admin_domain_id": "admin-ANCHOR",
+          "backup_admin_domain_id": "backup-admin-ANCHOR",
+          "deployment_principal_id": "deployer-ANCHOR",
+          "evidence": {
+            "audit_export": "artifact-13",
+            "backup_restore": "artifact-12",
+            "complete_range_read": "artifact-10",
+            "idempotent_archive_retry": "artifact-11",
+            "immutable_retention": "artifact-9",
+            "signature_validation": "artifact-8"
+          },
+          "key_custody_domain_id": "key-custody-ANCHOR",
+          "organization_id": "organization-ANCHOR",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000066"
+          ],
+          "project_id": "project-ANCHOR",
+          "provider_id": "provider-ANCHOR",
+          "role": "ANCHOR"
+        },
+        {
+          "account_id": "account-POLICY_KEY_AUTHORITY",
+          "admin_domain_id": "admin-POLICY_KEY_AUTHORITY",
+          "backup_admin_domain_id": "backup-admin-POLICY_KEY_AUTHORITY",
+          "deployment_principal_id": "deployer-POLICY_KEY_AUTHORITY",
+          "evidence": {
+            "audit_export": "artifact-18",
+            "key_custody": "artifact-17",
+            "key_rotation_revocation": "artifact-16",
+            "keyset_checkpoint": "artifact-15",
+            "one_time_authorization": "artifact-14"
+          },
+          "key_custody_domain_id": "key-custody-POLICY_KEY_AUTHORITY",
+          "organization_id": "organization-POLICY_KEY_AUTHORITY",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000067"
+          ],
+          "project_id": "project-POLICY_KEY_AUTHORITY",
+          "provider_id": "provider-POLICY_KEY_AUTHORITY",
+          "role": "POLICY_KEY_AUTHORITY"
+        },
+        {
+          "account_id": "account-THIRD_DOMAIN_OBSERVER",
+          "admin_domain_id": "admin-THIRD_DOMAIN_OBSERVER",
+          "backup_admin_domain_id": "backup-admin-THIRD_DOMAIN_OBSERVER",
+          "deployment_principal_id": "deployer-THIRD_DOMAIN_OBSERVER",
+          "evidence": {
+            "append_only_observation": "artifact-19",
+            "audit_export": "artifact-23",
+            "independent_signer": "artifact-20",
+            "readback": "artifact-22",
+            "rollback_detection": "artifact-21"
+          },
+          "key_custody_domain_id": "key-custody-THIRD_DOMAIN_OBSERVER",
+          "organization_id": "organization-THIRD_DOMAIN_OBSERVER",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000068"
+          ],
+          "project_id": "project-THIRD_DOMAIN_OBSERVER",
+          "provider_id": "provider-THIRD_DOMAIN_OBSERVER",
+          "role": "THIRD_DOMAIN_OBSERVER"
+        },
+        {
+          "account_id": "account-CONSUMER",
+          "admin_domain_id": "admin-CONSUMER",
+          "backup_admin_domain_id": "backup-admin-CONSUMER",
+          "deployment_principal_id": "deployer-CONSUMER",
+          "evidence": {
+            "backup_restore": "artifact-28",
+            "durable_prepared": "artifact-24",
+            "projection_rebuild": "artifact-27",
+            "restart_recovery": "artifact-26",
+            "same_operation_id_retry": "artifact-25"
+          },
+          "key_custody_domain_id": "key-custody-CONSUMER",
+          "organization_id": "organization-CONSUMER",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000069"
+          ],
+          "project_id": "project-CONSUMER",
+          "provider_id": "provider-CONSUMER",
+          "role": "CONSUMER"
+        }
+      ],
+      "qualification_id": "d4-qualification-1",
+      "schema_version": 1
+    }
+  },
+  {
+    "case_id": "shared_admin",
+    "expected": {
+      "reason": "SHARED_CROSS_DOMAIN_ADMIN_DOMAIN_ID",
+      "status": "QUARANTINED"
+    },
+    "manifest": {
+      "artifacts": [
+        {
+          "artifact_id": "artifact-1",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-1",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-1",
+          "kind": "atomic_append",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+          "signature_ref": "signature-ref-1"
+        },
+        {
+          "artifact_id": "artifact-2",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-2",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-2",
+          "kind": "same_operation_retry",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+          "signature_ref": "signature-ref-2"
+        },
+        {
+          "artifact_id": "artifact-3",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-3",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-3",
+          "kind": "strong_readback",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000003",
+          "signature_ref": "signature-ref-3"
+        },
+        {
+          "artifact_id": "artifact-4",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-4",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-4",
+          "kind": "concurrency_race",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000004",
+          "signature_ref": "signature-ref-4"
+        },
+        {
+          "artifact_id": "artifact-5",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-5",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-5",
+          "kind": "restart_recovery",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000005",
+          "signature_ref": "signature-ref-5"
+        },
+        {
+          "artifact_id": "artifact-6",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-6",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-6",
+          "kind": "backup_restore",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000006",
+          "signature_ref": "signature-ref-6"
+        },
+        {
+          "artifact_id": "artifact-7",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-7",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-7",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000007",
+          "signature_ref": "signature-ref-7"
+        },
+        {
+          "artifact_id": "artifact-8",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-8",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-8",
+          "kind": "signature_validation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000008",
+          "signature_ref": "signature-ref-8"
+        },
+        {
+          "artifact_id": "artifact-9",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-9",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-9",
+          "kind": "immutable_retention",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000009",
+          "signature_ref": "signature-ref-9"
+        },
+        {
+          "artifact_id": "artifact-10",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-10",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-10",
+          "kind": "complete_range_read",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000a",
+          "signature_ref": "signature-ref-10"
+        },
+        {
+          "artifact_id": "artifact-11",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-11",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-11",
+          "kind": "idempotent_archive_retry",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000b",
+          "signature_ref": "signature-ref-11"
+        },
+        {
+          "artifact_id": "artifact-12",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-12",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-12",
+          "kind": "backup_restore",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000c",
+          "signature_ref": "signature-ref-12"
+        },
+        {
+          "artifact_id": "artifact-13",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-13",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-13",
+          "kind": "audit_export",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000d",
+          "signature_ref": "signature-ref-13"
+        },
+        {
+          "artifact_id": "artifact-14",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-14",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-14",
+          "kind": "one_time_authorization",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000e",
+          "signature_ref": "signature-ref-14"
+        },
+        {
+          "artifact_id": "artifact-15",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-15",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-15",
+          "kind": "keyset_checkpoint",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000f",
+          "signature_ref": "signature-ref-15"
+        },
+        {
+          "artifact_id": "artifact-16",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-16",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-16",
+          "kind": "key_rotation_revocation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000010",
+          "signature_ref": "signature-ref-16"
+        },
+        {
+          "artifact_id": "artifact-17",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-17",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-17",
+          "kind": "key_custody",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000011",
+          "signature_ref": "signature-ref-17"
+        },
+        {
+          "artifact_id": "artifact-18",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-18",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-18",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000012",
+          "signature_ref": "signature-ref-18"
+        },
+        {
+          "artifact_id": "artifact-19",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-19",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-19",
+          "kind": "append_only_observation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000013",
+          "signature_ref": "signature-ref-19"
+        },
+        {
+          "artifact_id": "artifact-20",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-20",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-20",
+          "kind": "independent_signer",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000014",
+          "signature_ref": "signature-ref-20"
+        },
+        {
+          "artifact_id": "artifact-21",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-21",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-21",
+          "kind": "rollback_detection",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000015",
+          "signature_ref": "signature-ref-21"
+        },
+        {
+          "artifact_id": "artifact-22",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-22",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-22",
+          "kind": "readback",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000016",
+          "signature_ref": "signature-ref-22"
+        },
+        {
+          "artifact_id": "artifact-23",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-23",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-23",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000017",
+          "signature_ref": "signature-ref-23"
+        },
+        {
+          "artifact_id": "artifact-24",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-24",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-24",
+          "kind": "durable_prepared",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000018",
+          "signature_ref": "signature-ref-24"
+        },
+        {
+          "artifact_id": "artifact-25",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-25",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-25",
+          "kind": "same_operation_id_retry",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000019",
+          "signature_ref": "signature-ref-25"
+        },
+        {
+          "artifact_id": "artifact-26",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-26",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-26",
+          "kind": "restart_recovery",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001a",
+          "signature_ref": "signature-ref-26"
+        },
+        {
+          "artifact_id": "artifact-27",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-27",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-27",
+          "kind": "projection_rebuild",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001b",
+          "signature_ref": "signature-ref-27"
+        },
+        {
+          "artifact_id": "artifact-28",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-28",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-28",
+          "kind": "backup_restore",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001c",
+          "signature_ref": "signature-ref-28"
+        }
+      ],
+      "domains": [
+        {
+          "account_id": "account-WITNESS",
+          "admin_domain_id": "admin-WITNESS",
+          "backup_admin_domain_id": "backup-admin-WITNESS",
+          "deployment_principal_id": "deployer-WITNESS",
+          "evidence": {
+            "atomic_append": "artifact-1",
+            "audit_export": "artifact-7",
+            "backup_restore": "artifact-6",
+            "concurrency_race": "artifact-4",
+            "restart_recovery": "artifact-5",
+            "same_operation_retry": "artifact-2",
+            "strong_readback": "artifact-3"
+          },
+          "key_custody_domain_id": "key-custody-WITNESS",
+          "organization_id": "organization-WITNESS",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000065"
+          ],
+          "project_id": "project-WITNESS",
+          "provider_id": "provider-WITNESS",
+          "role": "WITNESS"
+        },
+        {
+          "account_id": "account-ANCHOR",
+          "admin_domain_id": "admin-WITNESS",
+          "backup_admin_domain_id": "backup-admin-ANCHOR",
+          "deployment_principal_id": "deployer-ANCHOR",
+          "evidence": {
+            "audit_export": "artifact-13",
+            "backup_restore": "artifact-12",
+            "complete_range_read": "artifact-10",
+            "idempotent_archive_retry": "artifact-11",
+            "immutable_retention": "artifact-9",
+            "signature_validation": "artifact-8"
+          },
+          "key_custody_domain_id": "key-custody-ANCHOR",
+          "organization_id": "organization-ANCHOR",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000066"
+          ],
+          "project_id": "project-ANCHOR",
+          "provider_id": "provider-ANCHOR",
+          "role": "ANCHOR"
+        },
+        {
+          "account_id": "account-POLICY_KEY_AUTHORITY",
+          "admin_domain_id": "admin-POLICY_KEY_AUTHORITY",
+          "backup_admin_domain_id": "backup-admin-POLICY_KEY_AUTHORITY",
+          "deployment_principal_id": "deployer-POLICY_KEY_AUTHORITY",
+          "evidence": {
+            "audit_export": "artifact-18",
+            "key_custody": "artifact-17",
+            "key_rotation_revocation": "artifact-16",
+            "keyset_checkpoint": "artifact-15",
+            "one_time_authorization": "artifact-14"
+          },
+          "key_custody_domain_id": "key-custody-POLICY_KEY_AUTHORITY",
+          "organization_id": "organization-POLICY_KEY_AUTHORITY",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000067"
+          ],
+          "project_id": "project-POLICY_KEY_AUTHORITY",
+          "provider_id": "provider-POLICY_KEY_AUTHORITY",
+          "role": "POLICY_KEY_AUTHORITY"
+        },
+        {
+          "account_id": "account-THIRD_DOMAIN_OBSERVER",
+          "admin_domain_id": "admin-THIRD_DOMAIN_OBSERVER",
+          "backup_admin_domain_id": "backup-admin-THIRD_DOMAIN_OBSERVER",
+          "deployment_principal_id": "deployer-THIRD_DOMAIN_OBSERVER",
+          "evidence": {
+            "append_only_observation": "artifact-19",
+            "audit_export": "artifact-23",
+            "independent_signer": "artifact-20",
+            "readback": "artifact-22",
+            "rollback_detection": "artifact-21"
+          },
+          "key_custody_domain_id": "key-custody-THIRD_DOMAIN_OBSERVER",
+          "organization_id": "organization-THIRD_DOMAIN_OBSERVER",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000068"
+          ],
+          "project_id": "project-THIRD_DOMAIN_OBSERVER",
+          "provider_id": "provider-THIRD_DOMAIN_OBSERVER",
+          "role": "THIRD_DOMAIN_OBSERVER"
+        },
+        {
+          "account_id": "account-CONSUMER",
+          "admin_domain_id": "admin-CONSUMER",
+          "backup_admin_domain_id": "backup-admin-CONSUMER",
+          "deployment_principal_id": "deployer-CONSUMER",
+          "evidence": {
+            "backup_restore": "artifact-28",
+            "durable_prepared": "artifact-24",
+            "projection_rebuild": "artifact-27",
+            "restart_recovery": "artifact-26",
+            "same_operation_id_retry": "artifact-25"
+          },
+          "key_custody_domain_id": "key-custody-CONSUMER",
+          "organization_id": "organization-CONSUMER",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000069"
+          ],
+          "project_id": "project-CONSUMER",
+          "provider_id": "provider-CONSUMER",
+          "role": "CONSUMER"
+        }
+      ],
+      "qualification_id": "d4-qualification-1",
+      "schema_version": 1
+    }
+  },
+  {
+    "case_id": "shared_principal",
+    "expected": {
+      "reason": "SHARED_PRIVILEGED_PRINCIPAL",
+      "status": "QUARANTINED"
+    },
+    "manifest": {
+      "artifacts": [
+        {
+          "artifact_id": "artifact-1",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-1",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-1",
+          "kind": "atomic_append",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+          "signature_ref": "signature-ref-1"
+        },
+        {
+          "artifact_id": "artifact-2",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-2",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-2",
+          "kind": "same_operation_retry",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+          "signature_ref": "signature-ref-2"
+        },
+        {
+          "artifact_id": "artifact-3",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-3",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-3",
+          "kind": "strong_readback",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000003",
+          "signature_ref": "signature-ref-3"
+        },
+        {
+          "artifact_id": "artifact-4",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-4",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-4",
+          "kind": "concurrency_race",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000004",
+          "signature_ref": "signature-ref-4"
+        },
+        {
+          "artifact_id": "artifact-5",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-5",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-5",
+          "kind": "restart_recovery",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000005",
+          "signature_ref": "signature-ref-5"
+        },
+        {
+          "artifact_id": "artifact-6",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-6",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-6",
+          "kind": "backup_restore",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000006",
+          "signature_ref": "signature-ref-6"
+        },
+        {
+          "artifact_id": "artifact-7",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-7",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-7",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000007",
+          "signature_ref": "signature-ref-7"
+        },
+        {
+          "artifact_id": "artifact-8",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-8",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-8",
+          "kind": "signature_validation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000008",
+          "signature_ref": "signature-ref-8"
+        },
+        {
+          "artifact_id": "artifact-9",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-9",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-9",
+          "kind": "immutable_retention",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000009",
+          "signature_ref": "signature-ref-9"
+        },
+        {
+          "artifact_id": "artifact-10",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-10",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-10",
+          "kind": "complete_range_read",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000a",
+          "signature_ref": "signature-ref-10"
+        },
+        {
+          "artifact_id": "artifact-11",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-11",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-11",
+          "kind": "idempotent_archive_retry",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000b",
+          "signature_ref": "signature-ref-11"
+        },
+        {
+          "artifact_id": "artifact-12",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-12",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-12",
+          "kind": "backup_restore",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000c",
+          "signature_ref": "signature-ref-12"
+        },
+        {
+          "artifact_id": "artifact-13",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-13",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-13",
+          "kind": "audit_export",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000d",
+          "signature_ref": "signature-ref-13"
+        },
+        {
+          "artifact_id": "artifact-14",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-14",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-14",
+          "kind": "one_time_authorization",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000e",
+          "signature_ref": "signature-ref-14"
+        },
+        {
+          "artifact_id": "artifact-15",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-15",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-15",
+          "kind": "keyset_checkpoint",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000f",
+          "signature_ref": "signature-ref-15"
+        },
+        {
+          "artifact_id": "artifact-16",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-16",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-16",
+          "kind": "key_rotation_revocation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000010",
+          "signature_ref": "signature-ref-16"
+        },
+        {
+          "artifact_id": "artifact-17",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-17",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-17",
+          "kind": "key_custody",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000011",
+          "signature_ref": "signature-ref-17"
+        },
+        {
+          "artifact_id": "artifact-18",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-18",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-18",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000012",
+          "signature_ref": "signature-ref-18"
+        },
+        {
+          "artifact_id": "artifact-19",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-19",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-19",
+          "kind": "append_only_observation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000013",
+          "signature_ref": "signature-ref-19"
+        },
+        {
+          "artifact_id": "artifact-20",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-20",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-20",
+          "kind": "independent_signer",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000014",
+          "signature_ref": "signature-ref-20"
+        },
+        {
+          "artifact_id": "artifact-21",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-21",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-21",
+          "kind": "rollback_detection",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000015",
+          "signature_ref": "signature-ref-21"
+        },
+        {
+          "artifact_id": "artifact-22",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-22",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-22",
+          "kind": "readback",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000016",
+          "signature_ref": "signature-ref-22"
+        },
+        {
+          "artifact_id": "artifact-23",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-23",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-23",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000017",
+          "signature_ref": "signature-ref-23"
+        },
+        {
+          "artifact_id": "artifact-24",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-24",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-24",
+          "kind": "durable_prepared",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000018",
+          "signature_ref": "signature-ref-24"
+        },
+        {
+          "artifact_id": "artifact-25",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-25",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-25",
+          "kind": "same_operation_id_retry",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000019",
+          "signature_ref": "signature-ref-25"
+        },
+        {
+          "artifact_id": "artifact-26",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-26",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-26",
+          "kind": "restart_recovery",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001a",
+          "signature_ref": "signature-ref-26"
+        },
+        {
+          "artifact_id": "artifact-27",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-27",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-27",
+          "kind": "projection_rebuild",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001b",
+          "signature_ref": "signature-ref-27"
+        },
+        {
+          "artifact_id": "artifact-28",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-28",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-28",
+          "kind": "backup_restore",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001c",
+          "signature_ref": "signature-ref-28"
+        }
+      ],
+      "domains": [
+        {
+          "account_id": "account-WITNESS",
+          "admin_domain_id": "admin-WITNESS",
+          "backup_admin_domain_id": "backup-admin-WITNESS",
+          "deployment_principal_id": "deployer-WITNESS",
+          "evidence": {
+            "atomic_append": "artifact-1",
+            "audit_export": "artifact-7",
+            "backup_restore": "artifact-6",
+            "concurrency_race": "artifact-4",
+            "restart_recovery": "artifact-5",
+            "same_operation_retry": "artifact-2",
+            "strong_readback": "artifact-3"
+          },
+          "key_custody_domain_id": "key-custody-WITNESS",
+          "organization_id": "organization-WITNESS",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000065"
+          ],
+          "project_id": "project-WITNESS",
+          "provider_id": "provider-WITNESS",
+          "role": "WITNESS"
+        },
+        {
+          "account_id": "account-ANCHOR",
+          "admin_domain_id": "admin-ANCHOR",
+          "backup_admin_domain_id": "backup-admin-ANCHOR",
+          "deployment_principal_id": "deployer-ANCHOR",
+          "evidence": {
+            "audit_export": "artifact-13",
+            "backup_restore": "artifact-12",
+            "complete_range_read": "artifact-10",
+            "idempotent_archive_retry": "artifact-11",
+            "immutable_retention": "artifact-9",
+            "signature_validation": "artifact-8"
+          },
+          "key_custody_domain_id": "key-custody-ANCHOR",
+          "organization_id": "organization-ANCHOR",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000065"
+          ],
+          "project_id": "project-ANCHOR",
+          "provider_id": "provider-ANCHOR",
+          "role": "ANCHOR"
+        },
+        {
+          "account_id": "account-POLICY_KEY_AUTHORITY",
+          "admin_domain_id": "admin-POLICY_KEY_AUTHORITY",
+          "backup_admin_domain_id": "backup-admin-POLICY_KEY_AUTHORITY",
+          "deployment_principal_id": "deployer-POLICY_KEY_AUTHORITY",
+          "evidence": {
+            "audit_export": "artifact-18",
+            "key_custody": "artifact-17",
+            "key_rotation_revocation": "artifact-16",
+            "keyset_checkpoint": "artifact-15",
+            "one_time_authorization": "artifact-14"
+          },
+          "key_custody_domain_id": "key-custody-POLICY_KEY_AUTHORITY",
+          "organization_id": "organization-POLICY_KEY_AUTHORITY",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000067"
+          ],
+          "project_id": "project-POLICY_KEY_AUTHORITY",
+          "provider_id": "provider-POLICY_KEY_AUTHORITY",
+          "role": "POLICY_KEY_AUTHORITY"
+        },
+        {
+          "account_id": "account-THIRD_DOMAIN_OBSERVER",
+          "admin_domain_id": "admin-THIRD_DOMAIN_OBSERVER",
+          "backup_admin_domain_id": "backup-admin-THIRD_DOMAIN_OBSERVER",
+          "deployment_principal_id": "deployer-THIRD_DOMAIN_OBSERVER",
+          "evidence": {
+            "append_only_observation": "artifact-19",
+            "audit_export": "artifact-23",
+            "independent_signer": "artifact-20",
+            "readback": "artifact-22",
+            "rollback_detection": "artifact-21"
+          },
+          "key_custody_domain_id": "key-custody-THIRD_DOMAIN_OBSERVER",
+          "organization_id": "organization-THIRD_DOMAIN_OBSERVER",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000068"
+          ],
+          "project_id": "project-THIRD_DOMAIN_OBSERVER",
+          "provider_id": "provider-THIRD_DOMAIN_OBSERVER",
+          "role": "THIRD_DOMAIN_OBSERVER"
+        },
+        {
+          "account_id": "account-CONSUMER",
+          "admin_domain_id": "admin-CONSUMER",
+          "backup_admin_domain_id": "backup-admin-CONSUMER",
+          "deployment_principal_id": "deployer-CONSUMER",
+          "evidence": {
+            "backup_restore": "artifact-28",
+            "durable_prepared": "artifact-24",
+            "projection_rebuild": "artifact-27",
+            "restart_recovery": "artifact-26",
+            "same_operation_id_retry": "artifact-25"
+          },
+          "key_custody_domain_id": "key-custody-CONSUMER",
+          "organization_id": "organization-CONSUMER",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000069"
+          ],
+          "project_id": "project-CONSUMER",
+          "provider_id": "provider-CONSUMER",
+          "role": "CONSUMER"
+        }
+      ],
+      "qualification_id": "d4-qualification-1",
+      "schema_version": 1
+    }
+  },
+  {
+    "case_id": "shared_observer_provider",
+    "expected": {
+      "reason": "THIRD_DOMAIN_PROVIDER_NOT_INDEPENDENT",
+      "status": "QUARANTINED"
+    },
+    "manifest": {
+      "artifacts": [
+        {
+          "artifact_id": "artifact-1",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-1",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-1",
+          "kind": "atomic_append",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+          "signature_ref": "signature-ref-1"
+        },
+        {
+          "artifact_id": "artifact-2",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-2",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-2",
+          "kind": "same_operation_retry",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+          "signature_ref": "signature-ref-2"
+        },
+        {
+          "artifact_id": "artifact-3",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-3",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-3",
+          "kind": "strong_readback",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000003",
+          "signature_ref": "signature-ref-3"
+        },
+        {
+          "artifact_id": "artifact-4",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-4",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-4",
+          "kind": "concurrency_race",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000004",
+          "signature_ref": "signature-ref-4"
+        },
+        {
+          "artifact_id": "artifact-5",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-5",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-5",
+          "kind": "restart_recovery",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000005",
+          "signature_ref": "signature-ref-5"
+        },
+        {
+          "artifact_id": "artifact-6",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-6",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-6",
+          "kind": "backup_restore",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000006",
+          "signature_ref": "signature-ref-6"
+        },
+        {
+          "artifact_id": "artifact-7",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-7",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-7",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000007",
+          "signature_ref": "signature-ref-7"
+        },
+        {
+          "artifact_id": "artifact-8",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-8",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-8",
+          "kind": "signature_validation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000008",
+          "signature_ref": "signature-ref-8"
+        },
+        {
+          "artifact_id": "artifact-9",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-9",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-9",
+          "kind": "immutable_retention",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000009",
+          "signature_ref": "signature-ref-9"
+        },
+        {
+          "artifact_id": "artifact-10",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-10",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-10",
+          "kind": "complete_range_read",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000a",
+          "signature_ref": "signature-ref-10"
+        },
+        {
+          "artifact_id": "artifact-11",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-11",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-11",
+          "kind": "idempotent_archive_retry",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000b",
+          "signature_ref": "signature-ref-11"
+        },
+        {
+          "artifact_id": "artifact-12",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-12",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-12",
+          "kind": "backup_restore",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000c",
+          "signature_ref": "signature-ref-12"
+        },
+        {
+          "artifact_id": "artifact-13",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-13",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-13",
+          "kind": "audit_export",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000d",
+          "signature_ref": "signature-ref-13"
+        },
+        {
+          "artifact_id": "artifact-14",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-14",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-14",
+          "kind": "one_time_authorization",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000e",
+          "signature_ref": "signature-ref-14"
+        },
+        {
+          "artifact_id": "artifact-15",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-15",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-15",
+          "kind": "keyset_checkpoint",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000f",
+          "signature_ref": "signature-ref-15"
+        },
+        {
+          "artifact_id": "artifact-16",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-16",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-16",
+          "kind": "key_rotation_revocation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000010",
+          "signature_ref": "signature-ref-16"
+        },
+        {
+          "artifact_id": "artifact-17",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-17",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-17",
+          "kind": "key_custody",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000011",
+          "signature_ref": "signature-ref-17"
+        },
+        {
+          "artifact_id": "artifact-18",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-18",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-18",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000012",
+          "signature_ref": "signature-ref-18"
+        },
+        {
+          "artifact_id": "artifact-19",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-19",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-19",
+          "kind": "append_only_observation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000013",
+          "signature_ref": "signature-ref-19"
+        },
+        {
+          "artifact_id": "artifact-20",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-20",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-20",
+          "kind": "independent_signer",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000014",
+          "signature_ref": "signature-ref-20"
+        },
+        {
+          "artifact_id": "artifact-21",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-21",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-21",
+          "kind": "rollback_detection",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000015",
+          "signature_ref": "signature-ref-21"
+        },
+        {
+          "artifact_id": "artifact-22",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-22",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-22",
+          "kind": "readback",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000016",
+          "signature_ref": "signature-ref-22"
+        },
+        {
+          "artifact_id": "artifact-23",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-23",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-23",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000017",
+          "signature_ref": "signature-ref-23"
+        },
+        {
+          "artifact_id": "artifact-24",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-24",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-24",
+          "kind": "durable_prepared",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000018",
+          "signature_ref": "signature-ref-24"
+        },
+        {
+          "artifact_id": "artifact-25",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-25",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-25",
+          "kind": "same_operation_id_retry",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000019",
+          "signature_ref": "signature-ref-25"
+        },
+        {
+          "artifact_id": "artifact-26",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-26",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-26",
+          "kind": "restart_recovery",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001a",
+          "signature_ref": "signature-ref-26"
+        },
+        {
+          "artifact_id": "artifact-27",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-27",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-27",
+          "kind": "projection_rebuild",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001b",
+          "signature_ref": "signature-ref-27"
+        },
+        {
+          "artifact_id": "artifact-28",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-28",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-28",
+          "kind": "backup_restore",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001c",
+          "signature_ref": "signature-ref-28"
+        }
+      ],
+      "domains": [
+        {
+          "account_id": "account-WITNESS",
+          "admin_domain_id": "admin-WITNESS",
+          "backup_admin_domain_id": "backup-admin-WITNESS",
+          "deployment_principal_id": "deployer-WITNESS",
+          "evidence": {
+            "atomic_append": "artifact-1",
+            "audit_export": "artifact-7",
+            "backup_restore": "artifact-6",
+            "concurrency_race": "artifact-4",
+            "restart_recovery": "artifact-5",
+            "same_operation_retry": "artifact-2",
+            "strong_readback": "artifact-3"
+          },
+          "key_custody_domain_id": "key-custody-WITNESS",
+          "organization_id": "organization-WITNESS",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000065"
+          ],
+          "project_id": "project-WITNESS",
+          "provider_id": "provider-WITNESS",
+          "role": "WITNESS"
+        },
+        {
+          "account_id": "account-ANCHOR",
+          "admin_domain_id": "admin-ANCHOR",
+          "backup_admin_domain_id": "backup-admin-ANCHOR",
+          "deployment_principal_id": "deployer-ANCHOR",
+          "evidence": {
+            "audit_export": "artifact-13",
+            "backup_restore": "artifact-12",
+            "complete_range_read": "artifact-10",
+            "idempotent_archive_retry": "artifact-11",
+            "immutable_retention": "artifact-9",
+            "signature_validation": "artifact-8"
+          },
+          "key_custody_domain_id": "key-custody-ANCHOR",
+          "organization_id": "organization-ANCHOR",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000066"
+          ],
+          "project_id": "project-ANCHOR",
+          "provider_id": "provider-ANCHOR",
+          "role": "ANCHOR"
+        },
+        {
+          "account_id": "account-POLICY_KEY_AUTHORITY",
+          "admin_domain_id": "admin-POLICY_KEY_AUTHORITY",
+          "backup_admin_domain_id": "backup-admin-POLICY_KEY_AUTHORITY",
+          "deployment_principal_id": "deployer-POLICY_KEY_AUTHORITY",
+          "evidence": {
+            "audit_export": "artifact-18",
+            "key_custody": "artifact-17",
+            "key_rotation_revocation": "artifact-16",
+            "keyset_checkpoint": "artifact-15",
+            "one_time_authorization": "artifact-14"
+          },
+          "key_custody_domain_id": "key-custody-POLICY_KEY_AUTHORITY",
+          "organization_id": "organization-POLICY_KEY_AUTHORITY",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000067"
+          ],
+          "project_id": "project-POLICY_KEY_AUTHORITY",
+          "provider_id": "provider-POLICY_KEY_AUTHORITY",
+          "role": "POLICY_KEY_AUTHORITY"
+        },
+        {
+          "account_id": "account-THIRD_DOMAIN_OBSERVER",
+          "admin_domain_id": "admin-THIRD_DOMAIN_OBSERVER",
+          "backup_admin_domain_id": "backup-admin-THIRD_DOMAIN_OBSERVER",
+          "deployment_principal_id": "deployer-THIRD_DOMAIN_OBSERVER",
+          "evidence": {
+            "append_only_observation": "artifact-19",
+            "audit_export": "artifact-23",
+            "independent_signer": "artifact-20",
+            "readback": "artifact-22",
+            "rollback_detection": "artifact-21"
+          },
+          "key_custody_domain_id": "key-custody-THIRD_DOMAIN_OBSERVER",
+          "organization_id": "organization-THIRD_DOMAIN_OBSERVER",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000068"
+          ],
+          "project_id": "project-THIRD_DOMAIN_OBSERVER",
+          "provider_id": "provider-WITNESS",
+          "role": "THIRD_DOMAIN_OBSERVER"
+        },
+        {
+          "account_id": "account-CONSUMER",
+          "admin_domain_id": "admin-CONSUMER",
+          "backup_admin_domain_id": "backup-admin-CONSUMER",
+          "deployment_principal_id": "deployer-CONSUMER",
+          "evidence": {
+            "backup_restore": "artifact-28",
+            "durable_prepared": "artifact-24",
+            "projection_rebuild": "artifact-27",
+            "restart_recovery": "artifact-26",
+            "same_operation_id_retry": "artifact-25"
+          },
+          "key_custody_domain_id": "key-custody-CONSUMER",
+          "organization_id": "organization-CONSUMER",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000069"
+          ],
+          "project_id": "project-CONSUMER",
+          "provider_id": "provider-CONSUMER",
+          "role": "CONSUMER"
+        }
+      ],
+      "qualification_id": "d4-qualification-1",
+      "schema_version": 1
+    }
+  },
+  {
+    "case_id": "kind_mismatch",
+    "expected": {
+      "reason": "ARTIFACT_BINDING_CONFLICT",
+      "status": "QUARANTINED"
+    },
+    "manifest": {
+      "artifacts": [
+        {
+          "artifact_id": "artifact-1",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-1",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-1",
+          "kind": "different_control",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+          "signature_ref": "signature-ref-1"
+        },
+        {
+          "artifact_id": "artifact-2",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-2",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-2",
+          "kind": "same_operation_retry",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+          "signature_ref": "signature-ref-2"
+        },
+        {
+          "artifact_id": "artifact-3",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-3",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-3",
+          "kind": "strong_readback",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000003",
+          "signature_ref": "signature-ref-3"
+        },
+        {
+          "artifact_id": "artifact-4",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-4",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-4",
+          "kind": "concurrency_race",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000004",
+          "signature_ref": "signature-ref-4"
+        },
+        {
+          "artifact_id": "artifact-5",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-5",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-5",
+          "kind": "restart_recovery",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000005",
+          "signature_ref": "signature-ref-5"
+        },
+        {
+          "artifact_id": "artifact-6",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-6",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-6",
+          "kind": "backup_restore",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000006",
+          "signature_ref": "signature-ref-6"
+        },
+        {
+          "artifact_id": "artifact-7",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-7",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-7",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000007",
+          "signature_ref": "signature-ref-7"
+        },
+        {
+          "artifact_id": "artifact-8",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-8",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-8",
+          "kind": "signature_validation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000008",
+          "signature_ref": "signature-ref-8"
+        },
+        {
+          "artifact_id": "artifact-9",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-9",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-9",
+          "kind": "immutable_retention",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000009",
+          "signature_ref": "signature-ref-9"
+        },
+        {
+          "artifact_id": "artifact-10",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-10",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-10",
+          "kind": "complete_range_read",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000a",
+          "signature_ref": "signature-ref-10"
+        },
+        {
+          "artifact_id": "artifact-11",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-11",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-11",
+          "kind": "idempotent_archive_retry",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000b",
+          "signature_ref": "signature-ref-11"
+        },
+        {
+          "artifact_id": "artifact-12",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-12",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-12",
+          "kind": "backup_restore",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000c",
+          "signature_ref": "signature-ref-12"
+        },
+        {
+          "artifact_id": "artifact-13",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-13",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-13",
+          "kind": "audit_export",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000d",
+          "signature_ref": "signature-ref-13"
+        },
+        {
+          "artifact_id": "artifact-14",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-14",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-14",
+          "kind": "one_time_authorization",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000e",
+          "signature_ref": "signature-ref-14"
+        },
+        {
+          "artifact_id": "artifact-15",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-15",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-15",
+          "kind": "keyset_checkpoint",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000f",
+          "signature_ref": "signature-ref-15"
+        },
+        {
+          "artifact_id": "artifact-16",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-16",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-16",
+          "kind": "key_rotation_revocation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000010",
+          "signature_ref": "signature-ref-16"
+        },
+        {
+          "artifact_id": "artifact-17",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-17",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-17",
+          "kind": "key_custody",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000011",
+          "signature_ref": "signature-ref-17"
+        },
+        {
+          "artifact_id": "artifact-18",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-18",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-18",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000012",
+          "signature_ref": "signature-ref-18"
+        },
+        {
+          "artifact_id": "artifact-19",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-19",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-19",
+          "kind": "append_only_observation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000013",
+          "signature_ref": "signature-ref-19"
+        },
+        {
+          "artifact_id": "artifact-20",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-20",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-20",
+          "kind": "independent_signer",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000014",
+          "signature_ref": "signature-ref-20"
+        },
+        {
+          "artifact_id": "artifact-21",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-21",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-21",
+          "kind": "rollback_detection",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000015",
+          "signature_ref": "signature-ref-21"
+        },
+        {
+          "artifact_id": "artifact-22",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-22",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-22",
+          "kind": "readback",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000016",
+          "signature_ref": "signature-ref-22"
+        },
+        {
+          "artifact_id": "artifact-23",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-23",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-23",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000017",
+          "signature_ref": "signature-ref-23"
+        },
+        {
+          "artifact_id": "artifact-24",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-24",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-24",
+          "kind": "durable_prepared",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000018",
+          "signature_ref": "signature-ref-24"
+        },
+        {
+          "artifact_id": "artifact-25",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-25",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-25",
+          "kind": "same_operation_id_retry",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000019",
+          "signature_ref": "signature-ref-25"
+        },
+        {
+          "artifact_id": "artifact-26",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-26",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-26",
+          "kind": "restart_recovery",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001a",
+          "signature_ref": "signature-ref-26"
+        },
+        {
+          "artifact_id": "artifact-27",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-27",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-27",
+          "kind": "projection_rebuild",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001b",
+          "signature_ref": "signature-ref-27"
+        },
+        {
+          "artifact_id": "artifact-28",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-28",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-28",
+          "kind": "backup_restore",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001c",
+          "signature_ref": "signature-ref-28"
+        }
+      ],
+      "domains": [
+        {
+          "account_id": "account-WITNESS",
+          "admin_domain_id": "admin-WITNESS",
+          "backup_admin_domain_id": "backup-admin-WITNESS",
+          "deployment_principal_id": "deployer-WITNESS",
+          "evidence": {
+            "atomic_append": "artifact-1",
+            "audit_export": "artifact-7",
+            "backup_restore": "artifact-6",
+            "concurrency_race": "artifact-4",
+            "restart_recovery": "artifact-5",
+            "same_operation_retry": "artifact-2",
+            "strong_readback": "artifact-3"
+          },
+          "key_custody_domain_id": "key-custody-WITNESS",
+          "organization_id": "organization-WITNESS",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000065"
+          ],
+          "project_id": "project-WITNESS",
+          "provider_id": "provider-WITNESS",
+          "role": "WITNESS"
+        },
+        {
+          "account_id": "account-ANCHOR",
+          "admin_domain_id": "admin-ANCHOR",
+          "backup_admin_domain_id": "backup-admin-ANCHOR",
+          "deployment_principal_id": "deployer-ANCHOR",
+          "evidence": {
+            "audit_export": "artifact-13",
+            "backup_restore": "artifact-12",
+            "complete_range_read": "artifact-10",
+            "idempotent_archive_retry": "artifact-11",
+            "immutable_retention": "artifact-9",
+            "signature_validation": "artifact-8"
+          },
+          "key_custody_domain_id": "key-custody-ANCHOR",
+          "organization_id": "organization-ANCHOR",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000066"
+          ],
+          "project_id": "project-ANCHOR",
+          "provider_id": "provider-ANCHOR",
+          "role": "ANCHOR"
+        },
+        {
+          "account_id": "account-POLICY_KEY_AUTHORITY",
+          "admin_domain_id": "admin-POLICY_KEY_AUTHORITY",
+          "backup_admin_domain_id": "backup-admin-POLICY_KEY_AUTHORITY",
+          "deployment_principal_id": "deployer-POLICY_KEY_AUTHORITY",
+          "evidence": {
+            "audit_export": "artifact-18",
+            "key_custody": "artifact-17",
+            "key_rotation_revocation": "artifact-16",
+            "keyset_checkpoint": "artifact-15",
+            "one_time_authorization": "artifact-14"
+          },
+          "key_custody_domain_id": "key-custody-POLICY_KEY_AUTHORITY",
+          "organization_id": "organization-POLICY_KEY_AUTHORITY",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000067"
+          ],
+          "project_id": "project-POLICY_KEY_AUTHORITY",
+          "provider_id": "provider-POLICY_KEY_AUTHORITY",
+          "role": "POLICY_KEY_AUTHORITY"
+        },
+        {
+          "account_id": "account-THIRD_DOMAIN_OBSERVER",
+          "admin_domain_id": "admin-THIRD_DOMAIN_OBSERVER",
+          "backup_admin_domain_id": "backup-admin-THIRD_DOMAIN_OBSERVER",
+          "deployment_principal_id": "deployer-THIRD_DOMAIN_OBSERVER",
+          "evidence": {
+            "append_only_observation": "artifact-19",
+            "audit_export": "artifact-23",
+            "independent_signer": "artifact-20",
+            "readback": "artifact-22",
+            "rollback_detection": "artifact-21"
+          },
+          "key_custody_domain_id": "key-custody-THIRD_DOMAIN_OBSERVER",
+          "organization_id": "organization-THIRD_DOMAIN_OBSERVER",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000068"
+          ],
+          "project_id": "project-THIRD_DOMAIN_OBSERVER",
+          "provider_id": "provider-THIRD_DOMAIN_OBSERVER",
+          "role": "THIRD_DOMAIN_OBSERVER"
+        },
+        {
+          "account_id": "account-CONSUMER",
+          "admin_domain_id": "admin-CONSUMER",
+          "backup_admin_domain_id": "backup-admin-CONSUMER",
+          "deployment_principal_id": "deployer-CONSUMER",
+          "evidence": {
+            "backup_restore": "artifact-28",
+            "durable_prepared": "artifact-24",
+            "projection_rebuild": "artifact-27",
+            "restart_recovery": "artifact-26",
+            "same_operation_id_retry": "artifact-25"
+          },
+          "key_custody_domain_id": "key-custody-CONSUMER",
+          "organization_id": "organization-CONSUMER",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000069"
+          ],
+          "project_id": "project-CONSUMER",
+          "provider_id": "provider-CONSUMER",
+          "role": "CONSUMER"
+        }
+      ],
+      "qualification_id": "d4-qualification-1",
+      "schema_version": 1
+    }
+  },
+  {
+    "case_id": "artifact_reuse",
+    "expected": {
+      "reason": "ARTIFACT_BINDING_CONFLICT",
+      "status": "QUARANTINED"
+    },
+    "manifest": {
+      "artifacts": [
+        {
+          "artifact_id": "artifact-1",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-1",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-1",
+          "kind": "atomic_append",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+          "signature_ref": "signature-ref-1"
+        },
+        {
+          "artifact_id": "artifact-2",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-2",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-2",
+          "kind": "same_operation_retry",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+          "signature_ref": "signature-ref-2"
+        },
+        {
+          "artifact_id": "artifact-3",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-3",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-3",
+          "kind": "strong_readback",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000003",
+          "signature_ref": "signature-ref-3"
+        },
+        {
+          "artifact_id": "artifact-4",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-4",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-4",
+          "kind": "concurrency_race",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000004",
+          "signature_ref": "signature-ref-4"
+        },
+        {
+          "artifact_id": "artifact-5",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-5",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-5",
+          "kind": "restart_recovery",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000005",
+          "signature_ref": "signature-ref-5"
+        },
+        {
+          "artifact_id": "artifact-6",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-6",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-6",
+          "kind": "backup_restore",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000006",
+          "signature_ref": "signature-ref-6"
+        },
+        {
+          "artifact_id": "artifact-7",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-7",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-7",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000007",
+          "signature_ref": "signature-ref-7"
+        },
+        {
+          "artifact_id": "artifact-8",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-8",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-8",
+          "kind": "signature_validation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000008",
+          "signature_ref": "signature-ref-8"
+        },
+        {
+          "artifact_id": "artifact-9",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-9",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-9",
+          "kind": "immutable_retention",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000009",
+          "signature_ref": "signature-ref-9"
+        },
+        {
+          "artifact_id": "artifact-10",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-10",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-10",
+          "kind": "complete_range_read",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000a",
+          "signature_ref": "signature-ref-10"
+        },
+        {
+          "artifact_id": "artifact-11",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-11",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-11",
+          "kind": "idempotent_archive_retry",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000b",
+          "signature_ref": "signature-ref-11"
+        },
+        {
+          "artifact_id": "artifact-12",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-12",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-12",
+          "kind": "backup_restore",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000c",
+          "signature_ref": "signature-ref-12"
+        },
+        {
+          "artifact_id": "artifact-13",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-13",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-13",
+          "kind": "audit_export",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000d",
+          "signature_ref": "signature-ref-13"
+        },
+        {
+          "artifact_id": "artifact-14",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-14",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-14",
+          "kind": "one_time_authorization",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000e",
+          "signature_ref": "signature-ref-14"
+        },
+        {
+          "artifact_id": "artifact-15",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-15",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-15",
+          "kind": "keyset_checkpoint",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000f",
+          "signature_ref": "signature-ref-15"
+        },
+        {
+          "artifact_id": "artifact-16",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-16",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-16",
+          "kind": "key_rotation_revocation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000010",
+          "signature_ref": "signature-ref-16"
+        },
+        {
+          "artifact_id": "artifact-17",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-17",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-17",
+          "kind": "key_custody",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000011",
+          "signature_ref": "signature-ref-17"
+        },
+        {
+          "artifact_id": "artifact-18",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-18",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-18",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000012",
+          "signature_ref": "signature-ref-18"
+        },
+        {
+          "artifact_id": "artifact-19",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-19",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-19",
+          "kind": "append_only_observation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000013",
+          "signature_ref": "signature-ref-19"
+        },
+        {
+          "artifact_id": "artifact-20",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-20",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-20",
+          "kind": "independent_signer",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000014",
+          "signature_ref": "signature-ref-20"
+        },
+        {
+          "artifact_id": "artifact-21",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-21",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-21",
+          "kind": "rollback_detection",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000015",
+          "signature_ref": "signature-ref-21"
+        },
+        {
+          "artifact_id": "artifact-22",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-22",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-22",
+          "kind": "readback",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000016",
+          "signature_ref": "signature-ref-22"
+        },
+        {
+          "artifact_id": "artifact-23",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-23",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-23",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000017",
+          "signature_ref": "signature-ref-23"
+        },
+        {
+          "artifact_id": "artifact-24",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-24",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-24",
+          "kind": "durable_prepared",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000018",
+          "signature_ref": "signature-ref-24"
+        },
+        {
+          "artifact_id": "artifact-25",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-25",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-25",
+          "kind": "same_operation_id_retry",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000019",
+          "signature_ref": "signature-ref-25"
+        },
+        {
+          "artifact_id": "artifact-26",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-26",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-26",
+          "kind": "restart_recovery",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001a",
+          "signature_ref": "signature-ref-26"
+        },
+        {
+          "artifact_id": "artifact-27",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-27",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-27",
+          "kind": "projection_rebuild",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001b",
+          "signature_ref": "signature-ref-27"
+        },
+        {
+          "artifact_id": "artifact-28",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-28",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-28",
+          "kind": "backup_restore",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001c",
+          "signature_ref": "signature-ref-28"
+        }
+      ],
+      "domains": [
+        {
+          "account_id": "account-WITNESS",
+          "admin_domain_id": "admin-WITNESS",
+          "backup_admin_domain_id": "backup-admin-WITNESS",
+          "deployment_principal_id": "deployer-WITNESS",
+          "evidence": {
+            "atomic_append": "artifact-1",
+            "audit_export": "artifact-7",
+            "backup_restore": "artifact-6",
+            "concurrency_race": "artifact-4",
+            "restart_recovery": "artifact-5",
+            "same_operation_retry": "artifact-2",
+            "strong_readback": "artifact-3"
+          },
+          "key_custody_domain_id": "key-custody-WITNESS",
+          "organization_id": "organization-WITNESS",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000065"
+          ],
+          "project_id": "project-WITNESS",
+          "provider_id": "provider-WITNESS",
+          "role": "WITNESS"
+        },
+        {
+          "account_id": "account-ANCHOR",
+          "admin_domain_id": "admin-ANCHOR",
+          "backup_admin_domain_id": "backup-admin-ANCHOR",
+          "deployment_principal_id": "deployer-ANCHOR",
+          "evidence": {
+            "audit_export": "artifact-13",
+            "backup_restore": "artifact-12",
+            "complete_range_read": "artifact-10",
+            "idempotent_archive_retry": "artifact-11",
+            "immutable_retention": "artifact-9",
+            "signature_validation": "artifact-1"
+          },
+          "key_custody_domain_id": "key-custody-ANCHOR",
+          "organization_id": "organization-ANCHOR",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000066"
+          ],
+          "project_id": "project-ANCHOR",
+          "provider_id": "provider-ANCHOR",
+          "role": "ANCHOR"
+        },
+        {
+          "account_id": "account-POLICY_KEY_AUTHORITY",
+          "admin_domain_id": "admin-POLICY_KEY_AUTHORITY",
+          "backup_admin_domain_id": "backup-admin-POLICY_KEY_AUTHORITY",
+          "deployment_principal_id": "deployer-POLICY_KEY_AUTHORITY",
+          "evidence": {
+            "audit_export": "artifact-18",
+            "key_custody": "artifact-17",
+            "key_rotation_revocation": "artifact-16",
+            "keyset_checkpoint": "artifact-15",
+            "one_time_authorization": "artifact-14"
+          },
+          "key_custody_domain_id": "key-custody-POLICY_KEY_AUTHORITY",
+          "organization_id": "organization-POLICY_KEY_AUTHORITY",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000067"
+          ],
+          "project_id": "project-POLICY_KEY_AUTHORITY",
+          "provider_id": "provider-POLICY_KEY_AUTHORITY",
+          "role": "POLICY_KEY_AUTHORITY"
+        },
+        {
+          "account_id": "account-THIRD_DOMAIN_OBSERVER",
+          "admin_domain_id": "admin-THIRD_DOMAIN_OBSERVER",
+          "backup_admin_domain_id": "backup-admin-THIRD_DOMAIN_OBSERVER",
+          "deployment_principal_id": "deployer-THIRD_DOMAIN_OBSERVER",
+          "evidence": {
+            "append_only_observation": "artifact-19",
+            "audit_export": "artifact-23",
+            "independent_signer": "artifact-20",
+            "readback": "artifact-22",
+            "rollback_detection": "artifact-21"
+          },
+          "key_custody_domain_id": "key-custody-THIRD_DOMAIN_OBSERVER",
+          "organization_id": "organization-THIRD_DOMAIN_OBSERVER",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000068"
+          ],
+          "project_id": "project-THIRD_DOMAIN_OBSERVER",
+          "provider_id": "provider-THIRD_DOMAIN_OBSERVER",
+          "role": "THIRD_DOMAIN_OBSERVER"
+        },
+        {
+          "account_id": "account-CONSUMER",
+          "admin_domain_id": "admin-CONSUMER",
+          "backup_admin_domain_id": "backup-admin-CONSUMER",
+          "deployment_principal_id": "deployer-CONSUMER",
+          "evidence": {
+            "backup_restore": "artifact-28",
+            "durable_prepared": "artifact-24",
+            "projection_rebuild": "artifact-27",
+            "restart_recovery": "artifact-26",
+            "same_operation_id_retry": "artifact-25"
+          },
+          "key_custody_domain_id": "key-custody-CONSUMER",
+          "organization_id": "organization-CONSUMER",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000069"
+          ],
+          "project_id": "project-CONSUMER",
+          "provider_id": "provider-CONSUMER",
+          "role": "CONSUMER"
+        }
+      ],
+      "qualification_id": "d4-qualification-1",
+      "schema_version": 1
+    }
+  },
+  {
+    "case_id": "orphan_artifact",
+    "expected": {
+      "reason": "REQUIRED_EVIDENCE_MISSING_OR_UNREFERENCED",
+      "status": "INCOMPLETE"
+    },
+    "manifest": {
+      "artifacts": [
+        {
+          "artifact_id": "artifact-1",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-1",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-1",
+          "kind": "atomic_append",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+          "signature_ref": "signature-ref-1"
+        },
+        {
+          "artifact_id": "artifact-2",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-2",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-2",
+          "kind": "same_operation_retry",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+          "signature_ref": "signature-ref-2"
+        },
+        {
+          "artifact_id": "artifact-3",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-3",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-3",
+          "kind": "strong_readback",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000003",
+          "signature_ref": "signature-ref-3"
+        },
+        {
+          "artifact_id": "artifact-4",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-4",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-4",
+          "kind": "concurrency_race",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000004",
+          "signature_ref": "signature-ref-4"
+        },
+        {
+          "artifact_id": "artifact-5",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-5",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-5",
+          "kind": "restart_recovery",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000005",
+          "signature_ref": "signature-ref-5"
+        },
+        {
+          "artifact_id": "artifact-6",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-6",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-6",
+          "kind": "backup_restore",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000006",
+          "signature_ref": "signature-ref-6"
+        },
+        {
+          "artifact_id": "artifact-7",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-7",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-7",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000007",
+          "signature_ref": "signature-ref-7"
+        },
+        {
+          "artifact_id": "artifact-8",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-8",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-8",
+          "kind": "signature_validation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000008",
+          "signature_ref": "signature-ref-8"
+        },
+        {
+          "artifact_id": "artifact-9",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-9",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-9",
+          "kind": "immutable_retention",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000009",
+          "signature_ref": "signature-ref-9"
+        },
+        {
+          "artifact_id": "artifact-10",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-10",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-10",
+          "kind": "complete_range_read",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000a",
+          "signature_ref": "signature-ref-10"
+        },
+        {
+          "artifact_id": "artifact-11",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-11",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-11",
+          "kind": "idempotent_archive_retry",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000b",
+          "signature_ref": "signature-ref-11"
+        },
+        {
+          "artifact_id": "artifact-12",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-12",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-12",
+          "kind": "backup_restore",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000c",
+          "signature_ref": "signature-ref-12"
+        },
+        {
+          "artifact_id": "artifact-13",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-13",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-13",
+          "kind": "audit_export",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000d",
+          "signature_ref": "signature-ref-13"
+        },
+        {
+          "artifact_id": "artifact-14",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-14",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-14",
+          "kind": "one_time_authorization",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000e",
+          "signature_ref": "signature-ref-14"
+        },
+        {
+          "artifact_id": "artifact-15",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-15",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-15",
+          "kind": "keyset_checkpoint",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000f",
+          "signature_ref": "signature-ref-15"
+        },
+        {
+          "artifact_id": "artifact-16",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-16",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-16",
+          "kind": "key_rotation_revocation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000010",
+          "signature_ref": "signature-ref-16"
+        },
+        {
+          "artifact_id": "artifact-17",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-17",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-17",
+          "kind": "key_custody",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000011",
+          "signature_ref": "signature-ref-17"
+        },
+        {
+          "artifact_id": "artifact-18",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-18",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-18",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000012",
+          "signature_ref": "signature-ref-18"
+        },
+        {
+          "artifact_id": "artifact-19",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-19",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-19",
+          "kind": "append_only_observation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000013",
+          "signature_ref": "signature-ref-19"
+        },
+        {
+          "artifact_id": "artifact-20",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-20",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-20",
+          "kind": "independent_signer",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000014",
+          "signature_ref": "signature-ref-20"
+        },
+        {
+          "artifact_id": "artifact-21",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-21",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-21",
+          "kind": "rollback_detection",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000015",
+          "signature_ref": "signature-ref-21"
+        },
+        {
+          "artifact_id": "artifact-22",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-22",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-22",
+          "kind": "readback",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000016",
+          "signature_ref": "signature-ref-22"
+        },
+        {
+          "artifact_id": "artifact-23",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-23",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-23",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000017",
+          "signature_ref": "signature-ref-23"
+        },
+        {
+          "artifact_id": "artifact-24",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-24",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-24",
+          "kind": "durable_prepared",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000018",
+          "signature_ref": "signature-ref-24"
+        },
+        {
+          "artifact_id": "artifact-25",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-25",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-25",
+          "kind": "same_operation_id_retry",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000019",
+          "signature_ref": "signature-ref-25"
+        },
+        {
+          "artifact_id": "artifact-26",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-26",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-26",
+          "kind": "restart_recovery",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001a",
+          "signature_ref": "signature-ref-26"
+        },
+        {
+          "artifact_id": "artifact-27",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-27",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-27",
+          "kind": "projection_rebuild",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001b",
+          "signature_ref": "signature-ref-27"
+        },
+        {
+          "artifact_id": "artifact-28",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-28",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-28",
+          "kind": "backup_restore",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001c",
+          "signature_ref": "signature-ref-28"
+        },
+        {
+          "artifact_id": "orphan-artifact",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-orphan",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-orphan",
+          "kind": "orphan",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000005a",
+          "signature_ref": "signature-orphan"
+        }
+      ],
+      "domains": [
+        {
+          "account_id": "account-WITNESS",
+          "admin_domain_id": "admin-WITNESS",
+          "backup_admin_domain_id": "backup-admin-WITNESS",
+          "deployment_principal_id": "deployer-WITNESS",
+          "evidence": {
+            "atomic_append": "artifact-1",
+            "audit_export": "artifact-7",
+            "backup_restore": "artifact-6",
+            "concurrency_race": "artifact-4",
+            "restart_recovery": "artifact-5",
+            "same_operation_retry": "artifact-2",
+            "strong_readback": "artifact-3"
+          },
+          "key_custody_domain_id": "key-custody-WITNESS",
+          "organization_id": "organization-WITNESS",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000065"
+          ],
+          "project_id": "project-WITNESS",
+          "provider_id": "provider-WITNESS",
+          "role": "WITNESS"
+        },
+        {
+          "account_id": "account-ANCHOR",
+          "admin_domain_id": "admin-ANCHOR",
+          "backup_admin_domain_id": "backup-admin-ANCHOR",
+          "deployment_principal_id": "deployer-ANCHOR",
+          "evidence": {
+            "audit_export": "artifact-13",
+            "backup_restore": "artifact-12",
+            "complete_range_read": "artifact-10",
+            "idempotent_archive_retry": "artifact-11",
+            "immutable_retention": "artifact-9",
+            "signature_validation": "artifact-8"
+          },
+          "key_custody_domain_id": "key-custody-ANCHOR",
+          "organization_id": "organization-ANCHOR",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000066"
+          ],
+          "project_id": "project-ANCHOR",
+          "provider_id": "provider-ANCHOR",
+          "role": "ANCHOR"
+        },
+        {
+          "account_id": "account-POLICY_KEY_AUTHORITY",
+          "admin_domain_id": "admin-POLICY_KEY_AUTHORITY",
+          "backup_admin_domain_id": "backup-admin-POLICY_KEY_AUTHORITY",
+          "deployment_principal_id": "deployer-POLICY_KEY_AUTHORITY",
+          "evidence": {
+            "audit_export": "artifact-18",
+            "key_custody": "artifact-17",
+            "key_rotation_revocation": "artifact-16",
+            "keyset_checkpoint": "artifact-15",
+            "one_time_authorization": "artifact-14"
+          },
+          "key_custody_domain_id": "key-custody-POLICY_KEY_AUTHORITY",
+          "organization_id": "organization-POLICY_KEY_AUTHORITY",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000067"
+          ],
+          "project_id": "project-POLICY_KEY_AUTHORITY",
+          "provider_id": "provider-POLICY_KEY_AUTHORITY",
+          "role": "POLICY_KEY_AUTHORITY"
+        },
+        {
+          "account_id": "account-THIRD_DOMAIN_OBSERVER",
+          "admin_domain_id": "admin-THIRD_DOMAIN_OBSERVER",
+          "backup_admin_domain_id": "backup-admin-THIRD_DOMAIN_OBSERVER",
+          "deployment_principal_id": "deployer-THIRD_DOMAIN_OBSERVER",
+          "evidence": {
+            "append_only_observation": "artifact-19",
+            "audit_export": "artifact-23",
+            "independent_signer": "artifact-20",
+            "readback": "artifact-22",
+            "rollback_detection": "artifact-21"
+          },
+          "key_custody_domain_id": "key-custody-THIRD_DOMAIN_OBSERVER",
+          "organization_id": "organization-THIRD_DOMAIN_OBSERVER",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000068"
+          ],
+          "project_id": "project-THIRD_DOMAIN_OBSERVER",
+          "provider_id": "provider-THIRD_DOMAIN_OBSERVER",
+          "role": "THIRD_DOMAIN_OBSERVER"
+        },
+        {
+          "account_id": "account-CONSUMER",
+          "admin_domain_id": "admin-CONSUMER",
+          "backup_admin_domain_id": "backup-admin-CONSUMER",
+          "deployment_principal_id": "deployer-CONSUMER",
+          "evidence": {
+            "backup_restore": "artifact-28",
+            "durable_prepared": "artifact-24",
+            "projection_rebuild": "artifact-27",
+            "restart_recovery": "artifact-26",
+            "same_operation_id_retry": "artifact-25"
+          },
+          "key_custody_domain_id": "key-custody-CONSUMER",
+          "organization_id": "organization-CONSUMER",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000069"
+          ],
+          "project_id": "project-CONSUMER",
+          "provider_id": "provider-CONSUMER",
+          "role": "CONSUMER"
+        }
+      ],
+      "qualification_id": "d4-qualification-1",
+      "schema_version": 1
+    }
+  },
+  {
+    "case_id": "boolean_timestamp",
+    "expected": {
+      "reason": "INVALID_ARTIFACT_METADATA",
+      "status": "UNKNOWN"
+    },
+    "manifest": {
+      "artifacts": [
+        {
+          "artifact_id": "artifact-1",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-1",
+          "issued_at_ms": true,
+          "issuer_domain_id": "issuer-1",
+          "kind": "atomic_append",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+          "signature_ref": "signature-ref-1"
+        },
+        {
+          "artifact_id": "artifact-2",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-2",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-2",
+          "kind": "same_operation_retry",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+          "signature_ref": "signature-ref-2"
+        },
+        {
+          "artifact_id": "artifact-3",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-3",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-3",
+          "kind": "strong_readback",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000003",
+          "signature_ref": "signature-ref-3"
+        },
+        {
+          "artifact_id": "artifact-4",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-4",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-4",
+          "kind": "concurrency_race",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000004",
+          "signature_ref": "signature-ref-4"
+        },
+        {
+          "artifact_id": "artifact-5",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-5",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-5",
+          "kind": "restart_recovery",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000005",
+          "signature_ref": "signature-ref-5"
+        },
+        {
+          "artifact_id": "artifact-6",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-6",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-6",
+          "kind": "backup_restore",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000006",
+          "signature_ref": "signature-ref-6"
+        },
+        {
+          "artifact_id": "artifact-7",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-7",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-7",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000007",
+          "signature_ref": "signature-ref-7"
+        },
+        {
+          "artifact_id": "artifact-8",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-8",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-8",
+          "kind": "signature_validation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000008",
+          "signature_ref": "signature-ref-8"
+        },
+        {
+          "artifact_id": "artifact-9",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-9",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-9",
+          "kind": "immutable_retention",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000009",
+          "signature_ref": "signature-ref-9"
+        },
+        {
+          "artifact_id": "artifact-10",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-10",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-10",
+          "kind": "complete_range_read",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000a",
+          "signature_ref": "signature-ref-10"
+        },
+        {
+          "artifact_id": "artifact-11",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-11",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-11",
+          "kind": "idempotent_archive_retry",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000b",
+          "signature_ref": "signature-ref-11"
+        },
+        {
+          "artifact_id": "artifact-12",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-12",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-12",
+          "kind": "backup_restore",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000c",
+          "signature_ref": "signature-ref-12"
+        },
+        {
+          "artifact_id": "artifact-13",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-13",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-13",
+          "kind": "audit_export",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000d",
+          "signature_ref": "signature-ref-13"
+        },
+        {
+          "artifact_id": "artifact-14",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-14",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-14",
+          "kind": "one_time_authorization",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000e",
+          "signature_ref": "signature-ref-14"
+        },
+        {
+          "artifact_id": "artifact-15",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-15",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-15",
+          "kind": "keyset_checkpoint",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000f",
+          "signature_ref": "signature-ref-15"
+        },
+        {
+          "artifact_id": "artifact-16",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-16",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-16",
+          "kind": "key_rotation_revocation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000010",
+          "signature_ref": "signature-ref-16"
+        },
+        {
+          "artifact_id": "artifact-17",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-17",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-17",
+          "kind": "key_custody",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000011",
+          "signature_ref": "signature-ref-17"
+        },
+        {
+          "artifact_id": "artifact-18",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-18",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-18",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000012",
+          "signature_ref": "signature-ref-18"
+        },
+        {
+          "artifact_id": "artifact-19",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-19",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-19",
+          "kind": "append_only_observation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000013",
+          "signature_ref": "signature-ref-19"
+        },
+        {
+          "artifact_id": "artifact-20",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-20",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-20",
+          "kind": "independent_signer",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000014",
+          "signature_ref": "signature-ref-20"
+        },
+        {
+          "artifact_id": "artifact-21",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-21",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-21",
+          "kind": "rollback_detection",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000015",
+          "signature_ref": "signature-ref-21"
+        },
+        {
+          "artifact_id": "artifact-22",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-22",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-22",
+          "kind": "readback",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000016",
+          "signature_ref": "signature-ref-22"
+        },
+        {
+          "artifact_id": "artifact-23",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-23",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-23",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000017",
+          "signature_ref": "signature-ref-23"
+        },
+        {
+          "artifact_id": "artifact-24",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-24",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-24",
+          "kind": "durable_prepared",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000018",
+          "signature_ref": "signature-ref-24"
+        },
+        {
+          "artifact_id": "artifact-25",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-25",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-25",
+          "kind": "same_operation_id_retry",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000019",
+          "signature_ref": "signature-ref-25"
+        },
+        {
+          "artifact_id": "artifact-26",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-26",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-26",
+          "kind": "restart_recovery",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001a",
+          "signature_ref": "signature-ref-26"
+        },
+        {
+          "artifact_id": "artifact-27",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-27",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-27",
+          "kind": "projection_rebuild",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001b",
+          "signature_ref": "signature-ref-27"
+        },
+        {
+          "artifact_id": "artifact-28",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-28",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-28",
+          "kind": "backup_restore",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001c",
+          "signature_ref": "signature-ref-28"
+        }
+      ],
+      "domains": [
+        {
+          "account_id": "account-WITNESS",
+          "admin_domain_id": "admin-WITNESS",
+          "backup_admin_domain_id": "backup-admin-WITNESS",
+          "deployment_principal_id": "deployer-WITNESS",
+          "evidence": {
+            "atomic_append": "artifact-1",
+            "audit_export": "artifact-7",
+            "backup_restore": "artifact-6",
+            "concurrency_race": "artifact-4",
+            "restart_recovery": "artifact-5",
+            "same_operation_retry": "artifact-2",
+            "strong_readback": "artifact-3"
+          },
+          "key_custody_domain_id": "key-custody-WITNESS",
+          "organization_id": "organization-WITNESS",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000065"
+          ],
+          "project_id": "project-WITNESS",
+          "provider_id": "provider-WITNESS",
+          "role": "WITNESS"
+        },
+        {
+          "account_id": "account-ANCHOR",
+          "admin_domain_id": "admin-ANCHOR",
+          "backup_admin_domain_id": "backup-admin-ANCHOR",
+          "deployment_principal_id": "deployer-ANCHOR",
+          "evidence": {
+            "audit_export": "artifact-13",
+            "backup_restore": "artifact-12",
+            "complete_range_read": "artifact-10",
+            "idempotent_archive_retry": "artifact-11",
+            "immutable_retention": "artifact-9",
+            "signature_validation": "artifact-8"
+          },
+          "key_custody_domain_id": "key-custody-ANCHOR",
+          "organization_id": "organization-ANCHOR",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000066"
+          ],
+          "project_id": "project-ANCHOR",
+          "provider_id": "provider-ANCHOR",
+          "role": "ANCHOR"
+        },
+        {
+          "account_id": "account-POLICY_KEY_AUTHORITY",
+          "admin_domain_id": "admin-POLICY_KEY_AUTHORITY",
+          "backup_admin_domain_id": "backup-admin-POLICY_KEY_AUTHORITY",
+          "deployment_principal_id": "deployer-POLICY_KEY_AUTHORITY",
+          "evidence": {
+            "audit_export": "artifact-18",
+            "key_custody": "artifact-17",
+            "key_rotation_revocation": "artifact-16",
+            "keyset_checkpoint": "artifact-15",
+            "one_time_authorization": "artifact-14"
+          },
+          "key_custody_domain_id": "key-custody-POLICY_KEY_AUTHORITY",
+          "organization_id": "organization-POLICY_KEY_AUTHORITY",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000067"
+          ],
+          "project_id": "project-POLICY_KEY_AUTHORITY",
+          "provider_id": "provider-POLICY_KEY_AUTHORITY",
+          "role": "POLICY_KEY_AUTHORITY"
+        },
+        {
+          "account_id": "account-THIRD_DOMAIN_OBSERVER",
+          "admin_domain_id": "admin-THIRD_DOMAIN_OBSERVER",
+          "backup_admin_domain_id": "backup-admin-THIRD_DOMAIN_OBSERVER",
+          "deployment_principal_id": "deployer-THIRD_DOMAIN_OBSERVER",
+          "evidence": {
+            "append_only_observation": "artifact-19",
+            "audit_export": "artifact-23",
+            "independent_signer": "artifact-20",
+            "readback": "artifact-22",
+            "rollback_detection": "artifact-21"
+          },
+          "key_custody_domain_id": "key-custody-THIRD_DOMAIN_OBSERVER",
+          "organization_id": "organization-THIRD_DOMAIN_OBSERVER",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000068"
+          ],
+          "project_id": "project-THIRD_DOMAIN_OBSERVER",
+          "provider_id": "provider-THIRD_DOMAIN_OBSERVER",
+          "role": "THIRD_DOMAIN_OBSERVER"
+        },
+        {
+          "account_id": "account-CONSUMER",
+          "admin_domain_id": "admin-CONSUMER",
+          "backup_admin_domain_id": "backup-admin-CONSUMER",
+          "deployment_principal_id": "deployer-CONSUMER",
+          "evidence": {
+            "backup_restore": "artifact-28",
+            "durable_prepared": "artifact-24",
+            "projection_rebuild": "artifact-27",
+            "restart_recovery": "artifact-26",
+            "same_operation_id_retry": "artifact-25"
+          },
+          "key_custody_domain_id": "key-custody-CONSUMER",
+          "organization_id": "organization-CONSUMER",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000069"
+          ],
+          "project_id": "project-CONSUMER",
+          "provider_id": "provider-CONSUMER",
+          "role": "CONSUMER"
+        }
+      ],
+      "qualification_id": "d4-qualification-1",
+      "schema_version": 1
+    }
+  },
+  {
+    "case_id": "unknown_root_field",
+    "expected": {
+      "reason": "INVALID_MANIFEST_SCHEMA",
+      "status": "UNKNOWN"
+    },
+    "manifest": {
+      "artifacts": [
+        {
+          "artifact_id": "artifact-1",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-1",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-1",
+          "kind": "atomic_append",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000001",
+          "signature_ref": "signature-ref-1"
+        },
+        {
+          "artifact_id": "artifact-2",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-2",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-2",
+          "kind": "same_operation_retry",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000002",
+          "signature_ref": "signature-ref-2"
+        },
+        {
+          "artifact_id": "artifact-3",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-3",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-3",
+          "kind": "strong_readback",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000003",
+          "signature_ref": "signature-ref-3"
+        },
+        {
+          "artifact_id": "artifact-4",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-4",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-4",
+          "kind": "concurrency_race",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000004",
+          "signature_ref": "signature-ref-4"
+        },
+        {
+          "artifact_id": "artifact-5",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-5",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-5",
+          "kind": "restart_recovery",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000005",
+          "signature_ref": "signature-ref-5"
+        },
+        {
+          "artifact_id": "artifact-6",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-6",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-6",
+          "kind": "backup_restore",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000006",
+          "signature_ref": "signature-ref-6"
+        },
+        {
+          "artifact_id": "artifact-7",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-7",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-7",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000007",
+          "signature_ref": "signature-ref-7"
+        },
+        {
+          "artifact_id": "artifact-8",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-8",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-8",
+          "kind": "signature_validation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000008",
+          "signature_ref": "signature-ref-8"
+        },
+        {
+          "artifact_id": "artifact-9",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-9",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-9",
+          "kind": "immutable_retention",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000009",
+          "signature_ref": "signature-ref-9"
+        },
+        {
+          "artifact_id": "artifact-10",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-10",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-10",
+          "kind": "complete_range_read",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000a",
+          "signature_ref": "signature-ref-10"
+        },
+        {
+          "artifact_id": "artifact-11",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-11",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-11",
+          "kind": "idempotent_archive_retry",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000b",
+          "signature_ref": "signature-ref-11"
+        },
+        {
+          "artifact_id": "artifact-12",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-12",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-12",
+          "kind": "backup_restore",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000c",
+          "signature_ref": "signature-ref-12"
+        },
+        {
+          "artifact_id": "artifact-13",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-13",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-13",
+          "kind": "audit_export",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000d",
+          "signature_ref": "signature-ref-13"
+        },
+        {
+          "artifact_id": "artifact-14",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-14",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-14",
+          "kind": "one_time_authorization",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000e",
+          "signature_ref": "signature-ref-14"
+        },
+        {
+          "artifact_id": "artifact-15",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-15",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-15",
+          "kind": "keyset_checkpoint",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000000f",
+          "signature_ref": "signature-ref-15"
+        },
+        {
+          "artifact_id": "artifact-16",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-16",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-16",
+          "kind": "key_rotation_revocation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000010",
+          "signature_ref": "signature-ref-16"
+        },
+        {
+          "artifact_id": "artifact-17",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-17",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-17",
+          "kind": "key_custody",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000011",
+          "signature_ref": "signature-ref-17"
+        },
+        {
+          "artifact_id": "artifact-18",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-18",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-18",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000012",
+          "signature_ref": "signature-ref-18"
+        },
+        {
+          "artifact_id": "artifact-19",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-19",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-19",
+          "kind": "append_only_observation",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000013",
+          "signature_ref": "signature-ref-19"
+        },
+        {
+          "artifact_id": "artifact-20",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-20",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-20",
+          "kind": "independent_signer",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000014",
+          "signature_ref": "signature-ref-20"
+        },
+        {
+          "artifact_id": "artifact-21",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-21",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-21",
+          "kind": "rollback_detection",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000015",
+          "signature_ref": "signature-ref-21"
+        },
+        {
+          "artifact_id": "artifact-22",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-22",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-22",
+          "kind": "readback",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000016",
+          "signature_ref": "signature-ref-22"
+        },
+        {
+          "artifact_id": "artifact-23",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-23",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-23",
+          "kind": "audit_export",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000017",
+          "signature_ref": "signature-ref-23"
+        },
+        {
+          "artifact_id": "artifact-24",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-24",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-24",
+          "kind": "durable_prepared",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000018",
+          "signature_ref": "signature-ref-24"
+        },
+        {
+          "artifact_id": "artifact-25",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-25",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-25",
+          "kind": "same_operation_id_retry",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000019",
+          "signature_ref": "signature-ref-25"
+        },
+        {
+          "artifact_id": "artifact-26",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-26",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-26",
+          "kind": "restart_recovery",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001a",
+          "signature_ref": "signature-ref-26"
+        },
+        {
+          "artifact_id": "artifact-27",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-27",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-27",
+          "kind": "projection_rebuild",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001b",
+          "signature_ref": "signature-ref-27"
+        },
+        {
+          "artifact_id": "artifact-28",
+          "expires_at_ms": 200,
+          "immutable_locator": "immutable-ref-28",
+          "issued_at_ms": 100,
+          "issuer_domain_id": "issuer-28",
+          "kind": "backup_restore",
+          "sha256": "000000000000000000000000000000000000000000000000000000000000001c",
+          "signature_ref": "signature-ref-28"
+        }
+      ],
+      "domains": [
+        {
+          "account_id": "account-WITNESS",
+          "admin_domain_id": "admin-WITNESS",
+          "backup_admin_domain_id": "backup-admin-WITNESS",
+          "deployment_principal_id": "deployer-WITNESS",
+          "evidence": {
+            "atomic_append": "artifact-1",
+            "audit_export": "artifact-7",
+            "backup_restore": "artifact-6",
+            "concurrency_race": "artifact-4",
+            "restart_recovery": "artifact-5",
+            "same_operation_retry": "artifact-2",
+            "strong_readback": "artifact-3"
+          },
+          "key_custody_domain_id": "key-custody-WITNESS",
+          "organization_id": "organization-WITNESS",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000065"
+          ],
+          "project_id": "project-WITNESS",
+          "provider_id": "provider-WITNESS",
+          "role": "WITNESS"
+        },
+        {
+          "account_id": "account-ANCHOR",
+          "admin_domain_id": "admin-ANCHOR",
+          "backup_admin_domain_id": "backup-admin-ANCHOR",
+          "deployment_principal_id": "deployer-ANCHOR",
+          "evidence": {
+            "audit_export": "artifact-13",
+            "backup_restore": "artifact-12",
+            "complete_range_read": "artifact-10",
+            "idempotent_archive_retry": "artifact-11",
+            "immutable_retention": "artifact-9",
+            "signature_validation": "artifact-8"
+          },
+          "key_custody_domain_id": "key-custody-ANCHOR",
+          "organization_id": "organization-ANCHOR",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000066"
+          ],
+          "project_id": "project-ANCHOR",
+          "provider_id": "provider-ANCHOR",
+          "role": "ANCHOR"
+        },
+        {
+          "account_id": "account-POLICY_KEY_AUTHORITY",
+          "admin_domain_id": "admin-POLICY_KEY_AUTHORITY",
+          "backup_admin_domain_id": "backup-admin-POLICY_KEY_AUTHORITY",
+          "deployment_principal_id": "deployer-POLICY_KEY_AUTHORITY",
+          "evidence": {
+            "audit_export": "artifact-18",
+            "key_custody": "artifact-17",
+            "key_rotation_revocation": "artifact-16",
+            "keyset_checkpoint": "artifact-15",
+            "one_time_authorization": "artifact-14"
+          },
+          "key_custody_domain_id": "key-custody-POLICY_KEY_AUTHORITY",
+          "organization_id": "organization-POLICY_KEY_AUTHORITY",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000067"
+          ],
+          "project_id": "project-POLICY_KEY_AUTHORITY",
+          "provider_id": "provider-POLICY_KEY_AUTHORITY",
+          "role": "POLICY_KEY_AUTHORITY"
+        },
+        {
+          "account_id": "account-THIRD_DOMAIN_OBSERVER",
+          "admin_domain_id": "admin-THIRD_DOMAIN_OBSERVER",
+          "backup_admin_domain_id": "backup-admin-THIRD_DOMAIN_OBSERVER",
+          "deployment_principal_id": "deployer-THIRD_DOMAIN_OBSERVER",
+          "evidence": {
+            "append_only_observation": "artifact-19",
+            "audit_export": "artifact-23",
+            "independent_signer": "artifact-20",
+            "readback": "artifact-22",
+            "rollback_detection": "artifact-21"
+          },
+          "key_custody_domain_id": "key-custody-THIRD_DOMAIN_OBSERVER",
+          "organization_id": "organization-THIRD_DOMAIN_OBSERVER",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000068"
+          ],
+          "project_id": "project-THIRD_DOMAIN_OBSERVER",
+          "provider_id": "provider-THIRD_DOMAIN_OBSERVER",
+          "role": "THIRD_DOMAIN_OBSERVER"
+        },
+        {
+          "account_id": "account-CONSUMER",
+          "admin_domain_id": "admin-CONSUMER",
+          "backup_admin_domain_id": "backup-admin-CONSUMER",
+          "deployment_principal_id": "deployer-CONSUMER",
+          "evidence": {
+            "backup_restore": "artifact-28",
+            "durable_prepared": "artifact-24",
+            "projection_rebuild": "artifact-27",
+            "restart_recovery": "artifact-26",
+            "same_operation_id_retry": "artifact-25"
+          },
+          "key_custody_domain_id": "key-custody-CONSUMER",
+          "organization_id": "organization-CONSUMER",
+          "privileged_principal_fingerprints": [
+            "0000000000000000000000000000000000000000000000000000000000000069"
+          ],
+          "project_id": "project-CONSUMER",
+          "provider_id": "provider-CONSUMER",
+          "role": "CONSUMER"
+        }
+      ],
+      "qualification_id": "d4-qualification-1",
+      "schema_version": 1,
+      "unreviewed_override": true
+    }
+  }
+]

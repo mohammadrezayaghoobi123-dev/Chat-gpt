@@ -278,9 +278,11 @@ class GitleaksAllowlistIntegrityTests(unittest.TestCase):
             ("Published Ed25519 public conformance key line 77 (31687870).", "316878707dd7e178dcb8b3325990b850436e12cd", "cloud-agent/docs/replay-receipt-contract-v1.md", 77),
             ("Public transition test digest at historical fixture line 39 (fc1d848f).", "fc1d848fffeae7d8a11ba04d54a8dd2f944ccf41", "cloud-agent/test/fixtures/replay-transition-authority-v1.json", 39),
             ("Public transition test digest at historical fixture line 46 (fc1d848f).", "fc1d848fffeae7d8a11ba04d54a8dd2f944ccf41", "cloud-agent/test/fixtures/replay-transition-authority-v1.json", 46),
+            ("Public D4 issuer-grant fixture checkpoint digest line 23 (294f6288).", "294f6288c3649b433a49820fed12152483295d3f", "cloud-agent/test/fixtures/replay-registry-d4-issuer-grant-v1.json", 23),
+            ("Public D4 issuer-grant fixture expected checkpoint digest line 61 (294f6288).", "294f6288c3649b433a49820fed12152483295d3f", "cloud-agent/test/fixtures/replay-registry-d4-issuer-grant-v1.json", 61),
         ]
         entries = {entry.get("description"): entry for entry in self.config.get("allowlists", [])}
-        self.assertEqual(len(self.config.get("allowlists", [])), 54)
+        self.assertEqual(len(self.config.get("allowlists", [])), 56)
         self.assertEqual(len(specs), len({description for description, *_ in specs}))
         for description, commit, path, line_number in specs:
             with self.subTest(description=description):

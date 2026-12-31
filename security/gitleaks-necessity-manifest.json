@@ -331,5 +331,23 @@
     "StartColumn": 7,
     "EndLine": 46,
     "EndColumn": 86
+  },
+  {
+    "Commit": "294f6288c3649b433a49820fed12152483295d3f",
+    "File": "cloud-agent/test/fixtures/replay-registry-d4-issuer-grant-v1.json",
+    "RuleID": "generic-api-key",
+    "StartLine": 23,
+    "StartColumn": 9,
+    "EndLine": 23,
+    "EndColumn": 99
+  },
+  {
+    "Commit": "294f6288c3649b433a49820fed12152483295d3f",
+    "File": "cloud-agent/test/fixtures/replay-registry-d4-issuer-grant-v1.json",
+    "RuleID": "generic-api-key",
+    "StartLine": 61,
+    "StartColumn": 5,
+    "EndLine": 61,
+    "EndColumn": 104
   }
 ]

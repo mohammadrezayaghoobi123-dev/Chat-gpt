@@ -12,7 +12,7 @@ const REQUIREMENTS = {
 const ROLES = Object.keys(REQUIREMENTS);
 
 function hash(index) {
-  return String(index).repeat(64);
+  return Number(index).toString(16).padStart(64, "0");
 }
 
 function manifestFixture() {

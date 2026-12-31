@@ -89,6 +89,9 @@ A structural pass is only permission to begin the separate verification procedur
 
 ## 6. External verification procedure
 
+The policy-authorized issuer grant and keyset-bound composition is specified in [Replay Registry D4 Policy-Keyset Issuer Grant v1](replay-registry-d4-policy-keyset-issuer-grant-v1.md). It still requires caller-owned durable keyset high-water persistence and independent bootstrap-root/time provisioning.
+
+
 The single-artifact cryptographic binding contract is defined in [Replay Registry D4 Artifact Signature Verification v1](replay-registry-d4-artifact-verifier-v1.md). Passing that verifier proves only one artifact's content, issuer-policy, time, and signature checks; it does not qualify any provider.
 
 

@@ -159,7 +159,7 @@ export function validateReplayRegistryD4QualificationManifest(input) {
           !identifier(read(artifact, "issuer_domain_id")) ||
           !identifier(read(artifact, "immutable_locator")) ||
           !identifier(read(artifact, "signature_ref")) ||
-          !HASH.test(read(artifact, "sha256")) ||
+          typeof read(artifact, "sha256") !== "string" || !HASH.test(read(artifact, "sha256")) ||
           !positiveSafeInteger(read(artifact, "issued_at_ms")) ||
           !positiveSafeInteger(read(artifact, "expires_at_ms")) ||
           read(artifact, "expires_at_ms") <= read(artifact, "issued_at_ms")) {

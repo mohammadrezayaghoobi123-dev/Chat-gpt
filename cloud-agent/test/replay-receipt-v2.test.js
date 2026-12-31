@@ -58,7 +58,7 @@ async function signedFixture(options = {}) {
     expected_sequence: 0,
     expected_previous_event_hash: zeroHash,
     policy_epoch: 1,
-    policy_key_id: "policy-key-1",
+    policy_key_id: options.policyKeyId ?? "policy-key-1",
     max_clock_quality_ms: 5,
     not_before_ms: 1000,
     expires_at_ms: 2000
@@ -115,7 +115,7 @@ async function signedFixture(options = {}) {
         public_key: b64url(witnessPublic)
       },
       policy: {
-        policy_key_id: "policy-key-1",
+        policy_key_id: options.trustedPolicyKeyId ?? options.policyKeyId ?? "policy-key-1",
         policy_epoch: 1,
         public_key: b64url(policyPublic)
       }
@@ -174,6 +174,16 @@ test("verifies policy authorization binding and witness signature from raw JSON 
   const { envelope, trustedKeys } = await signedFixture();
   assert.equal(await verifyReplayV2Envelope(JSON.stringify(envelope), trustedKeys), true);
   assert.equal(await verifyReplayV2Envelope(envelope, trustedKeys), false);
+});
+
+test("Policy key ID comparison accepts canonically equivalent Unicode", async () => {
+  const decomposed = "policy-e" + String.fromCharCode(769);
+  const composed = "policy-" + String.fromCharCode(233);
+  const { envelope, trustedKeys } = await signedFixture({
+    policyKeyId: decomposed,
+    trustedPolicyKeyId: composed
+  });
+  assert.equal(await verifyReplayV2Envelope(JSON.stringify(envelope), trustedKeys), true);
 });
 
 test("raw v2 JSON parser rejects malformed Unicode in values and member names", () => {
@@ -300,4 +310,21 @@ test("verification normalizes decomposed Unicode fields before hashing and bindi
     trustedKeyId: "key-e\u0301"
   });
   assert.equal(await verifyReplayV2Envelope(JSON.stringify(envelope), trustedKeys), true);
+});
+
+test("strict JSON parser rejects floating-point and unsafe integer tokens", () => {
+  for (const raw of [
+    '{"value":1.5}',
+    '{"value":1.0}',
+    '{"value":1e0}',
+    '{"value":9007199254740992}',
+    '{"value":-9007199254740992}'
+  ]) {
+    assert.throws(() => parseReplayV2Json(raw), /floating-point|safe integer/i, raw);
+  }
+});
+test("JCS_NFC rejects floating-point and unsafe integer values", () => {
+  for (const value of [1.5, 9007199254740992, -9007199254740992]) {
+    assert.throws(() => canonicalizeReplayV2({ value }), /floating-point|safe integer/i, String(value));
+  }
 });

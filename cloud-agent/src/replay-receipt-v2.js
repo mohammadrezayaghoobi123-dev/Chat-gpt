@@ -44,6 +44,8 @@ function normalize(value, seen = new Set()) {
   }
   if (typeof value === "number") {
     if (!Number.isFinite(value)) throw new TypeError("Non-finite numbers are forbidden");
+    if (!Number.isInteger(value)) throw new TypeError("Floating-point values are not permitted in the v2 wire profile");
+    if (!Number.isSafeInteger(value)) throw new TypeError("Integer exceeds the interoperable safe integer range");
     return value;
   }
   if (!value || typeof value !== "object" || seen.has(value)) throw new TypeError("Value is outside the JSON data model");
@@ -133,7 +135,8 @@ export function parseReplayV2Json(source) {
     }
     const m = source.slice(i).match(/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/);
     if (!m) return fail();
-    i += m[0].length; const n = JSON.parse(m[0]); if (!Number.isFinite(n)) fail(); return n;
+    if (/[.eE]/.test(m[0])) throw new TypeError("Floating-point JSON values are not permitted in the v2 wire profile");
+    i += m[0].length; const n = JSON.parse(m[0]); if (!Number.isSafeInteger(n)) throw new TypeError("Integer exceeds the interoperable safe integer range"); return n;
   };
   const result = value(); ws(); if (i !== source.length) fail(); return result;
 }
@@ -163,7 +166,7 @@ function authorization(v) {
   id(v.authorization_id, "authorization_id"); text(v.namespace, 128, "namespace"); identity(v.identity); id(v.operation_id, "operation_id"); hash(v.request_hash, "request_hash");
   pos(v.authority_epoch, "authority_epoch"); if (typeof v.shard_map_version !== "string" || !MAP.test(v.shard_map_version)) throw new TypeError("shard_map_version is invalid");
   id(v.shard_id, "shard_id"); nonneg(v.expected_sequence, "expected_sequence"); hash(v.expected_previous_event_hash, "expected_previous_event_hash");
-  pos(v.policy_epoch, "policy_epoch"); id(v.policy_key_id, "policy_key_id"); nonneg(v.max_clock_quality_ms, "max_clock_quality_ms"); pos(v.not_before_ms, "not_before_ms"); pos(v.expires_at_ms, "expires_at_ms");
+  pos(v.policy_epoch, "policy_epoch"); text(v.policy_key_id, 128, "policy_key_id"); nonneg(v.max_clock_quality_ms, "max_clock_quality_ms"); pos(v.not_before_ms, "not_before_ms"); pos(v.expires_at_ms, "expires_at_ms");
   if (v.not_before_ms >= v.expires_at_ms) throw new TypeError("authorization validity interval is invalid");
 }
 function event(v) {
@@ -203,18 +206,27 @@ async function verify(publicText, signatureText, domain, hashValue) {
 }
 function same(a, b) { return canonicalizeReplayV2(a) === canonicalizeReplayV2(b); }
 function sameText(a, b) { return typeof a === "string" && typeof b === "string" && a.normalize("NFC") === b.normalize("NFC"); }
+export function parseAndValidateReplayV2Envelope(rawEnvelope) {
+  if (typeof rawEnvelope !== "string") throw new TypeError("v2 envelope source must be raw JSON");
+  const envelope = parseReplayV2Json(rawEnvelope);
+  exact(envelope, ENVELOPE, "v2 envelope");
+  exact(envelope.policy_authorization, AUTH_ENVELOPE, "policy_authorization");
+  const e = envelope.event_core, a = envelope.policy_authorization.authorization_core;
+  event(e);
+  authorization(a);
+  hash(envelope.event_hash, "event_hash");
+  hash(envelope.policy_authorization.authorization_hash, "authorization_hash");
+  return envelope;
+}
 export async function verifyReplayV2Envelope(envelope, trustedKeys) {
   try {
-    if (typeof envelope !== "string") return false;
-    envelope = parseReplayV2Json(envelope);
-    exact(envelope, ENVELOPE, "v2 envelope"); exact(envelope.policy_authorization, AUTH_ENVELOPE, "policy_authorization");
+    envelope = parseAndValidateReplayV2Envelope(envelope);
     exact(trustedKeys, ["witness", "policy"], "trustedKeys");
     exact(trustedKeys.witness, ["signer_id", "key_id", "key_epoch", "public_key"], "witness key");
     exact(trustedKeys.policy, ["policy_key_id", "policy_epoch", "public_key"], "policy key");
     const e = envelope.event_core, a = envelope.policy_authorization.authorization_core;
-    event(e); authorization(a); hash(envelope.event_hash, "event_hash"); hash(envelope.policy_authorization.authorization_hash, "authorization_hash");
     if (!sameText(trustedKeys.witness.signer_id, e.signer_id) || !sameText(trustedKeys.witness.key_id, e.key_id) || trustedKeys.witness.key_epoch !== e.key_epoch) return false;
-    if (trustedKeys.policy.policy_key_id !== a.policy_key_id || trustedKeys.policy.policy_epoch !== a.policy_epoch) return false;
+    if (!sameText(trustedKeys.policy.policy_key_id, a.policy_key_id) || trustedKeys.policy.policy_epoch !== a.policy_epoch) return false;
     if (e.policy_authorization_id !== a.authorization_id || e.policy_authorization_hash !== envelope.policy_authorization.authorization_hash || e.policy_epoch !== a.policy_epoch) return false;
     for (const k of ["operation_id", "request_hash", "authority_epoch", "shard_map_version", "shard_id"]) if (e[k] !== a[k]) return false;
     if (!sameText(e.namespace, a.namespace)) return false;

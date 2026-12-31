@@ -192,3 +192,28 @@ test("object-valued artifact digest is rejected without invoking coercion", () =
   assert.equal(validateReplayRegistryD4QualificationManifest(manifest).status, "UNKNOWN");
   assert.equal(invoked, false);
 });
+
+
+test("all effective control-plane boundaries must be disjoint", () => {
+  for (const field of [
+    "organization_id", "account_id", "project_id", "admin_domain_id",
+    "backup_admin_domain_id", "deployment_principal_id", "key_custody_domain_id"
+  ]) {
+    const manifest = manifestFixture();
+    manifest.domains[1][field] = manifest.domains[0][field];
+    assert.equal(
+      validateReplayRegistryD4QualificationManifest(manifest).reason,
+      `SHARED_CROSS_DOMAIN_${field.toUpperCase()}`,
+      field
+    );
+  }
+});
+
+test("duplicate privileged principals inside one role are quarantined", () => {
+  const manifest = manifestFixture();
+  manifest.domains[0].privileged_principal_fingerprints.push(
+    manifest.domains[0].privileged_principal_fingerprints[0]
+  );
+  assert.equal(validateReplayRegistryD4QualificationManifest(manifest).reason,
+    "DUPLICATE_PRIVILEGED_PRINCIPAL");
+});

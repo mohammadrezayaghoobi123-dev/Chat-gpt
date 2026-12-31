@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import { canonicalizeReplayV2 } from "../src/replay-receipt-v2.js";
 import { verifyTransitionAuthorityKeysetV1, validateTransitionAuthorityTrustRoots } from "../src/replay-transition-authority-v1.js";
 const enc=new TextEncoder(), ZERO="0".repeat(64), b64=b=>Buffer.from(b).toString("base64url");
@@ -124,4 +125,13 @@ test("rejects persisted high-water histories with skipped epochs or duplicate ke
  assert.equal(await verifyTransitionAuthorityKeysetV1(first.raw,f.root,gap),false);
  const rootAlias={...state.state,key_epoch_high_water:state.state.key_epoch_high_water.map((k,i)=>i===0?{...k,public_key:f.root.public_key}:k)};
  assert.equal(await verifyTransitionAuthorityKeysetV1(first.raw,f.root,rootAlias),false);
+});
+const vector=JSON.parse(readFileSync(new URL("./fixtures/replay-transition-authority-v1.json",import.meta.url),"utf8"));
+test("matches the shared signed Transition Authority Keyset v1 golden vector",async()=>{
+ assert.equal(canonicalizeReplayV2(vector.keyset_core),vector.keyset_canonical_utf8);
+ const result=await verifyTransitionAuthorityKeysetV1(vector.envelope_raw,vector.bootstrap_root);
+ assert.ok(result);assert.equal(result.keyset_hash,vector.keyset_hash);
+ assert.deepEqual(result.state,vector.expected_state);
+ const tampered=JSON.parse(vector.envelope_raw);tampered.signature="A".repeat(86);
+ assert.equal(await verifyTransitionAuthorityKeysetV1(JSON.stringify(tampered),vector.bootstrap_root),false);
 });

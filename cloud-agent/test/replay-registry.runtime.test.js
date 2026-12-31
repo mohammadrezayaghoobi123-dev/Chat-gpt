@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { runInDurableObject } from "cloudflare:test";
+import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import worker from "../src/worker.js";
 import stagingWorker from "../src/replay-registry-staging.js";
@@ -379,6 +379,17 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
         body: JSON.stringify(value)
       }));
     });
+    expect(replay.status).toBe(409);
+    expect((await replay.json()).status).toBe("REPLAY");
+  });
+  it("preserves replay protection after a Durable Object eviction and reconstruction", async () => {
+    const value = payload();
+    expect((await consume(value)).status).toBe(201);
+
+    const stub = await registryStub(value);
+    await evictDurableObject(stub);
+
+    const replay = await consume(value);
     expect(replay.status).toBe(409);
     expect((await replay.json()).status).toBe("REPLAY");
   });

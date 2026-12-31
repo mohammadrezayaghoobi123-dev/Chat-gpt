@@ -298,3 +298,60 @@ test("high-water reconciliation rejects inherited evidence fields", () => {
     status: "UNKNOWN", reason: "INCOMPLETE_OR_INVALID_EVIDENCE"
   });
 });
+
+test("Anchor lag across a monotonic authority-epoch transition remains pending when ancestry binds the old Anchor head to the current Witness head", () => {
+  const result = reconcileReplayRegistryHighWaterV2(evidence({
+    witness_head: witnessHead({ authority_epoch: 8, sequence: 13, event_hash: C }),
+    anchor_state: anchorState({ authority_epoch: 7, sequence: 12, event_hash: A, checkpoint_hash: B }),
+    observed_anchor: anchorObservation({ authority_epoch: 7, sequence: 12, event_hash: A, checkpoint_hash: B }),
+    witness_ancestor: {
+      namespace: "tenant-a", authority_epoch: 7, shard_map_version: "map-4", shard_id: "shard-07",
+      sequence: 12, event_hash: A, witness_head_sequence: 13, witness_head_event_hash: C,
+      proof_hash: B, witness_key_id: "witness-key-1", witness_key_epoch: 1
+    }
+  }));
+  assert.deepEqual(result, { status: "PENDING_ARCHIVE", reason: "ANCHOR_BEHIND_WITNESS" });
+});
+test("Anchor lag is quarantined when its proven ancestor epoch is ahead of the current Witness epoch", () => {
+  const result = reconcileReplayRegistryHighWaterV2(evidence({
+    witness_head: witnessHead({ authority_epoch: 7, sequence: 13, event_hash: C }),
+    anchor_state: anchorState({ authority_epoch: 8, sequence: 12, event_hash: A, checkpoint_hash: B }),
+    observed_anchor: anchorObservation({ authority_epoch: 8, sequence: 12, event_hash: A, checkpoint_hash: B }),
+    witness_ancestor: {
+      namespace: "tenant-a", authority_epoch: 8, shard_map_version: "map-4", shard_id: "shard-07",
+      sequence: 12, event_hash: A, witness_head_sequence: 13, witness_head_event_hash: C,
+      proof_hash: B, witness_key_id: "witness-key-1", witness_key_epoch: 1
+    }
+  }));
+  assert.deepEqual(result, { status: "QUARANTINED", reason: "WITNESS_AUTHORITY_EPOCH_REGRESSION" });
+});
+
+test("an older third-domain Anchor observation from a prior authority epoch is pending, not quarantined", () => {
+  const result = reconcileReplayRegistryHighWaterV2(evidence({
+    observed_anchor: anchorObservation({ authority_epoch: 6, sequence: 11, event_hash: B, checkpoint_hash: C })
+  }));
+  assert.deepEqual(result, { status: "PENDING_OBSERVATION", reason: "ANCHOR_HEAD_NOT_YET_EXTERNALLY_WITNESSED" });
+});
+
+test("a newer third-domain Anchor observation from a later authority epoch makes the local read UNKNOWN", () => {
+  const result = reconcileReplayRegistryHighWaterV2(evidence({
+    observed_anchor: anchorObservation({ authority_epoch: 8, sequence: 13, event_hash: C, checkpoint_hash: A })
+  }));
+  assert.deepEqual(result, { status: "UNKNOWN", reason: "LOCAL_ANCHOR_BEHIND_THIRD_DOMAIN" });
+});
+
+test("third-domain Anchor epoch and sequence ordering conflicts are quarantined", () => {
+  const higherEpochAtLowerSequence = reconcileReplayRegistryHighWaterV2(evidence({
+    observed_anchor: anchorObservation({ authority_epoch: 8, sequence: 11, event_hash: B, checkpoint_hash: C })
+  }));
+  assert.deepEqual(higherEpochAtLowerSequence, {
+    status: "QUARANTINED", reason: "THIRD_DOMAIN_ANCHOR_EPOCH_SEQUENCE_CONFLICT"
+  });
+
+  const lowerEpochAtHigherSequence = reconcileReplayRegistryHighWaterV2(evidence({
+    observed_anchor: anchorObservation({ authority_epoch: 6, sequence: 13, event_hash: C, checkpoint_hash: A })
+  }));
+  assert.deepEqual(lowerEpochAtHigherSequence, {
+    status: "QUARANTINED", reason: "THIRD_DOMAIN_ANCHOR_EPOCH_SEQUENCE_CONFLICT"
+  });
+});

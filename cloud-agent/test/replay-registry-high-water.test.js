@@ -50,6 +50,8 @@ const anchorObservation = (overrides = {}) => ({
 });
 const keysetObservation = (overrides = {}) => ({
   authority_id: "policy-root",
+  bootstrap_root_key_id: "bootstrap-key-1",
+  bootstrap_root_digest: "3f8b3666e79ae6e2c0c5428336ab51f729ec0a28a7998a1633fa48ce8b620577",
   keyset_epoch: 3,
   checkpoint_hash: C,
   ...overrides

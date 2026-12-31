@@ -64,7 +64,7 @@ Each domain record has exactly:
 
 `role`, `provider_id`, `organization_id`, `account_id`, `project_id`, `admin_domain_id`, `backup_admin_domain_id`, `deployment_principal_id`, `key_custody_domain_id`, `privileged_principal_fingerprints`, and `evidence`.
 
-Each `evidence` object contains exactly the required role-specific evidence keys from Section 3. A value is either an artifact ID or `null` for an evidence item not yet supplied. Principal fingerprints are lowercase SHA-256 digests of consistently normalized principal subjects; the same normalization must be used across all roles so overlap can be detected without placing email addresses or raw identities in the manifest.
+Each `evidence` object contains exactly the required role-specific evidence keys from Section 3. A value is either an artifact ID or `null` for an evidence item not yet supplied. Principal fingerprints are lowercase SHA-256 digests computed as `SHA-256(UTF8("MASTER-BRAIN-D4-PRIVILEGED-PRINCIPAL-V1\\0") || JCS_NFC({identity_authority_id, principal_type, stable_subject_id}))`. The verifier must derive `stable_subject_id` from a common immutable identity inventory across all roles (including federated and local break-glass/service identities), not from display names or email addresses. If the same human or machine principal cannot be mapped consistently across roles, non-overlap is UNKNOWN and D4 cannot pass. Raw subjects and email addresses must not appear in the manifest.
 
 Each artifact record has exactly:
 

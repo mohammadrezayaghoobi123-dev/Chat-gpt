@@ -89,6 +89,9 @@ A structural pass is only permission to begin the separate verification procedur
 
 ## 6. External verification procedure
 
+The single-artifact cryptographic binding contract is defined in [Replay Registry D4 Artifact Signature Verification v1](replay-registry-d4-artifact-verifier-v1.md). Passing that verifier proves only one artifact's content, issuer-policy, time, and signature checks; it does not qualify any provider.
+
+
 A separate verifier must:
 
 1. Retrieve each artifact by immutable locator and recompute its SHA-256 digest.

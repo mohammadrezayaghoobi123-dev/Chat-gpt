@@ -1,3 +1,4 @@
+﻿import fs from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { validateReplayRegistryD4QualificationManifest } from "../src/replay-registry-d4-qualification.js";
@@ -229,4 +230,19 @@ test("artifact digest validation rejects trailing line terminators", () => {
   const manifest = manifestFixture();
   manifest.artifacts[0].sha256 += "\n";
   assert.equal(validateReplayRegistryD4QualificationManifest(manifest).status, "UNKNOWN");
+});
+
+const sharedGoldenCases = JSON.parse(fs.readFileSync(
+  new URL("./fixtures/replay-registry-d4-parity-v1.json", import.meta.url),
+  "utf8"
+));
+
+test("shared D4 golden fixtures preserve cross-language status and reason semantics", () => {
+  for (const item of sharedGoldenCases) {
+    assert.deepEqual(
+      validateReplayRegistryD4QualificationManifest(item.manifest),
+      item.expected,
+      item.case_id
+    );
+  }
 });

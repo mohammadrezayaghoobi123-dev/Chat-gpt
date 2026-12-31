@@ -493,3 +493,21 @@ commits = ["316878707dd7e178dcb8b3325990b850436e12cd"]
 paths = ['''^cloud-agent/docs/replay-receipt-contract-v1\.md$''']
 regexTarget = "line"
 regexes = ['''^\s*- Raw Ed25519 public key: d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a$''']
+
+[[allowlists]]
+description = "D4 keyset checkpoint SHA-256 fixture line 23 (294f6288)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["294f6288c3649b433a49820fed12152483295d3f"]
+paths = ['''^cloud-agent/test/fixtures/replay-registry-d4-issuer-grant-v1\.json$''']
+regexTarget = "line"
+regexes = ['''^\s*"keyset_checkpoint_hash": "1aa5b2f43afd3bd02e2eab382564e42e029fc1d7f03a130dcc446c4d01ba0494",$''']
+
+[[allowlists]]
+description = "D4 expected keyset checkpoint SHA-256 fixture line 61 (294f6288)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["294f6288c3649b433a49820fed12152483295d3f"]
+paths = ['''^cloud-agent/test/fixtures/replay-registry-d4-issuer-grant-v1\.json$''']
+regexTarget = "line"
+regexes = ['''^\s*"expected_keyset_checkpoint_hash": "1aa5b2f43afd3bd02e2eab382564e42e029fc1d7f03a130dcc446c4d01ba0494",$''']

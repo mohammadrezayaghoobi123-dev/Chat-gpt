@@ -206,7 +206,16 @@ test("Anchor sequence remains continuous across a monotonically increasing autho
   assert.equal(verifiedSecond.state.authority_epoch, 2);
 
   const regressed = await f.makeAnchor(3, second.core.event_hash, second.checkpoint_hash, 2200, undefined, "3".repeat(64), 1);
-  assert.equal(await verifyAnchorCheckpointV2(regressed.raw, keyset.raw, verifiedSecond.keyset_state, verifiedSecond.state), false);
+  assert.equal(
+    await verifyAnchorCheckpointV2(
+      regressed.raw,
+      keyset.raw,
+      f.root,
+      verifiedSecond.keyset_state,
+      verifiedSecond.state
+    ),
+    false
+  );
 });
 
 test("Anchor high-water rejects rollback, sequence gaps, event forks and checkpoint forks", async () => {

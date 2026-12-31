@@ -11,6 +11,8 @@ The signature envelope contains exactly key_id and signature. The signature is c
 
 The trust record contains exactly issuer_domain_id, key_id, algorithm, public_key, activated_at_ms, revoked_at_ms, and allowed_kinds. algorithm is Ed25519; public_key is canonical unpadded base64url encoding of the 32-byte raw Ed25519 public key; revoked_at_ms equal to zero means not revoked; allowed_kinds is a unique list of evidence kinds.
 
+For the policy-authorized path, use the composed [D4 Policy-Keyset Issuer Grant v1](replay-registry-d4-policy-keyset-issuer-grant-v1.md) verifier. It derives this trust record from a verified keyset and a POLICY-signed grant rather than accepting the issuer trust record directly from the evidence producer.
+
 The trust record MUST come from an independently provisioned trust store or authenticated key-authority channel. It MUST NOT be copied from the manifest or accepted solely because the artifact issuer supplied it. This verifier does not authenticate the trust-store provisioning process.
 
 ## 2. Signed core and exact preimage

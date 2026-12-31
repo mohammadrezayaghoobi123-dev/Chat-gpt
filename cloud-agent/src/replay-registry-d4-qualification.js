@@ -1,4 +1,5 @@
 import { canonicalizeReplayV2 } from "./replay-receipt-v2.js";
+import { verifyKeysetCheckpointV2 } from "./replay-registry-checkpoints-v2.js";
 
 const HASH = /^[0-9a-f]{64}$/;
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/;
@@ -420,5 +421,247 @@ export async function verifyReplayRegistryD4ArtifactV1(input, signatureVerifier)
     });
   } catch {
     return result("UNKNOWN", "INVALID_OR_UNREADABLE_ARTIFACT_EVIDENCE");
+  }
+}
+
+
+const D4_ISSUER_GRANT_INPUT_FIELDS = [
+  "qualification_id", "raw_keyset", "bootstrap_root", "previous_keyset_state",
+  "declared_domains", "grant_envelope", "artifact", "artifact_bytes",
+  "signature_envelope", "trusted_now_ms"
+];
+const D4_ISSUER_GRANT_ENVELOPE_FIELDS = ["grant_core", "signature"];
+const D4_ISSUER_GRANT_CORE_FIELDS = [
+  "schema_version", "authority_id", "keyset_epoch", "keyset_checkpoint_hash",
+  "issuer_domain_id", "authority_role", "key_id", "algorithm", "public_key",
+  "key_epoch", "activated_at_ms", "revoked_at_ms", "allowed_kinds",
+  "issued_at_ms", "expires_at_ms", "policy_key_id", "policy_key_epoch"
+];
+const D4_DECLARED_DOMAIN_FIELDS = ["role", "domain_id"];
+const D4_BOOTSTRAP_ROOT_FIELDS = [
+  "authority_id", "signer_id", "key_id", "key_epoch", "public_key"
+];
+const D4_KEYSET_STATE_FIELDS = [
+  "authority_id", "keyset_epoch", "checkpoint_hash", "issued_at_ms"
+];
+const D4_ISSUER_GRANT_ROLES = new Set([
+  "WITNESS", "ANCHOR", "POLICY_KEY_AUTHORITY", "THIRD_DOMAIN_OBSERVER", "CONSUMER"
+]);
+const D4_ISSUER_GRANT_SIGNATURE_DOMAIN = "MASTER-BRAIN-D4-ISSUER-GRANT-SIGNATURE-V1";
+
+export async function buildReplayRegistryD4IssuerGrantSignatureMessageV1(grantCore) {
+  if (!exactRecord(grantCore, D4_ISSUER_GRANT_CORE_FIELDS) ||
+      grantCore.schema_version !== 1 ||
+      !identifier(grantCore.authority_id) ||
+      !positiveSafeInteger(grantCore.keyset_epoch) ||
+      !HASH.test(grantCore.keyset_checkpoint_hash) ||
+      !identifier(grantCore.issuer_domain_id) ||
+      !D4_ISSUER_GRANT_ROLES.has(grantCore.authority_role) ||
+      !identifier(grantCore.key_id) ||
+      grantCore.algorithm !== "Ed25519" ||
+      !decodeD4Base64Url(grantCore.public_key, 32) ||
+      !positiveSafeInteger(grantCore.key_epoch) ||
+      !positiveSafeInteger(grantCore.activated_at_ms) ||
+      !Number.isSafeInteger(grantCore.revoked_at_ms) ||
+      grantCore.revoked_at_ms < 0 ||
+      (grantCore.revoked_at_ms !== 0 && grantCore.revoked_at_ms <= grantCore.activated_at_ms) ||
+      !exactArray(grantCore.allowed_kinds, 64) ||
+      grantCore.allowed_kinds.length === 0 ||
+      !positiveSafeInteger(grantCore.issued_at_ms) ||
+      !positiveSafeInteger(grantCore.expires_at_ms) ||
+      grantCore.expires_at_ms <= grantCore.issued_at_ms ||
+      !identifier(grantCore.policy_key_id) ||
+      !positiveSafeInteger(grantCore.policy_key_epoch)) {
+    throw new TypeError("D4 issuer grant core is invalid");
+  }
+  const kinds = new Set();
+  for (const kind of grantCore.allowed_kinds) {
+    if (!identifier(kind) || kinds.has(kind)) throw new TypeError("D4 issuer grant allowed_kinds is invalid");
+    kinds.add(kind);
+  }
+  const canonical = d4Encoder.encode(canonicalizeReplayV2(grantCore));
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", canonical));
+  const prefix = d4Encoder.encode(D4_ISSUER_GRANT_SIGNATURE_DOMAIN + "\0");
+  const message = new Uint8Array(prefix.length + digest.length);
+  message.set(prefix);
+  message.set(digest, prefix.length);
+  return message;
+}
+
+export async function verifyReplayRegistryD4ArtifactWithIssuerGrantV1(input, signatureVerifier) {
+  try {
+    if (!exactRecord(input, D4_ISSUER_GRANT_INPUT_FIELDS)) {
+      return result("UNKNOWN", "INVALID_ISSUER_GRANT_INPUT");
+    }
+    const qualificationId = read(input, "qualification_id");
+    const rawKeyset = read(input, "raw_keyset");
+    const bootstrapRoot = read(input, "bootstrap_root");
+    const previousKeysetState = read(input, "previous_keyset_state");
+    const declaredDomains = read(input, "declared_domains");
+    const grantEnvelope = read(input, "grant_envelope");
+    const artifact = read(input, "artifact");
+    const artifactBytes = read(input, "artifact_bytes");
+    const signatureEnvelope = read(input, "signature_envelope");
+    const trustedNow = read(input, "trusted_now_ms");
+
+    if (!identifier(qualificationId) || typeof rawKeyset !== "string" ||
+        !exactRecord(bootstrapRoot, D4_BOOTSTRAP_ROOT_FIELDS) ||
+        (previousKeysetState !== null &&
+          !exactRecord(previousKeysetState, D4_KEYSET_STATE_FIELDS)) ||
+        !exactArray(declaredDomains, 5) || declaredDomains.length === 0 ||
+        !exactRecord(grantEnvelope, D4_ISSUER_GRANT_ENVELOPE_FIELDS) ||
+        !validateD4ArtifactDescriptor(artifact) ||
+        !(artifactBytes instanceof Uint8Array) || artifactBytes.byteLength === 0 ||
+        !Number.isSafeInteger(trustedNow) || trustedNow <= 0) {
+      return result("UNKNOWN", "INVALID_ISSUER_GRANT_INPUT");
+    }
+    if (typeof signatureVerifier !== "function") {
+      return result("UNKNOWN", "SIGNATURE_VERIFIER_UNAVAILABLE");
+    }
+
+    const domainsById = new Map();
+    const roles = new Set();
+    for (const domain of declaredDomains) {
+      if (!exactRecord(domain, D4_DECLARED_DOMAIN_FIELDS) ||
+          !D4_ISSUER_GRANT_ROLES.has(read(domain, "role")) ||
+          !identifier(read(domain, "domain_id")) ||
+          domainsById.has(read(domain, "domain_id")) ||
+          roles.has(read(domain, "role"))) {
+        return result("UNKNOWN", "INVALID_DECLARED_DOMAIN_INVENTORY");
+      }
+      domainsById.set(read(domain, "domain_id"), read(domain, "role"));
+      roles.add(read(domain, "role"));
+    }
+
+    const grant = read(grantEnvelope, "grant_core");
+    if (!exactRecord(grant, D4_ISSUER_GRANT_CORE_FIELDS) ||
+        grant.schema_version !== 1 ||
+        !identifier(grant.authority_id) ||
+        !positiveSafeInteger(grant.keyset_epoch) ||
+        !HASH.test(grant.keyset_checkpoint_hash) ||
+        !identifier(grant.issuer_domain_id) ||
+        !D4_ISSUER_GRANT_ROLES.has(grant.authority_role) ||
+        !identifier(grant.key_id) ||
+        grant.algorithm !== "Ed25519" ||
+        !decodeD4Base64Url(grant.public_key, 32) ||
+        !positiveSafeInteger(grant.key_epoch) ||
+        !positiveSafeInteger(grant.activated_at_ms) ||
+        !Number.isSafeInteger(grant.revoked_at_ms) ||
+        grant.revoked_at_ms < 0 ||
+        (grant.revoked_at_ms !== 0 && grant.revoked_at_ms <= grant.activated_at_ms) ||
+        !exactArray(grant.allowed_kinds, 64) || grant.allowed_kinds.length === 0 ||
+        !positiveSafeInteger(grant.issued_at_ms) ||
+        !positiveSafeInteger(grant.expires_at_ms) ||
+        grant.expires_at_ms <= grant.issued_at_ms ||
+        !identifier(grant.policy_key_id) ||
+        !positiveSafeInteger(grant.policy_key_epoch)) {
+      return result("UNKNOWN", "INVALID_ISSUER_GRANT_CORE");
+    }
+    const allowedKinds = new Set();
+    for (const kind of grant.allowed_kinds) {
+      if (!identifier(kind) || allowedKinds.has(kind)) {
+        return result("UNKNOWN", "INVALID_ISSUER_GRANT_CORE");
+      }
+      allowedKinds.add(kind);
+    }
+    const grantSignature = decodeD4Base64Url(read(grantEnvelope, "signature"), 64);
+    if (!grantSignature) return result("UNKNOWN", "INVALID_ISSUER_GRANT_ENVELOPE");
+
+    const declaredRole = domainsById.get(grant.issuer_domain_id);
+    if (declaredRole === undefined) {
+      return result("QUARANTINED", "ISSUER_GRANT_DOMAIN_UNDECLARED");
+    }
+    if (declaredRole !== grant.authority_role) {
+      return result("QUARANTINED", "ISSUER_GRANT_ROLE_MISMATCH");
+    }
+
+    let keyset;
+    try {
+      keyset = await verifyKeysetCheckpointV2(rawKeyset, bootstrapRoot, previousKeysetState);
+    } catch {
+      keyset = null;
+    }
+    if (!keyset) return result("UNKNOWN", "KEYSET_CHECKPOINT_UNVERIFIED");
+    if (grant.authority_id !== keyset.core.authority_id ||
+        grant.keyset_epoch !== keyset.core.keyset_epoch ||
+        grant.keyset_checkpoint_hash !== keyset.checkpoint_hash ||
+        grant.issued_at_ms < keyset.core.issued_at_ms) {
+      return result("QUARANTINED", "ISSUER_GRANT_KEYSET_BINDING_MISMATCH");
+    }
+    if (trustedNow < grant.issued_at_ms || trustedNow >= grant.expires_at_ms) {
+      return result("QUARANTINED", "ISSUER_GRANT_OUTSIDE_TRUSTED_VALIDITY");
+    }
+    if (grant.issued_at_ms < grant.activated_at_ms ||
+        (grant.revoked_at_ms !== 0 && grant.issued_at_ms >= grant.revoked_at_ms)) {
+      return result("QUARANTINED", "ISSUER_GRANT_KEY_OUTSIDE_VALIDITY");
+    }
+    if (grant.revoked_at_ms !== 0 && trustedNow >= grant.revoked_at_ms) {
+      return result("QUARANTINED", "ISSUER_GRANT_KEY_REVOKED");
+    }
+
+    const policyKeys = keyset.core.keys.filter(key =>
+      key.authority_role === "POLICY" &&
+      key.key_id.normalize("NFC") === grant.policy_key_id.normalize("NFC") &&
+      key.key_epoch === grant.policy_key_epoch
+    );
+    if (policyKeys.length !== 1) return result("UNKNOWN", "POLICY_KEY_UNAVAILABLE");
+    const policyKey = policyKeys[0];
+    const policyValidAt = timestamp =>
+      timestamp >= policyKey.activated_at_ms &&
+      (policyKey.revoked_at_ms === 0 || timestamp < policyKey.revoked_at_ms);
+    if (!policyValidAt(grant.issued_at_ms) || !policyValidAt(trustedNow)) {
+      return result("QUARANTINED", "POLICY_KEY_OUTSIDE_VALIDITY");
+    }
+
+    let grantVerified;
+    try {
+      const grantMessage = await buildReplayRegistryD4IssuerGrantSignatureMessageV1(grant);
+      grantVerified = await signatureVerifier(
+        decodeD4Base64Url(policyKey.public_key, 32), grantSignature, grantMessage
+      );
+    } catch {
+      return result("UNKNOWN", "SIGNATURE_VERIFIER_UNAVAILABLE");
+    }
+    if (grantVerified === false) return result("QUARANTINED", "INVALID_ISSUER_GRANT_SIGNATURE");
+    if (grantVerified !== true) return result("UNKNOWN", "INVALID_SIGNATURE_VERIFIER_RESULT");
+
+    if (read(artifact, "issuer_domain_id") !== grant.issuer_domain_id) {
+      return result("QUARANTINED", "ARTIFACT_ISSUER_GRANT_MISMATCH");
+    }
+    if (read(artifact, "issued_at_ms") < grant.issued_at_ms) {
+      return result("QUARANTINED", "ARTIFACT_PRECEDES_ISSUER_GRANT");
+    }
+    if (read(artifact, "expires_at_ms") > grant.expires_at_ms) {
+      return result("QUARANTINED", "ARTIFACT_EXCEEDS_ISSUER_GRANT_VALIDITY");
+    }
+
+    const artifactResult = await verifyReplayRegistryD4ArtifactV1({
+      qualification_id: qualificationId,
+      artifact,
+      declared_domain_ids: declaredDomains.map(domain => domain.domain_id),
+      artifact_bytes: artifactBytes,
+      signature_envelope: signatureEnvelope,
+      trusted_issuer: {
+        issuer_domain_id: grant.issuer_domain_id,
+        key_id: grant.key_id,
+        algorithm: grant.algorithm,
+        public_key: grant.public_key,
+        activated_at_ms: grant.activated_at_ms,
+        revoked_at_ms: grant.revoked_at_ms,
+        allowed_kinds: grant.allowed_kinds
+      },
+      trusted_now_ms: trustedNow
+    }, signatureVerifier);
+    if (artifactResult.status !== "ARTIFACT_VERIFIED") return artifactResult;
+    return Object.freeze({
+      status: "ARTIFACT_VERIFIED",
+      reason: "CONTENT_SIGNATURE_AND_POLICY_KEYSET_GRANT_VALID",
+      artifact_id: artifactResult.artifact_id,
+      issuer_domain_id: artifactResult.issuer_domain_id,
+      key_id: artifactResult.key_id,
+      keyset_state: keyset.state
+    });
+  } catch {
+    return result("UNKNOWN", "INVALID_OR_UNREADABLE_ISSUER_GRANT_EVIDENCE");
   }
 }

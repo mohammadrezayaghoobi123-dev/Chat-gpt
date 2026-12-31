@@ -1,0 +1,64 @@
+{
+  "qualification_id": "d4-qualification-issuer-grant-1",
+  "raw_keyset": "{\"checkpoint_core\":{\"schema_version\":2,\"authority_id\":\"master-brain-key-authority\",\"keyset_epoch\":1,\"previous_checkpoint_hash\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"issued_at_ms\":1000,\"keys\":[{\"authority_role\":\"ANCHOR\",\"signer_id\":\"anchor-signer-1\",\"key_id\":\"anchor-key-1\",\"algorithm\":\"Ed25519\",\"public_key\":\"48s_lrbmd_1jsBfKzSWhMSvyBiXt5XdpYsdHMVw9uwE\",\"key_epoch\":1,\"activated_at_ms\":500,\"revoked_at_ms\":0},{\"authority_role\":\"POLICY\",\"signer_id\":\"policy-signer-1\",\"key_id\":\"policy-key-1\",\"algorithm\":\"Ed25519\",\"public_key\":\"Dm401nB-jpJRuLLIGoFd3AaU-o4mzk8mXu1UbiTp91w\",\"key_epoch\":1,\"activated_at_ms\":500,\"revoked_at_ms\":0},{\"authority_role\":\"WITNESS\",\"signer_id\":\"witness-signer-1\",\"key_id\":\"witness-key-1\",\"algorithm\":\"Ed25519\",\"public_key\":\"jsCOYmo8Y-v4UaU_n6SLng5Amckwjpr2tO3ZeupU1bc\",\"key_epoch\":1,\"activated_at_ms\":500,\"revoked_at_ms\":0}]},\"checkpoint_hash\":\"1aa5b2f43afd3bd02e2eab382564e42e029fc1d7f03a130dcc446c4d01ba0494\",\"signature\":\"KSOGVNpef0tOIgfxDNhbGyP4H9-ExRd7T_0leJwOeKVLElv5hlC2SMmRCC3jfiAP1DrgLwGcodmF3DB3_I7SAw\"}",
+  "bootstrap_root": {
+    "authority_id": "master-brain-key-authority",
+    "signer_id": "bootstrap-signer-1",
+    "key_id": "bootstrap-key-1",
+    "key_epoch": 1,
+    "public_key": "mgDTr_Wq3m02vCorre6XxqpV2JPFzzr2YhIDgPfMKW0"
+  },
+  "previous_keyset_state": null,
+  "declared_domains": [
+    {
+      "role": "THIRD_DOMAIN_OBSERVER",
+      "domain_id": "domain-observer"
+    }
+  ],
+  "grant_envelope": {
+    "grant_core": {
+      "schema_version": 1,
+      "authority_id": "master-brain-key-authority",
+      "keyset_epoch": 1,
+      "keyset_checkpoint_hash": "1aa5b2f43afd3bd02e2eab382564e42e029fc1d7f03a130dcc446c4d01ba0494",
+      "issuer_domain_id": "domain-observer",
+      "authority_role": "THIRD_DOMAIN_OBSERVER",
+      "key_id": "observer-key-1",
+      "algorithm": "Ed25519",
+      "public_key": "hjstP3mTeeIWFrQLt1yGInQHt0xjKGDMec56BmZz9XY",
+      "key_epoch": 1,
+      "activated_at_ms": 900,
+      "revoked_at_ms": 0,
+      "allowed_kinds": [
+        "append_only_observation",
+        "audit_export",
+        "readback",
+        "rollback_detection"
+      ],
+      "issued_at_ms": 1100,
+      "expires_at_ms": 1900,
+      "policy_key_id": "policy-key-1",
+      "policy_key_epoch": 1
+    },
+    "signature": "2jla8Sa2qhC-AJ4z2JeIqYFcrP1LYBfjFgyHiK4XPgZRn_eAUyfuNiYIpth5JTFs-SqNSH-QdEL0DY2TUpPHCQ"
+  },
+  "artifact": {
+    "artifact_id": "artifact-observer-observation-1",
+    "kind": "append_only_observation",
+    "issuer_domain_id": "domain-observer",
+    "sha256": "5ea523c233e8c22937c5e539a7f58616bbeca01b5cd303ba7727b6bb333c6838",
+    "immutable_locator": "observer://evidence/observation/1",
+    "signature_ref": "observer://signatures/observation/1",
+    "issued_at_ms": 1200,
+    "expires_at_ms": 1800
+  },
+  "artifact_bytes_base64url": "aW5kZXBlbmRlbnQgdGhpcmQtZG9tYWluIG9ic2VydmF0aW9uIGV2aWRlbmNlCg",
+  "signature_envelope": {
+    "key_id": "observer-key-1",
+    "signature": "pEtRdcA8aOViMh8q9aWOBdOZfnZZ4XI4kN6U5Ogt7BTZHeJR6-RKRDgXdh_KA0CnoxEujsk_boKUaFaKOHbXBQ"
+  },
+  "trusted_now_ms": 1500,
+  "expected_keyset_checkpoint_hash": "1aa5b2f43afd3bd02e2eab382564e42e029fc1d7f03a130dcc446c4d01ba0494",
+  "expected_grant_signature_message_hex": "4d41535445522d425241494e2d44342d4953535545522d4752414e542d5349474e41545552452d5631000dedba1277f697f86d68cc72fce5349c6d30daba4ce00cd59db9352eef75f6bc",
+  "expected_artifact_signature_message_hex": "4d41535445522d425241494e2d44342d45564944454e43452d41525449464143542d5349474e41545552452d56310013b3c078d010c7ad83903444b80b6060345c345af2674fd6cd917357f5b00538"
+}

@@ -55,6 +55,8 @@ test("verifies the bootstrap keyset, POLICY grant, and D4 artifact as one chain"
     key_id: fixture.signature_envelope.key_id,
     keyset_state: {
       authority_id: fixture.bootstrap_root.authority_id,
+      bootstrap_root_key_id: fixture.bootstrap_root.key_id,
+      bootstrap_root_digest: "3f8b3666e79ae6e2c0c5428336ab51f729ec0a28a7998a1633fa48ce8b620577",
       keyset_epoch: 1,
       checkpoint_hash: fixture.expected_keyset_checkpoint_hash,
       issued_at_ms: 1000

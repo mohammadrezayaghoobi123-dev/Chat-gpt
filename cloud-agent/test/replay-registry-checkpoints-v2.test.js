@@ -445,6 +445,11 @@ test("persisted D4 keyset high-water pins the complete bootstrap root identity",
     await verifyKeysetCheckpointV2(first.raw, renamedRoot, accepted.state),
     false
   );
+  const tamperedState = { ...accepted.state, bootstrap_root_digest: "f".repeat(64) };
+  assert.equal(
+    await verifyKeysetCheckpointV2(first.raw, original.root, tamperedState),
+    false
+  );
 
   const replacement = await fixture();
   const successor = await replacement.makeKeyset(

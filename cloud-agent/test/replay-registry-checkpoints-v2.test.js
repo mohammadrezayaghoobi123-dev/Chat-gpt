@@ -421,6 +421,8 @@ test("high-water comparator accepts the exact state shapes returned by V2 verifi
     },
     observed_keyset: {
       authority_id: verifiedKeyset.state.authority_id,
+      bootstrap_root_key_id: verifiedKeyset.state.bootstrap_root_key_id,
+      bootstrap_root_digest: verifiedKeyset.state.bootstrap_root_digest,
       keyset_epoch: verifiedKeyset.state.keyset_epoch,
       checkpoint_hash: verifiedKeyset.state.checkpoint_hash
     }

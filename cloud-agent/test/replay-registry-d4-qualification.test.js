@@ -217,3 +217,16 @@ test("duplicate privileged principals inside one role are quarantined", () => {
   assert.equal(validateReplayRegistryD4QualificationManifest(manifest).reason,
     "DUPLICATE_PRIVILEGED_PRINCIPAL");
 });
+
+
+test("identifier validation rejects trailing line terminators", () => {
+  const manifest = manifestFixture();
+  manifest.qualification_id += "\n";
+  assert.equal(validateReplayRegistryD4QualificationManifest(manifest).status, "UNKNOWN");
+});
+
+test("artifact digest validation rejects trailing line terminators", () => {
+  const manifest = manifestFixture();
+  manifest.artifacts[0].sha256 += "\n";
+  assert.equal(validateReplayRegistryD4QualificationManifest(manifest).status, "UNKNOWN");
+});

@@ -367,7 +367,7 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
     });
   });
 
-  it("preserves replay protection when the Durable Object instance is reconstructed", async () => {
+  it("preserves replay protection when the ReplayRegistry handler is reconstructed over existing storage", async () => {
     const value = payload();
     expect((await consume(value)).status).toBe(201);
     const stub = await registryStub(value);

@@ -104,7 +104,7 @@ export function validateReplayRegistryD4QualificationManifest(input) {
         return result("UNKNOWN", "INVALID_DOMAIN_SCHEMA");
       }
       const role = read(domain, "role");
-      if (!Object.hasOwn(REQUIREMENTS, role)) {
+      if (typeof role !== "string" || !Object.hasOwn(REQUIREMENTS, role)) {
         return result("UNKNOWN", "UNKNOWN_AUTHORITY_ROLE");
       }
       if (byRole.has(role)) {

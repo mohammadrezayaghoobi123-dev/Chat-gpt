@@ -1,4 +1,4 @@
-﻿import fs from "node:fs";
+import fs from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { validateReplayRegistryD4QualificationManifest } from "../src/replay-registry-d4-qualification.js";

@@ -280,6 +280,18 @@ The keyset hash and signature use the Transition Authority Keyset domains in Sec
 
 TDTCPv1 verification resolves its signer only from the independently checkpointed THIRD_DOMAIN keyset whose `authority_id` equals `domain_id`; its `third_domain_keyset_checkpoint_hash` must match the exact verified keyset. RARv1 verification resolves its signer only from the independently checkpointed ROUTING keyset; its `routing_keyset_checkpoint_hash` must match. Neither verifier may accept a caller-supplied public key or a key from the Event v2 POLICY/WITNESS/ANCHOR keyset as a fallback.
 
+### 8.5 Transition-authority verifier state and safety boundary
+
+The verifier requires a non-empty keys array. authority_id, bootstrap_key_id, signer_id, and key_id are non-empty NFC-valid strings bounded to 128 UTF-8 bytes; numeric epoch and timestamp fields are non-negative or positive safe integers as appropriate. These bounds are part of this implementation profile and are enforced before cryptographic work.
+
+The Transition Authority Keyset v1 verifier maintains an implementation state separate from the signed wire envelope. The key_epoch_high_water field is the complete observed key-version history, ordered by UTF-8 byte order of NFC-normalized (signer_id, key_id), then increasing key_epoch. Each history record retains the complete key record. Historical versions MUST NOT be discarded.
+
+A keyset is a complete authority snapshot. A previously active (signer_id, key_id) MUST NOT disappear from the next snapshot unless its record has an explicit non-zero revoked_at_ms. A revocation may advance from zero to one non-zero timestamp exactly once and MUST NOT be reversed. Reusing a key epoch requires identical public key and activation time. Advancing the key epoch for the same pair requires the prior version to be revoked, a fresh public key, and an activation time no earlier than the prior revocation. These rules prevent silent key removal, same-epoch key substitution, and historical key-material reuse.
+
+The verifier is a pure cryptographic/state-transition function. Its previousState input is not self-authenticating and the function alone does NOT provide persistence, atomicity, anti-rollback, or administrative independence. A runtime MUST load the previous state from its authoritative store and commit the returned state using an atomic compare-and-swap against the exact prior (authority_id, authority_role, keyset_epoch, keyset_hash). A stale or missing authoritative state MUST fail closed. The idempotent path MUST prove that reconstructed key history exactly matches the stored history.
+
+The trust-root validator can detect duplicate authority IDs, bootstrap key IDs, and public keys, and requires exactly one THIRD_DOMAIN and one ROUTING root. It cannot prove that the root operators, credentials, approval paths, or recovery administrators are independent. That evidence remains an operational governance requirement and MUST NOT be inferred from distinct key bytes.
+
 ## 9. Routing Activation Record v1 (RARv1)
 
 Only after TCv1 is archived and TDTCPv1 is independently checkpointed may the routing authority issue RARv1.

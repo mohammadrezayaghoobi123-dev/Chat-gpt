@@ -431,3 +431,28 @@ test("high-water comparator accepts the exact state shapes returned by V2 verifi
     reason: "ALL_HIGH_WATER_HEADS_MATCH"
   });
 });
+
+test("persisted D4 keyset high-water pins the complete bootstrap root identity", async () => {
+  const original = await fixture();
+  const first = await original.makeKeyset();
+  const accepted = await verifyKeysetCheckpointV2(first.raw, original.root);
+  assert.ok(accepted);
+
+  const renamedRoot = { ...original.root, key_id: "bootstrap-key-replaced" };
+  assert.equal(
+    await verifyKeysetCheckpointV2(first.raw, renamedRoot, accepted.state),
+    false
+  );
+
+  const replacement = await fixture();
+  const successor = await replacement.makeKeyset(
+    2, first.checkpoint_hash, 1100, replacement.keys
+  );
+  assert.equal(
+    await verifyKeysetCheckpointV2(successor.raw, replacement.root, accepted.state),
+    false
+  );
+
+  assert.equal(typeof accepted.state.bootstrap_root_key_id, "string");
+  assert.match(accepted.state.bootstrap_root_digest, /^[0-9a-f]{64}$/);
+});

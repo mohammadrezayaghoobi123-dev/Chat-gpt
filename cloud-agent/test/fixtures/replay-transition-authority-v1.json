@@ -63,7 +63,9 @@
         "revoked_at_ms": 0
       }
     ],
-    "checkpoint_digest": "8b66e512fdfdbdbf00da3fdb5894413b27d6a81bf8319e647bc361ea78fa0734"
+    "checkpoint_digest": "8b66e512fdfdbdbf00da3fdb5894413b27d6a81bf8319e647bc361ea78fa0734",
+    "bootstrap_key_id": "bootstrap-alpha",
+    "bootstrap_root_digest": "c8dcc28ec9d267a546d9a81167a1fe33edbad5c86067e68f8b87a273fbcee497"
   },
   "expected_digest": "8b66e512fdfdbdbf00da3fdb5894413b27d6a81bf8319e647bc361ea78fa0734"
 }

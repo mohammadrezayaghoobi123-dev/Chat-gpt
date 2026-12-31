@@ -88,6 +88,11 @@ test("exact retry rejects an incomplete or tampered high-water state",async()=>{
  const corrupt={...s.state,key_epoch_high_water:[]};
  assert.equal(await verifyTransitionAuthorityKeysetV1(a.raw,f.root,corrupt),false);
 });
+test("rejects a successor when persisted key high-water history is empty",async()=>{
+ const f=await fixture(),first=await f.make(),state=await verifyTransitionAuthorityKeysetV1(first.raw,f.root);
+ const successor=await f.make(2,first.keyset_hash,1100,f.keys);
+ assert.equal(await verifyTransitionAuthorityKeysetV1(successor.raw,f.root,{...state.state,key_epoch_high_water:[]}),false);
+});
 test("uses UTF-8 byte ordering after NFC normalization and rejects duplicate JSON members",async()=>{
  const f=await fixture();
  const ordered=[{...f.keys[0],signer_id:"z-signer"},{...f.keys[1],signer_id:"\u00e9-signer"}];
@@ -125,6 +130,17 @@ test("rejects persisted high-water histories with skipped epochs or duplicate ke
  assert.equal(await verifyTransitionAuthorityKeysetV1(first.raw,f.root,gap),false);
  const rootAlias={...state.state,key_epoch_high_water:state.state.key_epoch_high_water.map((k,i)=>i===0?{...k,public_key:f.root.public_key}:k)};
  assert.equal(await verifyTransitionAuthorityKeysetV1(first.raw,f.root,rootAlias),false);
+});
+test("rejects bootstrap root key or bootstrap id substitution across a persisted chain",async()=>{
+ const original=await fixture(),first=await original.make(),state=await verifyTransitionAuthorityKeysetV1(first.raw,original.root);
+ assert.ok(state);
+ assert.equal(await verifyTransitionAuthorityKeysetV1(first.raw,original.root,{...state.state,bootstrap_root_digest:"0".repeat(64)}),false);
+ assert.equal(await verifyTransitionAuthorityKeysetV1(first.raw,original.root,{...state.state,bootstrap_key_id:"root-b"}),false);
+ const replacement=await fixture(),next=await replacement.make(2,first.keyset_hash,1100);
+ assert.equal(await verifyTransitionAuthorityKeysetV1(next.raw,replacement.root,state.state),false);
+ const renamedRoot={...original.root,bootstrap_key_id:"root-b"};
+ const renamed=await original.make(2,first.keyset_hash,1100,original.keys,"THIRD_DOMAIN","authority-a","root-b");
+ assert.equal(await verifyTransitionAuthorityKeysetV1(renamed.raw,renamedRoot,state.state),false);
 });
 const vector=JSON.parse(readFileSync(new URL("./fixtures/replay-transition-authority-v1.json",import.meta.url),"utf8"));
 test("matches the shared signed Transition Authority Keyset v1 golden vector",async()=>{

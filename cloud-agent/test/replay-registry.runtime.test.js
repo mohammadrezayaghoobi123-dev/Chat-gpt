@@ -367,6 +367,21 @@ describe("Cloudflare Workers runtime: atomic Replay Registry", () => {
     });
   });
 
+  it("preserves replay protection when the ReplayRegistry handler is reconstructed over existing storage", async () => {
+    const value = payload();
+    expect((await consume(value)).status).toBe(201);
+    const stub = await registryStub(value);
+    const replay = await runInDurableObject(stub, async (_instance, state) => {
+      const reconstructed = new ReplayRegistry(state, testEnv);
+      return reconstructed.fetch(new Request("https://replay-registry.internal/consume", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(value)
+      }));
+    });
+    expect(replay.status).toBe(409);
+    expect((await replay.json()).status).toBe("REPLAY");
+  });
   it("uses a stable, versioned set of 32 identity-derived shards", async () => {
     const value = payload();
     const first = await replayRegistryObjectName(value);

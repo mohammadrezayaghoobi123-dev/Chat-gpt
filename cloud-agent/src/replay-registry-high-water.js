@@ -4,9 +4,9 @@ const FIELDS = Object.freeze({
   witness_head: ["namespace", "authority_epoch", "shard_map_version", "shard_id", "sequence", "event_hash"],
   witness_ancestor: ["namespace", "authority_epoch", "shard_map_version", "shard_id", "sequence", "event_hash", "witness_head_sequence", "witness_head_event_hash", "proof_hash", "witness_key_id", "witness_key_epoch"],
   anchor_state: ["namespace", "authority_epoch", "shard_map_version", "shard_id", "sequence", "previous_event_hash", "event_hash", "checkpoint_hash", "checkpoint_time_ms"],
-  keyset_state: ["authority_id", "keyset_epoch", "checkpoint_hash", "issued_at_ms"],
+  keyset_state: ["authority_id", "bootstrap_root_key_id", "bootstrap_root_digest", "keyset_epoch", "checkpoint_hash", "issued_at_ms"],
   observed_anchor: ["namespace", "authority_epoch", "shard_map_version", "shard_id", "sequence", "event_hash", "checkpoint_hash"],
-  observed_keyset: ["authority_id", "keyset_epoch", "checkpoint_hash"]
+  observed_keyset: ["authority_id", "bootstrap_root_key_id", "bootstrap_root_digest", "keyset_epoch", "checkpoint_hash"]
 });
 
 function exactObject(value, fields) {
@@ -46,7 +46,8 @@ function validEvidence(input) {
   if (![witness.namespace, witness.shard_map_version, witness.shard_id,
     anchor.namespace, anchor.shard_map_version, anchor.shard_id,
     observedAnchor.namespace, observedAnchor.shard_map_version, observedAnchor.shard_id,
-    keyset.authority_id, observedKeyset.authority_id].every(nonEmpty)) return false;
+    keyset.authority_id, keyset.bootstrap_root_key_id,
+    observedKeyset.authority_id, observedKeyset.bootstrap_root_key_id].every(nonEmpty)) return false;
   if (![witness.authority_epoch, anchor.authority_epoch, observedAnchor.authority_epoch].every(positive)) return false;
 
   if (![witness.sequence, anchor.sequence, anchor.checkpoint_time_ms,
@@ -58,7 +59,8 @@ function validEvidence(input) {
 
   return [witness.event_hash, anchor.previous_event_hash, anchor.event_hash, anchor.checkpoint_hash,
     observedAnchor.event_hash, observedAnchor.checkpoint_hash,
-    keyset.checkpoint_hash, observedKeyset.checkpoint_hash].every(validHash);
+    keyset.checkpoint_hash, keyset.bootstrap_root_digest,
+    observedKeyset.checkpoint_hash, observedKeyset.bootstrap_root_digest].every(validHash);
 }
 
 function result(status, reason) {
@@ -105,6 +107,10 @@ export function reconcileReplayRegistryHighWaterV2(input) {
 
     if (observedKeyset.authority_id !== keyset.authority_id) {
       return result("QUARANTINED", "THIRD_DOMAIN_KEYSET_SCOPE_MISMATCH");
+    }
+    if (observedKeyset.bootstrap_root_key_id !== keyset.bootstrap_root_key_id ||
+        observedKeyset.bootstrap_root_digest !== keyset.bootstrap_root_digest) {
+      return result("QUARANTINED", "THIRD_DOMAIN_KEYSET_ROOT_MISMATCH");
     }
     if (observedKeyset.keyset_epoch > keyset.keyset_epoch) {
       return result("UNKNOWN", "LOCAL_KEYSET_BEHIND_THIRD_DOMAIN");

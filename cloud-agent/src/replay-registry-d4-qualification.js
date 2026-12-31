@@ -442,7 +442,8 @@ const D4_BOOTSTRAP_ROOT_FIELDS = [
   "authority_id", "signer_id", "key_id", "key_epoch", "public_key"
 ];
 const D4_KEYSET_STATE_FIELDS = [
-  "authority_id", "keyset_epoch", "checkpoint_hash", "issued_at_ms"
+  "authority_id", "bootstrap_root_key_id", "bootstrap_root_digest",
+  "keyset_epoch", "checkpoint_hash", "issued_at_ms"
 ];
 const D4_ISSUER_GRANT_ROLES = new Set([
   "WITNESS", "ANCHOR", "POLICY_KEY_AUTHORITY", "THIRD_DOMAIN_OBSERVER", "CONSUMER"

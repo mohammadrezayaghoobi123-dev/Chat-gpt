@@ -313,5 +313,23 @@
     "StartColumn": 23,
     "EndLine": 77,
     "EndColumn": 91
+  },
+  {
+    "Commit": "fc1d848fffeae7d8a11ba04d54a8dd2f944ccf41",
+    "File": "cloud-agent/test/fixtures/replay-transition-authority-v1.json",
+    "RuleID": "generic-api-key",
+    "StartLine": 39,
+    "StartColumn": 5,
+    "EndLine": 39,
+    "EndColumn": 84
+  },
+  {
+    "Commit": "fc1d848fffeae7d8a11ba04d54a8dd2f944ccf41",
+    "File": "cloud-agent/test/fixtures/replay-transition-authority-v1.json",
+    "RuleID": "generic-api-key",
+    "StartLine": 46,
+    "StartColumn": 7,
+    "EndLine": 46,
+    "EndColumn": 86
   }
 ]

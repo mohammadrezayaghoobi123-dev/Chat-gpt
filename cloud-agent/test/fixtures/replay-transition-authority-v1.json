@@ -36,14 +36,12 @@
     ]
   },
   "keyset_canonical_utf8": "{\"authority_id\":\"authority-alpha\",\"authority_role\":\"THIRD_DOMAIN\",\"bootstrap_key_id\":\"bootstrap-alpha\",\"issued_at_ms\":1000,\"keys\":[{\"activated_at_ms\":100,\"algorithm\":\"Ed25519\",\"key_epoch\":1,\"key_id\":\"archive-key\",\"public_key\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"revoked_at_ms\":0,\"signer_id\":\"archive\"},{\"activated_at_ms\":100,\"algorithm\":\"Ed25519\",\"key_epoch\":1,\"key_id\":\"witness-key\",\"public_key\":\"7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E\",\"revoked_at_ms\":0,\"signer_id\":\"witness\"}],\"keyset_epoch\":1,\"previous_checkpoint_hash\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"schema_version\":1}",
-  "keyset_hash": "8b66e512fdfdbdbf00da3fdb5894413b27d6a81bf8319e647bc361ea78fa0734",
   "signature": "_aXtkyvdMDZGNz1gjwxK82AKF-a0TU29Q5P5WtP7mbJBDNU6LXp-OSImJo7_fXrO8Zun_IU-u9v2JCIoOAj1CA",
   "envelope_raw": "{\"keyset_core\":{\"schema_version\":1,\"authority_id\":\"authority-alpha\",\"authority_role\":\"THIRD_DOMAIN\",\"bootstrap_key_id\":\"bootstrap-alpha\",\"keyset_epoch\":1,\"previous_checkpoint_hash\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"issued_at_ms\":1000,\"keys\":[{\"signer_id\":\"archive\",\"key_id\":\"archive-key\",\"algorithm\":\"Ed25519\",\"public_key\":\"gTl3Dqh9F19Wo1Rmw0x-zMuNipG07jeiXfYPW4_Js5Q\",\"key_epoch\":1,\"activated_at_ms\":100,\"revoked_at_ms\":0},{\"signer_id\":\"witness\",\"key_id\":\"witness-key\",\"algorithm\":\"Ed25519\",\"public_key\":\"7UkoxijRwsbq6QM4kFmVYSlZJzpcY_k2NsFGFKyHN9E\",\"key_epoch\":1,\"activated_at_ms\":100,\"revoked_at_ms\":0}]},\"keyset_hash\":\"8b66e512fdfdbdbf00da3fdb5894413b27d6a81bf8319e647bc361ea78fa0734\",\"signature\":\"_aXtkyvdMDZGNz1gjwxK82AKF-a0TU29Q5P5WtP7mbJBDNU6LXp-OSImJo7_fXrO8Zun_IU-u9v2JCIoOAj1CA\"}",
   "expected_state": {
     "authority_id": "authority-alpha",
     "authority_role": "THIRD_DOMAIN",
     "keyset_epoch": 1,
-    "keyset_hash": "8b66e512fdfdbdbf00da3fdb5894413b27d6a81bf8319e647bc361ea78fa0734",
     "issued_at_ms": 1000,
     "key_epoch_high_water": [
       {
@@ -64,6 +62,8 @@
         "activated_at_ms": 100,
         "revoked_at_ms": 0
       }
-    ]
-  }
+    ],
+    "checkpoint_digest": "8b66e512fdfdbdbf00da3fdb5894413b27d6a81bf8319e647bc361ea78fa0734"
+  },
+  "expected_digest": "8b66e512fdfdbdbf00da3fdb5894413b27d6a81bf8319e647bc361ea78fa0734"
 }

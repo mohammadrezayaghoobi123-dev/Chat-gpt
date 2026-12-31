@@ -130,8 +130,9 @@ const vector=JSON.parse(readFileSync(new URL("./fixtures/replay-transition-autho
 test("matches the shared signed Transition Authority Keyset v1 golden vector",async()=>{
  assert.equal(canonicalizeReplayV2(vector.keyset_core),vector.keyset_canonical_utf8);
  const result=await verifyTransitionAuthorityKeysetV1(vector.envelope_raw,vector.bootstrap_root);
- assert.ok(result);assert.equal(result.keyset_hash,vector.keyset_hash);
- assert.deepEqual(result.state,vector.expected_state);
+ assert.ok(result);assert.equal(result.keyset_hash,vector.expected_digest);
+ const expectedState={...vector.expected_state,keyset_hash:vector.expected_state.checkpoint_digest};delete expectedState.checkpoint_digest;
+ assert.deepEqual(result.state,expectedState);
  const tampered=JSON.parse(vector.envelope_raw);tampered.signature="A".repeat(86);
  assert.equal(await verifyTransitionAuthorityKeysetV1(JSON.stringify(tampered),vector.bootstrap_root),false);
 });

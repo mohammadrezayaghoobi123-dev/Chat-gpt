@@ -171,3 +171,24 @@ test("invalid evidence validity interval is rejected", () => {
   assert.equal(validateReplayRegistryD4QualificationManifest(manifest).reason,
     "INVALID_ARTIFACT_METADATA");
 });
+
+
+test("object-valued role is rejected without invoking coercion", () => {
+  const manifest = manifestFixture();
+  let invoked = false;
+  manifest.domains[0].role = {
+    toString() { invoked = true; return "WITNESS"; }
+  };
+  assert.equal(validateReplayRegistryD4QualificationManifest(manifest).status, "UNKNOWN");
+  assert.equal(invoked, false);
+});
+
+test("object-valued artifact digest is rejected without invoking coercion", () => {
+  const manifest = manifestFixture();
+  let invoked = false;
+  manifest.artifacts[0].sha256 = {
+    toString() { invoked = true; return hash(1); }
+  };
+  assert.equal(validateReplayRegistryD4QualificationManifest(manifest).status, "UNKNOWN");
+  assert.equal(invoked, false);
+});

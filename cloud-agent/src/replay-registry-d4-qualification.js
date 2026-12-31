@@ -25,7 +25,7 @@ const REQUIREMENTS = Object.freeze({
 });
 
 const DOMAIN_FIELDS = Object.freeze([
-  "role", "provider_id", "organization_id", "account_id", "project_id",
+  "role", "domain_id", "provider_id", "organization_id", "account_id", "project_id",
   "admin_domain_id", "backup_admin_domain_id", "deployment_principal_id",
   "key_custody_domain_id", "privileged_principal_fingerprints", "evidence"
 ]);
@@ -87,7 +87,7 @@ function result(status, reason) {
 export function validateReplayRegistryD4QualificationManifest(input) {
   try {
     if (!exactRecord(input, ROOT_FIELDS) ||
-        read(input, "schema_version") !== 1 ||
+        read(input, "schema_version") !== 2 ||
         !identifier(read(input, "qualification_id"))) {
       return result("UNKNOWN", "INVALID_MANIFEST_SCHEMA");
     }
@@ -145,6 +145,10 @@ export function validateReplayRegistryD4QualificationManifest(input) {
     if (roles.some(role => !byRole.has(role))) {
       return result("INCOMPLETE", "REQUIRED_AUTHORITY_DOMAIN_MISSING");
     }
+    const domainIds = new Set(roles.map(role => read(byRole.get(role), "domain_id")));
+    if (domainIds.size !== roles.length) {
+      return result("QUARANTINED", "SHARED_CROSS_DOMAIN_DOMAIN_ID");
+    }
 
     const artifactsById = new Map();
     for (const artifact of artifacts) {
@@ -186,6 +190,9 @@ export function validateReplayRegistryD4QualificationManifest(input) {
         }
         if (read(artifact, "kind") !== kind || usedArtifacts.has(reference)) {
           return result("QUARANTINED", "ARTIFACT_BINDING_CONFLICT");
+        }
+        if (!domainIds.has(read(artifact, "issuer_domain_id"))) {
+          return result("QUARANTINED", "ARTIFACT_ISSUER_DOMAIN_UNDECLARED");
         }
         usedArtifacts.add(reference);
       }

@@ -26,7 +26,7 @@ function manifestFixture() {
       artifacts.push({
         artifact_id: artifactId,
         kind,
-        issuer_domain_id: `issuer-${artifactIndex}`,
+        issuer_domain_id: "domain-" + role,
         sha256: hash(artifactIndex),
         immutable_locator: `immutable-ref-${artifactIndex}`,
         signature_ref: `signature-ref-${artifactIndex}`,
@@ -38,7 +38,8 @@ function manifestFixture() {
     }
     return {
       role,
-      provider_id: `provider-${role}`,
+      domain_id: "domain-" + role,
+      provider_id: "provider-" + role,
       organization_id: `organization-${role}`,
       account_id: `account-${role}`,
       project_id: `project-${role}`,
@@ -50,9 +51,18 @@ function manifestFixture() {
       evidence
     };
   });
-  return { schema_version: 1, qualification_id: "d4-qualification-1", domains, artifacts };
+  return { schema_version: 2, qualification_id: "d4-qualification-1", domains, artifacts };
 }
 
+test("D4 evidence documentation names the active manifest schema version", () => {
+  const documentation = fs.readFileSync(
+    new URL("../docs/replay-registry-d4-provider-qualification-evidence.md", import.meta.url),
+    "utf8"
+  );
+  assert.match(documentation, /^## 4[.] Manifest v2 structure$/m);
+  assert.doesNotMatch(documentation, /^## 4[.] Manifest v1 structure$/m);
+  assert.match(documentation, /schema_version.*integer exactly.*2/);
+});
 test("complete D4 manifest is only ready for external verification, never qualified", () => {
   const result = validateReplayRegistryD4QualificationManifest(manifestFixture());
   assert.deepEqual(result, {
@@ -60,6 +70,24 @@ test("complete D4 manifest is only ready for external verification, never qualif
     reason: "STRUCTURAL_PREFLIGHT_ONLY"
   });
   assert.notEqual(result.status, "QUALIFIED");
+});
+
+test("artifact issuer must reference a declared authority domain", () => {
+  const manifest = manifestFixture();
+  manifest.artifacts[0].issuer_domain_id = "spoofed-issuer-domain";
+  assert.deepEqual(validateReplayRegistryD4QualificationManifest(manifest), {
+    status: "QUARANTINED",
+    reason: "ARTIFACT_ISSUER_DOMAIN_UNDECLARED"
+  });
+});
+
+test("a distinct declared authority may issue evidence pending external authority verification", () => {
+  const manifest = manifestFixture();
+  manifest.artifacts[0].issuer_domain_id = manifest.domains[1].domain_id;
+  assert.deepEqual(validateReplayRegistryD4QualificationManifest(manifest), {
+    status: "READY_FOR_EXTERNAL_VERIFICATION",
+    reason: "STRUCTURAL_PREFLIGHT_ONLY"
+  });
 });
 
 test("partial manifest remains INCOMPLETE", () => {
@@ -197,7 +225,7 @@ test("object-valued artifact digest is rejected without invoking coercion", () =
 
 test("all effective control-plane boundaries must be disjoint", () => {
   for (const field of [
-    "organization_id", "account_id", "project_id", "admin_domain_id",
+    "domain_id", "organization_id", "account_id", "project_id", "admin_domain_id",
     "backup_admin_domain_id", "deployment_principal_id", "key_custody_domain_id"
   ]) {
     const manifest = manifestFixture();
@@ -233,7 +261,7 @@ test("artifact digest validation rejects trailing line terminators", () => {
 });
 
 const sharedGoldenCases = JSON.parse(fs.readFileSync(
-  new URL("./fixtures/replay-registry-d4-parity-v1.json", import.meta.url),
+  new URL("./fixtures/replay-registry-d4-parity-v2.json", import.meta.url),
   "utf8"
 ));
 

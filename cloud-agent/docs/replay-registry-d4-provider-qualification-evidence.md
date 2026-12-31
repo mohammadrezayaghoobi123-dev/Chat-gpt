@@ -51,18 +51,18 @@ Each evidence item must be immutable, content-addressed, time-bounded, attributa
 
 The evidence must be produced against isolated non-production resources and include reproducible test identifiers, exact software/configuration digests, provider/resource identity, timestamps, and observed outcomes. It must not include secret values, private keys, access tokens, recovery codes, or raw credential-bearing logs.
 
-## 4. Manifest v1 structure
+## 4. Manifest v2 structure
 
 The structural preflight accepts one exact top-level object:
 
-- `schema_version`: integer exactly `1`.
+- `schema_version`: integer exactly `2`.
 - `qualification_id`: stable ASCII identifier.
 - `domains`: zero to five role records; partial submissions are allowed but cannot pass.
 - `artifacts`: content-addressed evidence artifact descriptors.
 
 Each domain record has exactly:
 
-`role`, `provider_id`, `organization_id`, `account_id`, `project_id`, `admin_domain_id`, `backup_admin_domain_id`, `deployment_principal_id`, `key_custody_domain_id`, `privileged_principal_fingerprints`, and `evidence`.
+`role`, `domain_id`, `provider_id`, `organization_id`, `account_id`, `project_id`, `admin_domain_id`, `backup_admin_domain_id`, `deployment_principal_id`, `key_custody_domain_id`, `privileged_principal_fingerprints`, and `evidence`.
 
 Each `evidence` object contains exactly the required role-specific evidence keys from Section 3. A value is either an artifact ID or `null` for an evidence item not yet supplied. Principal fingerprints are lowercase SHA-256 digests computed as `SHA-256(UTF8("MASTER-BRAIN-D4-PRIVILEGED-PRINCIPAL-V1\\0") || JCS_NFC({identity_authority_id, principal_type, stable_subject_id}))`. The verifier must derive `stable_subject_id` from a common immutable identity inventory across all roles (including federated and local break-glass/service identities), not from display names or email addresses. If the same human or machine principal cannot be mapped consistently across roles, non-overlap is UNKNOWN and D4 cannot pass. Raw subjects and email addresses must not appear in the manifest.
 
@@ -70,11 +70,11 @@ Each artifact record has exactly:
 
 `artifact_id`, `kind`, `issuer_domain_id`, `sha256`, `immutable_locator`, `signature_ref`, `issued_at_ms`, and `expires_at_ms`.
 
-The artifact's `kind` must equal the evidence key it satisfies. Artifact IDs are unique and may be referenced exactly once. Unreferenced artifacts, duplicate IDs, expired/invalid validity intervals, or mismatched evidence bindings cannot be silently ignored.
+The artifact's `kind` must equal the evidence key it satisfies, and `issuer_domain_id` must resolve to one of the unique `domain_id` values declared in the manifest. A distinct declared authority may issue an artifact; the external verifier must independently establish that issuer's authority for the specific evidence kind. Structural resolution is not proof of issuer authorization. Artifact IDs are unique and may be referenced exactly once. Unreferenced artifacts, duplicate IDs, expired/invalid validity intervals, or mismatched evidence bindings cannot be silently ignored.
 
 ## 5. Structural preflight outcomes
 
-`validateReplayRegistryD4QualificationManifest` is a pure, provider-neutral structural gate. It rejects non-plain objects, inherited or accessor-backed fields, unknown fields, malformed arrays, duplicate roles, shared administrative identifiers, shared privileged-principal fingerprints, third-domain provider reuse, invalid artifact metadata, and cross-bound evidence references.
+`validateReplayRegistryD4QualificationManifest` is a pure, provider-neutral structural gate. Schema version 2 adds an explicit, unique authority domain_id and requires every artifact issuer reference to resolve to a declared authority domain. It rejects non-plain objects, inherited or accessor-backed fields, unknown fields, malformed arrays, duplicate roles, shared administrative identifiers, shared privileged-principal fingerprints, third-domain provider reuse, invalid artifact metadata, and cross-bound evidence references.
 
 | Status | Meaning |
 |---|---|
@@ -106,7 +106,7 @@ Any missing, stale, contradictory, provider-self-asserted-only, or unverifiable 
 ## 7. Security and implementation limits
 
 - The manifest contains opaque identifiers and evidence references only; never include credentials, private keys, raw identity attributes, or unredacted provider logs.
-- The structural validator uses exact own-data-property schemas and fails closed. It is not an authenticator or an IAM policy evaluator.
+- The structural validator uses exact own-data-property schemas and fails closed. Schema version 2 adds an explicit, unique authority domain_id and requires each artifact issuer reference to resolve to a declared authority domain; cryptographic issuer authorization remains an external-verifier responsibility. It is not an authenticator or an IAM policy evaluator.
 - Test fixtures use synthetic identifiers and hashes. They are not provider evidence and must never be copied into a qualification submission.
 - D4 remains blocked until all five roles have externally verified evidence and the independent observer proves rollback detection.
 - D5 Staging remains a separate gate requiring explicit authorization. This change does not authorize Staging, deployment, migration, or production use.

@@ -51,7 +51,7 @@ Each evidence item must be immutable, content-addressed, time-bounded, attributa
 
 The evidence must be produced against isolated non-production resources and include reproducible test identifiers, exact software/configuration digests, provider/resource identity, timestamps, and observed outcomes. It must not include secret values, private keys, access tokens, recovery codes, or raw credential-bearing logs.
 
-## 4. Manifest v1 structure
+## 4. Manifest v2 structure
 
 The structural preflight accepts one exact top-level object:
 

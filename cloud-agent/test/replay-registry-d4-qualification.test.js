@@ -54,6 +54,15 @@ function manifestFixture() {
   return { schema_version: 2, qualification_id: "d4-qualification-1", domains, artifacts };
 }
 
+test("D4 evidence documentation names the active manifest schema version", () => {
+  const documentation = fs.readFileSync(
+    new URL("../docs/replay-registry-d4-provider-qualification-evidence.md", import.meta.url),
+    "utf8"
+  );
+  assert.match(documentation, /^## 4[.] Manifest v2 structure$/m);
+  assert.doesNotMatch(documentation, /^## 4[.] Manifest v1 structure$/m);
+  assert.match(documentation, /schema_version.*integer exactly.*2/);
+});
 test("complete D4 manifest is only ready for external verification, never qualified", () => {
   const result = validateReplayRegistryD4QualificationManifest(manifestFixture());
   assert.deepEqual(result, {

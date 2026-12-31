@@ -493,3 +493,12 @@ commits = ["316878707dd7e178dcb8b3325990b850436e12cd"]
 paths = ['''^cloud-agent/docs/replay-receipt-contract-v1\.md$''']
 regexTarget = "line"
 regexes = ['''^\s*- Raw Ed25519 public key: d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a$''']
+
+[[allowlists]]
+description = "Public deterministic Ed25519 golden-vector SHA-256 digest, not a credential; exact historical commit, fixture path, rule, and literal only."
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["fc1d848fffeae7d8a11ba04d54a8dd2f944ccf41"]
+paths = ['''^cloud-agent/test/fixtures/replay-transition-authority-v1\.json$''']
+regexTarget = "line"
+regexes = ['''^\s*"keyset_hash": "8b66e512fdfdbdbf00da3fdb5894413b27d6a81bf8319e647bc361ea78fa0734",$''']

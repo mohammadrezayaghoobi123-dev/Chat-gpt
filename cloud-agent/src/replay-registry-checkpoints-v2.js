@@ -12,7 +12,7 @@ const KEYSET_CORE = ["schema_version", "authority_id", "keyset_epoch", "previous
 const CHECKPOINT_ENVELOPE = ["checkpoint_core", "checkpoint_hash", "signature"];
 const KEY_RECORD = ["authority_role", "signer_id", "key_id", "algorithm", "public_key", "key_epoch", "activated_at_ms", "revoked_at_ms"];
 const ROOT = ["authority_id", "signer_id", "key_id", "key_epoch", "public_key"];
-const KEYSET_STATE = ["authority_id", "keyset_epoch", "checkpoint_hash", "issued_at_ms"];
+const KEYSET_STATE = ["authority_id", "bootstrap_root_key_id", "bootstrap_root_digest", "keyset_epoch", "checkpoint_hash", "issued_at_ms"];
 const ANCHOR_CORE = ["schema_version", "namespace", "authority_epoch", "shard_map_version", "shard_id", "sequence", "previous_event_hash", "event_hash", "archive_identity", "retention_policy_id", "checkpoint_time_ms", "anchor_key_id", "anchor_key_epoch", "previous_checkpoint_hash"];
 const ANCHOR_STATE = ["namespace", "authority_epoch", "shard_map_version", "shard_id", "sequence", "previous_event_hash", "event_hash", "checkpoint_hash", "checkpoint_time_ms"];
 const ROLES = new Set(["POLICY", "WITNESS", "ANCHOR"]);
@@ -130,12 +130,19 @@ function validateRoot(root) {
   positive(root.key_epoch, "root key_epoch");
   if (!decode(root.public_key, 32)) throw new TypeError("root public_key is invalid");
 }
-function validateKeysetState(state) {
+function validateKeysetState(state, bootstrapRoot, bootstrapRootDigest) {
   stateObject(state, KEYSET_STATE, "keyset high-water state");
   text(state.authority_id, 128, "state authority_id");
-  positive(state.keyset_epoch, "state keyset_epoch");
+  text(state.bootstrap_root_key_id, 128, "state bootstrap_root_key_id");
+  hash(state.bootstrap_root_digest, "state bootstrap_root_digest");
+  positive(state.keyset_epoch, "keyset_epoch");
   hash(state.checkpoint_hash, "state checkpoint_hash");
   positive(state.issued_at_ms, "state issued_at_ms");
+  if (state.authority_id.normalize("NFC") !== bootstrapRoot.authority_id.normalize("NFC") ||
+      state.bootstrap_root_key_id.normalize("NFC") !== bootstrapRoot.key_id.normalize("NFC") ||
+      state.bootstrap_root_digest !== bootstrapRootDigest) {
+    throw new TypeError("bootstrap root continuity mismatch");
+  }
 }
 function validateAnchorCore(core) {
   exact(core, ANCHOR_CORE, "Anchor checkpoint core");
@@ -176,6 +183,13 @@ export async function verifyKeysetCheckpointV2(rawEnvelope, bootstrapRoot, previ
     const envelope = parseReplayV2Json(rawEnvelope);
     exact(envelope, CHECKPOINT_ENVELOPE, "keyset checkpoint envelope");
     validateRoot(bootstrapRoot);
+    const bootstrapRootDigest = await digest("MASTER-BRAIN-REPLAY-KEYSET-BOOTSTRAP-ROOT-V2", {
+      authority_id: bootstrapRoot.authority_id.normalize("NFC"),
+      signer_id: bootstrapRoot.signer_id.normalize("NFC"),
+      key_id: bootstrapRoot.key_id.normalize("NFC"),
+      key_epoch: bootstrapRoot.key_epoch,
+      public_key: bootstrapRoot.public_key
+    });
     const core = envelope.checkpoint_core;
     validateKeysetCore(core);
     if (core.authority_id.normalize("NFC") !== bootstrapRoot.authority_id.normalize("NFC")) return false;
@@ -185,7 +199,7 @@ export async function verifyKeysetCheckpointV2(rawEnvelope, bootstrapRoot, previ
     if (previousState === null) {
       if (core.keyset_epoch !== 1 || core.previous_checkpoint_hash !== ZERO) return false;
     } else {
-      validateKeysetState(previousState);
+      validateKeysetState(previousState, bootstrapRoot, bootstrapRootDigest);
       if (previousState.authority_id.normalize("NFC") !== core.authority_id.normalize("NFC")) return false;
       if (core.keyset_epoch === previousState.keyset_epoch && envelope.checkpoint_hash === previousState.checkpoint_hash) {
         if (core.issued_at_ms !== previousState.issued_at_ms) return false;
@@ -197,6 +211,8 @@ export async function verifyKeysetCheckpointV2(rawEnvelope, bootstrapRoot, previ
     }
     const state = {
       authority_id: core.authority_id.normalize("NFC"),
+      bootstrap_root_key_id: bootstrapRoot.key_id.normalize("NFC"),
+      bootstrap_root_digest: bootstrapRootDigest,
       keyset_epoch: core.keyset_epoch,
       checkpoint_hash: envelope.checkpoint_hash,
       issued_at_ms: core.issued_at_ms

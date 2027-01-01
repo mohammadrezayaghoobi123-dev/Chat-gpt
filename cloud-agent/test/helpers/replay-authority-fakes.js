@@ -274,5 +274,17 @@ export function createInMemoryAuthorities() {
     }
   };
 
-  return { witness, anchor, faults };
+  const faultInjector = Object.freeze({
+    setUnavailable(role, unavailable) {
+      if (role !== "witness" && role !== "anchor") throw new TypeError("Unknown replay authority role.");
+      if (typeof unavailable !== "boolean") throw new TypeError("Unavailable flag must be boolean.");
+      faults[role].unavailable = unavailable;
+    },
+    dropNextAppendAcknowledgement(role) {
+      if (role !== "witness" && role !== "anchor") throw new TypeError("Unknown replay authority role.");
+      faults[role].dropNextAppendAcknowledgement = true;
+    }
+  });
+
+  return { witness, anchor, faultInjector };
 }

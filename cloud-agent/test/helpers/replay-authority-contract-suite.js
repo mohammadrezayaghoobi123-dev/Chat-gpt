@@ -131,10 +131,25 @@ function registerWitnessContracts(test, createAuthorities, createRequest) {
 
   test("Witness namespace isolation remains intact when identity and operation ids match", async () => {
     const { witness } = createAuthorities();
-    const first = await witness.append(createRequest({ namespace: "tenant-a", shard_id: "shared-shard" }));
-    const otherNamespace = await witness.append(createRequest({ namespace: "tenant-b", shard_id: "shared-shard" }));
+    const sharedIdentifier = "shared-operation-and-identity";
+    const first = await witness.append(createRequest({
+      namespace: "tenant-a",
+      operation_id: sharedIdentifier,
+      identity_key: sharedIdentifier,
+      shard_id: "shared-shard"
+    }));
+    const otherNamespace = await witness.append(createRequest({
+      namespace: "tenant-b",
+      operation_id: sharedIdentifier,
+      identity_key: sharedIdentifier,
+      shard_id: "shared-shard"
+    }));
     assert.equal(first.status, "CONSUMED");
     assert.equal(otherNamespace.status, "CONSUMED");
+    assert.equal(first.receipt.operation_id, sharedIdentifier);
+    assert.equal(first.receipt.identity_key, sharedIdentifier);
+    assert.equal(otherNamespace.receipt.operation_id, sharedIdentifier);
+    assert.equal(otherNamespace.receipt.identity_key, sharedIdentifier);
     assert.notDeepEqual(otherNamespace.receipt, first.receipt);
     assert.deepEqual(await witness.readEvents({ namespace: "tenant-a", shard_id: "shared-shard" }), [first.receipt]);
     assert.deepEqual(await witness.readEvents({ namespace: "tenant-b", shard_id: "shared-shard" }), [otherNamespace.receipt]);

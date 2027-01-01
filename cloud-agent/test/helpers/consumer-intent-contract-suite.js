@@ -46,6 +46,7 @@ export function registerConsumerIntentContractSuite({ test, createConsumer, crea
     await assert.rejects(consumer.prepare(createIntent({ bootstrap_root_digest: "not-a-digest" })), /SHA-256/);
     await assert.rejects(consumer.prepare(createIntent({ expected_witness_event_hash: "f".repeat(64) })), /genesis hash/);
     assert.deepEqual(await consumer.listNonTerminal(), []);
+    await assert.rejects(consumer.advance({ ...scope, expected_revision: 5, expected_status: "FINALIZED", next_status: "QUARANTINED", evidence: { reason_code: "LATE_FORK" } }), error => error.code === "CONSUMER_INVALID_TRANSITION");
   });
 
   test("Consumer lifecycle requires evidence at every transition and uses monotonic CAS revisions", async () => {

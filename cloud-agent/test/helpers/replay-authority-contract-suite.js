@@ -230,14 +230,39 @@ function registerAnchorContracts(test, createAuthorities, createRequest) {
   });
 
   test("unavailable authority calls return typed retryable failures and do not mutate state", async () => {
-    const { witness, faultInjector } = createAuthorities();
-    faultInjector.setUnavailable("witness", true);
-    await assert.rejects(witness.append(createRequest()), error =>
+    const { witness, anchor, faultInjector } = createAuthorities();
+    const committed = await witness.append(createRequest());
+    const isUnavailable = error =>
       error instanceof ReplayAuthorityError &&
-      error.code === AUTHORITY_ERROR_CODES.UNAVAILABLE && error.retryable === true
-    );
+      error.code === AUTHORITY_ERROR_CODES.UNAVAILABLE && error.retryable === true;
+
+    faultInjector.setUnavailable("witness", true);
+    await assert.rejects(witness.append(createRequest()), isUnavailable);
     faultInjector.setUnavailable("witness", false);
-    assert.deepEqual(await witness.readEvents({ shard_id: "shard-07" }), []);
+    assert.deepEqual(await witness.readEvents({ shard_id: "shard-07" }), [committed.receipt]);
+
+    faultInjector.setUnavailable("anchor", true);
+    await assert.rejects(anchor.append(committed.receipt), isUnavailable);
+    await assert.rejects(anchor.lookupEvent({
+      shard_id: "shard-07",
+      sequence: 1,
+      event_hash: committed.receipt.event_hash
+    }), isUnavailable);
+    await assert.rejects(anchor.getHead({ shard_id: "shard-07" }), isUnavailable);
+    await assert.rejects(anchor.readEvents({ shard_id: "shard-07" }), isUnavailable);
+    faultInjector.setUnavailable("anchor", false);
+
+    assert.deepEqual(await anchor.getHead({ shard_id: "shard-07" }), {
+      shard_id: "shard-07",
+      sequence: 0,
+      event_hash: "0".repeat(64)
+    });
+    assert.deepEqual(await anchor.readEvents({ shard_id: "shard-07" }), []);
+    assert.deepEqual(await anchor.lookupEvent({
+      shard_id: "shard-07",
+      sequence: 1,
+      event_hash: committed.receipt.event_hash
+    }), { status: "NOT_FOUND" });
   });
 
   test("Anchor stream heads and reads are scoped by namespace and shard-map epoch", async () => {

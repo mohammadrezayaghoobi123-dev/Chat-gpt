@@ -128,6 +128,11 @@ export function createInMemoryConsumerIntentStore() {
         error.code = "CONSUMER_STALE_REVISION";
         throw error;
       }
+      if (TERMINAL.has(intent.status)) {
+        const error = new Error("Consumer terminal intent cannot transition.");
+        error.code = "CONSUMER_INVALID_TRANSITION";
+        throw error;
+      }
       if (next_status === "QUARANTINED") {
         if (typeof evidence?.reason_code !== "string" || evidence.reason_code.trim() === "") {
           throw new TypeError("Quarantine requires a stable reason code.");

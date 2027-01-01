@@ -77,6 +77,7 @@ export function registerConsumerIntentContractSuite({ test, createConsumer, crea
       finalization_digest: "4".repeat(64)
     });
     assert.deepEqual(await consumer.listNonTerminal(), []);
+    await assert.rejects(consumer.advance({ tenant_id: "tenant-a", project_id: "project-a", operation_id: "operation-001", expected_revision: 5, expected_status: "FINALIZED", next_status: "QUARANTINED", evidence: { reason_code: "LATE_FORK" } }), error => error.code === "CONSUMER_INVALID_TRANSITION");
   });
 
   test("Consumer quarantine is terminal and remains visible only within its scope", async () => {
